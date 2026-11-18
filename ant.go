@@ -1,6 +1,8 @@
 // Package ant is a Go ORM with plain struct models, compiler-checked queries,
 // and change tracking, and no code generation.
 //
+// The documentation, with guides and a quick start, is at https://skudra.net.
+//
 // Declare a context, open it, and query through field probes:
 //
 //	type AppDB struct {
