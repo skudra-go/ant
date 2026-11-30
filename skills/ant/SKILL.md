@@ -124,11 +124,12 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
 - A field named `ID` is the primary key. A zero integer key means "generate one",
   and the database's key is copied back after an insert. A key of another type,
   such as `uuid.UUID` or `string`, is yours to fill: set it, generate it in
-  `Configure` with `ant.GenerateKey(b, &Docs.ID, uuid.New)`, or give it a default
-  (`ant:"default=gen_random_uuid()"`). Inserting one at its zero value returns
-  `ant.ErrZeroKey`. For keys that sort by time, generate with
-  `ids.UUIDv7[uuid.UUID]` (package `ant/ids`): a `uuid.UUID` key is a `uuid`
-  column, while a `string` key, such as one `ids.UUID` fills, is a `text` column.
+  `Configure` with `ant.GenerateKey(b, &Docs.ID, ids.UUIDv7[uuid.UUID])`
+  (package `ant/ids`), or give it a default (`ant:"default=gen_random_uuid()"`).
+  Inserting one at its zero value returns `ant.ErrZeroKey`. `ids` keys sort by
+  time, so they keep an index compact, where `uuid.New` scatters them. A
+  `uuid.UUID` key is a `uuid` column, while a `string` key, such as one `ids.UUID`
+  fills, is a `text` column.
 - `time.Time` fields named `CreatedAt` and `UpdatedAt` are maintained by ant, on any
   model. `ant.Base` is just `ID`, `CreatedAt` and `UpdatedAt`. A zero `UpdatedAt`,
   as in a struct decoded from a request body, is stamped on every save.
@@ -294,7 +295,7 @@ every database, and pass values as arguments, never in the text:
 
 ```go
 rows, err := ant.Raw[User](db, `SELECT * FROM users WHERE age > ?`, 18).All(ctx) // []User
-countPtr, err := ant.Raw[int](db, `SELECT count(*) FROM users`).First(ctx) // *int
+countPtr, err := ant.Raw[int](db, `SELECT count(*) FROM users`).First(ctx)       // *int
 ```
 
 ## Writes

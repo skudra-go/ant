@@ -2,11 +2,11 @@
 id: 168
 title: "ids.UUIDv7 makes a UUID of any 16-byte type"
 area: models
-status: active
+status: amended
 tags: [ids.UUIDv7, ids.UUID, GenerateKey, uuid, keys, text]
 issues: [344]
-related: [150]
-changed_by: []
+related: [150, 178]
+changed_by: [178]
 code: [ids/ids.go]
 tests: [ids/ids_test.go, tests/features/keys_and_identity/uuidv7_key_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [ids/ids_test.go, tests/features/keys_and_identity/uuidv7_key_test.go]
 # 168. ids.UUIDv7 makes a UUID of any 16-byte type
 
 **In short:** `ids.UUIDv7[T]()` returns a version 7 UUID as any type whose underlying type is `[16]byte`, so `ant.GenerateKey(b, &Users.ID, ids.UUIDv7[uuid.UUID])` fills a key that PostgreSQL stores in a `uuid` column. `ids.UUID` stays, and is the same value as text for a `string` key, which is a `text` column.
+
+> **Amended.** Decision 178 puts the fraction of the millisecond in the 12 bits after the timestamp, and makes each key sort after the one before it within a process.
 
 ## Decision
 

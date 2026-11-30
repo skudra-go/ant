@@ -37,8 +37,10 @@ var (
 	// ErrStaleSnapshot reports a snapshot that is out of step with the
 	// migration files.
 	ErrStaleSnapshot = errors.New("ant: snapshot does not match the migration files")
-	// ErrDrift reports a database that differs from what migrations describe.
-	ErrDrift = errors.New("ant: database differs from the migrations")
+	// ErrDrift reports a database that differs from what migrations describe:
+	// the snapshot, or the models before the first migration. The message names
+	// which one.
+	ErrDrift = errors.New("ant: database differs")
 	// ErrPending reports migrations that have not been applied, from status
 	// --check.
 	ErrPending = errors.New("ant: migrations are pending")

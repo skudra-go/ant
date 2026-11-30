@@ -1509,17 +1509,37 @@ func zeroKey(model *meta.Model, entity unsafe.Pointer) error {
 		return nil
 	}
 
+	fn, note := keyGenerator(f.Type)
+
 	return fmt.Errorf(
-		"%w: %s.%s is the zero %s, and nothing generates it: set it before the insert, "+
-			"generate it with ant.GenerateKey in Configure (for a uuid.UUID, "+
-			"ant.GenerateKey(b, &<probe>.%s, uuid.New)), or give the column a default, "+
+		"%w: %s.%s is the zero %s; set it before the insert, generate it in Configure "+
+			"with ant.GenerateKey(b, &<probe>.%s, %s)%s, or give the column a default, "+
 			"such as ant:\"default=gen_random_uuid()\" on PostgreSQL",
 		ErrZeroKey,
 		model.Type.Name(),
 		f.Name,
 		f.Type,
 		f.Name,
+		fn,
+		note,
 	)
+}
+
+// keyGenerator suggests a function that fills a key of type t, and a note on
+// where it comes from: a version 7 UUID, which sorts by time and so keeps an
+// index compact, for a 16-byte type or a string, and a function that returns t
+// for any other type.
+func keyGenerator(t reflect.Type) (fn, note string) {
+	const from = " (package github.com/skudra-go/ant/ids)"
+
+	switch {
+	case t.Kind() == reflect.Array && t.Len() == 16 && t.Elem() == reflect.TypeFor[byte]():
+		return fmt.Sprintf("ids.UUIDv7[%s]", t), from
+	case t == reflect.TypeFor[string]():
+		return "ids.UUID", from
+	}
+
+	return "fn", fmt.Sprintf(", where fn returns a new %s", t)
 }
 
 // stamp fills automatic values before an insert.

@@ -79,6 +79,7 @@ func TestDrift(t *testing.T) {
 			p.sql("ALTER TABLE items ADD COLUMN hotfix text")
 			out, err := run[ItemDB](p, "drift")
 			require.ErrorIs(t, err, migrate.ErrDrift)
+			require.EqualError(t, err, "ant: database differs from the snapshot: 1 difference")
 			require.Contains(t, out, "drop column items.hotfix")
 			p.sql("ALTER TABLE items DROP COLUMN hotfix")
 		})
@@ -255,6 +256,9 @@ func TestDriftComparesViewModels(t *testing.T) {
 		t.Run("a view that is not there is drift, before any snapshot too", func(t *testing.T) {
 			out, err := run[StatDB](p, "drift")
 			require.ErrorIs(t, err, migrate.ErrDrift)
+			// With no migration yet, drift compares the database with the models,
+			// and the error says so (#355).
+			require.ErrorContains(t, err, "ant: database differs from the models: ")
 			require.Contains(t, out, "view list_stats is missing")
 			require.Contains(t, out, "view "+viewSchema+".yearly_stats is missing")
 			require.NotContains(t, out, "view subscribers", "the models create that table")

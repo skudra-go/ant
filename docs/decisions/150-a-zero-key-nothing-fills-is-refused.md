@@ -2,11 +2,11 @@
 id: 150
 title: "A zero key that nothing fills is refused"
 area: models
-status: active
+status: amended
 tags: [primary-key, uuid, zero-value, GenerateKey, default, ErrZeroKey]
 issues: [297]
-related: [19]
-changed_by: []
+related: [19, 179]
+changed_by: [179]
 code: [unit.go, upsert.go, merge.go, errors.go]
 tests: [tests/zero_key_test.go, tests/features/keys_and_identity/string_uuid_keys_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/zero_key_test.go, tests/features/keys_and_identity/string_uuid_key
 # 150. A zero key that nothing fills is refused
 
 **In short:** `Insert`, `InsertMany`, `Upsert`, `FirstOrCreate`, `SaveChanges` and `PrepareBulk` refuse an entity whose single-column key is its type's zero value when nothing fills it (no `GenerateKey`, no default, not an integer), with `ErrZeroKey`. The message names the field and the ways to fill it.
+
+> **Amended.** Decision 179 suggests a generator that fits the key's type, `ids.UUIDv7[uuid.UUID]` for a `uuid.UUID` key in place of `uuid.New`, and says "nothing generates it" once.
 
 ## Decision
 

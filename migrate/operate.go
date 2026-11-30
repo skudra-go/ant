@@ -452,7 +452,7 @@ func (e *engine) drift(
 		e.say("\n%s", text)
 	}
 
-	return fmt.Errorf("%w: %s", ErrDrift, driftNote(tables+len(views)))
+	return fmt.Errorf("%w from %s: %s", ErrDrift, source, driftNote(tables+len(views)))
 }
 
 // viewChanges names each view of target that the database lacks, and each

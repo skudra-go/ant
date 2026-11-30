@@ -107,8 +107,13 @@ func TestConformanceZeroKeyIsRefused(t *testing.T) {
 		}
 
 		t.Run("Insert", func(t *testing.T) {
-			refused(t, db.Docs.Insert(ctx, &Doc{Title: "a"}), "Doc.ID")
-			refused(t, db.Slugs.Insert(ctx, &Slug{Title: "a"}), "Slug.ID")
+			err := db.Docs.Insert(ctx, &Doc{Title: "a"})
+			refused(t, err, "Doc.ID")
+			require.ErrorContains(t, err, "ids.UUIDv7[uuid.UUID]")
+
+			err = db.Slugs.Insert(ctx, &Slug{Title: "a"})
+			refused(t, err, "Slug.ID")
+			require.ErrorContains(t, err, "&<probe>.ID, ids.UUID)")
 			require.Zero(t, count(t))
 		})
 
