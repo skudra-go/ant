@@ -2,6 +2,13 @@ ant: const Added
 ant: const Cascade
 ant: const Deleted
 ant: const Detached
+ant: const KindCanceled
+ant: const KindConflict
+ant: const KindInternal
+ant: const KindInvalid
+ant: const KindNotFound
+ant: const KindRetry
+ant: const KindUnavailable
 ant: const Modified
 ant: const NoAction
 ant: const Restrict
@@ -434,6 +441,7 @@ ant: func IsUniqueViolation(err error) bool
 ant: func Isolation(level sql.IsolationLevel) TxOption
 ant: func JoinLateral[T, J any](q *Query[T], sub *Query[J], on ...Cond) *Join2[T, J]
 ant: func JoinSub[T, J any](q *Query[T], sub *Query[J], on ...Cond) *Join2[T, J]
+ant: func KindOf(err error) ErrorKind
 ant: func Lag[V any](field *V) Expr[sql.Null[V]]
 ant: func Lead[V any](field *V) Expr[sql.Null[V]]
 ant: func LeftJoinLateral[T, J any](q *Query[T], sub *Query[J], on ...Cond) *Join2[T, J]
@@ -551,6 +559,7 @@ ant: type DeletedAt
 ant: type Diagnostics
 ant: type Entity
 ant: type EntityEntry
+ant: type ErrorKind
 ant: type Events
 ant: type Expr
 ant: type FieldConvention

@@ -334,6 +334,21 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   inserted first is read `FOR UPDATE`, so changing it next cannot deadlock.
 - Constraint errors are the same on every database: `ant.IsUniqueViolation(err)`,
   `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`.
+- For a handler that maps errors to statuses, `ant.KindOf(err)` returns one of
+  `ant.KindNotFound`, `ant.KindInvalid`, `ant.KindConflict`, `ant.KindRetry`,
+  `ant.KindUnavailable`, `ant.KindCanceled` or `ant.KindInternal`, from the
+  SQLSTATE or the sentinel:
+
+  ```go
+  switch ant.KindOf(err) {
+  case ant.KindNotFound: // 404
+  case ant.KindInvalid: // 400
+  case ant.KindConflict: // 409
+  case ant.KindRetry, ant.KindUnavailable: // 503
+  case ant.KindCanceled: // the client stopped waiting
+  default: // ant.KindInternal: log it as a server bug, 500
+  }
+  ```
 
 ## Change tracking and sessions
 

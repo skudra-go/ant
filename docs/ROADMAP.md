@@ -504,6 +504,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [ ] Dialect type mapping
   - Skipped: Go values reach these databases through their drivers without it. Mapping Go types to column types only matters for generating DDL, which is `schema.Dialect`, and the owner chose to do migrations on PostgreSQL first. `EnsureCreated` and `SchemaOf` report `schema.ErrUnsupported` on the others.
 - [x] Database error classification: `ant.IsUniqueViolation`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsRetryable`
+- [x] What an error means to a caller, for a handler's status: `ant.KindOf`
 - [x] Dialect capability flags with clear errors: `dialect.Supports`, `ant.ErrUnsupported`
 - [x] Third-party dialects: public `Dialect` and statement AST
   - The AST moved from `internal/qb` to the public `qb` package, so a dialect outside this module can render it. The [compatibility policy](https://skudra.net/reference/compatibility) keeps it outside the stability promise until such a dialect exists.

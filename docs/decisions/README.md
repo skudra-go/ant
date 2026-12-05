@@ -220,8 +220,9 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 
 | # | Decision | Status | Tags |
 |---|---|---|---|
-| [45](045-errors-are-classified-not-wrapped.md) | Errors are classified, not wrapped | active | `IsUniqueViolation` `SQLState` `IsForeignKeyViolation` `error-classification` |
+| [45](045-errors-are-classified-not-wrapped.md) | Errors are classified, not wrapped | active by [180](180-one-kind-tells-a-handler-what-an-error-is.md) | `IsUniqueViolation` `SQLState` `IsForeignKeyViolation` `error-classification` |
 | [69](069-errors-carry-their-sql.md) | Errors carry their SQL | active | `FailedSQL` `WithDetailedErrors` `exec.Error` `error-message` `placeholders` |
+| [180](180-one-kind-tells-a-handler-what-an-error-is.md) | One kind tells a handler what an error is | active | `KindOf` `ErrorKind` `KindNotFound` `KindInvalid` `KindConflict` `KindRetry` `KindUnavailable` `KindCanceled` `handler` `http` `status` |
 
 #### Databases and dialects
 
@@ -390,7 +391,8 @@ Before changing a file, read the decisions about it.
 | `docs/DECISIONS.md` | [8](008-step-1-file-count.md) |
 | `entry.go` | [28](028-identity-and-relation-slices.md) [30](030-tracking-follows-keys-not-addresses.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `errors.go` | [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [31](031-failed-saves.md) [65](065-scoped-relations-use-the-same-filter-path.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) |
-| `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) |
+| `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
+| `errors_kind_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `example_test.go` | [100](100-probes-are-named-after-their-model-in-the-plural.md) |
 | `expr.go` | [35](035-typed-expressions.md) [43](043-database-specific-helpers.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) |
 | `go.mod` | [10](010-module-path.md) |
@@ -493,7 +495,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/change_tracking/sessions_test.go` | [29](029-sessions.md) [61](061-sessions-take-options.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `tests/features/change_tracking/states_test.go` | [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) |
 | `tests/features/developer_tooling/diagnostics_test.go` | [69](069-errors-carry-their-sql.md) [70](070-dryrun-really-runs.md) |
-| `tests/features/developer_tooling/errors_test.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) |
+| `tests/features/developer_tooling/errors_test.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `tests/features/developer_tooling/interceptor_test.go` | [46](046-interceptors.md) |
 | `tests/features/developer_tooling/logging_test.go` | [46](046-interceptors.md) |
 | `tests/features/developer_tooling/sensitive_test.go` | [68](068-sensitive-values-are-wrapped-when-bound.md) [146](146-ne-matches-null-as-go-does.md) |
@@ -812,6 +814,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `sql.Null`: [51](051-modeling-added-for-migrations.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
 - `sqlite`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [160](160-sqlite-time-aggregates-read-text.md) [164](164-explain-reads-each-databases-plan-statement.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [170](170-insertfrom-takes-a-conflict-clause.md)
 - `sqlserver`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md)
+- `status`: [129](129-status-check-fails-a-deploy-gate.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md)
 - `step-1`: [8](008-step-1-file-count.md) [9](009-owner-review-of-step-1.md)
 - `subquery`: [37](037-references-to-outer-queries.md) [38](038-bulk-writes.md) [83](083-antvet-judges-only-what-it-can-see.md) [165](165-sql-server-orders-only-where-it-counts.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md)
 - `tags`: [125](125-open-refuses-a-model-it-would-misread.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md)

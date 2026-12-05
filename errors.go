@@ -12,7 +12,8 @@ import (
 
 // Errors returned by terminal calls.
 var (
-	// ErrNotFound reports that a query for one row matched none.
+	// ErrNotFound reports that a query for one row matched none. KindOf gives it
+	// KindNotFound.
 	ErrNotFound = errors.New("ant: not found")
 	// ErrMultipleRows reports that Single matched more than one row.
 	ErrMultipleRows = errors.New("ant: query matched more than one row")
@@ -76,7 +77,7 @@ var (
 			"finish the loop first, or read the rows with All or Chunk",
 	)
 	// ErrConcurrency reports that SaveChanges found a row changed or removed
-	// since it was loaded. Nothing was saved.
+	// since it was loaded. Nothing was saved. KindOf gives it KindConflict.
 	ErrConcurrency = errors.New("ant: row was changed or removed since it was loaded")
 	// ErrConcurrentUse reports a context with change tracking used by two
 	// operations at once. A tracking context is one unit of work: give each
@@ -121,11 +122,13 @@ var (
 	// a subquery, a member of a set operation, or the source of From, FromCTE,
 	// Recursive, or JoinSub.
 	ErrIncludeInSubquery = errors.New("ant: subquery cannot use Include")
-	// ErrCursor reports a cursor that this query cannot use.
+	// ErrCursor reports a cursor that this query cannot use. KindOf gives it
+	// KindInvalid.
 	ErrCursor = errors.New("ant: invalid cursor")
 	// ErrPaging reports a page number, or a page or chunk size, below 1, or a
 	// negative Limit or Offset. Such a value often comes from a request, as
-	// ?page=0 does, so a handler can answer it as the client's mistake.
+	// ?page=0 does, so a handler can answer it as the client's mistake. KindOf
+	// gives it KindInvalid.
 	ErrPaging = errors.New("ant: invalid paging")
 	// ErrNotManyToMany reports a link operation on another kind of relation.
 	ErrNotManyToMany = errors.New("ant: relation is not many-to-many")
@@ -152,6 +155,8 @@ func (e *ConcurrencyError) Error() string {
 func (e *ConcurrencyError) Unwrap() error { return ErrConcurrency }
 
 // ValidationError reports a field that failed a rule from ModelBuilder.Validate.
+// KindOf gives it KindInvalid.
+//
 // A write that fails several fields returns one for each, joined: errors.As
 // reaches the first, and the joined error's Unwrap() []error reaches them all.
 type ValidationError struct {
