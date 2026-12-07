@@ -1284,13 +1284,15 @@ func (t *Table[T]) InsertFrom(
 // stops this insert, it returns that row. In a transaction, on a database with
 // row locks, it reads that row with FOR UPDATE, since the transaction's
 // snapshot may not show it, and the row stays locked until the transaction
-// ends, ready to change. The bool reports whether e was created.
+// ends, ready to change. Its reads go to the primary, never to a replica, which
+// may not hold the row yet. The bool reports whether e was created.
 func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, bool, error) {
 	if e == nil {
 		return nil, false, ErrNilEntity
 	}
 
 	t = t.in(ctx)
+	ctx = OnPrimary(ctx)
 
 	q := t.query().Where(conds...)
 
@@ -1344,9 +1346,10 @@ func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, 
 }
 
 // FirstOrNew returns the first row that meets conds, or e, not saved. The bool
-// reports whether a row was found.
+// reports whether a row was found. Since the row is to be saved next, it is read
+// from the primary, never from a replica, which may not hold it yet.
 func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, bool, error) {
-	found, err := t.query().Where(conds...).First(ctx)
+	found, err := t.query().Where(conds...).First(OnPrimary(ctx))
 
 	switch {
 	case err == nil:

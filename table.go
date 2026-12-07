@@ -266,7 +266,8 @@ func (t *Table[T]) Prune(ctx context.Context, conds ...Cond) (int64, error) {
 }
 
 // Reload overwrites the columns of e with the stored row, found by e's primary
-// key, or returns ErrNotFound. Relations are left alone.
+// key, or returns ErrNotFound. Relations are left alone. The row is read from the
+// primary, never from a replica, which may still hold the older row.
 func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 	model, err := t.model()
 	if err != nil {
@@ -291,7 +292,7 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 	q := t.query().WithDeleted()
 	q.where = keyConditions(model, unsafe.Pointer(e))
 
-	rows, err := t.state.query(ctx, q.statement(q.selection()))
+	rows, err := t.state.query(OnPrimary(ctx), q.statement(q.selection()))
 	if err != nil {
 		return err
 	}
