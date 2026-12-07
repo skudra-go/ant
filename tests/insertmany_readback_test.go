@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -49,8 +50,45 @@ func (ImrPlan) Configure(b *ant.ModelBuilder[ImrPlan]) {
 	b.Key(&ImrPlans.Code).NotGenerated()
 }
 
+// ImrEvent has no key, so a stored row can't be found again.
+type ImrEvent struct {
+	Kind   string
+	Status string `ant:"default='new'"`
+}
+
+func (ImrEvent) Configure(b *ant.ModelBuilder[ImrEvent]) {
+	b.Table("conf_imr_events")
+	b.NoKey()
+}
+
+// ImrSeat has a key of two columns the application gives.
+type ImrSeat struct {
+	Hall  string
+	Num   int
+	Class string `ant:"default='standard'"`
+}
+
+func (ImrSeat) Configure(b *ant.ModelBuilder[ImrSeat]) {
+	b.Table("conf_imr_seats")
+	b.CompositeKey(ant.F(&ImrSeats.Hall), ant.F(&ImrSeats.Num))
+}
+
+// ImrReading has a time for its key.
+type ImrReading struct {
+	At   time.Time
+	Unit string `ant:"default='c'"`
+}
+
+func (ImrReading) Configure(b *ant.ModelBuilder[ImrReading]) {
+	b.Table("conf_imr_readings")
+	b.Key(&ImrReadings.At).NotGenerated()
+}
+
 var (
-	ImrTickets = ant.Fields[ImrTicket]()
+	ImrEvents   = ant.Fields[ImrEvent]()
+	ImrSeats    = ant.Fields[ImrSeat]()
+	ImrReadings = ant.Fields[ImrReading]()
+	ImrTickets  = ant.Fields[ImrTicket]()
 	ImrDocs    = ant.Fields[ImrDoc]()
 	ImrPlans   = ant.Fields[ImrPlan]()
 )
@@ -59,7 +97,10 @@ type InsertManyReadBackDB struct {
 	ant.Context
 	Tickets ant.Table[ImrTicket]
 	Docs    ant.Table[ImrDoc]
-	Plans   ant.Table[ImrPlan]
+	Plans    ant.Table[ImrPlan]
+	Events   ant.Table[ImrEvent]
+	Seats    ant.Table[ImrSeat]
+	Readings ant.Table[ImrReading]
 }
 
 func insertManyReadBackDDL(name string) []string {
@@ -73,15 +114,19 @@ func insertManyReadBackDDL(name string) []string {
 
 	total := "INT GENERATED ALWAYS AS (qty * price) STORED"
 	uuid := "VARCHAR(36) DEFAULT (UUID())"
+	at := "DATETIME(6)"
 
 	switch name {
 	case "postgres":
 		uuid = "TEXT DEFAULT gen_random_uuid()::text"
+		at = "TIMESTAMPTZ"
 	case "sqlite":
 		uuid = "TEXT DEFAULT (lower(hex(randomblob(16))))"
+		at = "TIMESTAMP"
 	case "sqlserver":
 		total = "AS (qty * price) PERSISTED"
 		uuid = "NVARCHAR(36) DEFAULT CAST(NEWID() AS NVARCHAR(36))"
+		at = "DATETIME2"
 	}
 
 	return []string{
@@ -92,6 +137,12 @@ func insertManyReadBackDDL(name string) []string {
 			title VARCHAR(50) NOT NULL)`,
 		`CREATE TABLE conf_imr_plans (code VARCHAR(20) NOT NULL PRIMARY KEY,
 			name VARCHAR(50) NOT NULL, tier INT NOT NULL DEFAULT 3)`,
+		`CREATE TABLE conf_imr_events (kind VARCHAR(20) NOT NULL,
+			status VARCHAR(20) NOT NULL DEFAULT 'new')`,
+		`CREATE TABLE conf_imr_seats (hall VARCHAR(20) NOT NULL, num INT NOT NULL,
+			class VARCHAR(20) NOT NULL DEFAULT 'standard', PRIMARY KEY (hall, num))`,
+		`CREATE TABLE conf_imr_readings (at ` + at + ` NOT NULL PRIMARY KEY,
+			unit VARCHAR(5) NOT NULL DEFAULT 'c')`,
 	}
 }
 
@@ -99,11 +150,17 @@ func insertManyReadBackDDL(name string) []string {
 // columns with a default that a row left zero, and computed columns (#371).
 func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
-		if target.Name == "sqlite" {
-			t.Skip("SQLite refuses DEFAULT in a VALUES list, so InsertMany can't leave a column to its default there yet (#372)")
-		}
-
 		ctx := t.Context()
+
+		// SQLite refuses DEFAULT in a VALUES list, so InsertMany can't leave a
+		// column to its default there yet (#372).
+		leavesDefaults := func(t *testing.T) {
+			t.Helper()
+
+			if target.Name == "sqlite" {
+				t.Skip("#372: SQLite refuses DEFAULT in a VALUES list")
+			}
+		}
 
 		for _, stmt := range insertManyReadBackDDL(target.Name) {
 			_, err := target.DB.ExecContext(ctx, stmt)
@@ -111,7 +168,14 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		}
 
 		t.Cleanup(func() {
-			for _, table := range []string{"conf_imr_tickets", "conf_imr_docs", "conf_imr_plans"} {
+			for _, table := range []string{
+				"conf_imr_tickets",
+				"conf_imr_docs",
+				"conf_imr_plans",
+				"conf_imr_events",
+				"conf_imr_seats",
+				"conf_imr_readings",
+			} {
 				_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
 			}
 		})
@@ -142,6 +206,8 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		}
 
 		t.Run("generated key, defaults and a computed column", func(t *testing.T) {
+			leavesDefaults(t)
+
 			rows := tickets("plain", 3)
 			rows[2].Status = "closed"
 			rows[2].Priority = 1
@@ -157,6 +223,8 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("across batches", func(t *testing.T) {
+			leavesDefaults(t)
+
 			rows := tickets("batched", 5)
 			rows[1].Status = "closed"
 
@@ -166,6 +234,8 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("inside Tx", func(t *testing.T) {
+			leavesDefaults(t)
+
 			rows := tickets("tx", 2)
 
 			err := db.Tx(ctx, func(tx *InsertManyReadBackDB) error {
@@ -178,6 +248,8 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a failed call leaves the structs as they were", func(t *testing.T) {
+			leavesDefaults(t)
+
 			rows := tickets("failed", 3)
 			rows[2].Title = rows[0].Title // unique violation in the second batch
 
@@ -193,6 +265,8 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a key given, a default left", func(t *testing.T) {
+			leavesDefaults(t)
+
 			plans := []*ImrPlan{{Code: "free", Name: "Free"}, {Code: "pro", Name: "Pro", Tier: 1}, {Code: "team", Name: "Team"}}
 
 			_, err := db.Plans.InsertMany(ctx, plans)
@@ -200,7 +274,61 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 			require.Equal(t, []int{3, 1, 3}, []int{plans[0].Tier, plans[1].Tier, plans[2].Tier})
 		})
 
+		t.Run("every default given, a computed column", func(t *testing.T) {
+			rows := tickets("given", 3)
+
+			for _, e := range rows {
+				e.Status, e.Priority = "open", 2
+			}
+
+			_, err := db.Tickets.InsertMany(ctx, rows)
+			require.NoError(t, err)
+			require.Equal(t, 30, rows[2].Total)
+			matches(t, rows)
+		})
+
+		t.Run("a model with no key", func(t *testing.T) {
+			leavesDefaults(t)
+
+			events := []*ImrEvent{{Kind: "a"}, {Kind: "b"}}
+
+			_, err := db.Events.InsertMany(ctx, events)
+			require.NoError(t, err)
+
+			if target.Dialect.SupportsReturning() {
+				require.Equal(t, "new", events[1].Status)
+			} else {
+				require.Empty(t, events[1].Status, "with no key, there is no row to read it from")
+			}
+		})
+
+		t.Run("a key of two columns", func(t *testing.T) {
+			leavesDefaults(t)
+
+			seats := []*ImrSeat{{Hall: "a", Num: 2}, {Hall: "a", Num: 1, Class: "vip"}, {Hall: "b", Num: 1}}
+
+			_, err := db.Seats.InsertMany(ctx, seats)
+			require.NoError(t, err)
+			require.Equal(t, []string{"standard", "vip", "standard"}, []string{seats[0].Class, seats[1].Class, seats[2].Class})
+		})
+
+		t.Run("a time key outside UTC", func(t *testing.T) {
+			leavesDefaults(t)
+
+			zone := time.FixedZone("UTC+2", 2*60*60)
+			readings := []*ImrReading{
+				{At: time.Date(2026, 12, 8, 10, 0, 0, 0, zone)},
+				{At: time.Date(2026, 12, 8, 11, 0, 0, 0, zone), Unit: "f"},
+			}
+
+			_, err := db.Readings.InsertMany(ctx, readings)
+			require.NoError(t, err)
+			require.Equal(t, []string{"c", "f"}, []string{readings[0].Unit, readings[1].Unit})
+		})
+
 		t.Run("a key the database fills", func(t *testing.T) {
+			leavesDefaults(t)
+
 			docs := []*ImrDoc{{Title: "a"}, {Title: "b"}, {Title: "c"}}
 
 			_, err := db.Docs.InsertMany(ctx, docs)

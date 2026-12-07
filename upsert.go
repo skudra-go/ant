@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 	"unsafe"
@@ -631,8 +632,12 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 
 // InsertMany writes many rows quickly, in multi-row statements inside one
 // transaction, and returns how many were inserted. Unlike Insert, it ignores
-// relations and does not track the rows. Generated keys are copied back, except
-// with WithConflict, where rows may be skipped.
+// relations and does not track the rows. What the database fills is read back
+// into the structs, as Insert does: generated keys, columns with a default a row
+// leaves zero, and read-only columns. Rows whose key the database fills from a
+// default go in one at a time, since nothing else ties a returned row to its
+// struct, and a database with no RETURNING refuses them, as Insert does. With
+// WithConflict, where rows may be skipped, only generated keys are read back.
 func (t *Table[T]) InsertMany(
 	ctx context.Context,
 	entities []*T,
@@ -692,13 +697,17 @@ func (t *Table[T]) InsertMany(
 	var (
 		total    int64
 		assigned []*T
+		filled   []filledRows[T]
 	)
 
 	key := model.Key()
 
 	groups := keyGroups(model, entities)
 
-	if o.conflict != nil && !o.conflict.nothing {
+	// Without a conflict, the rows of a group leave the same columns to their
+	// defaults, so what to read back is the same for all of them. DoNothing
+	// writes no update, so its rows need no such split.
+	if o.conflict == nil || !o.conflict.nothing {
 		groups = defaultGroups(model, groups)
 	}
 
@@ -706,6 +715,31 @@ func (t *Table[T]) InsertMany(
 		for _, group := range groups {
 			generated := key != nil && key.Generated && key.Value(unsafe.Pointer(group[0])).IsZero()
 			columns := insertColumns(model, generated)
+
+			// With a conflict, rows may be skipped or meet a stored row, so
+			// nothing is read back but the key, as the doc says.
+			if fills := databaseFills(model, unsafe.Pointer(group[0])); o.conflict == nil &&
+				slices.ContainsFunc(fills, func(f *meta.Field) bool { return f != key || !generated }) {
+				filled = append(filled, filledRows[T]{fields: fills})
+
+				n, err := t.insertReadingBack(
+					ctx,
+					to,
+					model,
+					group,
+					columns,
+					fills,
+					o.batch,
+					&filled[len(filled)-1].rows,
+				)
+				if err != nil {
+					return err
+				}
+
+				total += n
+
+				continue
+			}
 
 			size := min(
 				o.batch,
@@ -737,10 +771,234 @@ func (t *Table[T]) InsertMany(
 			key.Value(unsafe.Pointer(e)).SetZero()
 		}
 
+		// What was read back was zero before, as the database filled it.
+		for _, f := range filled {
+			for _, e := range f.rows {
+				for _, field := range f.fields {
+					field.Value(unsafe.Pointer(e)).SetZero()
+				}
+			}
+		}
+
 		return 0, err
 	}
 
 	return total, nil
+}
+
+// filledRows are the rows a group wrote and what the database filled in them.
+type filledRows[T any] struct {
+	fields []*meta.Field
+	rows   []*T
+}
+
+// databaseFills lists the fields the database fills in the row at entity, which
+// an insert reads back: those left zero that have a default or are generated,
+// and the read-only ones a trigger or an expression keeps.
+func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
+	var out []*meta.Field
+
+	for _, f := range model.Writable() {
+		if f.FromDatabase() && f.Value(entity).IsZero() {
+			out = append(out, f)
+		}
+	}
+
+	for _, f := range model.Fields {
+		if f.ReadOnly && !f.Computed && !f.WriteOnly {
+			out = append(out, f)
+		}
+	}
+
+	return out
+}
+
+// insertReadingBack writes a group whose rows leave fills to the database, and
+// reads them back into the structs, as Insert does. With RETURNING, rows go in
+// batches when each returned row can be matched to its struct: by a key the
+// application gave, or by a generated key, which one statement draws in row
+// order. A key the database fills otherwise, a model with no key, or a database
+// with no RETURNING leaves no such match, so there the rows go in one at a time,
+// the way Insert writes them, refusals included. Written collects the rows whose
+// fills were set.
+func (t *Table[T]) insertReadingBack(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	group []*T,
+	columns []*meta.Field,
+	fills []*meta.Field,
+	size int,
+	written *[]*T,
+) (int64, error) {
+	key := model.Key()
+	generated := key != nil && key.Generated && slices.Contains(fills, key)
+
+	matchable := t.state.dialect.SupportsReturning() && len(model.Keys) > 0 &&
+		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool {
+			return slices.Contains(fills, f) && !generated
+		})
+
+	if !matchable {
+		u := newUnit(t.state)
+
+		for _, e := range group {
+			n := node{model: model, entity: unsafe.Pointer(e)}
+
+			if err := u.create(ctx, to, &n); err != nil {
+				return 0, err
+			}
+
+			*written = append(*written, e)
+		}
+
+		return int64(len(group)), nil
+	}
+
+	returned := slices.Clone(fills)
+
+	for _, f := range model.Keys {
+		if !slices.Contains(returned, f) {
+			returned = append(returned, f)
+		}
+	}
+
+	size = min(size, dialect.SyntaxOf(t.state.dialect).ParameterLimit()/max(len(columns), 1))
+
+	for batch := range slices.Chunk(group, size) {
+		stmt := insertRows(model, batch, columns)
+		stmt.Returning = make([]qb.Selected, len(returned))
+
+		for i, f := range returned {
+			stmt.Returning[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
+		}
+
+		stored, err := t.readRows(ctx, to, stmt, returned)
+		if err != nil {
+			return 0, err
+		}
+
+		if len(stored) != len(batch) {
+			return 0, fmt.Errorf("ant: insert returned %d rows for %d", len(stored), len(batch))
+		}
+
+		matched, err := matchRows(model, batch, stored, generated)
+		if err != nil {
+			return 0, err
+		}
+
+		for i, e := range batch {
+			for _, f := range fills {
+				f.Value(unsafe.Pointer(e)).Set(f.Value(unsafe.Pointer(matched[i])))
+				f.InUTC(unsafe.Pointer(e))
+			}
+		}
+
+		*written = append(*written, batch...)
+	}
+
+	return int64(len(group)), nil
+}
+
+// readRows runs an insert with RETURNING and scans each row's fields into a
+// struct of its own.
+func (t *Table[T]) readRows(
+	ctx context.Context,
+	to exec.Executor,
+	stmt *qb.Insert,
+	fields []*meta.Field,
+) (out []*T, err error) {
+	rows, err := t.state.queryOn(ctx, to, stmt)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { err = errors.Join(err, rows.Close()) }()
+
+	dest := make([]any, len(fields))
+
+	for rows.Next() {
+		row := new(T)
+
+		for i, f := range fields {
+			dest[i] = f.Dest(unsafe.Pointer(row))
+		}
+
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+
+		out = append(out, row)
+	}
+
+	return out, rows.Err()
+}
+
+// matchRows puts the stored rows in the order of batch. Generated keys follow
+// the rows, as one statement draws them in order while RETURNING promises
+// none, so ascending keys match rows in order. Otherwise each stored row is
+// found by the key the application gave.
+func matchRows[T any](model *meta.Model, batch, stored []*T, generated bool) ([]*T, error) {
+	if generated {
+		key := model.Key()
+
+		slices.SortFunc(stored, func(a, b *T) int {
+			return compareKeys(key.Value(unsafe.Pointer(a)), key.Value(unsafe.Pointer(b)))
+		})
+
+		return stored, nil
+	}
+
+	first := model.Keys[0]
+	byKey := make(map[any][]*T, len(stored))
+
+	for _, s := range stored {
+		k := keyOf(first.Value(unsafe.Pointer(s)))
+		byKey[k] = append(byKey[k], s)
+	}
+
+	out := make([]*T, len(batch))
+
+	for i, e := range batch {
+		for _, s := range byKey[keyOf(first.Value(unsafe.Pointer(e)))] {
+			if slices.IndexFunc(model.Keys[1:], func(f *meta.Field) bool {
+				return keyOf(f.Value(unsafe.Pointer(s))) != keyOf(f.Value(unsafe.Pointer(e)))
+			}) < 0 {
+				out[i] = s
+
+				break
+			}
+		}
+
+		if out[i] == nil {
+			return nil, fmt.Errorf(
+				"ant: insert returned no row for %s %v",
+				model.Type.Name(),
+				first.Value(unsafe.Pointer(e)).Interface(),
+			)
+		}
+	}
+
+	return out, nil
+}
+
+// keyOf is a key's value, to compare a stored row's with a struct's. A time is
+// compared in UTC, as ant stores it.
+func keyOf(v reflect.Value) any {
+	if t, ok := v.Interface().(time.Time); ok {
+		return t.UTC()
+	}
+
+	return v.Interface()
+}
+
+// compareKeys orders two generated keys, which are integers.
+func compareKeys(a, b reflect.Value) int {
+	if a.CanInt() {
+		return cmp.Compare(a.Int(), b.Int())
+	}
+
+	return cmp.Compare(a.Uint(), b.Uint())
 }
 
 // keyGroups splits entities into those that need a generated key and the rest,
@@ -824,15 +1082,8 @@ func insertColumns(model *meta.Model, generated bool) []*meta.Field {
 	)
 }
 
-func (t *Table[T]) insertBatch(
-	ctx context.Context,
-	to exec.Executor,
-	model *meta.Model,
-	batch []*T,
-	columns []*meta.Field,
-	conflict *Conflict,
-	generated bool,
-) (int64, error) {
+// insertRows builds a multi-row INSERT of batch into columns.
+func insertRows[T any](model *meta.Model, batch []*T, columns []*meta.Field) *qb.Insert {
 	stmt := &qb.Insert{
 		Table:   model.Table,
 		Columns: make([]string, len(columns)),
@@ -848,6 +1099,20 @@ func (t *Table[T]) insertBatch(
 	for i, e := range batch {
 		stmt.Rows[i] = values.row(i, columns, unsafe.Pointer(e))
 	}
+
+	return stmt
+}
+
+func (t *Table[T]) insertBatch(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	batch []*T,
+	columns []*meta.Field,
+	conflict *Conflict,
+	generated bool,
+) (int64, error) {
+	stmt := insertRows(model, batch, columns)
 
 	if conflict != nil {
 		// The rows of a batch leave the same columns to their defaults, so the
