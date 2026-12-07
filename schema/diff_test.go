@@ -709,6 +709,13 @@ func TestRenames(t *testing.T) {
 					[]string{"users.email=mial"},
 					"models have no column users.mial; new columns of users in the models: mail, about",
 				},
+				{
+					"a column, its new name qualified with the table",
+					of(users()),
+					of(withMail),
+					[]string{"users.email=users.mail"},
+					`ant: rename "users.email=users.mail": models have no column users.users.mail; give the new name without the table, as mail`,
+				},
 			}
 
 			for _, tt := range cases {

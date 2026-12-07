@@ -456,6 +456,17 @@ func canRenameColumn(t *Table, c *Column, name string, to *Schema, claimed, leav
 		return nil
 	}
 
+	// The table is named on the left of the rename, so a new name that repeats it
+	// is a column the models have, written as table.column.
+	if bare, ok := strings.CutPrefix(name, t.Name+"."); ok && target.Column(bare) != nil {
+		return fmt.Errorf(
+			"models have no column %s.%s; give the new name without the table, as %s",
+			t.Ref(),
+			name,
+			bare,
+		)
+	}
+
 	var fresh []string
 
 	for _, c := range target.Columns {
