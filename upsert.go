@@ -817,12 +817,13 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 
 // insertReadingBack writes a group whose rows leave fills to the database, and
 // reads them back into the structs, as Insert does. Rows go in batches when each
-// stored row can be matched to its struct: by a key the application gave, read
-// through RETURNING or, on a database without it, by a SELECT of the batch's
-// keys; or by a generated key through RETURNING, which one statement draws in row
-// order. Otherwise, as for a key the database fills from a default, a model with
-// no key, or a generated key without RETURNING, which LastInsertId reports one
-// at a time, the rows go in one by one the way Insert writes them, refusals
+// stored row can be matched to its struct: by a key the application gave, of a
+// kind the database gives back as it was given (see exactKey), read through
+// RETURNING or, on a database without it, by a SELECT of the batch's keys; or by
+// a generated key through RETURNING, which one statement draws in row order.
+// Otherwise, as for a key the database fills from a default, a time key, a model
+// with no key, or a generated key without RETURNING, which LastInsertId reports
+// one at a time, the rows go in one by one the way Insert writes them, refusals
 // included. Written collects the rows whose fills were set.
 func (t *Table[T]) insertReadingBack(
 	ctx context.Context,
@@ -841,7 +842,7 @@ func (t *Table[T]) insertReadingBack(
 
 	given := len(model.Keys) > 0 &&
 		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool {
-			return slices.Contains(fills, f)
+			return slices.Contains(fills, f) || !exactKey(f)
 		})
 
 	if !given && (!generated || !returning) {
@@ -1014,14 +1015,28 @@ func matchRows[T any](model *meta.Model, batch, stored []*T, generated bool) ([]
 	return out, nil
 }
 
-// keyOf is a key's value, to compare a stored row's with a struct's. A time is
-// compared in UTC, as ant stores it.
-func keyOf(v reflect.Value) any {
-	if t, ok := v.Interface().(time.Time); ok {
-		return t.UTC()
+// keyOf is a key's value, to compare a stored row's with a struct's.
+func keyOf(v reflect.Value) any { return v.Interface() }
+
+// exactKey reports whether a key the application gives can find its stored row
+// in Go: an integer, a string, or a byte array such as a UUID, which come back
+// as they went in and can key a map. A time comes back at the column's
+// precision, a float may round, a fixed-width string comes back padded, and a
+// byte slice keys no map, so rows with such a key are matched by the database,
+// one insert at a time.
+func exactKey(f *meta.Field) bool {
+	t := f.Type
+
+	switch {
+	case t.Kind() == reflect.String:
+		return !f.Storage.Fixed
+	case reflect.Int <= t.Kind() && t.Kind() <= reflect.Uint64:
+		return true
+	case t.Kind() == reflect.Array:
+		return t.Elem().Kind() == reflect.Uint8
 	}
 
-	return v.Interface()
+	return false
 }
 
 // compareKeys orders two generated keys, which are integers.

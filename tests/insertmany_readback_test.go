@@ -96,7 +96,20 @@ func (ImrBlob) Configure(b *ant.ModelBuilder[ImrBlob]) {
 	b.Key(&ImrBlobs.Code).NotGenerated()
 }
 
+// ImrCode has a fixed-width string for its key, which the database pads.
+type ImrCode struct {
+	Code string
+	Tier int `ant:"default=3"`
+}
+
+func (ImrCode) Configure(b *ant.ModelBuilder[ImrCode]) {
+	b.Table("conf_imr_codes")
+	b.Key(&ImrCodes.Code).NotGenerated()
+	b.Column(&ImrCodes.Code).Fixed(5)
+}
+
 var (
+	ImrCodes    = ant.Fields[ImrCode]()
 	ImrBlobs    = ant.Fields[ImrBlob]()
 	ImrEvents   = ant.Fields[ImrEvent]()
 	ImrSeats    = ant.Fields[ImrSeat]()
@@ -115,6 +128,7 @@ type InsertManyReadBackDB struct {
 	Seats    ant.Table[ImrSeat]
 	Readings ant.Table[ImrReading]
 	Blobs    ant.Table[ImrBlob]
+	Codes    ant.Table[ImrCode]
 }
 
 // statementLog keeps the SQL of every statement.
@@ -178,6 +192,8 @@ func insertManyReadBackDDL(name string) []string {
 			unit VARCHAR(5) NOT NULL DEFAULT 'c')`,
 		`CREATE TABLE conf_imr_blobs (code ` + blob + ` NOT NULL PRIMARY KEY,
 			tier INT NOT NULL DEFAULT 3)`,
+		`CREATE TABLE conf_imr_codes (code CHAR(5) NOT NULL PRIMARY KEY,
+			tier INT NOT NULL DEFAULT 3)`,
 	}
 }
 
@@ -211,6 +227,7 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 				"conf_imr_seats",
 				"conf_imr_readings",
 				"conf_imr_blobs",
+				"conf_imr_codes",
 			} {
 				_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
 			}
@@ -397,11 +414,22 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 
 			_, err := db.Readings.InsertMany(ctx, readings)
 			require.NoError(t, err)
+
 			require.Equal(
 				t,
 				[]string{"c", "f", "c"},
 				[]string{readings[0].Unit, readings[1].Unit, readings[2].Unit},
 			)
+		})
+
+		t.Run("a fixed-width key shorter than its column", func(t *testing.T) {
+			leavesDefaults(t)
+
+			codes := []*ImrCode{{Code: "ab"}, {Code: "cd", Tier: 1}, {Code: "ef"}}
+
+			_, err := db.Codes.InsertMany(ctx, codes)
+			require.NoError(t, err)
+			require.Equal(t, []int{3, 1, 3}, []int{codes[0].Tier, codes[1].Tier, codes[2].Tier})
 		})
 
 		t.Run("a byte slice key", func(t *testing.T) {
