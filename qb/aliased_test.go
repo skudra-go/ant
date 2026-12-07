@@ -137,7 +137,11 @@ func TestAliasedKeepsIntegerArithmetic(t *testing.T) {
 		Integer: true,
 	}
 
-	got := qb.Aliased(qb.Compare{Left: div, Op: qb.OpEq, Right: qb.Param{Value: 3}}, table, "ant_related")
+	got := qb.Aliased(
+		qb.Compare{Left: div, Op: qb.OpEq, Right: qb.Param{Value: 3}},
+		table,
+		"ant_related",
+	)
 
 	require.Equal(
 		t,

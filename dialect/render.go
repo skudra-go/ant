@@ -1005,11 +1005,15 @@ func (r *renderer) selectStmt(s *qb.Select) {
 
 	if len(s.GroupBy) > 0 {
 		r.write(" GROUP BY ")
+
 		list(r, s.GroupBy, func(e qb.Expr) {
 			if grouped != nil && !grouped.numbered {
-				if at := grouped.position(e); at > 0 && slices.ContainsFunc(grouped.exprs, func(x qb.Expr) bool {
-					return reflect.DeepEqual(x, e)
-				}) {
+				if at := grouped.position(
+					e,
+				); at > 0 &&
+					slices.ContainsFunc(grouped.exprs, func(x qb.Expr) bool {
+						return reflect.DeepEqual(x, e)
+					}) {
 					r.write(strconv.Itoa(at))
 
 					return

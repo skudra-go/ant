@@ -36,6 +36,7 @@ func arithDDL(name string) string {
 		"sqlite":    "INTEGER PRIMARY KEY AUTOINCREMENT",
 		"sqlserver": "BIGINT IDENTITY(1,1) PRIMARY KEY",
 	}[name]
+
 	float := map[string]string{
 		"postgres":  "DOUBLE PRECISION",
 		"mysql":     "DOUBLE",
@@ -63,6 +64,7 @@ func TestConformanceIntegerArithmetic(t *testing.T) {
 
 		_, err := target.DB.ExecContext(ctx, arithDDL(target.Name))
 		require.NoError(t, err)
+
 		t.Cleanup(func() {
 			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_arith_orders")
 		})
@@ -72,14 +74,20 @@ func TestConformanceIntegerArithmetic(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 
 		for _, a := range []int64{10, 20, 36} {
-			require.NoError(t, db.Orders.Insert(ctx, &ArithOrder{Customer: 1, Amount: a, Units: 35, Price: 35}))
+			require.NoError(t, db.Orders.Insert(ctx, &ArithOrder{
+				Customer: 1,
+				Amount:   a,
+				Units:    35,
+				Price:    35,
+			}))
 		}
 
 		one := func(t *testing.T, e ant.Expr[int64]) int64 {
 			t.Helper()
 
 			rows, err := ant.Project[arithValue](
-				db.Orders.Where(ant.Eq(&ArithOrders.Customer, int64(1))).GroupBy(&ArithOrders.Customer),
+				db.Orders.Where(ant.Eq(&ArithOrders.Customer, int64(1))).
+					GroupBy(&ArithOrders.Customer),
 				ant.IntoExpr(&arithValues.V, e),
 			).All(ctx)
 			require.NoError(t, err)
@@ -150,7 +158,8 @@ func TestConformanceIntegerArithmetic(t *testing.T) {
 
 		t.Run("on a sum in Having", func(t *testing.T) {
 			rows, err := ant.Project[arithValue](
-				db.Orders.GroupBy(&ArithOrders.Customer).Having(ant.Sum(&ArithOrders.Amount).Div(5).Eq(13)),
+				db.Orders.GroupBy(&ArithOrders.Customer).
+					Having(ant.Sum(&ArithOrders.Amount).Div(5).Eq(13)),
 				ant.IntoExpr(&arithValues.V, ant.Sum(&ArithOrders.Amount).Div(5)),
 			).All(ctx)
 			require.NoError(t, err)

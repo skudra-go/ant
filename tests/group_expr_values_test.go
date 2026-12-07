@@ -37,10 +37,10 @@ func TestConformanceGroupByExprThatBindsValues(t *testing.T) {
 		for name, e := range exprs {
 			t.Run(name, func(t *testing.T) {
 				for shape, g := range map[string]*ant.Grouped{
-					"selected":           app.Users.GroupByExpr(e),
-					"in HAVING":          app.Users.GroupByExpr(e).Having(e.Ne("x")),
-					"in ORDER BY":        app.Users.GroupByExpr(e).Order(e.Desc()),
-					"NULLS FIRST":        app.Users.GroupByExpr(e).Order(e.Desc().NullsFirst()),
+					"selected":            app.Users.GroupByExpr(e),
+					"in HAVING":           app.Users.GroupByExpr(e).Having(e.Ne("x")),
+					"in ORDER BY":         app.Users.GroupByExpr(e).Order(e.Desc()),
+					"NULLS FIRST":         app.Users.GroupByExpr(e).Order(e.Desc().NullsFirst()),
 					"in HAVING and ORDER": app.Users.GroupByExpr(e).Having(e.Ne("x")).Order(e.Desc()),
 				} {
 					t.Run(shape, func(t *testing.T) {
@@ -50,6 +50,7 @@ func TestConformanceGroupByExprThatBindsValues(t *testing.T) {
 							ant.IntoExpr(&groupedLabels.N, ant.Count()),
 						).All(ctx)
 						require.NoError(t, err)
+
 						require.ElementsMatch(
 							t,
 							[]groupedLabel{{Label: "A", N: 1}, {Label: "Other", N: 2}},
@@ -57,7 +58,12 @@ func TestConformanceGroupByExprThatBindsValues(t *testing.T) {
 						)
 
 						if shape != "selected" && shape != "in HAVING" {
-							require.Equal(t, "Other", rows[0].Label, "ordered by the label, descending")
+							require.Equal(
+								t,
+								"Other",
+								rows[0].Label,
+								"ordered by the label, descending",
+							)
 						}
 					})
 				}
@@ -103,6 +109,7 @@ func TestConformanceGroupByExprThatBindsValues(t *testing.T) {
 						app.Users.GroupByExpr(e).Having(e.Eq("Other")),
 						ant.IntoExpr(&C.N, ant.Count()),
 					).All(ctx)
+
 					if target.Name == "mysql" || target.Name == "mariadb" {
 						require.Error(t, err)
 
@@ -122,6 +129,7 @@ func TestConformanceGroupByExprThatBindsValues(t *testing.T) {
 						app.Users.GroupByExpr(e).Order(e.Desc()),
 						ant.IntoExpr(&C.N, ant.Count()),
 					).All(ctx)
+
 					if target.Name == "mysql" {
 						require.Error(t, err)
 
