@@ -719,7 +719,9 @@ func (t *Table[T]) InsertMany(
 			// With a conflict, rows may be skipped or meet a stored row, so
 			// nothing is read back but the key, as the doc says.
 			if fills := databaseFills(model, unsafe.Pointer(group[0])); o.conflict == nil &&
-				slices.ContainsFunc(fills, func(f *meta.Field) bool { return f != key || !generated }) {
+				slices.ContainsFunc(fills, func(f *meta.Field) bool {
+					return f != key || !generated
+				}) {
 				filled = append(filled, filledRows[T]{fields: fills})
 
 				n, err := t.insertReadingBack(
@@ -836,8 +838,11 @@ func (t *Table[T]) insertReadingBack(
 	generated := key != nil && key.Generated && slices.Contains(fills, key)
 
 	returning := t.state.dialect.SupportsReturning()
+
 	given := len(model.Keys) > 0 &&
-		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool { return slices.Contains(fills, f) })
+		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool {
+			return slices.Contains(fills, f)
+		})
 
 	if !given && (!generated || !returning) {
 		u := newUnit(t.state)

@@ -90,14 +90,14 @@ var (
 	ImrSeats    = ant.Fields[ImrSeat]()
 	ImrReadings = ant.Fields[ImrReading]()
 	ImrTickets  = ant.Fields[ImrTicket]()
-	ImrDocs    = ant.Fields[ImrDoc]()
-	ImrPlans   = ant.Fields[ImrPlan]()
+	ImrDocs     = ant.Fields[ImrDoc]()
+	ImrPlans    = ant.Fields[ImrPlan]()
 )
 
 type InsertManyReadBackDB struct {
 	ant.Context
-	Tickets ant.Table[ImrTicket]
-	Docs    ant.Table[ImrDoc]
+	Tickets  ant.Table[ImrTicket]
+	Docs     ant.Table[ImrDoc]
 	Plans    ant.Table[ImrPlan]
 	Events   ant.Table[ImrEvent]
 	Seats    ant.Table[ImrSeat]
@@ -285,11 +285,20 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 			leavesDefaults(t)
 
 			log := &statementLog{}
-			logged, err := ant.Open[InsertManyReadBackDB](ctx, target.Dialect, target.DSN, ant.WithInterceptor(log))
+			logged, err := ant.Open[InsertManyReadBackDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithInterceptor(log),
+			)
 			require.NoError(t, err)
 			t.Cleanup(func() { logged.Close() })
 
-			plans := []*ImrPlan{{Code: "free", Name: "Free"}, {Code: "pro", Name: "Pro", Tier: 1}, {Code: "team", Name: "Team"}}
+			plans := []*ImrPlan{
+				{Code: "free", Name: "Free"},
+				{Code: "pro", Name: "Pro", Tier: 1},
+				{Code: "team", Name: "Team"},
+			}
 
 			_, err = logged.Plans.InsertMany(ctx, plans)
 			require.NoError(t, err)
@@ -339,11 +348,20 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		t.Run("a key of two columns", func(t *testing.T) {
 			leavesDefaults(t)
 
-			seats := []*ImrSeat{{Hall: "a", Num: 2}, {Hall: "a", Num: 1, Class: "vip"}, {Hall: "b", Num: 1}}
+			seats := []*ImrSeat{
+				{Hall: "a", Num: 2},
+				{Hall: "a", Num: 1, Class: "vip"},
+				{Hall: "b", Num: 1},
+			}
 
 			_, err := db.Seats.InsertMany(ctx, seats)
 			require.NoError(t, err)
-			require.Equal(t, []string{"standard", "vip", "standard"}, []string{seats[0].Class, seats[1].Class, seats[2].Class})
+
+			require.Equal(
+				t,
+				[]string{"standard", "vip", "standard"},
+				[]string{seats[0].Class, seats[1].Class, seats[2].Class},
+			)
 		})
 
 		t.Run("a time key outside UTC", func(t *testing.T) {

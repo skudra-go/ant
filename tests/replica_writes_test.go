@@ -63,17 +63,29 @@ func (r *replicaReads) take() int {
 func TestConformanceReadsThatServeAWriteUseThePrimary(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
-		_, err := target.DB.ExecContext(ctx, `CREATE TABLE conf_rw_customers (id `+insertManyReadBackKey(target.Name)+`,
-			ref VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(50) NOT NULL)`)
+		_, err := target.DB.ExecContext(
+			ctx,
+			`CREATE TABLE conf_rw_customers (id `+insertManyReadBackKey(target.Name)+`,
+			ref VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(50) NOT NULL)`,
+		)
 		require.NoError(t, err)
-		t.Cleanup(func() { _, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_rw_customers") })
+
+		t.Cleanup(func() {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_rw_customers")
+		})
 
 		replica, err := sql.Open(target.Dialect.DriverName(), target.DSN)
 		require.NoError(t, err)
 		t.Cleanup(func() { replica.Close() })
 
 		seen := &replicaReads{}
-		db, err := ant.Open[ReplicaWritesDB](ctx, target.Dialect, target.DSN, ant.WithReplicas(replica), ant.WithInterceptor(seen))
+		db, err := ant.Open[ReplicaWritesDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithReplicas(replica),
+			ant.WithInterceptor(seen),
+		)
 		require.NoError(t, err)
 		t.Cleanup(func() { db.Close() })
 
@@ -89,18 +101,30 @@ func TestConformanceReadsThatServeAWriteUseThePrimary(t *testing.T) {
 			run  func(t *testing.T)
 		}{
 			{"FirstOrCreate of a stored row", func(t *testing.T) {
-				found, created, err := db.Customers.FirstOrCreate(ctx, &RwCustomer{Ref: "cus_1", Name: "Other"}, ant.Eq(&RwCustomers.Ref, "cus_1"))
+				found, created, err := db.Customers.FirstOrCreate(
+					ctx,
+					&RwCustomer{Ref: "cus_1", Name: "Other"},
+					ant.Eq(&RwCustomers.Ref, "cus_1"),
+				)
 				require.NoError(t, err)
 				require.False(t, created)
 				require.Equal(t, ana.ID, found.ID)
 			}},
 			{"FirstOrCreate of a new row", func(t *testing.T) {
-				_, created, err := db.Customers.FirstOrCreate(ctx, &RwCustomer{Ref: "cus_2", Name: "Bo"}, ant.Eq(&RwCustomers.Ref, "cus_2"))
+				_, created, err := db.Customers.FirstOrCreate(
+					ctx,
+					&RwCustomer{Ref: "cus_2", Name: "Bo"},
+					ant.Eq(&RwCustomers.Ref, "cus_2"),
+				)
 				require.NoError(t, err)
 				require.True(t, created)
 			}},
 			{"FirstOrNew", func(t *testing.T) {
-				_, found, err := db.Customers.FirstOrNew(ctx, &RwCustomer{Ref: "cus_1"}, ant.Eq(&RwCustomers.Ref, "cus_1"))
+				_, found, err := db.Customers.FirstOrNew(
+					ctx,
+					&RwCustomer{Ref: "cus_1"},
+					ant.Eq(&RwCustomers.Ref, "cus_1"),
+				)
 				require.NoError(t, err)
 				require.True(t, found)
 			}},
@@ -119,7 +143,11 @@ func TestConformanceReadsThatServeAWriteUseThePrimary(t *testing.T) {
 			}},
 			{"FirstOrCreate inside Tx", func(t *testing.T) {
 				err := db.Tx(ctx, func(tx *ReplicaWritesDB) error {
-					_, _, err := tx.Customers.FirstOrCreate(ctx, &RwCustomer{Ref: "cus_1"}, ant.Eq(&RwCustomers.Ref, "cus_1"))
+					_, _, err := tx.Customers.FirstOrCreate(
+						ctx,
+						&RwCustomer{Ref: "cus_1"},
+						ant.Eq(&RwCustomers.Ref, "cus_1"),
+					)
 
 					return err
 				})

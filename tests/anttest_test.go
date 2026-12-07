@@ -48,28 +48,37 @@ func TestConformanceAnttestLoadKeepsGeneratedKeysAhead(t *testing.T) {
 		ctx := t.Context()
 
 		for _, isolated := range []bool{true, false} {
-			t.Run(map[bool]string{true: "in Isolate", false: "outside a transaction"}[isolated], func(t *testing.T) {
-				app := openApp(t, target)
+			t.Run(
+				map[bool]string{true: "in Isolate", false: "outside a transaction"}[isolated],
+				func(t *testing.T) {
+					app := openApp(t, target)
 
-				if isolated {
-					app = anttest.Isolate(t, app)
-				} else {
-					t.Cleanup(func() {
-						_, _ = app.Posts.Unfiltered().Delete(context.Background())
-						_, _ = app.Users.Unfiltered().Delete(context.Background())
-					})
-				}
+					if isolated {
+						app = anttest.Isolate(t, app)
+					} else {
+						t.Cleanup(func() {
+							_, _ = app.Posts.Unfiltered().Delete(context.Background())
+							_, _ = app.Users.Unfiltered().Delete(context.Background())
+						})
+					}
 
-				anttest.Load(t, app, fixtures, "testdata/anttest/users.json", "testdata/anttest/posts.json")
+					anttest.Load(
+						t,
+						app,
+						fixtures,
+						"testdata/anttest/users.json",
+						"testdata/anttest/posts.json",
+					)
 
-				grace := &User{Name: "Grace", Email: "grace@example.com", Age: 40}
-				require.NoError(t, app.Users.Insert(ctx, grace))
-				require.Greater(t, grace.ID, int64(1), "past the key the file gave")
+					grace := &User{Name: "Grace", Email: "grace@example.com", Age: 40}
+					require.NoError(t, app.Users.Insert(ctx, grace))
+					require.Greater(t, grace.ID, int64(1), "past the key the file gave")
 
-				post := &Post{UserID: grace.ID, Title: "After the fixtures"}
-				require.NoError(t, app.Posts.Insert(ctx, post))
-				require.Greater(t, post.ID, int64(1))
-			})
+					post := &Post{UserID: grace.ID, Title: "After the fixtures"}
+					require.NoError(t, app.Posts.Insert(ctx, post))
+					require.Greater(t, post.ID, int64(1))
+				},
+			)
 		}
 	})
 }

@@ -129,7 +129,12 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 }
 
 // identityColumn names the IDENTITY column of table on SQL Server, or "".
-func identityColumn(ctx context.Context, h ant.Handle, d dialect.Dialect, table string) (string, error) {
+func identityColumn(
+	ctx context.Context,
+	h ant.Handle,
+	d dialect.Dialect,
+	table string,
+) (string, error) {
 	if d.Name() != "sqlserver" {
 		return "", nil
 	}
@@ -165,7 +170,13 @@ func gives(row map[string]any, column string) bool {
 // advanceSequences moves each PostgreSQL sequence behind a column the rows gave
 // on to the largest value the table holds, so the next generated key is past
 // them. A sequence already further on is left there.
-func advanceSequences(ctx context.Context, h ant.Handle, d dialect.Dialect, table string, rows []map[string]any) error {
+func advanceSequences(
+	ctx context.Context,
+	h ant.Handle,
+	d dialect.Dialect,
+	table string,
+	rows []map[string]any,
+) error {
 	if d.Name() != "postgres" {
 		return nil
 	}
@@ -199,15 +210,19 @@ func advanceSequences(ctx context.Context, h ant.Handle, d dialect.Dialect, tabl
 
 		// A sequence never called yet reports no last value: its start, less
 		// one, is where it stands.
-		_, err = ant.Raw[any](h, fmt.Sprintf(
-			`SELECT setval(s, m) FROM (SELECT ?::regclass AS s, (SELECT MAX(%s) FROM %s) AS m) AS top
+		_, err = ant.Raw[any](
+			h,
+			fmt.Sprintf(
+				`SELECT setval(s, m) FROM (SELECT ?::regclass AS s, (SELECT MAX(%s) FROM %s) AS m) AS top
 			WHERE m > COALESCE(
 				pg_sequence_last_value(s),
 				(SELECT seqstart - 1 FROM pg_sequence WHERE seqrelid = s)
 			)`,
-			d.Quote(column),
-			d.Quote(table),
-		), **sequence).Exec(ctx)
+				d.Quote(column),
+				d.Quote(table),
+			),
+			**sequence,
+		).Exec(ctx)
 		if err != nil {
 			return fmt.Errorf("move %s on: %w", **sequence, err)
 		}
