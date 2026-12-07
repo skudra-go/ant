@@ -5,7 +5,7 @@ area: transactions
 status: active
 tags: [WithReplicas, replica, OnPrimary, FirstOrCreate, FirstOrNew, Reload, read-write-split]
 issues: [425]
-related: [48, 212]
+related: [48]
 changed_by: []
 code: [upsert.go, table.go]
 tests: [tests/replica_writes_test.go]
