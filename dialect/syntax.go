@@ -75,6 +75,13 @@ type Syntax struct {
 	NoBooleans bool
 	// NoRowIn spells out multi-column IN as ORs.
 	NoRowIn bool
+	// GroupsBySelected names a GROUP BY expression's copy in the select list by
+	// its position in GROUP BY, and by its alias in HAVING and ORDER BY, for a
+	// database whose placeholders are not numbered, as MySQL's and MariaDB's are
+	// not: each copy binds its values apart, so the database sees different
+	// expressions. Numbered placeholders need no flag: every copy is written with
+	// the same ones. SQLite matches the copies by itself.
+	GroupsBySelected bool
 	// BareSets leaves the parentheses off UNION members.
 	BareSets bool
 	// ValuesUnion writes a VALUES source as SELECTs joined by UNION ALL, for a

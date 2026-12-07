@@ -109,6 +109,84 @@ type renderer struct {
 	lazies    []built
 	replay    []built
 	recording bool
+
+	// grouped holds, while the select list, GROUP BY, HAVING and ORDER BY of a
+	// SELECT grouped by an expression are written, what makes each copy of that
+	// expression the same one to the database.
+	grouped *grouping
+}
+
+// grouping makes the copies of a GROUP BY expression in one SELECT match. An
+// expression that binds values, such as COALESCE(region, $1), is a different
+// one in each place it binds them apart, so the database refuses to select,
+// filter or order by the grouped value (#434). Where placeholders are numbered,
+// each copy is written with the text of the first, which binds the values once.
+// Otherwise, with GroupsBySelected, GROUP BY names the select item holding the
+// same expression by its position, and HAVING and ORDER BY by its alias.
+type grouping struct {
+	exprs    []qb.Expr     // the GROUP BY expressions that are not plain columns
+	text     []string      // each one's SQL, once written, where numbered
+	selected []qb.Selected // the select list, where a copy may be named
+	numbered bool
+	named    bool // HAVING or ORDER BY, where an alias names a copy
+}
+
+// grouping gives what makes the copies of s's GROUP BY expressions match, or
+// nil where nothing needs to.
+func (r *renderer) grouping(s *qb.Select) *grouping {
+	var exprs []qb.Expr
+
+	for _, e := range s.GroupBy {
+		if _, ok := e.(qb.Column); !ok {
+			exprs = append(exprs, e)
+		}
+	}
+
+	numbered := r.d.Placeholder(1) != r.d.Placeholder(2)
+
+	if len(exprs) == 0 || !numbered && !r.s.GroupsBySelected {
+		return nil
+	}
+
+	return &grouping{
+		exprs:    exprs,
+		text:     make([]string, len(exprs)),
+		selected: s.Columns,
+		numbered: numbered,
+	}
+}
+
+// position is the place, counted from 1, of the select item holding e, or 0.
+func (g *grouping) position(e qb.Expr) int {
+	return slices.IndexFunc(g.selected, func(s qb.Selected) bool {
+		return reflect.DeepEqual(s.Value, e)
+	}) + 1
+}
+
+// write writes e as a copy of a GROUP BY expression, and reports whether it was
+// one.
+func (g *grouping) write(r *renderer, e qb.Expr) bool {
+	i := slices.IndexFunc(g.exprs, func(x qb.Expr) bool { return reflect.DeepEqual(x, e) })
+
+	switch {
+	case i < 0:
+		return false
+	case g.numbered && g.text[i] != "":
+		r.write(g.text[i])
+	case g.numbered:
+		start := r.sql.Len()
+		r.node(e)
+		g.text[i] = string(r.sql.Bytes()[start:])
+	default:
+		at := g.position(e)
+		if !g.named || at == 0 || g.selected[at-1].Alias == "" {
+			return false
+		}
+
+		r.quote(g.selected[at-1].Alias)
+	}
+
+	return true
 }
 
 // built is what one Lazy condition gave.
@@ -259,6 +337,16 @@ func list[T any](r *renderer, items []T, write func(T)) {
 }
 
 func (r *renderer) expr(e qb.Expr) {
+	if r.grouped != nil && r.grouped.write(r, e) {
+		return
+	}
+
+	r.node(e)
+}
+
+// node writes e itself, where expr may write a copy of a GROUP BY expression
+// another way.
+func (r *renderer) node(e qb.Expr) {
 	switch e := e.(type) {
 	case qb.Column:
 		switch {
@@ -772,6 +860,12 @@ func safeComment(s string) string {
 }
 
 func (r *renderer) selectStmt(s *qb.Select) {
+	// An enclosing SELECT's grouping is not this one's, and comes back after it.
+	outer, grouped := r.grouped, r.grouping(s)
+	r.grouped = nil
+
+	defer func() { r.grouped = outer }()
+
 	hint := ""
 
 	if s.Hint != "" {
@@ -838,7 +932,9 @@ func (r *renderer) selectStmt(s *qb.Select) {
 		r.write("DISTINCT ")
 	}
 
+	r.grouped = grouped
 	list(r, s.Columns, r.selected)
+	r.grouped = nil
 
 	if s.From.Table != nil || s.From.Sub != nil || s.From.Name != "" || s.From.Raw != nil ||
 		s.From.Values != nil {
@@ -852,15 +948,35 @@ func (r *renderer) selectStmt(s *qb.Select) {
 
 	r.where(s.Where)
 
+	r.grouped = grouped
+
 	if len(s.GroupBy) > 0 {
 		r.write(" GROUP BY ")
-		list(r, s.GroupBy, r.expr)
+		list(r, s.GroupBy, func(e qb.Expr) {
+			if grouped != nil && !grouped.numbered {
+				if at := grouped.position(e); at > 0 && slices.ContainsFunc(grouped.exprs, func(x qb.Expr) bool {
+					return reflect.DeepEqual(x, e)
+				}) {
+					r.write(strconv.Itoa(at))
+
+					return
+				}
+			}
+
+			r.expr(e)
+		})
+	}
+
+	if grouped != nil {
+		grouped.named = true
 	}
 
 	if len(s.Having) > 0 {
 		r.write(" HAVING ")
 		r.joined(s.Having, " AND ", "1 = 1")
 	}
+
+	r.grouped = nil
 
 	for _, set := range s.Sets {
 		r.write(" " + set.Kind + " ")
@@ -886,7 +1002,10 @@ func (r *renderer) selectStmt(s *qb.Select) {
 		}
 
 		r.write(" ORDER BY ")
+
+		r.grouped = grouped
 		list(r, s.Order, r.order)
+		r.grouped = nil
 	}
 
 	r.paging(s)
