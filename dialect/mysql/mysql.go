@@ -38,10 +38,12 @@ func noLockOf(s dialect.Syntax) dialect.Syntax {
 
 // selfReads marks MySQL, which refuses a write whose subquery reads the table
 // being written (error 1093). MariaDB allows it. Its plan reads as a tree of
-// text, as PostgreSQL's does, from MySQL 8.0.16.
+// text, as PostgreSQL's does, from MySQL 8.0.16. It takes a bare ? beside a
+// DECIMAL as DECIMAL(65,30), where MariaDB takes the value's own type.
 func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
+	s.CastIntegers = true
 
 	return s
 }
@@ -66,6 +68,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		NoNullsOrder:  true,
 		ValuesUnion:   true,
 		GroupsBySelected: true,
+		IntegerDiv:       "DIV",
 		WrapLimitedIn: true,
 		HintInSelect:  true,
 		Functions:     map[string]string{"RANDOM": "RAND"},

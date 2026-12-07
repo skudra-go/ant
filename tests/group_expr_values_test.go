@@ -91,8 +91,28 @@ func TestConformanceGroupByExprThatBindsValues(t *testing.T) {
 					require.Equal(t, []byName{{Name: "Other", N: 2}}, rows)
 				})
 
-				// Not selected, the expression has no copy to name on MySQL,
-				// whose placeholders are not numbered (decision 189).
+				// Not selected, the expression has no copy to name where
+				// placeholders are not numbered (decision 189): MySQL and
+				// MariaDB refuse it in HAVING, and MySQL in ORDER BY too.
+				t.Run("not selected, in HAVING", func(t *testing.T) {
+					type count struct{ N int64 }
+
+					C := ant.Fields[count]()
+
+					rows, err := ant.Project[count](
+						app.Users.GroupByExpr(e).Having(e.Eq("Other")),
+						ant.IntoExpr(&C.N, ant.Count()),
+					).All(ctx)
+					if target.Name == "mysql" || target.Name == "mariadb" {
+						require.Error(t, err)
+
+						return
+					}
+
+					require.NoError(t, err)
+					require.Equal(t, []count{{N: 2}}, rows)
+				})
+
 				t.Run("not selected, in ORDER BY", func(t *testing.T) {
 					type count struct{ N int64 }
 

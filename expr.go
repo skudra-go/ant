@@ -3,6 +3,7 @@ package ant
 import (
 	"database/sql"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/skudra-go/ant/dialect"
@@ -186,8 +187,15 @@ func (e Expr[V]) IsNotNull() Cond {
 }
 
 func (e Expr[V]) binary(op string, v V) Expr[V] {
+	held := heldType(reflect.TypeFor[V]())
+
 	return Expr[V]{
-		node:     qb.Binary{Left: e.node, Op: op, Right: hidden(v, readsSensitive(e.node, e.refs))},
+		node: qb.Binary{
+			Left:    e.node,
+			Op:      op,
+			Right:   hidden(v, readsSensitive(e.node, e.refs)),
+			Integer: reflect.Int <= held.Kind() && held.Kind() <= reflect.Uint64,
+		},
 		refs:     e.refs,
 		err:      e.err,
 		nullable: e.nullable,
@@ -203,7 +211,9 @@ func (e Expr[V]) Minus(v V) Expr[V] { return e.binary("-", v) }
 // Times multiplies by v.
 func (e Expr[V]) Times(v V) Expr[V] { return e.binary("*", v) }
 
-// Div divides by v.
+// Div divides by v. On an integer it cuts the fraction off, toward zero, as Go
+// does, on every database: MySQL and MariaDB write it DIV, and PostgreSQL div(),
+// since the sum of a bigint there is a numeric, which / divides exactly.
 func (e Expr[V]) Div(v V) Expr[V] { return e.binary("/", v) }
 
 // Over makes an aggregate or ranking function a window function.

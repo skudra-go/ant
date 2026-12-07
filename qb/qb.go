@@ -99,6 +99,9 @@ type Binary struct {
 	Left  Expr
 	Op    string
 	Right Expr
+	// Integer marks arithmetic on integers, which stays integer arithmetic:
+	// a division cuts the fraction off, written as each database needs.
+	Integer bool
 }
 
 // Subquery is a parenthesized SELECT.
@@ -359,7 +362,9 @@ func aliasedExpr(e Expr, table *TableRef, alias string) Expr {
 
 		return e
 	case Binary:
-		return Binary{expr(e.Left), e.Op, expr(e.Right)}
+		e.Left, e.Right = expr(e.Left), expr(e.Right)
+
+		return e
 	case Case:
 		whens := make([]When, len(e.Whens))
 

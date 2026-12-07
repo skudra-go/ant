@@ -75,6 +75,16 @@ type Syntax struct {
 	NoBooleans bool
 	// NoRowIn spells out multi-column IN as ORs.
 	NoRowIn bool
+	// IntegerDiv writes a division of integers that cuts the fraction off,
+	// where / may not: "DIV" between the two (MySQL, MariaDB, where / divides
+	// exactly), or "div" as a function of both (PostgreSQL, where the sum of a
+	// bigint is a numeric, which / divides exactly). Empty writes /.
+	IntegerDiv string
+	// CastIntegers writes a value bound in integer arithmetic as CAST(? AS
+	// SIGNED), or UNSIGNED past the largest signed one, for MySQL, which takes
+	// a bare ? beside a DECIMAL, such as a sum, as DECIMAL(65,30): the result
+	// would come back with thirty zeros after the point.
+	CastIntegers bool
 	// GroupsBySelected names a GROUP BY expression's copy in the select list by
 	// its position in GROUP BY, and by its alias in HAVING and ORDER BY, for a
 	// database whose placeholders are not numbered, as MySQL's and MariaDB's are

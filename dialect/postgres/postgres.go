@@ -12,6 +12,12 @@ var Dialect dialect.Dialect = impl{}
 
 type impl struct{}
 
+// syntax is the standard one, but for a division of integers: the sum of a
+// bigint is a numeric, which / divides exactly.
+var syntax = dialect.Syntax{IntegerDiv: "div"}
+
+func (impl) Syntax() *dialect.Syntax { return &syntax }
+
 func (impl) Name() string       { return "postgres" }
 func (impl) DriverName() string { return "pgx" }
 

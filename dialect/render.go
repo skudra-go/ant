@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -383,11 +384,7 @@ func (r *renderer) node(e qb.Expr) {
 	case qb.Fragment:
 		r.fragment(e)
 	case qb.Binary:
-		r.write("(")
-		r.expr(e.Left)
-		r.write(" " + e.Op + " ")
-		r.expr(e.Right)
-		r.write(")")
+		r.binary(e)
 	case qb.Subquery:
 		r.write("(")
 		r.subquery(e.Select, false)
@@ -713,6 +710,58 @@ func mysqlQuoted(q string, i int, backslash bool) (string, int) {
 	}
 
 	return text.String(), len(q)
+}
+
+// binary writes arithmetic, and keeps arithmetic on integers integer
+// arithmetic on each database (IntegerDiv, CastIntegers).
+func (r *renderer) binary(e qb.Binary) {
+	op := " " + e.Op + " "
+
+	if e.Integer && e.Op == "/" {
+		switch r.s.IntegerDiv {
+		case "DIV":
+			op = " DIV "
+		case "div":
+			r.write("div(")
+			r.expr(e.Left)
+			r.write(", ")
+			r.operand(e, e.Right)
+			r.write(")")
+
+			return
+		}
+	}
+
+	r.write("(")
+	r.operand(e, e.Left)
+	r.write(op)
+	r.operand(e, e.Right)
+	r.write(")")
+}
+
+// operand writes one side of e, a bound integer cast where CastIntegers asks.
+func (r *renderer) operand(e qb.Binary, x qb.Expr) {
+	p, ok := qb.ParamOf(x)
+	if !e.Integer || !r.s.CastIntegers || !ok {
+		r.expr(x)
+
+		return
+	}
+
+	v := p.Value
+	if secret, ok := v.(qb.Secret); ok {
+		v = secret.V
+	}
+
+	kind := "SIGNED"
+
+	if n := reflect.ValueOf(v); n.CanUint() && n.Uint() > math.MaxInt64 {
+		kind = "UNSIGNED"
+	}
+
+	r.write("CAST(")
+	r.expr(x)
+	r.write(" AS " + kind + ")")
 }
 
 func (r *renderer) selected(s qb.Selected) {

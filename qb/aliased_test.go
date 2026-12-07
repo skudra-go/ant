@@ -125,3 +125,28 @@ func TestAliasedReachesEveryNode(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, built, "a lazy condition that matches all stays nil")
 }
+
+// Aliased keeps what an arithmetic node says about its operands: an integer
+// division renders apart from an exact one.
+func TestAliasedKeepsIntegerArithmetic(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	div := qb.Binary{
+		Left:    qb.Column{Table: table, Name: "views"},
+		Op:      "/",
+		Right:   qb.Param{Value: 10},
+		Integer: true,
+	}
+
+	got := qb.Aliased(qb.Compare{Left: div, Op: qb.OpEq, Right: qb.Param{Value: 3}}, table, "ant_related")
+
+	require.Equal(
+		t,
+		qb.Binary{
+			Left:    qb.Column{Table: table, Alias: "ant_related", Name: "views"},
+			Op:      "/",
+			Right:   qb.Param{Value: 10},
+			Integer: true,
+		},
+		got.(qb.Compare).Left,
+	)
+}
