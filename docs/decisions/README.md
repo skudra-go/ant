@@ -315,6 +315,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [16](016-test-schema-is-hand-written.md) | Test schema is hand-written | active | `testdb` `schema` `fixture` `hand-written-ddl` |
 | [26](026-feature-examples-run-on-postgresql-only.md) | Feature examples run on PostgreSQL only | active | `features` `postgres` `fixture` `schema-per-test` `parallel` |
 | [86](086-combinations-are-tested-against-an-oracle.md) | Combinations are tested against an oracle | active | `matrix` `oracle` `three-valued-logic` `conformance` `sql-snapshots` `known-failures` |
+| [188](188-load-keeps-generated-keys-ahead.md) | Load keeps generated keys ahead of the rows it writes | active | `anttest` `Load` `fixtures` `sequence` `identity` `IDENTITY_INSERT` |
 
 #### Tooling
 
@@ -350,7 +351,7 @@ Before changing a file, read the decisions about it.
 | `aggregate.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [145](145-helpers-take-a-field-of-any-type.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) |
 | `ant.go` | [12](012-additions-to-the-dialect-contract.md) [21](021-configuration-runs-when-a-context-opens.md) [29](029-sessions.md) [40](040-soft-deletes-are-a-filter.md) [61](061-sessions-take-options.md) [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [125](125-open-refuses-a-model-it-would-misread.md) [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [176](176-ants-structs-have-camelcase-json-keys.md) |
 | `ant_test.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [100](100-probes-are-named-after-their-model-in-the-plural.md) |
-| `anttest/anttest.go` | [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) |
+| `anttest/anttest.go` | [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [188](188-load-keeps-generated-keys-ahead.md) |
 | `assign.go` | [89](089-one-column-one-value.md) [145](145-helpers-take-a-field-of-any-type.md) |
 | `builder.go` | [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [20](020-queries-are-immutable.md) [34](034-self-joins.md) [37](037-references-to-outer-queries.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) |
 | `cond.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [7](007-eq-with-a-nil-pointer.md) [23](023-guarding-bulk-writes.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [95](095-in-means-eq-and-other-value-rules.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) |
@@ -468,6 +469,7 @@ Before changing a file, read the decisions about it.
 | `skills/ant/SKILL.md` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) |
 | `subquery.go` | [37](037-references-to-outer-queries.md) [81](081-a-set-operations-members-keep-their-own-paging.md) |
 | `table.go` | [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [22](022-inserts-run-one-statement-per-row.md) [39](039-global-filters-are-lazy.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [145](145-helpers-take-a-field-of-any-type.md) [154](154-the-ctx-carries-the-transaction.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [187](187-reads-that-serve-a-write-use-the-primary.md) |
+| `tests/anttest_test.go` | [188](188-load-keeps-generated-keys-ahead.md) |
 | `tests/any_column_test.go` | [145](145-helpers-take-a-field-of-any-type.md) [160](160-sqlite-time-aggregates-read-text.md) |
 | `tests/api/api_test.go` | [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `tests/api/skill_test.go` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) |
@@ -717,7 +719,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Gt`: [1](001-ant-ordered-replaces-cmp-ordered.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `history`: [8](008-step-1-file-count.md) [17](017-implemented-ahead-of-the-skeleton.md) [56](056-failure.md) [115](115-a-file-outside-a-transaction-is-recorded-before-it-runs.md)
 - `hooks`: [47](047-hooks-run-inside-the-write.md) [63](063-savechanges-batches-inserts.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md) [154](154-the-ctx-carries-the-transaction.md)
-- `identity`: [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [114](114-an-identity-columns-default-is-not-ants-to-change.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [158](158-drift-compares-two-explicit-serial-defaults.md)
+- `identity`: [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [114](114-an-identity-columns-default-is-not-ants-to-change.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [188](188-load-keeps-generated-keys-ahead.md)
 - `identity-map`: [27](027-all-returns-t.md) [28](028-identity-and-relation-slices.md) [39](039-global-filters-are-lazy.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [112](112-a-locking-read-puts-the-row-into-the-tracked-instance.md) [148](148-a-query-with-computed-fields-stays-tracked.md)
 - `ids.UUID`: [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md)
 - `ids.UUIDv7`: [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md)
@@ -813,7 +815,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `SchemaOf`: [66](066-several-models-can-share-a-table.md) [117](117-the-migrate-program-takes-the-applications-options.md)
 - `secure.Value`: [95](095-in-means-eq-and-other-value-rules.md) [109](109-numbers-inside-an-interface-read-as-json-number.md)
 - `Select`: [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md)
-- `sequence`: [73](073-drift-compares-what-models-declare.md) [158](158-drift-compares-two-explicit-serial-defaults.md)
+- `sequence`: [73](073-drift-compares-what-models-declare.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [188](188-load-keeps-generated-keys-ahead.md)
 - `serial`: [114](114-an-identity-columns-default-is-not-ants-to-change.md) [158](158-drift-compares-two-explicit-serial-defaults.md)
 - `Session`: [29](029-sessions.md) [61](061-sessions-take-options.md) [120](120-the-root-does-not-track-and-a-session-does.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [148](148-a-query-with-computed-fields-stays-tracked.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [154](154-the-ctx-carries-the-transaction.md)
 - `Snapshot`: [11](011-migration-model.md) [28](028-identity-and-relation-slices.md) [57](057-drift-compares-what-the-server-stored.md) [82](082-a-rename-must-land-on-a-name-the-models-have.md) [92](092-tracked-values-compare-as-stored.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md)
