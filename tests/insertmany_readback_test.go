@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +103,17 @@ type InsertManyReadBackDB struct {
 	Seats    ant.Table[ImrSeat]
 	Readings ant.Table[ImrReading]
 }
+
+// statementLog keeps the SQL of every statement.
+type statementLog struct{ sql []string }
+
+func (l *statementLog) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	l.sql = append(l.sql, s.SQL)
+
+	return ctx, nil
+}
+
+func (*statementLog) After(context.Context, *ant.Statement, ant.Outcome) {}
 
 func insertManyReadBackDDL(name string) []string {
 	key := map[string]string{
@@ -267,11 +279,28 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		t.Run("a key given, a default left", func(t *testing.T) {
 			leavesDefaults(t)
 
+			log := &statementLog{}
+			logged, err := ant.Open[InsertManyReadBackDB](ctx, target.Dialect, target.DSN, ant.WithInterceptor(log))
+			require.NoError(t, err)
+			t.Cleanup(func() { logged.Close() })
+
 			plans := []*ImrPlan{{Code: "free", Name: "Free"}, {Code: "pro", Name: "Pro", Tier: 1}, {Code: "team", Name: "Team"}}
 
-			_, err := db.Plans.InsertMany(ctx, plans)
+			_, err = logged.Plans.InsertMany(ctx, plans)
 			require.NoError(t, err)
 			require.Equal(t, []int{3, 1, 3}, []int{plans[0].Tier, plans[1].Tier, plans[2].Tier})
+
+			inserts := 0
+
+			for _, sql := range log.sql {
+				if strings.HasPrefix(sql, "INSERT") {
+					inserts++
+				}
+			}
+
+			// Two statements: the rows leaving Tier to its default, and the one
+			// that sets it.
+			require.Equal(t, 2, inserts, "the rows go in batches, not one by one: %q", log.sql)
 		})
 
 		t.Run("every default given, a computed column", func(t *testing.T) {

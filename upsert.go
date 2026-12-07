@@ -814,13 +814,14 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 }
 
 // insertReadingBack writes a group whose rows leave fills to the database, and
-// reads them back into the structs, as Insert does. With RETURNING, rows go in
-// batches when each returned row can be matched to its struct: by a key the
-// application gave, or by a generated key, which one statement draws in row
-// order. A key the database fills otherwise, a model with no key, or a database
-// with no RETURNING leaves no such match, so there the rows go in one at a time,
-// the way Insert writes them, refusals included. Written collects the rows whose
-// fills were set.
+// reads them back into the structs, as Insert does. Rows go in batches when each
+// stored row can be matched to its struct: by a key the application gave, read
+// through RETURNING or, on a database without it, by a SELECT of the batch's
+// keys; or by a generated key through RETURNING, which one statement draws in row
+// order. Otherwise, as for a key the database fills from a default, a model with
+// no key, or a generated key without RETURNING, which LastInsertId reports one
+// at a time, the rows go in one by one the way Insert writes them, refusals
+// included. Written collects the rows whose fills were set.
 func (t *Table[T]) insertReadingBack(
 	ctx context.Context,
 	to exec.Executor,
@@ -834,12 +835,11 @@ func (t *Table[T]) insertReadingBack(
 	key := model.Key()
 	generated := key != nil && key.Generated && slices.Contains(fills, key)
 
-	matchable := t.state.dialect.SupportsReturning() && len(model.Keys) > 0 &&
-		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool {
-			return slices.Contains(fills, f) && !generated
-		})
+	returning := t.state.dialect.SupportsReturning()
+	given := len(model.Keys) > 0 &&
+		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool { return slices.Contains(fills, f) })
 
-	if !matchable {
+	if !given && (!generated || !returning) {
 		u := newUnit(t.state)
 
 		for _, e := range group {
@@ -867,13 +867,29 @@ func (t *Table[T]) insertReadingBack(
 
 	for batch := range slices.Chunk(group, size) {
 		stmt := insertRows(model, batch, columns)
-		stmt.Returning = make([]qb.Selected, len(returned))
+		selected := make([]qb.Selected, len(returned))
 
 		for i, f := range returned {
-			stmt.Returning[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
+			selected[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
 		}
 
-		stored, err := t.readRows(ctx, to, stmt, returned)
+		var read qb.Statement = stmt
+
+		if returning {
+			stmt.Returning = selected
+		} else {
+			if _, err := t.state.runOn(ctx, to, stmt); err != nil {
+				return 0, err
+			}
+
+			read = &qb.Select{
+				Columns: selected,
+				From:    qb.Source{Table: model.Table},
+				Where:   []qb.Cond{keysOf(model, batch)},
+			}
+		}
+
+		stored, err := t.readRows(ctx, to, read, returned)
 		if err != nil {
 			return 0, err
 		}
@@ -900,12 +916,23 @@ func (t *Table[T]) insertReadingBack(
 	return int64(len(group)), nil
 }
 
-// readRows runs an insert with RETURNING and scans each row's fields into a
-// struct of its own.
+// keysOf matches the rows of batch by their keys.
+func keysOf[T any](model *meta.Model, batch []*T) qb.Cond {
+	match := qb.Or{Children: make([]qb.Cond, len(batch))}
+
+	for i, e := range batch {
+		match.Children[i] = qb.And{Children: keyConditions(model, unsafe.Pointer(e))}
+	}
+
+	return match
+}
+
+// readRows runs a statement that returns rows, an insert with RETURNING or a
+// select, and scans each row's fields into a struct of its own.
 func (t *Table[T]) readRows(
 	ctx context.Context,
 	to exec.Executor,
-	stmt *qb.Insert,
+	stmt qb.Statement,
 	fields []*meta.Field,
 ) (out []*T, err error) {
 	rows, err := t.state.queryOn(ctx, to, stmt)
