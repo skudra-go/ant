@@ -17,12 +17,14 @@ func TestIntegerCastOfAPointer(t *testing.T) {
 	big := uint64(math.MaxInt64) + 1
 
 	text, _, err := dialect.Render(mysql.Dialect, &qb.Select{
-		Columns: []qb.Selected{{Value: qb.Binary{
-			Left:    age,
-			Op:      "+",
-			Right:   qb.Param{Value: &big},
-			Integer: true,
-		}}},
+		Columns: []qb.Selected{{
+			Value: qb.Binary{
+				Left:    age,
+				Op:      "+",
+				Right:   qb.Param{Value: &big},
+				Integer: true,
+			},
+		}},
 		From: qb.Source{Table: users},
 	})
 	require.NoError(t, err)
