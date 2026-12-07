@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"time"
 	"unsafe"
 
@@ -817,14 +818,13 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 
 // insertReadingBack writes a group whose rows leave fills to the database, and
 // reads them back into the structs, as Insert does. Rows go in batches when each
-// stored row can be matched to its struct: by a key the application gave, of a
-// kind the database gives back as it was given (see exactKey), read through
-// RETURNING or, on a database without it, by a SELECT of the batch's keys; or by
-// a generated key through RETURNING, which one statement draws in row order.
-// Otherwise, as for a key the database fills from a default, a time key, a model
-// with no key, or a generated key without RETURNING, which LastInsertId reports
-// one at a time, the rows go in one by one the way Insert writes them, refusals
-// included. Written collects the rows whose fills were set.
+// stored row can be tied to its struct: by a key the application gave, which
+// one SELECT after the insert matches in the database, so the database compares
+// keys its own way; or by a generated key through RETURNING, which one statement
+// draws in row order. Otherwise, as for a key the database fills from a default,
+// a model with no key, or a generated key without RETURNING, which LastInsertId
+// reports one at a time, the rows go in one by one the way Insert writes them,
+// refusals included. Written collects the rows whose fills may have been set.
 func (t *Table[T]) insertReadingBack(
 	ctx context.Context,
 	to exec.Executor,
@@ -838,80 +838,52 @@ func (t *Table[T]) insertReadingBack(
 	key := model.Key()
 	generated := key != nil && key.Generated && slices.Contains(fills, key)
 
-	returning := t.state.dialect.SupportsReturning()
-
 	given := len(model.Keys) > 0 &&
 		!slices.ContainsFunc(model.Keys, func(f *meta.Field) bool {
-			return slices.Contains(fills, f) || !exactKey(f)
+			return slices.Contains(fills, f)
 		})
 
-	if !given && (!generated || !returning) {
+	if !given && (!generated || !t.state.dialect.SupportsReturning()) {
 		u := newUnit(t.state)
 
 		for _, e := range group {
 			n := node{model: model, entity: unsafe.Pointer(e)}
 
+			// Before the write, so a failure partway through, as in its
+			// read-back, still sets what it may have filled back to zero.
+			*written = append(*written, e)
+
 			if err := u.create(ctx, to, &n); err != nil {
 				return 0, err
 			}
-
-			*written = append(*written, e)
 		}
 
 		return int64(len(group)), nil
 	}
 
-	returned := slices.Clone(fills)
+	limit := dialect.SyntaxOf(t.state.dialect).ParameterLimit()
+	size = min(size, limit/max(len(columns), 1))
 
-	for _, f := range model.Keys {
-		if !slices.Contains(returned, f) {
-			returned = append(returned, f)
-		}
+	if given {
+		// The SELECT binds each key twice: to find the row, and to name it.
+		size = min(size, limit/(2*len(model.Keys)))
 	}
 
-	size = min(size, dialect.SyntaxOf(t.state.dialect).ParameterLimit()/max(len(columns), 1))
-
 	for batch := range slices.Chunk(group, size) {
-		stmt := insertRows(model, batch, columns)
-		selected := make([]qb.Selected, len(returned))
+		read := t.readBackGenerated
 
-		for i, f := range returned {
-			selected[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
+		if given {
+			read = t.readBackByKey
 		}
 
-		var read qb.Statement = stmt
-
-		if returning {
-			stmt.Returning = selected
-		} else {
-			if _, err := t.state.runOn(ctx, to, stmt); err != nil {
-				return 0, err
-			}
-
-			read = &qb.Select{
-				Columns: selected,
-				From:    qb.Source{Table: model.Table},
-				Where:   []qb.Cond{keysOf(model, batch)},
-			}
-		}
-
-		stored, err := t.readRows(ctx, to, read, returned)
-		if err != nil {
-			return 0, err
-		}
-
-		if len(stored) != len(batch) {
-			return 0, fmt.Errorf("ant: insert returned %d rows for %d", len(stored), len(batch))
-		}
-
-		matched, err := matchRows(model, batch, stored, generated)
+		stored, err := read(ctx, to, model, batch, columns, fills)
 		if err != nil {
 			return 0, err
 		}
 
 		for i, e := range batch {
 			for _, f := range fills {
-				f.Value(unsafe.Pointer(e)).Set(f.Value(unsafe.Pointer(matched[i])))
+				f.Value(unsafe.Pointer(e)).Set(f.Value(unsafe.Pointer(stored[i])))
 				f.InUTC(unsafe.Pointer(e))
 			}
 		}
@@ -920,6 +892,149 @@ func (t *Table[T]) insertReadingBack(
 	}
 
 	return int64(len(group)), nil
+}
+
+// readBackGenerated inserts batch, whose generated keys the database draws, and
+// returns its stored rows in the order of batch. One statement draws the keys
+// in row order, while RETURNING promises no order, so ascending keys put the
+// rows in order.
+func (t *Table[T]) readBackGenerated(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	batch []*T,
+	columns []*meta.Field,
+	fills []*meta.Field,
+) (stored []*T, err error) {
+	stmt := insertRows(model, batch, columns)
+	stmt.Returning = make([]qb.Selected, len(fills))
+
+	for i, f := range fills {
+		stmt.Returning[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
+	}
+
+	rows, err := t.state.queryOn(ctx, to, stmt)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { err = errors.Join(err, rows.Close()) }()
+
+	dest := make([]any, len(fills))
+
+	for rows.Next() {
+		row := new(T)
+
+		for i, f := range fills {
+			dest[i] = f.Dest(unsafe.Pointer(row))
+		}
+
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+
+		stored = append(stored, row)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(stored) != len(batch) {
+		return nil, fmt.Errorf("ant: insert returned %d rows for %d", len(stored), len(batch))
+	}
+
+	key := model.Key()
+
+	slices.SortFunc(stored, func(a, b *T) int {
+		return compareKeys(key.Value(unsafe.Pointer(a)), key.Value(unsafe.Pointer(b)))
+	})
+
+	return stored, nil
+}
+
+// readBackByKey inserts batch, whose keys the application gave, and reads its
+// stored rows back in the order of batch. The SELECT finds them by their keys
+// and names each by its place in batch, so the database compares the keys its
+// own way, as it stored them: a time at the column's precision, a fixed-width
+// text padded, a value its driver.Valuer wrote, a uuid in its own form.
+func (t *Table[T]) readBackByKey(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	batch []*T,
+	columns []*meta.Field,
+	fills []*meta.Field,
+) (stored []*T, err error) {
+	if _, err := t.state.runOn(ctx, to, insertRows(model, batch, columns)); err != nil {
+		return nil, err
+	}
+
+	place := qb.Case{Whens: make([]qb.When, len(batch))}
+
+	for i, e := range batch {
+		place.Whens[i] = qb.When{
+			If:   qb.And{Children: keyConditions(model, unsafe.Pointer(e))},
+			Then: qb.Fragment{SQL: strconv.Itoa(i)},
+		}
+	}
+
+	read := &qb.Select{
+		Columns: []qb.Selected{{Value: place}},
+		From:    qb.Source{Table: model.Table},
+		Where:   []qb.Cond{keysOf(model, batch)},
+	}
+
+	for _, f := range fills {
+		read.Columns = append(read.Columns, qb.Selected{Value: qb.Column{Name: f.Column}})
+	}
+
+	rows, err := t.state.queryOn(ctx, to, read)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { err = errors.Join(err, rows.Close()) }()
+
+	stored = make([]*T, len(batch))
+	dest := make([]any, 1+len(fills))
+
+	for rows.Next() {
+		var at int
+
+		row := new(T)
+		dest[0] = &at
+
+		for i, f := range fills {
+			dest[1+i] = f.Dest(unsafe.Pointer(row))
+		}
+
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+
+		if at < 0 || at >= len(batch) || stored[at] != nil {
+			return nil, fmt.Errorf("ant: insert read back row %d twice", at)
+		}
+
+		stored[at] = row
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i, row := range stored {
+		if row == nil {
+			return nil, fmt.Errorf(
+				"ant: insert returned no row for %s %v",
+				model.Type.Name(),
+				model.Keys[0].Value(unsafe.Pointer(batch[i])).Interface(),
+			)
+		}
+	}
+
+	return stored, nil
 }
 
 // keysOf matches the rows of batch by their keys.
@@ -931,112 +1046,6 @@ func keysOf[T any](model *meta.Model, batch []*T) qb.Cond {
 	}
 
 	return match
-}
-
-// readRows runs a statement that returns rows, an insert with RETURNING or a
-// select, and scans each row's fields into a struct of its own.
-func (t *Table[T]) readRows(
-	ctx context.Context,
-	to exec.Executor,
-	stmt qb.Statement,
-	fields []*meta.Field,
-) (out []*T, err error) {
-	rows, err := t.state.queryOn(ctx, to, stmt)
-	if err != nil {
-		return nil, err
-	}
-
-	defer func() { err = errors.Join(err, rows.Close()) }()
-
-	dest := make([]any, len(fields))
-
-	for rows.Next() {
-		row := new(T)
-
-		for i, f := range fields {
-			dest[i] = f.Dest(unsafe.Pointer(row))
-		}
-
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-
-		out = append(out, row)
-	}
-
-	return out, rows.Err()
-}
-
-// matchRows puts the stored rows in the order of batch. Generated keys follow
-// the rows, as one statement draws them in order while RETURNING promises
-// none, so ascending keys match rows in order. Otherwise each stored row is
-// found by the key the application gave.
-func matchRows[T any](model *meta.Model, batch, stored []*T, generated bool) ([]*T, error) {
-	if generated {
-		key := model.Key()
-
-		slices.SortFunc(stored, func(a, b *T) int {
-			return compareKeys(key.Value(unsafe.Pointer(a)), key.Value(unsafe.Pointer(b)))
-		})
-
-		return stored, nil
-	}
-
-	first := model.Keys[0]
-	byKey := make(map[any][]*T, len(stored))
-
-	for _, s := range stored {
-		k := keyOf(first.Value(unsafe.Pointer(s)))
-		byKey[k] = append(byKey[k], s)
-	}
-
-	out := make([]*T, len(batch))
-
-	for i, e := range batch {
-		for _, s := range byKey[keyOf(first.Value(unsafe.Pointer(e)))] {
-			if slices.IndexFunc(model.Keys[1:], func(f *meta.Field) bool {
-				return keyOf(f.Value(unsafe.Pointer(s))) != keyOf(f.Value(unsafe.Pointer(e)))
-			}) < 0 {
-				out[i] = s
-
-				break
-			}
-		}
-
-		if out[i] == nil {
-			return nil, fmt.Errorf(
-				"ant: insert returned no row for %s %v",
-				model.Type.Name(),
-				first.Value(unsafe.Pointer(e)).Interface(),
-			)
-		}
-	}
-
-	return out, nil
-}
-
-// keyOf is a key's value, to compare a stored row's with a struct's.
-func keyOf(v reflect.Value) any { return v.Interface() }
-
-// exactKey reports whether a key the application gives can find its stored row
-// in Go: an integer, a string, or a byte array such as a UUID, which come back
-// as they went in and can key a map. A time comes back at the column's
-// precision, a float may round, a fixed-width string comes back padded, and a
-// byte slice keys no map, so rows with such a key are matched by the database,
-// one insert at a time.
-func exactKey(f *meta.Field) bool {
-	t := f.Type
-
-	switch {
-	case t.Kind() == reflect.String:
-		return !f.Storage.Fixed
-	case reflect.Int <= t.Kind() && t.Kind() <= reflect.Uint64:
-		return true
-	case t.Kind() == reflect.Array:
-		return t.Elem().Kind() == reflect.Uint8
-	}
-
-	return false
 }
 
 // compareKeys orders two generated keys, which are integers.
