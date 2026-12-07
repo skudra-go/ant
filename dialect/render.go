@@ -162,7 +162,16 @@ func (r *renderer) grouping(s *qb.Select) *grouping {
 }
 
 // position is the place, counted from 1, of the select item holding e, or 0.
+// After a *, which is many columns, an item's place is not its column's.
 func (g *grouping) position(e qb.Expr) int {
+	if slices.ContainsFunc(g.selected, func(s qb.Selected) bool {
+		_, star := s.Value.(qb.Star)
+
+		return star
+	}) {
+		return 0
+	}
+
 	return slices.IndexFunc(g.selected, func(s qb.Selected) bool {
 		return reflect.DeepEqual(s.Value, e)
 	}) + 1
@@ -755,7 +764,7 @@ func (r *renderer) operand(e qb.Binary, x qb.Expr) {
 
 	kind := "SIGNED"
 
-	if n := reflect.ValueOf(v); n.CanUint() && n.Uint() > math.MaxInt64 {
+	if n := reflect.Indirect(reflect.ValueOf(v)); n.CanUint() && n.Uint() > math.MaxInt64 {
 		kind = "UNSIGNED"
 	}
 
