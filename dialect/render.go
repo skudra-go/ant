@@ -142,9 +142,13 @@ func (r *renderer) grouping(s *qb.Select) *grouping {
 		}
 	}
 
+	if len(exprs) == 0 {
+		return nil
+	}
+
 	numbered := r.d.Placeholder(1) != r.d.Placeholder(2)
 
-	if len(exprs) == 0 || !numbered && !r.s.GroupsBySelected {
+	if !numbered && !r.s.GroupsBySelected {
 		return nil
 	}
 
