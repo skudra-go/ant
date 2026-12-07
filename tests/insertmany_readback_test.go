@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"testing"
@@ -108,7 +109,48 @@ func (ImrCode) Configure(b *ant.ModelBuilder[ImrCode]) {
 	b.Column(&ImrCodes.Code).Fixed(5)
 }
 
+// lowerCode is written in lower case, whatever case the struct holds.
+type lowerCode string
+
+func (c lowerCode) Value() (driver.Value, error) { return strings.ToLower(string(c)), nil }
+
+// ImrLower has a key its Valuer rewrites, ImrPad a key in a CHAR column the
+// model doesn't declare fixed-width, and ImrToken a key a uuid column stores in
+// its own form on PostgreSQL.
+type (
+	ImrLower struct {
+		Code lowerCode
+		Tier int `ant:"default=3"`
+	}
+	ImrPad struct {
+		Code string
+		Tier int `ant:"default=3"`
+	}
+	ImrToken struct {
+		ID   string
+		Tier int `ant:"default=3"`
+	}
+)
+
+func (ImrLower) Configure(b *ant.ModelBuilder[ImrLower]) {
+	b.Table("conf_imr_lowers")
+	b.Key(&ImrLowers.Code).NotGenerated()
+}
+
+func (ImrPad) Configure(b *ant.ModelBuilder[ImrPad]) {
+	b.Table("conf_imr_pads")
+	b.Key(&ImrPads.Code).NotGenerated()
+}
+
+func (ImrToken) Configure(b *ant.ModelBuilder[ImrToken]) {
+	b.Table("conf_imr_tokens")
+	b.Key(&ImrTokens.ID).NotGenerated()
+}
+
 var (
+	ImrLowers   = ant.Fields[ImrLower]()
+	ImrPads     = ant.Fields[ImrPad]()
+	ImrTokens   = ant.Fields[ImrToken]()
 	ImrCodes    = ant.Fields[ImrCode]()
 	ImrBlobs    = ant.Fields[ImrBlob]()
 	ImrEvents   = ant.Fields[ImrEvent]()
@@ -129,6 +171,9 @@ type InsertManyReadBackDB struct {
 	Readings ant.Table[ImrReading]
 	Blobs    ant.Table[ImrBlob]
 	Codes    ant.Table[ImrCode]
+	Lowers   ant.Table[ImrLower]
+	Pads     ant.Table[ImrPad]
+	Tokens   ant.Table[ImrToken]
 }
 
 // statementLog keeps the SQL of every statement.
@@ -160,12 +205,14 @@ func insertManyReadBackDDL(name string) []string {
 	uuid := "VARCHAR(36) DEFAULT (UUID())"
 	at := "DATETIME(6)"
 	blob := "VARBINARY(16)"
+	token := "VARCHAR(36)"
 
 	switch name {
 	case "postgres":
 		uuid = "TEXT DEFAULT gen_random_uuid()::text"
 		at = "TIMESTAMPTZ"
 		blob = "BYTEA"
+		token = "UUID"
 	case "sqlite":
 		uuid = "TEXT DEFAULT (lower(hex(randomblob(16))))"
 		at = "TIMESTAMP"
@@ -193,6 +240,12 @@ func insertManyReadBackDDL(name string) []string {
 		`CREATE TABLE conf_imr_blobs (code ` + blob + ` NOT NULL PRIMARY KEY,
 			tier INT NOT NULL DEFAULT 3)`,
 		`CREATE TABLE conf_imr_codes (code CHAR(5) NOT NULL PRIMARY KEY,
+			tier INT NOT NULL DEFAULT 3)`,
+		`CREATE TABLE conf_imr_lowers (code VARCHAR(5) NOT NULL PRIMARY KEY,
+			tier INT NOT NULL DEFAULT 3)`,
+		`CREATE TABLE conf_imr_pads (code CHAR(5) NOT NULL PRIMARY KEY,
+			tier INT NOT NULL DEFAULT 3)`,
+		`CREATE TABLE conf_imr_tokens (id ` + token + ` NOT NULL PRIMARY KEY,
 			tier INT NOT NULL DEFAULT 3)`,
 	}
 }
@@ -228,6 +281,9 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 				"conf_imr_readings",
 				"conf_imr_blobs",
 				"conf_imr_codes",
+				"conf_imr_lowers",
+				"conf_imr_pads",
+				"conf_imr_tokens",
 			} {
 				_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
 			}
@@ -430,6 +486,30 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 			_, err := db.Codes.InsertMany(ctx, codes)
 			require.NoError(t, err)
 			require.Equal(t, []int{3, 1, 3}, []int{codes[0].Tier, codes[1].Tier, codes[2].Tier})
+		})
+
+		// The database compares the keys, as it stored them: what a Valuer
+		// wrote, a CHAR padded, a uuid in its own form.
+		t.Run("a key the database stores in another form", func(t *testing.T) {
+			leavesDefaults(t)
+
+			lowers := []*ImrLower{{Code: "AB"}, {Code: "Cd", Tier: 1}}
+			_, err := db.Lowers.InsertMany(ctx, lowers)
+			require.NoError(t, err)
+			require.Equal(t, []int{3, 1}, []int{lowers[0].Tier, lowers[1].Tier})
+
+			pads := []*ImrPad{{Code: "ab"}, {Code: "cd", Tier: 1}}
+			_, err = db.Pads.InsertMany(ctx, pads)
+			require.NoError(t, err)
+			require.Equal(t, []int{3, 1}, []int{pads[0].Tier, pads[1].Tier})
+
+			tokens := []*ImrToken{
+				{ID: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"},
+				{ID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Tier: 1},
+			}
+			_, err = db.Tokens.InsertMany(ctx, tokens)
+			require.NoError(t, err)
+			require.Equal(t, []int{3, 1}, []int{tokens[0].Tier, tokens[1].Tier})
 		})
 
 		t.Run("a byte slice key", func(t *testing.T) {
