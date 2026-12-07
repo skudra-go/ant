@@ -85,7 +85,19 @@ func (ImrReading) Configure(b *ant.ModelBuilder[ImrReading]) {
 	b.Key(&ImrReadings.At).NotGenerated()
 }
 
+// ImrBlob has a byte slice for its key.
+type ImrBlob struct {
+	Code []byte
+	Tier int `ant:"default=3"`
+}
+
+func (ImrBlob) Configure(b *ant.ModelBuilder[ImrBlob]) {
+	b.Table("conf_imr_blobs")
+	b.Key(&ImrBlobs.Code).NotGenerated()
+}
+
 var (
+	ImrBlobs    = ant.Fields[ImrBlob]()
 	ImrEvents   = ant.Fields[ImrEvent]()
 	ImrSeats    = ant.Fields[ImrSeat]()
 	ImrReadings = ant.Fields[ImrReading]()
@@ -102,6 +114,7 @@ type InsertManyReadBackDB struct {
 	Events   ant.Table[ImrEvent]
 	Seats    ant.Table[ImrSeat]
 	Readings ant.Table[ImrReading]
+	Blobs    ant.Table[ImrBlob]
 }
 
 // statementLog keeps the SQL of every statement.
@@ -132,14 +145,17 @@ func insertManyReadBackDDL(name string) []string {
 	total := "INT GENERATED ALWAYS AS (qty * price) STORED"
 	uuid := "VARCHAR(36) DEFAULT (UUID())"
 	at := "DATETIME(6)"
+	blob := "VARBINARY(16)"
 
 	switch name {
 	case "postgres":
 		uuid = "TEXT DEFAULT gen_random_uuid()::text"
 		at = "TIMESTAMPTZ"
+		blob = "BYTEA"
 	case "sqlite":
 		uuid = "TEXT DEFAULT (lower(hex(randomblob(16))))"
 		at = "TIMESTAMP"
+		blob = "BLOB"
 	case "sqlserver":
 		total = "AS (qty * price) PERSISTED"
 		uuid = "NVARCHAR(36) DEFAULT CAST(NEWID() AS NVARCHAR(36))"
@@ -160,6 +176,8 @@ func insertManyReadBackDDL(name string) []string {
 			class VARCHAR(20) NOT NULL DEFAULT 'standard', PRIMARY KEY (hall, num))`,
 		`CREATE TABLE conf_imr_readings (at ` + at + ` NOT NULL PRIMARY KEY,
 			unit VARCHAR(5) NOT NULL DEFAULT 'c')`,
+		`CREATE TABLE conf_imr_blobs (code ` + blob + ` NOT NULL PRIMARY KEY,
+			tier INT NOT NULL DEFAULT 3)`,
 	}
 }
 
@@ -192,6 +210,7 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 				"conf_imr_events",
 				"conf_imr_seats",
 				"conf_imr_readings",
+				"conf_imr_blobs",
 			} {
 				_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
 			}
@@ -371,11 +390,32 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 			readings := []*ImrReading{
 				{At: time.Date(2026, 12, 8, 10, 0, 0, 0, zone)},
 				{At: time.Date(2026, 12, 8, 11, 0, 0, 0, zone), Unit: "f"},
+				// Finer than any database stores: the stored key differs from
+				// the struct's.
+				{At: time.Date(2026, 12, 8, 12, 0, 0, 123456789, zone)},
 			}
 
 			_, err := db.Readings.InsertMany(ctx, readings)
 			require.NoError(t, err)
-			require.Equal(t, []string{"c", "f"}, []string{readings[0].Unit, readings[1].Unit})
+			require.Equal(
+				t,
+				[]string{"c", "f", "c"},
+				[]string{readings[0].Unit, readings[1].Unit, readings[2].Unit},
+			)
+		})
+
+		t.Run("a byte slice key", func(t *testing.T) {
+			leavesDefaults(t)
+
+			blobs := []*ImrBlob{
+				{Code: []byte("a")},
+				{Code: []byte("b"), Tier: 1},
+				{Code: []byte("c")},
+			}
+
+			_, err := db.Blobs.InsertMany(ctx, blobs)
+			require.NoError(t, err)
+			require.Equal(t, []int{3, 1, 3}, []int{blobs[0].Tier, blobs[1].Tier, blobs[2].Tier})
 		})
 
 		t.Run("a key the database fills", func(t *testing.T) {
