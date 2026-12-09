@@ -102,7 +102,7 @@ type Ticket3DB struct {
 
 // Migrations create enums and sequences before the tables that use them.
 func TestEnumsSequencesAndComments(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[TicketDB](p, "diff", "start")
 		text := p.read("versions/0001_start.up.sql")
 		require.Contains(t, text, `CREATE TYPE "ticket_status" AS ENUM ('open', 'closed')`)
@@ -154,7 +154,7 @@ func TestEnumsSequencesAndComments(t *testing.T) {
 // EnsureCreated, for tests and prototypes, makes the enums and sequences the
 // models use before their tables, and leaves ones already there alone.
 func TestEnsureCreatedWithEnumsAndSequences(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		db := open[TicketDB](p)
 		ctx := t.Context()
 
@@ -302,7 +302,7 @@ type DayDB struct {
 // Migrations create the partitioned parent, and postgres.Partitions keeps its
 // months, which is routine work rather than a schema change.
 func TestPartitions(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[PartitionDB](p, "diff", "start")
@@ -359,7 +359,7 @@ func TestPartitions(t *testing.T) {
 // What makes a partition a month is its bounds, so List, Ensure and DropBefore
 // go by those, not by the name (#196).
 func TestPartitionsNamedBySomethingElse(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[PartitionDB](p, "diff", "start")
@@ -398,7 +398,7 @@ func TestPartitionsNamedBySomethingElse(t *testing.T) {
 // bounds without a zone, as '2026-04-01 00:00:00'. Such a table's months are
 // months too: List reads them, and Ensure and DropBefore act on them (#196).
 func TestPartitionsOnATimestampWithoutZone(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[StampDB](p, "diff", "start")
@@ -430,7 +430,7 @@ func TestPartitionsOnATimestampWithoutZone(t *testing.T) {
 // A table partitioned on a date prints its months' bounds as a plain date, as
 // '2026-04-01', and those months are months too (#196).
 func TestPartitionsOnADate(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[DayDB](p, "diff", "start")
@@ -469,7 +469,7 @@ func TestPartitionsOnADate(t *testing.T) {
 // A partition whose bounds are not a whole month is not a month of the table,
 // so List leaves it alone and DropBefore does not remove it.
 func TestPartitionsOfOtherSpansAreLeftAlone(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[PartitionDB](p, "diff", "start")
@@ -496,7 +496,7 @@ func TestPartitionsOfOtherSpansAreLeftAlone(t *testing.T) {
 // else, cannot be replaced: CREATE TABLE IF NOT EXISTS would skip it. Ensure
 // says so rather than reporting a month created that is not there.
 func TestPartitionsRefuseANameTakenByAnotherSpan(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[PartitionDB](p, "diff", "start")
@@ -566,7 +566,7 @@ type Shout2DB struct {
 }
 
 func TestEnumAndSequenceNamesAreQuoted(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[ShoutDB](p, "diff", "start")
 		text := p.read("versions/0001_start.up.sql")
 		require.Contains(t, text, `"status" "Shout Status" NOT NULL DEFAULT 'Loud'`)
@@ -639,7 +639,7 @@ type Partition3DB struct {
 // so check, diff and drift said the database matched the models (#96). Each now
 // names the change, and the file diff writes says to make it by hand.
 func TestRepartitioningIsAChange(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[PartitionDB](p, "diff", "start")
 		must[PartitionDB](p, "up")
 

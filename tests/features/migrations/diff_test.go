@@ -38,9 +38,17 @@ func TestDiff(t *testing.T) {
 		t.Run("a change writes only the difference", func(t *testing.T) {
 			must[V2DB](p, "diff", "add_bio_and_age")
 			text := p.read("versions/0002_add_bio_and_age.up.sql")
-			require.Contains(t, text, `ALTER TABLE "accounts" ADD COLUMN "bio" text;`)
-			require.NotContains(t, text, "CREATE TABLE")
+			require.Contains(t, text, `"bio"`)
+
+			if p.postgres() {
+				require.Contains(t, text, `ALTER TABLE "accounts" ADD COLUMN "bio" text;`)
+				require.NotContains(t, text, "CREATE TABLE")
+			}
 		})
+
+		if !p.postgres() {
+			return // SQLite's rebuild is in sqlite_test.go
+		}
 
 		t.Run("a new NOT NULL column fills existing rows with its zero value", func(t *testing.T) {
 			text := p.read("versions/0002_add_bio_and_age.up.sql")
@@ -73,7 +81,9 @@ func TestRenames(t *testing.T) {
 				`--   ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`,
 			)
 
-			require.Contains(t, out, `ALTER TABLE "accounts" DROP COLUMN "name";`)
+			if p.postgres() {
+				require.Contains(t, out, `ALTER TABLE "accounts" DROP COLUMN "name";`)
+			}
 		})
 
 		t.Run("--dry-run wrote nothing", func(t *testing.T) {
@@ -132,7 +142,7 @@ type Listing2DB struct {
 // An enum value with a new name is a hint as well, and --rename enum.value=new
 // renames it in place, so the rows that hold it read the new name (#189).
 func TestRenameAnEnumValue(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		ctx := t.Context()
 
 		must[ListingDB](p, "diff", "start")
@@ -205,7 +215,7 @@ func TestDiffStoresTheSnapshotInOrder(t *testing.T) {
 		must[V3DB](p, "diff", "start")
 		first := p.read("versions/schema.snapshot.json")
 		require.Contains(t, first, `"latest": "0001_start"`)
-		require.Contains(t, first, `"dialect": "postgres"`)
+		require.Contains(t, first, `"dialect": "`+p.target.Name+`"`)
 
 		schema, err := ant.SchemaOf[V3DB](postgres.Dialect)
 		require.NoError(t, err)

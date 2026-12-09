@@ -69,7 +69,7 @@ type CounterDB struct {
 // and so does a uint64 foreign key to it, which PostgreSQL would refuse to point
 // at a bigint from a numeric column (#206).
 func TestUint64Columns(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[CounterV1DB](p, "diff", "start")
 		must[CounterV1DB](p, "up")
 
@@ -102,7 +102,7 @@ var Counters = ant.Fields[Counter]()
 // A new model with a generated uint64 key opens a table PostgreSQL accepts: an
 // identity of numeric(20,0) is refused.
 func TestUint64GeneratedKey(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[CounterDB](p, "diff", "start")
 
 		file := p.read("versions/0001_start.up.sql")
@@ -144,7 +144,7 @@ type LedgerDB struct {
 // A foreign key to a uint64 key takes the key's type, whatever integer refers
 // to it, as PostgreSQL refuses one from bigint to numeric.
 func TestUint64ForeignKeyFollowsItsKey(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[LedgerDB](p, "diff", "start")
 
 		file := p.read("versions/0001_start.up.sql")

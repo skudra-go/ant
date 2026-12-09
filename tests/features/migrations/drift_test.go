@@ -52,7 +52,7 @@ var Items = ant.Fields[Item]()
 // drift compares the live database with what migrations describe. PostgreSQL
 // rewrites much of what it is given, so both sides are read back from the server.
 func TestDrift(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[ItemDB](p, "diff", "start")
 		must[ItemDB](p, "up")
 
@@ -145,7 +145,7 @@ type FilmDB struct {
 // and do not create is not in an empty database, so a migration made from the
 // models alone fails there. drift names such types (#193).
 func TestDriftNamesTypesTheModelsDoNotCreate(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql("CREATE DOMAIN year AS integer CHECK (VALUE BETWEEN 1901 AND 2155)")
 		p.sql("CREATE TYPE pair AS (a integer, b integer)")
 		p.sql("CREATE DOMAIN film_code AS text")
@@ -251,7 +251,7 @@ type NickDB struct {
 // still checks that each view a model reads is there with the columns the model
 // reads, since a query fails without them (#232).
 func TestDriftComparesViewModels(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		dropSchemaAfter(p, viewSchema)
 
 		t.Run("a view that is not there is drift, before any snapshot too", func(t *testing.T) {
@@ -355,7 +355,7 @@ func TestDriftIgnores(t *testing.T) {
 
 // Tables an extension owns are the extension's business.
 func TestDriftSkipsExtensionTables(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[V1DB](p, "diff", "start")
 		must[V1DB](p, "up")
 		p.sql("CREATE TABLE from_extension (id int)")
@@ -391,7 +391,7 @@ func TestDriftWithPendingMigrations(t *testing.T) {
 // With no snapshot yet, drift uses the models, which is the loop for adopting an
 // existing database: adjust the structs until there is nothing left.
 func TestDriftBeforeAnySnapshot(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql(
 			"CREATE TABLE accounts (id bigserial PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, name text NOT NULL, email text NOT NULL UNIQUE)",
 		)
@@ -463,7 +463,7 @@ var Volumes = ant.Fields[Volume]()
 // on most databases, matches the tables in it: the database reports that schema
 // without a name, and the two are the same schema.
 func TestDriftExplicitDefaultSchema(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		dropSchemaAfter(p, explicitSchema)
 		p.sql("CREATE SCHEMA " + explicitSchema)
 

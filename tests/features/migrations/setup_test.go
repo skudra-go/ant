@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/migrate"
 	"github.com/skudra-go/ant/schema"
 	"github.com/skudra-go/ant/tests/features/fixture"
@@ -104,13 +105,34 @@ type project struct {
 	config migrate.Config
 }
 
-// each gives fn an empty database and migrations folder.
+// each gives fn an empty database and migrations folder, on each database in
+// ANT_TEST_DATABASES.
 func each(t *testing.T, fn func(t *testing.T, p *project)) {
 	t.Helper()
 
-	fixture.Each(t, func(t *testing.T, target fixture.Target) {
-		_, err := target.DB.ExecContext(t.Context(), "DROP TABLE posts; DROP TABLE users")
+	eachOf(t, nil, fn)
+}
+
+// eachOf is each on the named databases.
+func eachOf(t *testing.T, databases []string, fn func(t *testing.T, p *project)) {
+	t.Helper()
+
+	testdb.ForOnly(t, databases, func(t *testing.T, target fixture.Target) {
+		m, err := schema.Of(target.Dialect)
 		require.NoError(t, err)
+
+		for _, table := range []string{"posts", "users"} {
+			statements, err := m.Statements(
+				schema.DropTable{Table: schema.Ref{Name: table}, IfExists: true},
+			)
+			require.NoError(t, err)
+
+			for _, statement := range statements {
+				_, err := target.DB.ExecContext(t.Context(), statement)
+				require.NoError(t, err)
+			}
+		}
+
 		dir := t.TempDir()
 		fn(t, &project{
 			t:      t,
@@ -119,6 +141,15 @@ func each(t *testing.T, fn func(t *testing.T, p *project)) {
 			config: migrate.Config{Dir: dir, DSN: target.DSN},
 		})
 	})
+}
+
+// eachPostgres is each on PostgreSQL alone, for what only PostgreSQL has, such
+// as enum types, sequences, partitions and schemas, or for a test that reads
+// PostgreSQL's catalog.
+func eachPostgres(t *testing.T, fn func(t *testing.T, p *project)) {
+	t.Helper()
+
+	eachOf(t, []string{"postgres"}, fn)
 }
 
 // run runs a command as the CLI would, and returns what it printed.
@@ -184,29 +215,54 @@ func scalar[V any](p *project, query string, args ...any) V {
 	return out
 }
 
-// columns returns a table's columns.
+// columns returns a table's columns, or none for a table that is not there.
 func (p *project) columns(table string) []string {
 	p.t.Helper()
 
-	rows, err := p.target.DB.QueryContext(
+	m := p.migrations()
+
+	out, _, err := m.Inspector.RelationColumns(
 		p.t.Context(),
-		"SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
-		table,
+		m,
+		p.target.DB,
+		schema.Ref{Name: table},
 	)
 	require.NoError(p.t, err)
 
-	defer rows.Close()
-
-	var out []string
-
-	for rows.Next() {
-		var name string
-		require.NoError(p.t, rows.Scan(&name))
-		out = append(out, name)
-	}
-
 	return out
 }
+
+// migrations returns the migration support of the project's database.
+func (p *project) migrations() *schema.Dialect {
+	p.t.Helper()
+
+	m, err := schema.Of(p.target.Dialect)
+	require.NoError(p.t, err)
+
+	return m
+}
+
+// postgres reports whether the project runs on PostgreSQL, for checks of the
+// SQL that PostgreSQL's DDL writes. Each other database's SQL is checked in a
+// file of its own, such as sqlite_test.go.
+func (p *project) postgres() bool { return p.target.Name == "postgres" }
+
+// view returns a script that makes a view, or makes it again, in the words of
+// the project's database, as a file in code/ needs.
+func (p *project) view(name, query string) string {
+	switch p.target.Name {
+	case "postgres", "mysql", "mariadb":
+		return "CREATE OR REPLACE VIEW " + name + " AS " + query + ";"
+	case "sqlserver":
+		return "CREATE OR ALTER VIEW " + name + " AS " + query + ";"
+	}
+
+	return "DROP VIEW IF EXISTS " + name + ";\nCREATE VIEW " + name + " AS " + query + ";"
+}
+
+// literal writes a value as the project's database reads it, such as true,
+// which SQL Server spells 1.
+func (p *project) literal(value any) string { return p.migrations().Literal(value) }
 
 // open returns an ant context on the project's database.
 func open[DB any](p *project) *DB {

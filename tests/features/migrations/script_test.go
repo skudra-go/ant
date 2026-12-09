@@ -27,7 +27,7 @@ func init() {
 // script exports everything as one file, for a database ant cannot reach. It can
 // run any number of times, and shares its record with up.
 func TestIdempotentScript(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[V1DB](p, "diff", "create_accounts")
 
 		p.write(
@@ -74,7 +74,7 @@ func TestScriptRefusesNoTransaction(t *testing.T) {
 // on past it would apply later migrations first, and up would then refuse the
 // Go one as older than an applied one (#183).
 func TestScriptStopsBeforeAGoMigration(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write(
 			"versions/0001_init.up.sql",
 			"CREATE TABLE accounts (id bigint PRIMARY KEY, name text, email text UNIQUE);",
@@ -115,7 +115,7 @@ func TestScriptStopsBeforeAGoMigration(t *testing.T) {
 // After the last versioned migration, a Go one leaves only the repeatable
 // files, which up --to skips, so script says to run up (#183).
 func TestScriptStopsBeforeTheLastGoMigration(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write(
 			"versions/0001_init.up.sql",
 			"CREATE TABLE accounts (id bigint PRIMARY KEY, name text, email text UNIQUE);",
@@ -140,7 +140,7 @@ func TestScriptStopsBeforeTheLastGoMigration(t *testing.T) {
 // is among the migrations to write, so --from gets past one applied long ago
 // (#183).
 func TestScriptFromAVersion(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[V1DB](p, "diff", "create_accounts")
 
 		p.write(
@@ -228,9 +228,14 @@ func TestDBShow(t *testing.T) {
 		must[V1DB](p, "diff", "start")
 		must[V1DB](p, "up")
 		out := must[V1DB](p, "db-show")
-		require.Contains(t, out, "on postgres")
+		require.Contains(t, out, "on "+p.target.Name)
 		require.Contains(t, out, "accounts")
 		require.NotContains(t, out, "MATERIALIZED VIEW", "there is none")
+		require.NotContains(t, out, "ant_migration_lock", "the lock is not the application's")
+
+		if !p.postgres() {
+			return
+		}
 
 		t.Run("materialized views follow the tables", func(t *testing.T) {
 			p.sql("CREATE MATERIALIZED VIEW account_names AS SELECT name FROM accounts")

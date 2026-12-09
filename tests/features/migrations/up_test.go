@@ -93,7 +93,7 @@ func TestUpWithExistingRows(t *testing.T) {
 		must[V1DB](p, "up")
 
 		p.sql(
-			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (now(), now(), 'Ada', 'ada@example.com')",
+			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'Ada', 'ada@example.com')",
 		)
 
 		must[V2DB](p, "diff", "add_bio_and_age")
@@ -217,7 +217,7 @@ func TestFailedMigrationUnderAComment(t *testing.T) {
 // included, so a comment above the statement does not shift the line it names
 // (#303).
 func TestFailedMigrationWithAPositionUnderAComment(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_good.up.sql", "CREATE TABLE first (id int);")
 
 		// The cast fails at a position inside the last line of the statement,
@@ -279,7 +279,7 @@ func TestFailedMigrationAfterABlockCommentOnItsLine(t *testing.T) {
 // A position under a block comment is counted as under a line comment: from the
 // statement's text, the comment's lines included (#303).
 func TestFailedMigrationWithAPositionUnderABlockComment(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_good.up.sql", "CREATE TABLE first (id int);")
 
 		// The cast fails inside the last line of the statement, line 7 of the file.
@@ -299,7 +299,7 @@ func TestFailedMigrationWithAPositionUnderABlockComment(t *testing.T) {
 
 // -- ant:no-transaction is for statements PostgreSQL refuses in a transaction.
 func TestNoTransaction(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_table.up.sql", "CREATE TABLE items (id int, name text);")
 
 		p.write("versions/0002_index.up.sql", `-- ant:no-transaction
@@ -383,7 +383,7 @@ CREATE TABLE never (id int);
 // record the failure. The file is recorded as failed before it starts, so up
 // refuses to run it again from the first statement.
 func TestNoTransactionMigrationCutOff(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_items.up.sql", "CREATE TABLE items (name text);")
 
 		p.write("versions/0002_once.up.sql", `-- ant:no-transaction
@@ -440,10 +440,12 @@ func TestNoTransactionMigrationRecord(t *testing.T) {
 
 		require.Equal(
 			t,
-			"true ",
-			scalar[string](
+			1,
+			scalar[int](
 				p,
-				"SELECT string_agg(success::text || ' ' || coalesce(error, ''), ',') FROM ant_migrations",
+				"SELECT count(*) FROM ant_migrations WHERE success = "+p.literal(
+					true,
+				)+" AND error IS NULL",
 			),
 		)
 	})
@@ -464,7 +466,7 @@ func TestFinishingAFailedMigrationByHand(t *testing.T) {
 // Several instances starting at once is normal in a deployment. One does the work,
 // and the rest wait, then find nothing to do.
 func TestConcurrentUp(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_table.up.sql", "CREATE TABLE counted (n int); SELECT pg_sleep(0.2);")
 		p.write("versions/0002_row.up.sql", "INSERT INTO counted VALUES (1);")
 
@@ -489,7 +491,7 @@ func TestConcurrentUp(t *testing.T) {
 func TestLockIsReleased(t *testing.T) {
 	fixture.Serial(t) // it counts the advisory locks of every session
 
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_table.up.sql", "SELECT 1;")
 		must[V1DB](p, "up")
 
@@ -565,7 +567,7 @@ func TestUpAtRuntime(t *testing.T) {
 // A migration can use the session's search_path and settings as it likes, as a
 // pg_dump file does, without affecting what runs after it.
 func TestMigrationCannotBreakTheSession(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_dump.up.sql", `SET lock_timeout = 12345;
 SELECT pg_catalog.set_config('search_path', '', false);
 `)
@@ -599,7 +601,7 @@ func TestStatus(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_one.up.sql", "CREATE TABLE one (id int);")
 		p.write("versions/0002_two.up.sql", "CREATE TABLE two (id int);")
-		p.write("code/view.sql", "CREATE OR REPLACE VIEW v AS SELECT 1 AS n;")
+		p.write("code/view.sql", p.view("v", "SELECT 1 AS n"))
 
 		t.Run("before the first run, nothing was created", func(t *testing.T) {
 			out := must[V1DB](p, "status")
@@ -666,7 +668,7 @@ func TestChecksums(t *testing.T) {
 
 // History can live anywhere, which matters on a database shared with other tools.
 func TestCustomHistoryTable(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.config.HistoryTable = "schema_log"
 		p.config.HistorySchema = "ops_" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "_"))
 		dropSchemaAfter(p, p.config.HistorySchema)
@@ -761,7 +763,7 @@ type ClubUniqueDB struct {
 // again failed with "already exists" (#97). The file drops a leftover first, and
 // drift names it.
 func TestFailedConcurrentIndex(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[ClubDB](p, "diff", "start")
 		must[ClubDB](p, "up")
 		p.sql("INSERT INTO clubs (email) VALUES ('a@x'), ('a@x')")

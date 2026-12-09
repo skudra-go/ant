@@ -95,7 +95,7 @@ func storedHooks(t *testing.T, p *project) []*HookV1 {
 // diff as ant stored it, where PostgreSQL has no cast: bigint nanoseconds to
 // interval, the bytes of a net.IP to inet, and JSON text to jsonb.
 func TestUpgradeConvertsWhatAntStored(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[HookV1DB](p, "diff", "start")
 		must[HookV1DB](p, "up")
 
@@ -157,7 +157,7 @@ func TestUpgradeConvertsWhatAntStored(t *testing.T) {
 
 // A model that names the earlier type keeps the column, and reads it as before.
 func TestUpgradeKeepsAPinnedColumn(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[HookV1DB](p, "diff", "start")
 		must[HookV1DB](p, "up")
 
@@ -213,7 +213,7 @@ var NativesFields = ant.Fields[Natives]()
 // The types ant maps are what the server stores, so a table made from them is
 // no drift, and the next diff finds nothing.
 func TestNativeTypesHaveNoDrift(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		file := must[NativesDB](p, "diff", "start")
 		require.NotContains(t, file, "Warning")
 		must[NativesDB](p, "up")

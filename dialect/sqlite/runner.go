@@ -318,7 +318,8 @@ func (parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) 
 	return file, nil
 }
 
-// Wipe drops every table, view and trigger, as SQLite cannot drop a schema.
+// Wipe drops every table, view and trigger, as SQLite cannot drop a schema,
+// but the migration lock's, whose lease the reset that wipes holds.
 // Tables that others refer to are dropped after them. Tables that refer to
 // each other in a circle are dropped with foreign keys off, and then on again
 // if they were.
@@ -356,7 +357,8 @@ func (parts) Wipe(
 	var tables []string
 
 	for _, o := range objects {
-		if o.kind != "table" {
+		// The lock's table holds the lock of the reset that wipes.
+		if o.kind != "table" || o.name == lockTable {
 			continue
 		}
 

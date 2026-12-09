@@ -54,7 +54,7 @@ func TestCustomSource(t *testing.T) {
 			store.migrations = append(store.migrations, migrate.Migration{
 				Kind: migrate.Repeatable,
 				File: "stats.sql",
-				SQL:  "CREATE OR REPLACE VIEW stats AS SELECT 1 AS n;",
+				SQL:  p.view("stats", "SELECT 1 AS n"),
 			})
 
 			must[V1DB](p, "up")
@@ -101,7 +101,7 @@ func TestEmbeddedMigrations(t *testing.T) {
 		files := fstest.MapFS{
 			"versions/0001_one.up.sql": {Data: []byte("CREATE TABLE one (id int);")},
 			"code/view.sql": {
-				Data: []byte("CREATE OR REPLACE VIEW v AS SELECT 1 AS n;"),
+				Data: []byte(p.view("v", "SELECT 1 AS n")),
 			},
 		}
 		p.config = migrate.Config{FS: files, DSN: p.target.DSN}
@@ -328,7 +328,7 @@ func TestCustomFolders(t *testing.T) {
 		p.config.VersionsDir, p.config.CodeDir = "schema", "objects"
 		must[V1DB](p, "diff", "start")
 		require.True(t, p.exists("schema/0001_start.up.sql"))
-		p.write("objects/view.sql", "CREATE OR REPLACE VIEW v AS SELECT 1 AS n;")
+		p.write("objects/view.sql", p.view("v", "SELECT 1 AS n"))
 		must[V1DB](p, "up")
 		require.NotEmpty(t, p.columns("v"))
 	})
@@ -339,7 +339,7 @@ func TestPerDialectFolders(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.config.PerDialect = true
 		must[V1DB](p, "diff", "start")
-		require.True(t, p.exists("postgres/versions/0001_start.up.sql"))
+		require.True(t, p.exists(p.target.Name+"/versions/0001_start.up.sql"))
 		require.Contains(t, must[V1DB](p, "up"), "Applied 0001_start")
 	})
 }

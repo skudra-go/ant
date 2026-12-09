@@ -47,7 +47,7 @@ type PaymentWithoutCastDB struct {
 var PaymentWithoutCasts = ant.Fields[PaymentWithoutCast]()
 
 func TestDriftComparesSerialSequence(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql("CREATE SEQUENCE payment_payment_id_seq")
 		p.sql("CREATE SEQUENCE rental_rental_id_seq")
 

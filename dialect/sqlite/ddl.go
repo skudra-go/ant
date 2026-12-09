@@ -21,7 +21,8 @@ const rebuildNote = "-- SQLite's ALTER TABLE cannot make this change, so the tab
 // collation, a key, a check, or a foreign key on a table that exists. An index
 // is renamed by dropping it and making it again under its new name, and a
 // table that other tables refer to is dropped with foreign keys checked at the
-// end, after the tables that refer to it have gone or changed too.
+// end, after the tables that refer to it have gone or changed too. A
+// constraint is not renamed: see the inspector.
 func (parts) Prepare(d *schema.Dialect, p *schema.Plan) ([]schema.Change, error) {
 	from, to := p.From(), p.To()
 
@@ -41,6 +42,11 @@ func (parts) Prepare(d *schema.Dialect, p *schema.Plan) ([]schema.Change, error)
 			if to.Table(c.Table) != nil {
 				changes = append(changes, c)
 			}
+		case schema.RenameConstraint:
+			// No statement of SQLite's names a constraint, and only a rebuild
+			// could rename one, so a constraint keeps the name its table was
+			// made with, and drift compares constraints by what they are.
+			continue
 		default:
 			changes = append(changes, c)
 		}

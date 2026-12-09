@@ -90,7 +90,7 @@ func TestStaleSnapshot(t *testing.T) {
 
 // snapshot also accepts a change made by hand, with no migration written.
 func TestAcceptingAHandWrittenChange(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[V1DB](p, "diff", "start")
 		must[V1DB](p, "up")
 		must[V2DB](p, "diff", "--empty", "by_hand")

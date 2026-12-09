@@ -218,7 +218,7 @@ func TestRelationsApply(t *testing.T) {
 		// Report reads is there.
 		p.write(
 			"code/reports.sql",
-			"CREATE OR REPLACE VIEW reports AS SELECT 1::bigint AS id, 2::bigint AS pages;",
+			p.view("reports", "SELECT CAST(1 AS bigint) AS id, CAST(2 AS bigint) AS pages"),
 		)
 
 		must[LibraryDB](p, "diff", "start")
@@ -251,7 +251,7 @@ type BillingDB struct {
 
 // A model in another schema creates that schema, and everything stays qualified.
 func TestMultipleSchemas(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		dropSchemaAfter(p, "billing_test")
 		must[BillingDB](p, "diff", "start")
 		text := p.read("versions/0001_start.up.sql")
@@ -360,7 +360,7 @@ type OrgDB struct {
 }
 
 func TestForeignKeyTakesItsTargetsType(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[OrgDB](p, "diff", "start")
 		require.Contains(t, p.read("versions/0001_start.up.sql"), `"org_id" uuid NOT NULL`)
 		must[OrgDB](p, "up")
@@ -408,7 +408,7 @@ type MadeGadgetDB struct {
 }
 
 func TestNewRequiredForeignKeyColumn(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[GadgetDB](p, "diff", "start")
 		must[GadgetDB](p, "up")
 		p.sql("INSERT INTO gadgets (name) VALUES ('g')")

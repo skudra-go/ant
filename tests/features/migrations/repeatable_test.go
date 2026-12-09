@@ -10,7 +10,7 @@ import (
 // Files in code/ run after every versioned migration, and again when they change.
 // They suit whatever can be recreated, such as views and functions.
 func TestRepeatable(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_accounts.up.sql", "CREATE TABLE accounts (id int, active boolean);")
 
 		p.write(
@@ -74,7 +74,7 @@ func TestRepeatableAfterVersioned(t *testing.T) {
 
 		p.write(
 			"code/item_names.sql",
-			"CREATE OR REPLACE VIEW item_names AS SELECT id, name FROM items;",
+			p.view("item_names", "SELECT id, name FROM items"),
 		)
 
 		must[V1DB](p, "up")
@@ -82,7 +82,7 @@ func TestRepeatableAfterVersioned(t *testing.T) {
 		t.Run("a migration that drops the view gets it back", func(t *testing.T) {
 			p.write(
 				"versions/0002_name_length.up.sql",
-				"DROP VIEW IF EXISTS item_names;\nALTER TABLE items ALTER COLUMN name TYPE varchar(100);",
+				"DROP VIEW IF EXISTS item_names;\nCREATE TABLE extras (id int);",
 			)
 
 			require.Contains(t, must[V1DB](p, "up", "--dry-run"), "-- item_names.sql")

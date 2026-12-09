@@ -536,6 +536,21 @@ func TestWipe(t *testing.T) {
 	objects, err := listObjects(ctx, db)
 	require.NoError(t, err)
 	require.Empty(t, objects)
+
+	t.Run("but the lock's table, whose lease a reset holds", func(t *testing.T) {
+		conn, err := db.Conn(ctx)
+		require.NoError(t, err)
+
+		defer conn.Close()
+
+		release, err := d.Runner.Lock(ctx, d, conn, "reset")
+		require.NoError(t, err)
+
+		statements, err := d.Runner.Wipe(ctx, d, conn, []string{""})
+		require.NoError(t, err)
+		require.Empty(t, statements)
+		require.NoError(t, release(ctx))
+	})
 }
 
 func index(list []string, want string) int {

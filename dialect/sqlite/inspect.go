@@ -44,6 +44,8 @@ func (parts) Inspect(
 			return nil, fmt.Errorf("sqlite: inspect table %s: %w", o.name, err)
 		}
 
+		named(d, t)
+
 		tables[strings.ToLower(o.name)] = t
 		out.Tables = append(out.Tables, t)
 	}
@@ -120,6 +122,11 @@ func readTable(
 			c.Generated = p.generated
 			c.Identity = p.identity
 			c.Collation = strings.ToUpper(p.collation)
+		}
+
+		// The rowid takes no NULL, whether or not its column says NOT NULL.
+		if c.Identity {
+			c.Nullable = false
 		}
 
 		if pk > 0 {
@@ -249,9 +256,35 @@ func (parts) Canonical(
 		for _, i := range t.Indexes {
 			i.Concurrent = false
 		}
+
+		named(d, t)
 	}
 
 	return out, nil
+}
+
+// named gives the constraints of t the names ant gives them by default, and
+// numbers its checks in order. SQLite uses a constraint's name nowhere but in
+// the message of a failed CHECK, cannot rename one but by rebuilding its table,
+// and keeps no name for a constraint written without one. So the inspector
+// compares constraints by what they are, and a table renamed by a migration,
+// whose constraints keep the names it was made with, is no drift.
+func named(d *schema.Dialect, t *schema.Table) {
+	if t.PrimaryKey != nil {
+		t.PrimaryKey.Name = schema.PrimaryKeyName(d, t.Name)
+	}
+
+	for _, k := range t.Uniques {
+		k.Name = schema.UniqueName(d, t.Name, k.Columns...)
+	}
+
+	for _, k := range t.ForeignKeys {
+		k.Name = schema.ForeignKeyName(d, t.Name, k.Columns...)
+	}
+
+	for i, c := range t.Checks {
+		c.Name = schema.CheckName(d, t.Name) + strconv.Itoa(i+1)
+	}
 }
 
 // SameExpression compares two expressions with their names unquoted, outside

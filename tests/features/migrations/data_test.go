@@ -121,7 +121,7 @@ func TestGoMigration(t *testing.T) {
 		must[GoDB](p, "up", "--to", "0001")
 
 		p.sql(
-			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (now(), now(), 'ada', 'ada@example.com')",
+			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ada', 'ada@example.com')",
 		)
 
 		t.Run("it runs in order with the files", func(t *testing.T) {
@@ -155,7 +155,7 @@ func TestGoMigrationFailure(t *testing.T) {
 		must[FailingDB](p, "up", "--to", "0001")
 
 		p.sql(
-			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (now(), now(), 'ada', 'ada@example.com')",
+			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ada', 'ada@example.com')",
 		)
 
 		_, err := run[FailingDB](p, "up")
@@ -172,7 +172,7 @@ func TestGoMigrationWithoutATransaction(t *testing.T) {
 		must[BatchDB](p, "up", "--to", "0001")
 
 		p.sql(
-			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (now(), now(), 'ada', 'ada@example.com')",
+			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ada', 'ada@example.com')",
 		)
 
 		must[BatchDB](p, "up")

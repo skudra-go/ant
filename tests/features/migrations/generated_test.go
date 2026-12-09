@@ -105,7 +105,7 @@ var (
 // them again, so the database still matches the models. A column that stops
 // being generated keeps its values.
 func TestGeneratedColumnChanges(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		must[SlugV1DB](p, "diff", "start")
 		must[SlugV1DB](p, "up")
 		p.sql("INSERT INTO badges (label) VALUES ('Gold'), (' Silver')")

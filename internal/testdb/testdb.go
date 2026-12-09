@@ -180,7 +180,9 @@ func (target *Target) Connect(t *testing.T) {
 	}
 
 	if target.Name == "sqlite" {
-		path := filepath.Join(t.TempDir(), "ant.db")
+		// A test that runs on the databases twice has a folder named with
+		// #01, which a file: URI would read as the start of a fragment.
+		path := uriPath.Replace(filepath.Join(t.TempDir(), "ant.db"))
 		target.DSN = "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	}
 
@@ -195,6 +197,9 @@ func (target *Target) Connect(t *testing.T) {
 
 	target.DB = db
 }
+
+// uriPath escapes what a file: URI gives a meaning to in a path.
+var uriPath = strings.NewReplacer("%", "%25", "#", "%23", "?", "%3F")
 
 func (target *Target) open(t *testing.T) *sql.DB {
 	t.Helper()

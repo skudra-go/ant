@@ -16,11 +16,13 @@ func TestReset(t *testing.T) {
 		must[V1DB](p, "up")
 
 		p.sql(
-			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (now(), now(), 'ada', 'ada@example.com')",
+			"INSERT INTO accounts (created_at, updated_at, name, email) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'ada', 'ada@example.com')",
 		)
 
 		p.sql("CREATE TABLE stray (id int)")
-		database := scalar[string](p, "SELECT current_database()")
+		m := p.migrations()
+		database, err := m.Runner.Database(t.Context(), m, p.target.DB)
+		require.NoError(t, err)
 
 		t.Run("with no terminal and no confirmation, it refuses", func(t *testing.T) {
 			_, err := run[V1DB](p, "reset")

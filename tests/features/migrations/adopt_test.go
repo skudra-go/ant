@@ -54,7 +54,7 @@ const legacySchema = `
 // A database with history joins by baseline: its tables stay, and its existing
 // state counts as the first migration. New databases run that migration.
 func TestAdoptingAnExistingDatabase(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql(legacySchema)
 
 		t.Run("drift proves the models describe what is there", func(t *testing.T) {
@@ -121,7 +121,7 @@ var KeyedLegacies = ant.Fields[KeyedLegacy]()
 // identity is, so adding or removing it in the model is no change: dropping it
 // would make every insert fail.
 func TestSerialKeyDefault(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql(legacySchema)
 
 		require.Contains(t, must[KeyedLegacyDB](p, "drift"), "No drift")
@@ -142,7 +142,7 @@ func TestSerialKeyDefault(t *testing.T) {
 	})
 
 	// The other way round: a snapshot without it, and a model that adds it.
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql(legacySchema)
 
 		must[LegacyDB](p, "diff", "baseline")
@@ -156,7 +156,7 @@ func TestSerialKeyDefault(t *testing.T) {
 // A model that only nearly matches is exactly what drift is for: each difference
 // is named, so the loop with a person or an assistant ends.
 func TestDriftGuidesAdoption(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		p.sql(`CREATE TABLE accounts (
 			id bigint PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 			name varchar(50) NOT NULL, email text NOT NULL, age int)`)
@@ -221,7 +221,7 @@ REVOKE ALL ON TABLE %[1]s.tbl_customer FROM PUBLIC;
 // adopt starts from a dump of the schema, so new databases get everything, and
 // existing ones record it as done. The models become the snapshot.
 func TestAdoptFromADump(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachPostgres(t, func(t *testing.T, p *project) {
 		current := scalar[string](p, "SELECT current_schema()")
 		file := filepath.Join(t.TempDir(), "schema.sql")
 		require.NoError(t, os.WriteFile(file, []byte(fmt.Sprintf(dump, current)), 0o644))

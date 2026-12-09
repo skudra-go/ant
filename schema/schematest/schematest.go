@@ -503,9 +503,11 @@ func (k *kit) scenario(s scenario) {
 	change, err := k.script(before, after, s.renames...)
 	k.fatal(err, "write the migration")
 
+	// A dialect may have nothing to do for a change, as SQLite has for a
+	// comment, or a constraint's name: an Inspector shows it lost nothing.
 	ignored := slices.ContainsFunc(s.needs, func(f Feature) bool { return k.config.quiet[f] })
 
-	if strings.TrimSpace(strings.TrimPrefix(change, schema.Generated)) == "" && !ignored {
+	if len(k.d.Runner.Split(k.d, change)) == 0 && !ignored && k.d.Inspector == nil {
 		k.t.Fatalf("the migration has no statements")
 	}
 
