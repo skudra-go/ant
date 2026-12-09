@@ -277,7 +277,7 @@ func TestAdoptingAnExistingMigrationFolder(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write("versions/000001_create.up.sql", "CREATE TABLE tbl_old (id int);")
 		p.write("versions/000001_create.down.sql", "DROP TABLE tbl_old;")
-		p.write("versions/000002_more.up.sql", "ALTER TABLE tbl_old ADD COLUMN extra int;")
+		p.write("versions/000002_more.up.sql", "ALTER TABLE tbl_old ADD extra int;")
 		p.sql("CREATE TABLE tbl_old (id int, extra int)")
 
 		must[V1DB](p, "baseline", "000002")
@@ -306,7 +306,7 @@ func TestUnreadableFileName(t *testing.T) {
 func TestBaselineNeedsAVersionForMoreThanOne(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_baseline.up.sql", "CREATE TABLE films (id int);")
-		p.write("versions/0002_add_imdb.up.sql", "ALTER TABLE films ADD COLUMN imdb text;")
+		p.write("versions/0002_add_imdb.up.sql", "ALTER TABLE films ADD imdb text;")
 		p.sql("CREATE TABLE films (id int)")
 
 		_, err := run[V1DB](p, "baseline")
@@ -335,7 +335,7 @@ func TestBaselineNeedsAVersionForMoreThanOne(t *testing.T) {
 		require.Equal(t, []string{"id", "imdb"}, p.columns("films"))
 
 		t.Run("one left to record needs no version", func(t *testing.T) {
-			p.write("versions/0003_more.up.sql", "ALTER TABLE films ADD COLUMN more int;")
+			p.write("versions/0003_more.up.sql", "ALTER TABLE films ADD more int;")
 			require.Contains(t, must[V1DB](p, "baseline"), "Recorded 0003_more as applied")
 		})
 	})

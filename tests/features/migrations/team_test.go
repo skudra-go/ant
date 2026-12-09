@@ -115,13 +115,13 @@ ALTER TABLE accounts ALTER COLUMN age DROP DEFAULT;`,
 func TestRenumberedMigration(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_init.up.sql", "CREATE TABLE items (id int);")
-		p.write("versions/0002_add_bee.up.sql", "ALTER TABLE items ADD COLUMN bee int;")
+		p.write("versions/0002_add_bee.up.sql", "ALTER TABLE items ADD bee int;")
 		must[V1DB](p, "up")
 
 		// After the merge, bee became 0003 and ay took 0002.
 		require.NoError(t, removeFile(p, "versions/0002_add_bee.up.sql"))
-		p.write("versions/0002_add_ay.up.sql", "ALTER TABLE items ADD COLUMN ay int;")
-		p.write("versions/0003_add_bee.up.sql", "ALTER TABLE items ADD COLUMN bee int;")
+		p.write("versions/0002_add_ay.up.sql", "ALTER TABLE items ADD ay int;")
+		p.write("versions/0003_add_bee.up.sql", "ALTER TABLE items ADD bee int;")
 
 		const said = "0002_add_ay was applied as 0002_add_bee, a different migration"
 
@@ -139,7 +139,7 @@ func TestRenumberedMigration(t *testing.T) {
 
 			p.write(
 				"versions/0002_add_bee.up.sql",
-				"ALTER TABLE items ADD COLUMN bee int; -- edited",
+				"ALTER TABLE items ADD bee int; -- edited",
 			)
 
 			_, err := run[V1DB](p, "up")
@@ -158,7 +158,7 @@ func TestRenumberedMigration(t *testing.T) {
 
 			p.write(
 				"versions/0002_add_bee_column.up.sql",
-				"ALTER TABLE items ADD COLUMN bee int; -- edited",
+				"ALTER TABLE items ADD bee int; -- edited",
 			)
 
 			require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")

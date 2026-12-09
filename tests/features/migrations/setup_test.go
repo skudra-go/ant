@@ -268,6 +268,16 @@ func (p *project) view(name, query string) string {
 	return "DROP VIEW IF EXISTS " + name + ";\nCREATE VIEW " + name + " AS " + query + ";"
 }
 
+// begin is the statement that starts a transaction: BEGIN alone starts a block
+// in T-SQL.
+func (p *project) begin() string {
+	if p.target.Name == "sqlserver" {
+		return "BEGIN TRANSACTION;"
+	}
+
+	return "BEGIN;"
+}
+
 // rollsBack reports whether a failed file that changes tables leaves nothing
 // of itself behind, as on a database whose DDL runs in a transaction. MySQL
 // and MariaDB commit each such statement as they run it: mysql_test.go shows

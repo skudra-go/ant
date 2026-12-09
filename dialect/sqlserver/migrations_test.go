@@ -1,0 +1,230 @@
+package sqlserver
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/skudra-go/ant/schema"
+)
+
+func migrations(t *testing.T) *schema.Dialect {
+	t.Helper()
+
+	m, err := schema.Of(Dialect)
+	require.NoError(t, err)
+
+	return m
+}
+
+// Split cuts at the semicolons outside strings, names, comments (which nest in
+// T-SQL) and BEGIN ... END blocks, and at GO lines. A procedure runs to the
+// next GO, since SQL Server takes the rest of the batch as its body. BEGIN
+// TRANSACTION starts no block, and END TRY does not close a CASE.
+func TestSplit(t *testing.T) {
+	d := migrations(t)
+
+	got := d.Runner.Split(d, `
+		-- a comment; with a semicolon
+		INSERT INTO t (a) VALUES (N'it''s; here'), ('x;y');
+		/* outer /* inner; */ still; */ CREATE TABLE [a;b] (id int);
+		IF 1 = 1
+		BEGIN
+			SELECT CASE WHEN 1 = 1 THEN 2 END;
+			BEGIN TRY SELECT 1; END TRY
+			BEGIN CATCH THROW; END CATCH
+		END;
+		BEGIN TRANSACTION;
+		CREATE PROCEDURE p AS
+			SELECT 1;
+			SELECT 2;
+GO
+		SELECT "x;y"
+go
+		SELECT 3`)
+
+	require.Len(t, got, 7, "%q", got)
+	require.True(t, strings.HasSuffix(got[0], `INSERT INTO t (a) VALUES (N'it''s; here'), ('x;y')`))
+	require.Equal(t, "/* outer /* inner; */ still; */ CREATE TABLE [a;b] (id int)", got[1])
+	require.True(t, strings.HasPrefix(got[2], "IF 1 = 1"))
+	require.True(t, strings.HasSuffix(got[2], "END CATCH\n\t\tEND"))
+	require.Equal(t, "BEGIN TRANSACTION", got[3])
+	require.True(t, strings.HasPrefix(got[4], "CREATE PROCEDURE p AS"))
+	require.True(t, strings.HasSuffix(got[4], "SELECT 2;"))
+	require.Equal(t, `SELECT "x;y"`, got[5])
+	require.Equal(t, "SELECT 3", got[6])
+}
+
+// typeName writes a type the one way SQL Server reports it, so that a model's
+// type and the database's compare.
+func TestTypeName(t *testing.T) {
+	for in, want := range map[string]string{
+		"INT":                             "int",
+		"integer":                         "int",
+		"NVARCHAR (255)":                  "nvarchar(255)",
+		"nvarchar":                        "nvarchar(1)",
+		"nvarchar(max)":                   "nvarchar(max)",
+		"decimal":                         "decimal(18,0)",
+		"DECIMAL(20, 0)":                  "decimal(20,0)",
+		"dec(10,2)":                       "decimal(10,2)",
+		"double precision":                "float",
+		"float(24)":                       "real",
+		"datetime2(7)":                    "datetime2",
+		"datetime2(3)":                    "datetime2(3)",
+		"rowversion":                      "timestamp",
+		" national character varying(9) ": "nvarchar(9)",
+	} {
+		require.Equal(t, want, typeName(in), in)
+	}
+}
+
+// A string is written N'...', which holds any text, and a bool as a bit holds
+// it.
+func TestLiteral(t *testing.T) {
+	d := migrations(t)
+
+	require.Equal(t, "N'it''s'", d.Literal("it's"))
+	require.Equal(t, "N'Ā'", d.Literal("Ā"))
+	require.Equal(t, "1", d.Literal(true))
+	require.Equal(t, "0", d.Literal(false))
+	require.Equal(t, "NULL", d.Literal(nil))
+	require.Equal(t, "7", d.Literal(7))
+}
+
+// Expressions are the same however the server printed them: SQL Server quotes
+// names, wraps the whole in parentheses, writes IN as a chain of OR, and
+// stores CURRENT_TIMESTAMP as getdate().
+func TestSameExpression(t *testing.T) {
+	d := migrations(t)
+
+	same := [][2]string{
+		{"status IN ('a','b')", "([status]=N'b' OR [status]=N'a')"},
+		{"CURRENT_TIMESTAMP", "(getdate())"},
+		{"((1.5))", "1.50"},
+		{"true", "((1))"},
+		{"N'x'", "('x')"},
+		{"score >= 0", "([score]>=(0))"},
+	}
+
+	for _, pair := range same {
+		require.True(
+			t,
+			d.Inspector.SameExpression(d, pair[0], pair[1]),
+			"%s = %s",
+			pair[0],
+			pair[1],
+		)
+	}
+
+	require.False(t, d.Inspector.SameExpression(d, "a > 1", "a > 2"))
+
+	require.False(
+		t,
+		d.Inspector.SameExpression(d, "status IN ('a','b')", "([status]=N'a' OR [status]=N'c')"),
+	)
+
+	require.False(
+		t,
+		d.Inspector.SameExpression(d, "status IN ('a','b')", "([status]=N'a' AND [other]=N'b')"),
+	)
+}
+
+// A computed column is written CAST(e AS type), and SQL Server stores it as a
+// CONVERT, which the inspector takes off again.
+func TestUnconverted(t *testing.T) {
+	require.Equal(t, "[n]+(1)", unconverted("(CONVERT([bigint],[n]+(1)))", "bigint"))
+	require.Equal(t, "[n]+(1)", unconverted("(CONVERT([bigint],[n]+(1),0))", "bigint"))
+
+	require.Equal(
+		t,
+		"upper([a])",
+		unconverted("(CONVERT([nvarchar](20),upper([a])))", "nvarchar(20)"),
+	)
+
+	// Another type, or no CONVERT, is left as it is.
+	require.Equal(t, "(CONVERT([int],[n]))", unconverted("(CONVERT([int],[n]))", "bigint"))
+	require.Equal(t, "([n]+(1))", unconverted("([n]+(1))", "bigint"))
+}
+
+// A column that changes its type cannot have an index on it as it changes, so
+// the script drops the index first and makes it again after.
+func TestScriptRemakesAnIndexAroundAColumnChange(t *testing.T) {
+	d := migrations(t)
+
+	before := &schema.Schema{
+		Tables: []*schema.Table{
+			{
+				Name: "gauges",
+				Columns: []*schema.Column{
+					{Name: "id", Type: "bigint", Identity: true},
+					{Name: "score", Type: "int"},
+					{Name: "label", Type: "nvarchar(20)", Default: "N'x'"},
+				},
+				PrimaryKey: &schema.Key{Name: "gauges_pkey", Columns: []string{"id"}},
+				Indexes: []*schema.Index{
+					{Name: "gauges_score_idx", Parts: []schema.IndexPart{{Column: "score"}}},
+				},
+			},
+		},
+	}
+
+	after := before.Clone()
+	after.Tables[0].Columns[1].Type = "bigint"
+	after.Tables[0].Columns[2].Type = "nvarchar(40)"
+
+	plan, err := schema.Diff(before, after)
+	require.NoError(t, err)
+
+	script, err := schema.Script(d, plan)
+	require.NoError(t, err)
+
+	order := []string{
+		"DROP INDEX [gauges_score_idx] ON [gauges]",
+		"ALTER TABLE [gauges] ALTER COLUMN [score] bigint NOT NULL",
+		"sys.default_constraints",
+		"ALTER TABLE [gauges] ALTER COLUMN [label] nvarchar(40) NOT NULL",
+		"ALTER TABLE [gauges] ADD DEFAULT (N'x') FOR [label]",
+		"CREATE INDEX [gauges_score_idx] ON [gauges] ([score])",
+	}
+
+	at := 0
+
+	for _, want := range order {
+		i := strings.Index(script[at:], want)
+		require.GreaterOrEqual(t, i, 0, "%q is missing, or out of order, in:\n%s", want, script)
+
+		at += i + len(want)
+	}
+
+	require.NotContains(t, script, "gauges_pkey", "the key's column does not change")
+}
+
+// Guarded runs each statement in an EXEC of its own, all in one transaction,
+// and the whole is one statement to Split.
+func TestGuarded(t *testing.T) {
+	d := migrations(t)
+
+	text, err := d.Runner.Guarded(
+		d,
+		"1 = 1",
+		"DECLARE @x int = 1\nSELECT @x;\nCREATE VIEW v AS SELECT 'it''s' AS a",
+		"INSERT INTO h (v) VALUES (N'1')",
+	)
+	require.NoError(t, err)
+
+	require.Equal(
+		t,
+		"IF 1 = 1\nBEGIN\n"+
+			"    BEGIN TRY\n        BEGIN TRANSACTION\n"+
+			"        EXEC(N'DECLARE @x int = 1\nSELECT @x')\n"+
+			"        EXEC(N'CREATE VIEW v AS SELECT ''it''''s'' AS a')\n"+
+			"        EXEC(N'INSERT INTO h (v) VALUES (N''1'')')\n"+
+			"        COMMIT TRANSACTION\n    END TRY\n"+
+			"    BEGIN CATCH\n        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n        THROW;\n    END CATCH\n"+
+			"END",
+		text,
+	)
+
+	require.Len(t, d.Runner.Split(d, text+";\nSELECT 1"), 2)
+}

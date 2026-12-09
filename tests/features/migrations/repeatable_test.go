@@ -126,8 +126,12 @@ func TestSeedAsRepeatableSQL(t *testing.T) {
 		// Each database skips a row it has its own way.
 		seed := "INSERT INTO roles VALUES %s ON CONFLICT DO NOTHING;"
 
-		if p.target.Name == "mysql" || p.target.Name == "mariadb" {
+		switch p.target.Name {
+		case "mysql", "mariadb":
 			seed = "INSERT IGNORE INTO roles VALUES %s;"
+		case "sqlserver":
+			seed = "INSERT INTO roles SELECT name FROM (VALUES %s) AS v (name) " +
+				"WHERE name NOT IN (SELECT name FROM roles);"
 		}
 
 		p.write("versions/0001_roles.up.sql", "CREATE TABLE roles (name varchar(50) PRIMARY KEY);")

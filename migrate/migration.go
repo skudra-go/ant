@@ -200,9 +200,11 @@ func (m Migration) checkBody(d *schema.Dialect) error {
 }
 
 // endsTransaction returns the statement's first word if it starts or ends a
-// transaction, and "" otherwise. ROLLBACK TO a savepoint stays inside one.
+// transaction, and "" otherwise. ROLLBACK TO a savepoint stays inside one, as
+// does SQL Server's ROLLBACK TRANSACTION with a savepoint's name: ant's own
+// transaction has none.
 func endsTransaction(statement string) string {
-	words := leadingWords(statement, 2)
+	words := leadingWords(statement, 3)
 	if len(words) == 0 {
 		return ""
 	}
@@ -211,7 +213,10 @@ func endsTransaction(statement string) string {
 	case "BEGIN", "START", "COMMIT", "END", "ABORT":
 		return words[0]
 	case "ROLLBACK":
-		if len(words) < 2 || words[1] != "TO" {
+		savepoint := len(words) >= 2 && words[1] == "TO" ||
+			len(words) == 3 && (words[1] == "TRAN" || words[1] == "TRANSACTION")
+
+		if !savepoint {
 			return words[0]
 		}
 	}

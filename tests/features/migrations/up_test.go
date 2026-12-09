@@ -62,7 +62,9 @@ func TestUp(t *testing.T) {
 				3,
 				scalar[int](
 					p,
-					"SELECT count(*) FROM ant_migrations WHERE kind = 'versioned' AND success",
+					"SELECT count(*) FROM ant_migrations WHERE kind = 'versioned' AND success = "+p.literal(
+						true,
+					),
 				),
 			)
 
@@ -379,7 +381,15 @@ CREATE TABLE never (id int);
 
 			require.Contains(t, must[V1DB](p, "repair"), "Cleared the failed run")
 			must[V1DB](p, "up")
-			require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM ant_migrations WHERE success"))
+
+			require.Equal(
+				t,
+				1,
+				scalar[int](
+					p,
+					"SELECT count(*) FROM ant_migrations WHERE success = "+p.literal(true),
+				),
+			)
 		})
 	})
 }
@@ -591,7 +601,7 @@ func TestMigrationWithItsOwnTransaction(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write(
 			"versions/0001_own.up.sql",
-			"-- ant:no-transaction\nBEGIN;\nCREATE TABLE own (id int);\nCOMMIT;\n",
+			"-- ant:no-transaction\n"+p.begin()+"\nCREATE TABLE own (id int);\nCOMMIT;\n",
 		)
 
 		p.write("versions/0002_next.up.sql", "CREATE TABLE after_own (id int);")

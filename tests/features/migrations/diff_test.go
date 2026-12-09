@@ -8,6 +8,7 @@ import (
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/migrate"
+	"github.com/skudra-go/ant/schema"
 )
 
 // diff compares the structs with the snapshot, and writes the difference as SQL.
@@ -64,6 +65,19 @@ func TestDiff(t *testing.T) {
 	})
 }
 
+// renameColumn is the statement, with its semicolon, that renames a column on
+// the project's database.
+func renameColumn(p *project, table, from, to string) string {
+	p.t.Helper()
+
+	out, err := p.migrations().Statements(
+		schema.RenameColumn{Table: schema.Ref{Name: table}, From: from, To: to},
+	)
+	require.NoError(p.t, err)
+
+	return out[0] + ";"
+}
+
 // A new name is a drop and an add, and only a person knows which was meant. So
 // diff warns and shows the rename to use, and --rename generates it.
 func TestRenames(t *testing.T) {
@@ -75,11 +89,7 @@ func TestRenames(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, out, "column accounts.name was removed and display_name was added")
 
-			require.Contains(
-				t,
-				out,
-				p.quoted(`--   ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`),
-			)
+			require.Contains(t, out, "--   "+renameColumn(p, "accounts", "name", "display_name"))
 
 			if p.postgres() {
 				require.Contains(t, out, `ALTER TABLE "accounts" DROP COLUMN "name";`)
@@ -93,11 +103,7 @@ func TestRenames(t *testing.T) {
 		t.Run("--rename keeps the data", func(t *testing.T) {
 			must[V3DB](p, "diff", "rename_name", "--rename", "accounts.name=display_name")
 			text := p.read("versions/0002_rename_name.up.sql")
-			require.Contains(
-				t,
-				text,
-				p.quoted(`ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`),
-			)
+			require.Contains(t, text, renameColumn(p, "accounts", "name", "display_name"))
 
 			require.NotContains(t, text, "DROP COLUMN")
 		})
