@@ -514,17 +514,46 @@ func (e *engine) absorb(ctx context.Context, conn *sql.Conn, m Migration) error 
 
 // apply runs one migration and records it. In a transaction, the two happen
 // together, so a crash cannot leave a migration half done or done but unrecorded.
-func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) error {
-	if m.run == nil && len(e.d.Runner.Split(e.d, m.SQL)) == 0 {
-		return fmt.Errorf(
-			"%w: %s has no statements. Write it, or delete the file",
-			ErrBadMigration,
-			m.ID(),
-		)
+// A file whose statements the database commits as it runs them, as MySQL does
+// DDL, runs as a file with no transaction would, since one would not hold.
+func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err error) {
+	var statements []string
+	if m.run == nil {
+		statements = e.d.Runner.Split(e.d, m.SQL)
+		if len(statements) == 0 {
+			return fmt.Errorf(
+				"%w: %s has no statements. Write it, or delete the file",
+				ErrBadMigration,
+				m.ID(),
+			)
+		}
 	}
 
 	if err := m.checkBody(e.d); err != nil {
 		return err
+	}
+
+	plain := m.noTransaction || slices.ContainsFunc(statements, func(s string) bool {
+		return e.d.Runner.ImplicitCommit(e.d, s)
+	})
+
+	check := func(context.Context, schema.Querier) error { return nil }
+
+	if m.deferForeignKeys {
+		deferred, restore, err := e.d.Runner.DeferForeignKeys(ctx, e.d, conn)
+		if err != nil {
+			return fmt.Errorf("ant: %s: %w", m.ID(), err)
+		}
+
+		check = deferred
+
+		defer func() {
+			// The connection goes back to the pool, so the checks come back on
+			// whatever happened, and even once the context has ended.
+			if restored := restore(context.WithoutCancel(ctx)); restored != nil {
+				err = errors.Join(err, fmt.Errorf("ant: turn foreign key checks back on: %w", restored))
+			}
+		}()
 	}
 
 	started := time.Now()
@@ -537,12 +566,10 @@ func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) error {
 		Success:   true,
 	}
 
-	var err error
-
-	if m.noTransaction {
-		err = e.applyPlain(ctx, conn, m, &r)
+	if plain {
+		err = e.applyPlain(ctx, conn, m, &r, check)
 	} else {
-		err = e.applyInTx(ctx, conn, m, &r)
+		err = e.applyInTx(ctx, conn, m, &r, check)
 	}
 
 	if err != nil {
@@ -558,7 +585,24 @@ func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) error {
 	return nil
 }
 
-func (e *engine) applyInTx(ctx context.Context, conn *sql.Conn, m Migration, r *record) error {
+// foreignKeysBroken is the error of a file that ran with its foreign key checks
+// deferred and left rows that break one.
+func foreignKeysBroken(m Migration, err error) error {
+	return fmt.Errorf(
+		"ant: migration %s left rows that break a foreign key, checked after it ran "+
+			"because it says -- ant:defer-foreign-keys: %w",
+		m.ID(),
+		err,
+	)
+}
+
+func (e *engine) applyInTx(
+	ctx context.Context,
+	conn *sql.Conn,
+	m Migration,
+	r *record,
+	check func(context.Context, schema.Querier) error,
+) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -566,7 +610,11 @@ func (e *engine) applyInTx(ctx context.Context, conn *sql.Conn, m Migration, r *
 	defer tx.Rollback()
 
 	if err := e.ran(ctx, tx, m); err != nil {
-		return e.explain(m, err)
+		return e.explain(m, err, "failed and was rolled back")
+	}
+
+	if err := check(ctx, tx); err != nil {
+		return fmt.Errorf("%w. It was rolled back", foreignKeysBroken(m, err))
 	}
 
 	if err := e.resetSession(ctx, tx); err != nil {
@@ -591,7 +639,13 @@ const unfinished = "it did not finish: the process running up stopped partway, o
 // has looked. It is recorded as failed before it starts, too, so a process that
 // is killed partway leaves it failed rather than pending, which up would run
 // again from the first statement.
-func (e *engine) applyPlain(ctx context.Context, conn *sql.Conn, m Migration, r *record) error {
+func (e *engine) applyPlain(
+	ctx context.Context,
+	conn *sql.Conn,
+	m Migration,
+	r *record,
+	check func(context.Context, schema.Querier) error,
+) error {
 	started := *r
 	started.Success, started.Error = false, unfinished
 
@@ -604,13 +658,17 @@ func (e *engine) applyPlain(ctx context.Context, conn *sql.Conn, m Migration, r 
 	if m.run != nil {
 		failure = m.run(ctx, e.plain, nil)
 	} else {
-		for _, statement := range e.d.Runner.Split(e.d, m.SQL) {
-			if _, err := conn.ExecContext(ctx, statement); err != nil {
-				failure = fmt.Errorf("%w\n\nThe statement was:\n%s", err, statement)
+		failure = e.statements(ctx, conn, m)
+	}
 
-				break
-			}
+	if failure == nil {
+		if err := check(ctx, conn); err != nil {
+			failure = foreignKeysBroken(m, err)
 		}
+	} else if m.run == nil {
+		failure = e.explain(m, failure, "failed partway, outside a transaction")
+	} else {
+		failure = fmt.Errorf("ant: migration %s failed partway, outside a transaction: %w", m.ID(), failure)
 	}
 
 	r.Duration = time.Since(r.AppliedAt)
@@ -623,18 +681,41 @@ func (e *engine) applyPlain(ctx context.Context, conn *sql.Conn, m Migration, r 
 	if failure != nil {
 		r.Success, r.Error = false, failure.Error()
 
-		return errors.Join(
-			fmt.Errorf(
-				"ant: migration %s failed partway, outside a transaction: %w",
-				m.ID(),
-				failure,
-			),
-			e.history.writeAlone(calm, conn, *r),
-		)
+		return errors.Join(failure, e.history.writeAlone(calm, conn, *r))
 	}
 
 	// The file has run, so the context ending now must not leave it unfinished.
 	return e.history.writeAlone(calm, conn, *r)
+}
+
+// statements runs a file's statements one at a time on conn, with no
+// transaction, and names the one that fails.
+func (e *engine) statements(ctx context.Context, conn *sql.Conn, m Migration) error {
+	split := e.d.Runner.Split(e.d, m.SQL)
+
+	lines, ok := splitWithLines(split, m.SQL)
+	if !ok {
+		for _, statement := range split {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("%w\n\nThe statement was:\n%s", err, statement)
+			}
+		}
+
+		return nil
+	}
+
+	for _, s := range lines {
+		if _, err := conn.ExecContext(ctx, s.text); err != nil {
+			return &statementError{
+				line:    s.line,
+				skipped: s.skipped,
+				text:    s.text,
+				err:     err,
+			}
+		}
+	}
+
+	return nil
 }
 
 func (e *engine) resetSession(ctx context.Context, x execer) error {
@@ -866,7 +947,7 @@ type splitLine struct {
 // statement ran() ran alone is positioned within that statement, so the file
 // before it is added. A driver that sends no position, as for most DDL and
 // constraint errors, leaves it to the statement that failed, which ran() knows.
-func (e *engine) explain(m Migration, err error) error {
+func (e *engine) explain(m Migration, err error, what string) error {
 	failure := e.d.Runner.Explain(e.d, err)
 	where, more := "", ""
 
@@ -895,8 +976,9 @@ func (e *engine) explain(m Migration, err error) error {
 	}
 
 	return fmt.Errorf(
-		"ant: migration %s failed and was rolled back%s: %w%s",
+		"ant: migration %s %s%s: %w%s",
 		m.ID(),
+		what,
 		where,
 		err,
 		more,

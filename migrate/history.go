@@ -251,19 +251,15 @@ func (h history) writeAlone(ctx context.Context, conn *sql.Conn, r record) error
 	return tx.Commit()
 }
 
-// literal quotes text as a SQL string, for scripts run by other tools.
-func literal(text string) string {
-	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
-}
-
 // insertScript returns the statement that records m as applied, as plain SQL.
 func (h history) insertScript(m Migration) string {
 	return fmt.Sprintf(
-		"INSERT INTO %s (kind, version, name, checksum, applied_at, duration_ms, success) VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP, 0, true)",
+		"INSERT INTO %s (kind, version, name, checksum, applied_at, duration_ms, success) VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP, 0, %s)",
 		h.name(),
-		literal(string(m.Kind)),
-		literal(m.key()),
-		literal(m.Name),
-		literal(m.Checksum()),
+		h.d.Literal(string(m.Kind)),
+		h.d.Literal(m.key()),
+		h.d.Literal(m.Name),
+		h.d.Literal(m.Checksum()),
+		h.d.Literal(true),
 	)
 }

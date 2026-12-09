@@ -28,8 +28,9 @@ const (
 
 // Directive prefixes, read from comments at the top of a migration.
 const (
-	noTransactionDirective = "ant:no-transaction"
-	replacesDirective      = "ant:replaces"
+	noTransactionDirective    = "ant:no-transaction"
+	deferForeignKeysDirective = "ant:defer-foreign-keys"
+	replacesDirective         = "ant:replaces"
 )
 
 // Migration is one unit of schema change.
@@ -43,12 +44,15 @@ type Migration struct {
 	// repeatable migration, it is also its identity.
 	File string
 	// SQL is the migration's text. Comments at the top can hold directives:
-	// -- ant:no-transaction runs it outside a transaction.
+	// -- ant:no-transaction runs it outside a transaction, and
+	// -- ant:defer-foreign-keys runs it with foreign key checks off, and
+	// checks the rows once it has run, as SQLite's table rebuilds need.
 	SQL string
 
-	run           func(ctx context.Context, db any, tx *sql.Tx) error // a Go migration
-	noTransaction bool
-	replaces      string
+	run              func(ctx context.Context, db any, tx *sql.Tx) error // a Go migration
+	noTransaction    bool
+	deferForeignKeys bool
+	replaces         string
 }
 
 // ID identifies the migration in messages and in the snapshot.
@@ -102,6 +106,8 @@ func (m *Migration) readDirectives() error {
 		switch {
 		case fields[0] == noTransactionDirective:
 			m.noTransaction = true
+		case fields[0] == deferForeignKeysDirective:
+			m.deferForeignKeys = true
 		case fields[0] == replacesDirective:
 			if len(fields) != 2 {
 				return fmt.Errorf(
@@ -157,8 +163,10 @@ func (m Migration) checkBody(d *schema.Dialect) error {
 
 		// One the top already gives, as a squash that keeps the files has
 		// inside, changes nothing.
-		if fields := strings.Fields(comment); !leading && !m.noTransaction &&
-			len(fields) > 0 && fields[0] == noTransactionDirective {
+		fields := strings.Fields(comment)
+		if !leading && len(fields) > 0 &&
+			(fields[0] == noTransactionDirective && !m.noTransaction ||
+				fields[0] == deferForeignKeysDirective && !m.deferForeignKeys) {
 			return fmt.Errorf(
 				"%w: %s: -- %s at line %d comes after the first statement, where it is not read: "+
 					"move it into the comments at the top of the file",

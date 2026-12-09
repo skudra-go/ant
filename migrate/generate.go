@@ -667,6 +667,10 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 			body.WriteString(schema.NoTransaction + "\n\n")
 		}
 
+		if slices.ContainsFunc(c.versioned, func(m Migration) bool { return m.deferForeignKeys }) {
+			body.WriteString(schema.DeferForeignKeys + "\n\n")
+		}
+
 		for _, m := range c.versioned {
 			if m.run == nil {
 				fmt.Fprintf(&body, "-- From %s\n%s\n\n", m.ID(), strings.TrimSpace(m.SQL))

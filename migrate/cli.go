@@ -453,6 +453,10 @@ func (e *engine) preview(ctx context.Context, to string) error {
 
 // show prints a summary of the live database.
 func (e *engine) show(ctx context.Context) error {
+	if err := e.d.Need("db show", schema.PartInspector); err != nil {
+		return err
+	}
+
 	summary, err := e.d.Inspector.Summary(ctx, e.d, e.pool)
 	if err != nil {
 		return err

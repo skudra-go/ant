@@ -325,6 +325,10 @@ func (e *engine) drift(
 	source string,
 	showSQL bool,
 ) error {
+	if err := e.d.Need("drift", schema.PartInspector); err != nil {
+		return err
+	}
+
 	// Adopting a database runs drift before the first migration exists, so a
 	// versions folder that is not there yet has nothing pending.
 	entries, err := e.statusFrom(ctx, creating{e.source})
@@ -736,10 +740,11 @@ func script(
 		}
 
 		condition := fmt.Sprintf(
-			"NOT EXISTS (SELECT 1 FROM %s WHERE kind = %s AND version = %s AND success)",
+			"NOT EXISTS (SELECT 1 FROM %s WHERE kind = %s AND version = %s AND success = %s)",
 			h.name(),
-			literal(string(Versioned)),
-			literal(m.key()),
+			d.Literal(string(Versioned)),
+			d.Literal(m.key()),
+			d.Literal(true),
 		)
 		guarded, err := d.Runner.Guarded(d, condition, m.SQL, h.insertScript(m))
 		if err != nil {
@@ -757,16 +762,16 @@ func script(
 		condition := fmt.Sprintf(
 			"NOT EXISTS (SELECT 1 FROM %s WHERE kind = %s AND version = %s AND checksum = %s)",
 			h.name(),
-			literal(string(Repeatable)),
-			literal(m.key()),
-			literal(m.Checksum()),
+			d.Literal(string(Repeatable)),
+			d.Literal(m.key()),
+			d.Literal(m.Checksum()),
 		)
 
 		clear := fmt.Sprintf(
 			"DELETE FROM %s WHERE kind = %s AND version = %s",
 			h.name(),
-			literal(string(Repeatable)),
-			literal(m.key()),
+			d.Literal(string(Repeatable)),
+			d.Literal(m.key()),
 		)
 		guarded, err := d.Runner.Guarded(d, condition, m.SQL, clear, h.insertScript(m))
 		if err != nil {
