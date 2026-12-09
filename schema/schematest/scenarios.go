@@ -92,16 +92,6 @@ func twoUsers(k *kit) {
 	)
 }
 
-func withoutColumn(t *schema.Table, name string) {
-	for i, c := range t.Columns {
-		if c.Name == name {
-			t.Columns = append(t.Columns[:i:i], t.Columns[i+1:]...)
-
-			return
-		}
-	}
-}
-
 func scenarios() []scenario {
 	return []scenario{
 		{
