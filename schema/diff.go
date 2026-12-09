@@ -102,6 +102,31 @@ type Plan struct {
 	// order: all of a new enum's, and those an enum had before, since a value
 	// it adds is not usable until committed.
 	values map[string][]string
+
+	// from and to are the schemas the plan goes between: from with the plan's
+	// renames applied, as the rest of the plan finds it.
+	from, to *Schema
+}
+
+// From returns the schema the plan starts from, with the tables and columns it
+// renames already under their new names, as the changes after the renames find
+// them. It is empty for a plan that Diff did not make.
+func (p *Plan) From() *Schema {
+	if p.from == nil {
+		return &Schema{Format: Format}
+	}
+
+	return p.from
+}
+
+// To returns the schema the plan ends with. It is empty for a plan that Diff
+// did not make.
+func (p *Plan) To() *Schema {
+	if p.to == nil {
+		return &Schema{Format: Format}
+	}
+
+	return p.to
 }
 
 // Empty reports whether there is nothing to do.
@@ -356,7 +381,13 @@ func Diff(from, to *Schema, renames ...string) (*Plan, error) {
 		}
 	}
 
-	return &Plan{Changes: changes, Hints: hints(old, to), values: values}, nil
+	return &Plan{
+		Changes: changes,
+		Hints:   hints(old, to),
+		values:  values,
+		from:    old,
+		to:      to,
+	}, nil
 }
 
 // canRenameTable checks that t's new name is a table the models have, and that

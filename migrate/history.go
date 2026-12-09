@@ -30,7 +30,7 @@ type execer interface {
 
 // history reads and writes the table of applied migrations.
 type history struct {
-	d      schema.Dialect
+	d      *schema.Dialect
 	schema string
 	table  string
 }
@@ -49,7 +49,7 @@ func (h history) name() string {
 // no SQL per database.
 func (h history) definition() (*schema.Table, error) {
 	column := func(name string, t reflect.Type, nullable bool) (*schema.Column, error) {
-		columnType, ok := h.d.ColumnType(t, schema.Facets{})
+		columnType, ok := h.d.Types.ColumnType(h.d, t, schema.Facets{})
 		if !ok {
 			return nil, fmt.Errorf("ant: dialect has no type for %s", t)
 		}
@@ -102,7 +102,7 @@ func (h history) ensure(ctx context.Context, e execer) error {
 		return err
 	}
 
-	statements, err := h.d.EnsureTable(t)
+	statements, err := ensureTable(h.d, t)
 	if err != nil {
 		return err
 	}
@@ -116,6 +116,28 @@ func (h history) ensure(ctx context.Context, e execer) error {
 	return nil
 }
 
+// ensureTable returns the statements that create t, and its schema, only if
+// they are missing.
+func ensureTable(d *schema.Dialect, t *schema.Table) ([]string, error) {
+	var out []string
+
+	if t.Schema != "" {
+		create, err := d.Statements(schema.CreateSchema{Name: t.Schema})
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, create...)
+	}
+
+	create, err := d.Statements(schema.CreateTable{Table: t, IfMissing: true})
+	if err != nil {
+		return nil, err
+	}
+
+	return append(out, create...), nil
+}
+
 // read returns every row, or nothing if the table does not exist yet.
 func (h history) read(ctx context.Context, q schema.Querier) ([]record, error) {
 	rows, err := q.QueryContext(
@@ -123,7 +145,7 @@ func (h history) read(ctx context.Context, q schema.Querier) ([]record, error) {
 		"SELECT kind, version, name, checksum, applied_at, duration_ms, success, error FROM "+h.name(),
 	)
 	if err != nil {
-		if h.d.IsMissingTable(err) {
+		if h.d.Runner.IsMissingTable(h.d, err) {
 			return nil, nil
 		}
 
@@ -166,8 +188,8 @@ func (h history) remove(ctx context.Context, e execer, kind Kind, key string) er
 		fmt.Sprintf(
 			"DELETE FROM %s WHERE kind = %s AND version = %s",
 			h.name(),
-			h.d.Placeholder(1),
-			h.d.Placeholder(2),
+			h.d.Names.Placeholder(1),
+			h.d.Names.Placeholder(2),
 		),
 		string(kind),
 		key,
@@ -189,7 +211,7 @@ func (h history) write(ctx context.Context, e execer, r record) error {
 
 	marks := make([]string, 8)
 	for i := range marks {
-		marks[i] = h.d.Placeholder(i + 1)
+		marks[i] = h.d.Names.Placeholder(i + 1)
 	}
 
 	_, err := e.ExecContext(

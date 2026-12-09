@@ -1,6 +1,10 @@
 package postgres
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/skudra-go/ant/schema"
+)
 
 // typeWords continue a multi-word type name after a cast.
 var typeWords = map[string]bool{
@@ -18,7 +22,7 @@ var typeWords = map[string]bool{
 // restore, though it never changed. This runs only when exact text differs. It can
 // miss a change that only regroups an expression, which is the better mistake here,
 // because a false report would make every restored database look broken.
-func (impl) SameExpression(a, b string) bool {
+func (parts) SameExpression(d *schema.Dialect, a, b string) bool {
 	return reduced(a) == reduced(b)
 }
 

@@ -81,7 +81,7 @@ type Config struct {
 	Parse func(file string) (version, name string, ok bool)
 	// Render replaces how a plan becomes SQL. The default is schema.Script, which
 	// a replacement can wrap.
-	Render func(*schema.Plan, schema.Dialect) (string, error)
+	Render func(*schema.Plan, *schema.Dialect) (string, error)
 
 	// HistoryTable and HistorySchema say where applied migrations are recorded.
 	// The default is ant_migrations in the connection's default schema.
@@ -178,7 +178,7 @@ func (c Config) resolve(dialect string) Config {
 	}
 
 	if c.Render == nil {
-		c.Render = func(p *schema.Plan, d schema.Dialect) (string, error) {
+		c.Render = func(p *schema.Plan, d *schema.Dialect) (string, error) {
 			return schema.Script(d, p)
 		}
 	}

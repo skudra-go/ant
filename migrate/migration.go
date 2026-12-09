@@ -132,7 +132,7 @@ func (m *Migration) readDirectives() error {
 // transaction (#182). And ant runs each migration in a transaction of its own,
 // which a COMMIT in the file ends: the statements before it stayed when a later
 // one failed, though the error said the file was rolled back (#181).
-func (m Migration) checkBody(d schema.Dialect) error {
+func (m Migration) checkBody(d *schema.Dialect) error {
 	if m.run != nil {
 		return nil
 	}
@@ -174,7 +174,7 @@ func (m Migration) checkBody(d schema.Dialect) error {
 		return nil
 	}
 
-	for _, statement := range d.Split(m.SQL) {
+	for _, statement := range d.Runner.Split(d, m.SQL) {
 		if word := endsTransaction(statement); word != "" {
 			return fmt.Errorf(
 				"%w: %s has a %s of its own. ant runs each migration in a transaction, "+

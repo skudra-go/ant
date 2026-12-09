@@ -11,27 +11,27 @@ import (
 // written by ant get the same constraint names.
 
 // PrimaryKeyName returns the default name of a table's primary key.
-func PrimaryKeyName(d Dialect, table string) string { return name(d, table, "pkey") }
+func PrimaryKeyName(d *Dialect, table string) string { return name(d, table, "pkey") }
 
 // UniqueName returns the default name of a unique constraint.
-func UniqueName(d Dialect, table string, columns ...string) string {
+func UniqueName(d *Dialect, table string, columns ...string) string {
 	return name(d, append(append([]string{table}, columns...), "key")...)
 }
 
 // IndexName returns the default name of an index.
-func IndexName(d Dialect, table string, columns ...string) string {
+func IndexName(d *Dialect, table string, columns ...string) string {
 	return name(d, append(append([]string{table}, columns...), "idx")...)
 }
 
 // ForeignKeyName returns the default name of a foreign key.
-func ForeignKeyName(d Dialect, table string, columns ...string) string {
+func ForeignKeyName(d *Dialect, table string, columns ...string) string {
 	return name(d, append(append([]string{table}, columns...), "fkey")...)
 }
 
 // name joins parts, and shortens a name past the dialect's limit, keeping it
 // unique with a hash. The database would otherwise cut it silently, and two long
 // names could become one.
-func name(d Dialect, parts ...string) string {
+func name(d *Dialect, parts ...string) string {
 	out := strings.Join(parts, "_")
 
 	limit := d.MaxIdentifier()
@@ -50,4 +50,11 @@ func name(d Dialect, parts ...string) string {
 	}
 
 	return out[:cut] + suffix
+}
+
+// CheckName returns the default name of a check constraint on columns, as the
+// check that keeps a column to an enum's values takes on a database with no
+// enum type.
+func CheckName(d *Dialect, table string, columns ...string) string {
+	return name(d, append(append([]string{table}, columns...), "check")...)
 }

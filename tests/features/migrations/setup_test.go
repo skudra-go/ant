@@ -251,7 +251,7 @@ func listFiles(p *project, folder string) []string {
 	return out
 }
 
-func renderWithBanner(plan *schema.Plan, d schema.Dialect) (string, error) {
+func renderWithBanner(plan *schema.Plan, d *schema.Dialect) (string, error) {
 	text, err := schema.Script(d, plan)
 
 	return "-- Reviewed by: \n" + text, err

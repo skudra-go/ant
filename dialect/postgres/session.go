@@ -19,8 +19,9 @@ const lockPoll = 200 * time.Millisecond
 // with the session too, so a migrator that dies cannot hold it forever. A pooler in
 // transaction mode, such as PgBouncer, breaks session locks, so run migrations on
 // a direct connection.
-func (impl) Lock(
+func (parts) Lock(
 	ctx context.Context,
+	d *schema.Dialect,
 	conn *sql.Conn,
 	name string,
 ) (func(context.Context) error, error) {
@@ -54,7 +55,7 @@ func (impl) Lock(
 // Explain reads the driver error's extra fields. There is no interface for them,
 // and the dialect must not import a driver, so it looks them up by name. pgx calls
 // them Position, Detail, and Hint.
-func (impl) Explain(err error) schema.Failure {
+func (parts) Explain(d *schema.Dialect, err error) schema.Failure {
 	var driverError interface{ SQLState() string }
 	if !errors.As(err, &driverError) {
 		return schema.Failure{}
@@ -83,10 +84,10 @@ func (impl) Explain(err error) schema.Failure {
 
 // SessionReset returns settings to what the connection started with, which keeps
 // any search_path in the DSN.
-func (impl) SessionReset() string { return "RESET ALL" }
+func (parts) SessionReset(d *schema.Dialect) string { return "RESET ALL" }
 
 // Summary reads the server version and each table's estimated rows and size.
-func (impl) Summary(ctx context.Context, q schema.Querier) (*schema.Summary, error) {
+func (parts) Summary(ctx context.Context, d *schema.Dialect, q schema.Querier) (*schema.Summary, error) {
 	out := new(schema.Summary)
 
 	err := queryRow(
@@ -141,14 +142,14 @@ func relations(ctx context.Context, q schema.Querier, kinds string) ([]schema.Ta
 }
 
 // IsMissingTable reports undefined_table.
-func (impl) IsMissingTable(err error) bool {
+func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
 	var driverError interface{ SQLState() string }
 
 	return errors.As(err, &driverError) && driverError.SQLState() == "42P01"
 }
 
 // Database returns the name of the connected database.
-func (impl) Database(ctx context.Context, q schema.Querier) (string, error) {
+func (parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name string
 
 	err := queryRow(ctx, q, []any{&name}, "SELECT current_database()")

@@ -117,7 +117,7 @@ func TestRenamePrompt(t *testing.T) {
 		out   bytes.Buffer
 	)
 
-	config := Config{Source: store, Out: &out}.resolve(d.Name())
+	config := Config{Source: store, Out: &out}.resolve(d.Name)
 	tool := &tool{
 		d:      d,
 		config: config,

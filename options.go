@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/skudra-go/ant/internal/exec"
+	"github.com/skudra-go/ant/schema"
 )
 
 // settings holds what Open's options configure.
@@ -23,6 +24,8 @@ type settings struct {
 	// beginLocks says a writable transaction holds the database's write lock
 	// from its start, which Open reads from the DSN (dialect.BeginLocker).
 	beginLocks bool
+	// migrations replaces the dialect's own migration support.
+	migrations *schema.Dialect
 }
 
 func defaultSettings() settings {
@@ -32,6 +35,15 @@ func defaultSettings() settings {
 // timestamp returns the time for automatic columns, in UTC at the database's
 // precision, so that a value reads back exactly as it was written.
 func (s settings) timestamp() time.Time { return s.now().UTC().Truncate(time.Microsecond) }
+
+// WithMigrations replaces the migration support of the dialect, which
+// schema.Of(dialect) returns otherwise: SchemaOf, EnsureCreated, EnsureDeleted
+// and the migrate commands use m instead. Use it to change one part of a
+// built-in dialect, such as how it writes a table, or to give migrations to a
+// dialect of your own. See schema.Dialect.
+func WithMigrations(m *schema.Dialect) Option {
+	return func(s *settings) { s.migrations = m }
+}
 
 // WithNow sets the clock for automatic timestamps, which suits tests.
 func WithNow(now func() time.Time) Option { return func(s *settings) { s.now = now } }

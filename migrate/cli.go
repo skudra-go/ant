@@ -87,12 +87,12 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 		c.Out = os.Stdout
 	}
 
-	ddl, err := schema.Of(d)
+	ddl, err := ant.MigrationsOf(d, c.Options...)
 	if err != nil {
 		return err
 	}
 
-	c = c.resolve(ddl.Name())
+	c = c.resolve(ddl.Name)
 
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		return flag.ErrHelp
@@ -453,12 +453,12 @@ func (e *engine) preview(ctx context.Context, to string) error {
 
 // show prints a summary of the live database.
 func (e *engine) show(ctx context.Context) error {
-	summary, err := e.d.Summary(ctx, e.pool)
+	summary, err := e.d.Inspector.Summary(ctx, e.d, e.pool)
 	if err != nil {
 		return err
 	}
 
-	e.say("%s on %s %s, %s", summary.Name, e.d.Name(), summary.Version, summary.Size)
+	e.say("%s on %s %s, %s", summary.Name, e.d.Name, summary.Version, summary.Size)
 	w := tabwriter.NewWriter(e.config.Out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "TABLE\tROWS (ESTIMATE)\tSIZE")
 

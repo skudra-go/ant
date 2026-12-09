@@ -50,7 +50,7 @@ func MonthlyPartitions[T any](db Database) (*Partitions, error) {
 }
 
 func (p *Partitions) name(table string) string {
-	return impl{}.table(schema.Ref{Schema: p.schema, Name: table})
+	return impl{}.Migrations().Table(schema.Ref{Schema: p.schema, Name: table})
 }
 
 func monthStart(t time.Time) time.Time {

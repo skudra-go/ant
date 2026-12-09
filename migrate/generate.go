@@ -16,7 +16,7 @@ import (
 
 // tool runs the commands that need no database.
 type tool struct {
-	d          schema.Dialect
+	d          *schema.Dialect
 	config     Config
 	source     Source
 	registered []Migration
@@ -45,11 +45,11 @@ func (t *tool) snapshot(ctx context.Context) (*schema.Schema, error) {
 		return nil, err
 	}
 
-	if s != nil && s.Dialect != "" && s.Dialect != t.d.Name() {
+	if s != nil && s.Dialect != "" && s.Dialect != t.d.Name {
 		return nil, fmt.Errorf(
 			"ant: snapshot is for %s and this is %s: set Config.PerDialect to keep them apart",
 			s.Dialect,
-			t.d.Name(),
+			t.d.Name,
 		)
 	}
 
@@ -268,7 +268,7 @@ func (t *tool) writeEmpty(
 	}
 
 	if old == nil {
-		old = &schema.Schema{Format: schema.Format, Dialect: t.d.Name()}
+		old = &schema.Schema{Format: schema.Format, Dialect: t.d.Name}
 	}
 
 	old.Latest = m.ID()
@@ -407,7 +407,7 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 // pg_dump writes each on a line of its own. Only a line that is a whole
 // statement of the script goes, so one inside a function's body stays. It
 // returns how many it removed.
-func withoutRoles(d schema.Dialect, text string) (string, int) {
+func withoutRoles(d *schema.Dialect, text string) (string, int) {
 	names := func(statement string) bool {
 		upper := strings.ToUpper(statement)
 
@@ -419,7 +419,7 @@ func withoutRoles(d schema.Dialect, text string) (string, int) {
 
 	roles := map[string]bool{}
 
-	for _, statement := range d.Split(text) {
+	for _, statement := range d.Runner.Split(d, text) {
 		// Split keeps the comments before a statement with it.
 		lines := strings.Split(statement, "\n")
 		last := strings.TrimSpace(lines[len(lines)-1])

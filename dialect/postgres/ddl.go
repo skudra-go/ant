@@ -16,13 +16,11 @@ import (
 	"github.com/skudra-go/ant/schema"
 )
 
-var _ schema.Dialect = impl{}
-
 // maxIdentifier is PostgreSQL's NAMEDATALEN minus one. Longer names are cut
 // silently by the server.
 const maxIdentifier = 63
 
-func (impl) MaxIdentifier() int { return maxIdentifier }
+func (parts) MaxIdentifier() int { return maxIdentifier }
 
 // ColumnType maps a Go type to its column type. Strings are text unless a
 // length is set, which is the usual advice for PostgreSQL. A precision means
@@ -30,9 +28,9 @@ func (impl) MaxIdentifier() int { return maxIdentifier }
 // takes that type, and ant reads it back from there (decision 134). A slice of
 // a type that maps is an array of it, unless the slice converts itself, as one
 // stored as JSON does.
-func (d impl) ColumnType(t reflect.Type, f schema.Facets) (string, bool) {
+func (parts) ColumnType(d *schema.Dialect, t reflect.Type, f schema.Facets) (string, bool) {
 	if element, ok := arrayElement(t); ok {
-		out, ok := d.ColumnType(element, f)
+		out, ok := d.Types.ColumnType(d, element, f)
 		if !ok {
 			return "", false
 		}
@@ -133,7 +131,7 @@ var (
 )
 
 // Zero returns the value a new NOT NULL column gets in existing rows.
-func (impl) Zero(columnType string) string {
+func (parts) Zero(d *schema.Dialect, columnType string) string {
 	t := strings.ToLower(strings.TrimSpace(columnType))
 
 	base, _, _ := strings.Cut(t, "(")
@@ -186,25 +184,9 @@ func (impl) Zero(columnType string) string {
 	return ""
 }
 
-func (d impl) table(ref schema.Ref) string {
-	if ref.Schema == "" {
-		return d.Quote(ref.Name)
-	}
 
-	return d.Quote(ref.Schema) + "." + d.Quote(ref.Name)
-}
 
-func (d impl) names(columns []string) string {
-	quoted := make([]string, len(columns))
-
-	for i, c := range columns {
-		quoted[i] = d.Quote(c)
-	}
-
-	return strings.Join(quoted, ", ")
-}
-
-func (d impl) column(c *schema.Column) string {
+func column(d *schema.Dialect, c *schema.Column) string {
 	var b strings.Builder
 	b.WriteString(d.Quote(c.Name))
 	b.WriteString(" ")
@@ -238,24 +220,24 @@ func (d impl) column(c *schema.Column) string {
 	return b.String()
 }
 
-func (d impl) createTable(t *schema.Table, ifMissing bool) string {
+func createTable(d *schema.Dialect, t *schema.Table, ifMissing bool) string {
 	var lines []string
 
 	for _, c := range t.Columns {
-		lines = append(lines, d.column(c))
+		lines = append(lines, column(d, c))
 	}
 
 	if k := t.PrimaryKey; k != nil {
 		lines = append(
 			lines,
-			fmt.Sprintf("CONSTRAINT %s PRIMARY KEY (%s)", d.Quote(k.Name), d.names(k.Columns)),
+			fmt.Sprintf("CONSTRAINT %s PRIMARY KEY (%s)", d.Quote(k.Name), d.List(k.Columns)),
 		)
 	}
 
 	for _, k := range t.Uniques {
 		lines = append(
 			lines,
-			fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", d.Quote(k.Name), d.names(k.Columns)),
+			fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", d.Quote(k.Name), d.List(k.Columns)),
 		)
 	}
 
@@ -269,16 +251,16 @@ func (d impl) createTable(t *schema.Table, ifMissing bool) string {
 		create += "IF NOT EXISTS "
 	}
 
-	out := create + d.table(t.Ref()) + " (\n    " + strings.Join(lines, ",\n    ") + "\n)"
+	out := create + d.Table(t.Ref()) + " (\n    " + strings.Join(lines, ",\n    ") + "\n)"
 
 	if p := t.Partition; p != nil {
-		out += " PARTITION BY " + p.Method + " (" + d.names(p.Columns) + ")"
+		out += " PARTITION BY " + p.Method + " (" + d.List(p.Columns) + ")"
 	}
 
 	return out
 }
 
-func (d impl) createIndex(ref schema.Ref, i *schema.Index, online bool) string {
+func createIndex(d *schema.Dialect, ref schema.Ref, i *schema.Index, online bool) string {
 	var b strings.Builder
 	b.WriteString("CREATE ")
 
@@ -294,7 +276,7 @@ func (d impl) createIndex(ref schema.Ref, i *schema.Index, online bool) string {
 
 	b.WriteString(d.Quote(i.Name))
 	b.WriteString(" ON ")
-	b.WriteString(d.table(ref))
+	b.WriteString(d.Table(ref))
 
 	if i.Method != "" {
 		b.WriteString(" USING ")
@@ -325,7 +307,7 @@ func (d impl) createIndex(ref schema.Ref, i *schema.Index, online bool) string {
 
 	if len(i.Include) > 0 {
 		b.WriteString(" INCLUDE (")
-		b.WriteString(d.names(i.Include))
+		b.WriteString(d.List(i.Include))
 		b.WriteByte(')')
 	}
 
@@ -338,18 +320,18 @@ func (d impl) createIndex(ref schema.Ref, i *schema.Index, online bool) string {
 }
 
 // indexRef returns an index's name, in its table's schema.
-func (d impl) indexRef(table schema.Ref, name string) string {
-	return d.table(schema.Ref{Schema: table.Schema, Name: name})
+func indexRef(d *schema.Dialect, table schema.Ref, name string) string {
+	return d.Table(schema.Ref{Schema: table.Schema, Name: name})
 }
 
-func (d impl) foreignKey(ref schema.Ref, k *schema.ForeignKey) string {
+func foreignKey(d *schema.Dialect, ref schema.Ref, k *schema.ForeignKey) string {
 	out := fmt.Sprintf(
 		"ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
-		d.table(ref),
+		d.Table(ref),
 		d.Quote(k.Name),
-		d.names(k.Columns),
-		d.table(schema.Ref{Schema: k.RefSchema, Name: k.RefTable}),
-		d.names(k.RefColumns),
+		d.List(k.Columns),
+		d.Table(schema.Ref{Schema: k.RefSchema, Name: k.RefTable}),
+		d.List(k.RefColumns),
 	)
 
 	if k.OnDelete != "" {
@@ -363,14 +345,14 @@ func (d impl) foreignKey(ref schema.Ref, k *schema.ForeignKey) string {
 	return out
 }
 
-func (d impl) alterColumn(c schema.AlterColumn) []string {
-	alter := "ALTER TABLE " + d.table(c.Table) + " ALTER COLUMN " + d.Quote(c.To.Name)
+func alterColumn(d *schema.Dialect, c schema.AlterColumn) []string {
+	alter := "ALTER TABLE " + d.Table(c.Table) + " ALTER COLUMN " + d.Quote(c.To.Name)
 	// SET EXPRESSION needs PostgreSQL 17, so the column is replaced, and the plan
 	// rebuilds what goes with it.
 	if c.Replaces() {
 		return []string{
-			"ALTER TABLE " + d.table(c.Table) + " DROP COLUMN " + d.Quote(c.From.Name),
-			"ALTER TABLE " + d.table(c.Table) + " ADD COLUMN " + d.column(c.To),
+			"ALTER TABLE " + d.Table(c.Table) + " DROP COLUMN " + d.Quote(c.From.Name),
+			"ALTER TABLE " + d.Table(c.Table) + " ADD COLUMN " + column(d, c.To),
 		}
 	}
 
@@ -442,7 +424,7 @@ func (d impl) alterColumn(c schema.AlterColumn) []string {
 	// next insert would collide with them. pg_get_serial_sequence parses its first
 	// argument as SQL, quotes and all, and takes the column's name as it is.
 	if !c.From.Identity && c.To.Identity {
-		table := d.table(c.Table)
+		table := d.Table(c.Table)
 		out = append(
 			out,
 			alter+" ADD GENERATED BY DEFAULT AS IDENTITY",
@@ -554,16 +536,16 @@ func baseType(name string) string {
 }
 
 // Statements returns the SQL for one change.
-func (d impl) Statements(change schema.Change) ([]string, error) {
+func (parts) Statements(d *schema.Dialect, change schema.Change) ([]string, error) {
 	alter := func(ref schema.Ref, rest string) []string {
-		return []string{"ALTER TABLE " + d.table(ref) + " " + rest}
+		return []string{"ALTER TABLE " + d.Table(ref) + " " + rest}
 	}
 
 	switch c := change.(type) {
 	case schema.CreateSchema:
 		return []string{"CREATE SCHEMA IF NOT EXISTS " + d.Quote(c.Name)}, nil
 	case schema.CreateTable:
-		return []string{d.createTable(c.Table, false)}, nil
+		return []string{createTable(d, c.Table, c.IfMissing)}, nil
 	case schema.DropTable:
 		out := "DROP TABLE "
 
@@ -571,7 +553,7 @@ func (d impl) Statements(change schema.Change) ([]string, error) {
 			out += "IF EXISTS "
 		}
 
-		out += d.table(c.Table)
+		out += d.Table(c.Table)
 
 		if c.Cascade {
 			out += " CASCADE"
@@ -600,30 +582,30 @@ func (d impl) Statements(change schema.Change) ([]string, error) {
 			open := *c.Column
 			open.Nullable = true
 
-			return append(alter(c.Table, "ADD COLUMN "+d.column(&open)),
+			return append(alter(c.Table, "ADD COLUMN "+column(d, &open)),
 				alter(c.Table, "ALTER COLUMN "+d.Quote(c.Column.Name)+" SET NOT NULL")...), nil
 		}
 
 		if c.Backfill == "" {
-			return alter(c.Table, "ADD COLUMN "+d.column(c.Column)), nil
+			return alter(c.Table, "ADD COLUMN "+column(d, c.Column)), nil
 		}
 		// The default fills existing rows, then goes, so the column ends up as
 		// the model declares it.
-		return append(alter(c.Table, "ADD COLUMN "+d.column(c.Column)+" DEFAULT "+c.Backfill),
+		return append(alter(c.Table, "ADD COLUMN "+column(d, c.Column)+" DEFAULT "+c.Backfill),
 			alter(c.Table, "ALTER COLUMN "+d.Quote(c.Column.Name)+" DROP DEFAULT")...), nil
 	case schema.DropColumn:
 		return alter(c.Table, "DROP COLUMN "+d.Quote(c.Column.Name)), nil
 	case schema.RenameColumn:
 		return alter(c.Table, "RENAME COLUMN "+d.Quote(c.From)+" TO "+d.Quote(c.To)), nil
 	case schema.AlterColumn:
-		return d.alterColumn(c), nil
+		return alterColumn(d, c), nil
 	case schema.AddPrimaryKey:
 		return alter(
 			c.Table,
 			fmt.Sprintf(
 				"ADD CONSTRAINT %s PRIMARY KEY (%s)",
 				d.Quote(c.Key.Name),
-				d.names(c.Key.Columns),
+				d.List(c.Key.Columns),
 			),
 		), nil
 	case schema.DropPrimaryKey:
@@ -634,7 +616,7 @@ func (d impl) Statements(change schema.Change) ([]string, error) {
 			fmt.Sprintf(
 				"ADD CONSTRAINT %s UNIQUE (%s)",
 				d.Quote(c.Key.Name),
-				d.names(c.Key.Columns),
+				d.List(c.Key.Columns),
 			),
 		), nil
 	case schema.AddCheck:
@@ -650,13 +632,13 @@ func (d impl) Statements(change schema.Change) ([]string, error) {
 			fmt.Sprintf("RENAME CONSTRAINT %s TO %s", d.Quote(c.From), d.Quote(c.To)),
 		), nil
 	case schema.CreateIndex:
-		create := d.createIndex(c.Table, c.Index, c.RunsOnline())
+		create := createIndex(d, c.Table, c.Index, c.RunsOnline())
 
 		// A concurrent build that fails leaves an invalid index of the name, and
 		// running the file again then failed with "already exists" (#97).
 		if c.RunsOnline() {
 			return []string{
-				"DROP INDEX CONCURRENTLY IF EXISTS " + d.indexRef(c.Table, c.Index.Name),
+				"DROP INDEX CONCURRENTLY IF EXISTS " + indexRef(d, c.Table, c.Index.Name),
 				create,
 			}, nil
 		}
@@ -669,13 +651,13 @@ func (d impl) Statements(change schema.Change) ([]string, error) {
 			out += "CONCURRENTLY "
 		}
 
-		return []string{out + d.indexRef(c.Table, c.Index.Name)}, nil
+		return []string{out + indexRef(d, c.Table, c.Index.Name)}, nil
 	case schema.RenameIndex:
 		return []string{
-			"ALTER INDEX " + d.indexRef(c.Table, c.From) + " RENAME TO " + d.Quote(c.To),
+			"ALTER INDEX " + indexRef(d, c.Table, c.From) + " RENAME TO " + d.Quote(c.To),
 		}, nil
 	case schema.AddForeignKey:
-		return []string{d.foreignKey(c.Table, c.Key)}, nil
+		return []string{foreignKey(d, c.Table, c.Key)}, nil
 	case schema.DropForeignKey:
 		return alter(c.Table, "DROP CONSTRAINT "+d.Quote(c.Key.Name)), nil
 	case schema.CreateEnum:
@@ -739,11 +721,11 @@ func (d impl) Statements(change schema.Change) ([]string, error) {
 		return []string{"DROP SEQUENCE " + d.Quote(c.Sequence)}, nil
 	case schema.SetTableComment:
 		return []string{
-			"COMMENT ON TABLE " + d.table(c.Table) + " IS " + commentText(c.Comment),
+			"COMMENT ON TABLE " + d.Table(c.Table) + " IS " + commentText(c.Comment),
 		}, nil
 	case schema.SetColumnComment:
 		return []string{
-			"COMMENT ON COLUMN " + d.table(
+			"COMMENT ON COLUMN " + d.Table(
 				c.Table,
 			) + "." + d.Quote(
 				c.Column,
@@ -766,20 +748,9 @@ func commentText(text string) string {
 	return literal(text)
 }
 
-// EnsureTable returns statements that create t only if it is missing.
-func (d impl) EnsureTable(t *schema.Table) ([]string, error) {
-	var out []string
-
-	if t.Schema != "" {
-		out = append(out, "CREATE SCHEMA IF NOT EXISTS "+d.Quote(t.Schema))
-	}
-
-	return append(out, d.createTable(t, true)), nil
-}
-
 // Guarded returns a DO block that runs scripts if condition holds. EXECUTE takes
 // a whole script, and a DO block is one transaction.
-func (impl) Guarded(condition string, scripts ...string) string {
+func (parts) Guarded(d *schema.Dialect, condition string, scripts ...string) (string, error) {
 	var b strings.Builder
 	b.WriteString("DO $ant$\nBEGIN\n  IF ")
 	b.WriteString(condition)
@@ -802,12 +773,12 @@ func (impl) Guarded(condition string, scripts ...string) string {
 
 	b.WriteString("  END IF;\nEND\n$ant$")
 
-	return b.String()
+	return b.String(), nil
 }
 
 // Wipe drops and recreates schemas, which removes every object in them,
 // including those no model knows about.
-func (d impl) Wipe(schemas []string) []string {
+func (parts) Wipe(d *schema.Dialect, schemas []string) ([]string, error) {
 	var out []string
 
 	for _, name := range schemas {
@@ -831,5 +802,5 @@ END
 $ant$`)
 	}
 
-	return out
+	return out, nil
 }

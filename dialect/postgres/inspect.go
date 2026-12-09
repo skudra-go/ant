@@ -28,12 +28,13 @@ type liveTable struct {
 }
 
 // Inspect reads the tables in schemas, plus the default schema.
-func (d impl) Inspect(
+func (parts) Inspect(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	schemas []string,
 ) (*schema.Schema, error) {
-	current, err := d.DefaultSchema(ctx, q)
+	current, err := d.Inspector.DefaultSchema(ctx, d, q)
 	if err != nil {
 		return nil, err
 	}
@@ -46,12 +47,12 @@ func (d impl) Inspect(
 		}
 	}
 
-	return d.read(ctx, q, current, names, false)
+	return readSchema(ctx, d, q, current, names, false)
 }
 
 // DefaultSchema returns the connection's current schema, which Inspect reports
 // with an empty name.
-func (impl) DefaultSchema(ctx context.Context, q schema.Querier) (string, error) {
+func (parts) DefaultSchema(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var current string
 	if err := queryRow(ctx, q, []any{&current}, "SELECT current_schema()"); err != nil {
 		return "", wrapInspect(err, "default schema")
@@ -59,8 +60,6 @@ func (impl) DefaultSchema(ctx context.Context, q schema.Querier) (string, error)
 
 	return current, nil
 }
-
-var _ schema.RelationColumns = impl{}
 
 // relationColumns reads the columns of the relation that to_regclass finds, as a
 // query does, through the search path when the name has no schema. A relation
@@ -73,8 +72,9 @@ ORDER BY a.attnum`
 
 // RelationColumns implements schema.RelationColumns, for any table, view,
 // materialized view, or foreign table.
-func (d impl) RelationColumns(
+func (parts) RelationColumns(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	ref schema.Ref,
 ) ([]string, bool, error) {
@@ -112,16 +112,17 @@ func (d impl) RelationColumns(
 	return columns, found, wrapInspect(err, "columns of "+ref.String())
 }
 
-func (d impl) read(
+func readSchema(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	current string,
 	names []string,
 	temp bool,
 ) (*schema.Schema, error) {
-	out := &schema.Schema{Format: schema.Format, Dialect: d.Name()}
+	out := &schema.Schema{Format: schema.Format, Dialect: d.Name}
 
-	tables, err := d.tables(ctx, q, current, names, temp)
+	tables, err := readTables(ctx, d, q, current, names, temp)
 	if err != nil {
 		return nil, wrapInspect(err, "tables")
 	}
@@ -129,21 +130,21 @@ func (d impl) read(
 	for _, t := range tables {
 		out.Tables = append(out.Tables, t.into)
 
-		if err := d.columns(ctx, q, t); err != nil {
+		if err := readColumns(ctx, d, q, t); err != nil {
 			return nil, wrapInspect(err, "columns of "+t.ref.String())
 		}
 
-		if err := d.constraints(ctx, q, current, t); err != nil {
+		if err := readConstraints(ctx, d, q, current, t); err != nil {
 			return nil, wrapInspect(err, "constraints of "+t.ref.String())
 		}
 
-		if err := d.indexes(ctx, q, t); err != nil {
+		if err := readIndexes(ctx, d, q, t); err != nil {
 			return nil, wrapInspect(err, "indexes of "+t.ref.String())
 		}
 	}
 
 	if !temp {
-		if err := d.types(ctx, q, out, current); err != nil {
+		if err := readTypes(ctx, d, q, out, current); err != nil {
 			return nil, wrapInspect(err, "types")
 		}
 
@@ -180,8 +181,9 @@ func (d impl) read(
 
 // types reads the enums and free-standing sequences in the default schema.
 // Sequences a column owns belong to serial and identity columns.
-func (d impl) types(
+func readTypes(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	out *schema.Schema,
 	current string,
@@ -246,8 +248,9 @@ func (d impl) types(
 	})
 }
 
-func (d impl) tables(
+func readTables(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	current string,
 	names []string,
@@ -313,7 +316,7 @@ func (d impl) tables(
 	return out, err
 }
 
-func (d impl) columns(ctx context.Context, q schema.Querier, t *liveTable) error {
+func readColumns(ctx context.Context, d *schema.Dialect, q schema.Querier, t *liveTable) error {
 	rows, err := q.QueryContext(
 		ctx,
 		`
@@ -381,8 +384,9 @@ func (d impl) columns(ctx context.Context, q schema.Querier, t *liveTable) error
 	})
 }
 
-func (d impl) constraints(
+func readConstraints(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	current string,
 	t *liveTable,
@@ -481,7 +485,7 @@ func action(code string) string {
 
 // indexes reads the indexes that do not back a constraint. Those are reported as
 // constraints.
-func (d impl) indexes(ctx context.Context, q schema.Querier, t *liveTable) error {
+func readIndexes(ctx context.Context, d *schema.Dialect, q schema.Querier, t *liveTable) error {
 	rows, err := q.QueryContext(
 		ctx,
 		`
@@ -608,8 +612,9 @@ func unquoted(name string) string {
 // back, then read back. Nothing permanent is touched, no extra permission is
 // needed, and foreign keys stay out of it because they are not rewritten and a
 // temporary table cannot refer to a permanent one.
-func (d impl) Canonical(
+func (parts) Canonical(
 	ctx context.Context,
+	d *schema.Dialect,
 	conn *sql.Conn,
 	target *schema.Schema,
 ) (*schema.Schema, error) {
@@ -621,7 +626,7 @@ func (d impl) Canonical(
 	}
 
 	for _, tables := range groups {
-		if err := d.canonicalGroup(ctx, conn, target, tables); err != nil {
+		if err := canonicalGroup(ctx, d, conn, target, tables); err != nil {
 			return nil, err
 		}
 	}
@@ -629,8 +634,9 @@ func (d impl) Canonical(
 	return out, nil
 }
 
-func (d impl) canonicalGroup(
+func canonicalGroup(
 	ctx context.Context,
+	d *schema.Dialect,
 	conn *sql.Conn,
 	target *schema.Schema,
 	tables []*schema.Table,
@@ -677,18 +683,20 @@ func (d impl) canonicalGroup(
 
 		temp.Partition = nil
 
-		if _, err := tx.ExecContext(ctx, d.createTable(&temp, false)); err != nil {
+		// The DDL writes them, so a project's own DDL is what drift compares.
+		if err := run(ctx, tx, d, schema.CreateTable{Table: &temp}); err != nil {
 			return wrapInspect(err, "model table "+t.Ref().String())
 		}
 
 		for _, index := range t.Indexes {
-			if _, err := tx.ExecContext(ctx, d.createIndex(temp.Ref(), index, false)); err != nil {
+			err := run(ctx, tx, d, schema.CreateIndex{Table: temp.Ref(), Index: index, New: true})
+			if err != nil {
 				return wrapInspect(err, "model index "+index.Name)
 			}
 		}
 	}
 
-	read, err := d.read(ctx, tx, "", []string{}, true)
+	read, err := readSchema(ctx, d, tx, "", []string{}, true)
 	if err != nil {
 		return err
 	}
@@ -710,6 +718,22 @@ func (d impl) canonicalGroup(
 		t.Uniques = stored.Uniques
 		t.Checks = stored.Checks
 		t.Indexes = stored.Indexes
+	}
+
+	return nil
+}
+
+// run runs the statements of a change.
+func run(ctx context.Context, tx *sql.Tx, d *schema.Dialect, c schema.Change) error {
+	statements, err := d.Statements(c)
+	if err != nil {
+		return err
+	}
+
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return err
+		}
 	}
 
 	return nil

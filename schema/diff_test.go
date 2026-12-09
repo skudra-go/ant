@@ -11,7 +11,7 @@ import (
 	"github.com/skudra-go/ant/schema"
 )
 
-func ddl(t *testing.T) schema.Dialect {
+func ddl(t *testing.T) *schema.Dialect {
 	t.Helper()
 
 	d, err := schema.Of(postgres.Dialect)
@@ -939,7 +939,7 @@ func TestZeroValues(t *testing.T) {
 		"uuid":          "gen_random_uuid()",
 		"my_enum":       "",
 	} {
-		require.Equal(t, want, d.Zero(columnType), columnType)
+		require.Equal(t, want, d.Types.Zero(d, columnType), columnType)
 	}
 }
 
@@ -957,7 +957,7 @@ func TestColumnTypes(t *testing.T) {
 			f = facets[0]
 		}
 
-		got, ok := d.ColumnType(reflect.TypeOf(value), f)
+		got, ok := d.Types.ColumnType(d, reflect.TypeOf(value), f)
 		require.True(t, ok)
 		require.Equal(t, want, got)
 	}
@@ -975,7 +975,7 @@ func TestColumnTypes(t *testing.T) {
 	check("bytea", []byte{})
 	check("uuid", [16]byte{})
 
-	_, ok := d.ColumnType(reflect.TypeOf(struct{}{}), schema.Facets{})
+	_, ok := d.Types.ColumnType(d, reflect.TypeOf(struct{}{}), schema.Facets{})
 	require.False(t, ok)
 }
 

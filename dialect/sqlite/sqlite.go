@@ -34,6 +34,7 @@ var syntax = dialect.Syntax{
 	NoRowIn:       true,
 	BareSets:      true,
 	ValuesUnion:   true,
+	UntypedValues: true,
 	UTCTimes:      true,
 	MaxParameters: 32766,
 	// A statement on the connection steps its own cursor, beside the open one.

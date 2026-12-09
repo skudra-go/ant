@@ -65,7 +65,7 @@ func TestSplit(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			require.Equal(t, c.want, impl{}.Split(c.script))
+			require.Equal(t, c.want, parts{}.Split(impl{}.Migrations(), c.script))
 		})
 	}
 }
@@ -88,7 +88,7 @@ func TestSameExpression(t *testing.T) {
 	}
 
 	for _, pair := range same {
-		require.True(t, impl{}.SameExpression(pair[0], pair[1]), pair[0])
+		require.True(t, parts{}.SameExpression(impl{}.Migrations(), pair[0], pair[1]), pair[0])
 	}
 
 	different := [][2]string{
@@ -102,6 +102,6 @@ func TestSameExpression(t *testing.T) {
 	}
 
 	for _, pair := range different {
-		require.False(t, impl{}.SameExpression(pair[0], pair[1]), pair[0])
+		require.False(t, parts{}.SameExpression(impl{}.Migrations(), pair[0], pair[1]), pair[0])
 	}
 }

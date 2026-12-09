@@ -33,9 +33,12 @@ func (c CreateSchema) String() string { return "create schema " + c.Name }
 
 // CreateTable creates a table with its columns, primary key, unique
 // constraints, and checks. Its indexes and foreign keys are separate changes.
+// IfMissing creates it only if no table of the name exists, as the history
+// table is.
 type CreateTable struct {
 	quiet
-	Table *Table
+	Table     *Table
+	IfMissing bool
 }
 
 // String implements Change.

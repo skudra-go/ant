@@ -7,8 +7,6 @@ import (
 	"github.com/skudra-go/ant/schema"
 )
 
-var _ schema.ExternalTypes = impl{}
-
 // externalType reads the type a column's type names, or the element of an
 // array of one: its name, schema, kind, and the extension that makes it. A name
 // the server does not know reads no row.
@@ -38,8 +36,9 @@ var typeKinds = map[string]string{
 // column's type is, as the connection's search path finds it, which is how a
 // migration's CREATE TABLE would. A type in pg_catalog or information_schema is
 // PostgreSQL's own, and an enum of s is one s creates.
-func (d impl) ExternalTypes(
+func (parts) ExternalTypes(
 	ctx context.Context,
+	d *schema.Dialect,
 	q schema.Querier,
 	s *schema.Schema,
 ) ([]schema.ExternalType, error) {

@@ -139,7 +139,7 @@ func prWorld(tables ...*schema.Table) *schema.Schema {
 // ---------------------------------------------------------------- sandbox
 
 type prSandbox struct {
-	d     schema.Dialect
+	d     *schema.Dialect
 	admin *sql.DB
 	db    *sql.DB
 	main  string
@@ -257,7 +257,7 @@ func (sb *prSandbox) wipe(t *testing.T, named []string) {
 // transaction unless the plan has statements that cannot run in one.
 func (sb *prSandbox) exec(plan *schema.Plan, script string) error {
 	ctx := context.Background()
-	statements := sb.d.Split(script)
+	statements := sb.d.Runner.Split(sb.d, script)
 
 	if plan != nil && plan.Online() {
 		for _, s := range statements {
@@ -301,7 +301,7 @@ func (sb *prSandbox) create(s *schema.Schema) error {
 }
 
 func (sb *prSandbox) inspect(names []string) (*schema.Schema, error) {
-	return sb.d.Inspect(context.Background(), sb.db, names)
+	return sb.d.Inspector.Inspect(context.Background(), sb.d, sb.db, names)
 }
 
 // drift mirrors `migrate drift`: the live database against the models as the
@@ -315,12 +315,12 @@ func (sb *prSandbox) drift(to *schema.Schema) (*schema.Plan, error) {
 	}
 	defer conn.Close()
 
-	canonical, err := sb.d.Canonical(ctx, conn, to)
+	canonical, err := sb.d.Inspector.Canonical(ctx, sb.d, conn, to)
 	if err != nil {
 		return nil, err
 	}
 
-	live, err := sb.d.Inspect(ctx, conn, to.Schemas)
+	live, err := sb.d.Inspector.Inspect(ctx, sb.d, conn, to.Schemas)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +331,7 @@ func (sb *prSandbox) drift(to *schema.Schema) (*schema.Plan, error) {
 }
 
 // prReconcile is migrate's reconcile, copied.
-func prReconcile(d schema.Dialect, live, expected *schema.Schema) {
+func prReconcile(d *schema.Dialect, live, expected *schema.Schema) {
 	live.Enums = slices.DeleteFunc(
 		live.Enums,
 		func(e *schema.Enum) bool { return expected.Enum(e.Name) == nil },
@@ -343,7 +343,7 @@ func prReconcile(d schema.Dialect, live, expected *schema.Schema) {
 	)
 
 	same := func(have *string, want string) {
-		if *have != want && d.SameExpression(*have, want) {
+		if *have != want && d.Inspector.SameExpression(d, *have, want) {
 			*have = want
 		}
 	}
@@ -512,7 +512,7 @@ func prFill(p string, in []string) []string {
 // planChecks is everything that needs no database.
 func planChecks(
 	t *testing.T,
-	d schema.Dialect,
+	d *schema.Dialect,
 	from, to *schema.Schema,
 	renames, forbid []string,
 ) (*schema.Plan, string, bool) {
@@ -553,7 +553,7 @@ func planChecks(
 
 	var split []string
 
-	for _, s := range d.Split(script) {
+	for _, s := range d.Runner.Split(d, script) {
 		split = append(split, prCode(s))
 	}
 

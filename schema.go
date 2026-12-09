@@ -295,7 +295,7 @@ func sameTable(list []*meta.Model) error {
 
 // schemaBuilder turns configured models into a schema.
 type schemaBuilder struct {
-	d     schema.Dialect
+	d     *schema.Dialect
 	out   *schema.Schema
 	owner map[*meta.Model]*schema.Table
 	keys  map[string]*foreignKey
@@ -311,7 +311,11 @@ type foreignKey struct {
 	skip, noIndex bool
 }
 
-func buildSchema(d schema.Dialect, db any) (*schema.Schema, error) {
+func buildSchema(d *schema.Dialect, db any) (*schema.Schema, error) {
+	if err := d.Need("a schema from the models", schema.PartNames, schema.PartTypes); err != nil {
+		return nil, err
+	}
+
 	list, err := models(db)
 	if err != nil {
 		return nil, err
@@ -319,7 +323,7 @@ func buildSchema(d schema.Dialect, db any) (*schema.Schema, error) {
 
 	b := &schemaBuilder{
 		d:     d,
-		out:   &schema.Schema{Format: schema.Format, Dialect: d.Name()},
+		out:   &schema.Schema{Format: schema.Format, Dialect: d.Name},
 		owner: map[*meta.Model]*schema.Table{},
 		keys:  map[string]*foreignKey{},
 	}
@@ -409,8 +413,21 @@ func (b *schemaBuilder) table(m *meta.Model) error {
 
 		t.Columns = append(t.Columns, c)
 
-		if e := f.Storage.Enum; e != nil && b.out.Enum(e.Name) == nil {
-			b.out.Enums = append(b.out.Enums, &schema.Enum{Name: e.Name, Values: e.Values})
+		if e := f.Storage.Enum; e != nil {
+			held := b.d.Types.Enum(b.d, f.Column, &schema.Enum{Name: e.Name, Values: e.Values})
+
+			if held.Named && b.out.Enum(e.Name) == nil {
+				b.out.Enums = append(b.out.Enums, &schema.Enum{Name: e.Name, Values: e.Values})
+			}
+
+			// A database with no enum type checks the values instead, when the
+			// column holds the enum rather than a type a model gave it.
+			if held.Check != "" && f.Storage.Type == e.Name {
+				t.Checks = append(t.Checks, &schema.Check{
+					Name: schema.CheckName(b.d, t.Name, f.Column),
+					Expr: held.Check,
+				})
+			}
 		}
 
 		if q := f.Storage.Sequence; q != nil && b.out.Sequence(q.Name) == nil {
@@ -625,15 +642,20 @@ func (b *schemaBuilder) column(m *meta.Model, f *meta.Field) (*schema.Column, er
 		Comment:   storage.Comment,
 	}
 
+	label := m.Type.Name() + "." + f.Name
+
 	if q := storage.Sequence; q != nil {
-		c.Default = "nextval('" + strings.ReplaceAll(typeName(b.d, q.Name), "'", "''") + "')"
+		next, err := b.d.Types.NextValue(b.d, q.Name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrBadSchema, label, err)
+		}
+
+		c.Default = next
 	}
 
 	if e := storage.Enum; e != nil && c.Type == e.Name {
-		c.Type = typeName(b.d, e.Name)
+		c.Type = b.d.Types.Enum(b.d, f.Column, &schema.Enum{Name: e.Name, Values: e.Values}).Type
 	}
-
-	label := m.Type.Name() + "." + f.Name
 
 	if c.Type == "" {
 		c.Type = b.columnType(generatedKey(f, valueType), storage)
@@ -658,25 +680,6 @@ func (b *schemaBuilder) column(m *meta.Model, f *meta.Field) (*schema.Column, er
 	return c, nil
 }
 
-// typeName writes the name of an enum or a sequence where a column uses it, as
-// CREATE TYPE and CREATE SEQUENCE named it: quoted. PostgreSQL folds a name
-// without quotes to lower case, so a column of type UserStatus looked for
-// userstatus, which did not exist (#100). A lower-case name stays as it is,
-// as the database gives it back.
-func typeName(d schema.Dialect, name string) string {
-	plain := name != ""
-
-	for i, r := range name {
-		plain = plain && (r == '_' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9')
-	}
-
-	if plain {
-		return name
-	}
-
-	return d.Quote(name)
-}
-
 // generatedKey returns the type a key the database generates is stored as. An
 // identity is a smallint, integer or bigint, and counts up from 1, so a uint64
 // key of one is bigint, which holds every value it gives, where any other
@@ -695,16 +698,16 @@ func (b *schemaBuilder) columnType(t reflect.Type, s meta.Storage) string {
 
 // columnTypeFor returns the database type of a field, or "" if there is no
 // obvious one.
-func columnTypeFor(d schema.Dialect, t reflect.Type, s meta.Storage) string {
+func columnTypeFor(d *schema.Dialect, t reflect.Type, s meta.Storage) string {
 	if s.Type != "" {
 		return s.Type
 	}
 
 	if typed, ok := reflect.New(t).Interface().(schema.Typed); ok {
-		return typed.ColumnType(d.Name())
+		return typed.ColumnType(d.Name)
 	}
 
-	out, _ := d.ColumnType(t, schema.Facets{
+	out, _ := d.Types.ColumnType(d, t, schema.Facets{
 		Length:    s.Length,
 		Fixed:     s.Fixed,
 		Precision: s.Precision,
@@ -1222,19 +1225,49 @@ func (b *schemaBuilder) pivot(m *meta.Model, r *meta.Relation, link meta.Link) e
 	return nil
 }
 
-// ddl returns the context's dialect and the schema its models describe.
-func (c *Context) ddl() (schema.Dialect, *schema.Schema, error) {
-	s := c.state
-	if s == nil {
-		return nil, nil, ErrNotOpen
+// migrationsOf returns the migration support that options give, with
+// WithMigrations, or else the dialect's own.
+func migrationsOf(d dialect.Dialect, s settings) (*schema.Dialect, error) {
+	if s.migrations != nil {
+		return s.migrations, nil
 	}
 
-	d, err := schema.Of(s.dialect)
+	return schema.Of(d)
+}
+
+// MigrationsOf returns the migration support that a context opened on d with
+// these options has: the one WithMigrations gives, or else d's own, from
+// schema.Of. It needs no connection, for a program that works with migrations
+// before it opens a context.
+func MigrationsOf(d dialect.Dialect, options ...Option) (*schema.Dialect, error) {
+	configured := defaultSettings()
+	for _, option := range options {
+		option(&configured)
+	}
+
+	return migrationsOf(d, configured)
+}
+
+// Migrations returns the context's migration support: the one WithMigrations
+// gave it, or else its dialect's own, from schema.Of. It reports
+// schema.ErrUnsupported for a dialect that has none.
+func (c *Context) Migrations() (*schema.Dialect, error) {
+	if c.state == nil {
+		return nil, ErrNotOpen
+	}
+
+	return migrationsOf(c.state.dialect, c.state.settings)
+}
+
+// ddl returns the context's migration support and the schema its models
+// describe.
+func (c *Context) ddl() (*schema.Dialect, *schema.Schema, error) {
+	d, err := c.Migrations()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	target, err := buildSchema(d, s.self)
+	target, err := buildSchema(d, c.state.self)
 
 	return d, target, err
 }
@@ -1249,13 +1282,17 @@ func (c *Context) EnsureCreated(ctx context.Context) error {
 		return err
 	}
 
+	if err := d.Need("EnsureCreated", schema.PartDDL, schema.PartInspector); err != nil {
+		return err
+	}
+
 	// Inspect names the default schema "", which a model may name outright.
 	target, err = liveschema.Relative(ctx, d, c.state.exec, target)
 	if err != nil {
 		return err
 	}
 
-	live, err := d.Inspect(ctx, c.state.exec, target.Schemas)
+	live, err := d.Inspector.Inspect(ctx, d, c.state.exec, target.Schemas)
 	if err != nil {
 		return err
 	}
@@ -1299,6 +1336,10 @@ func (c *Context) EnsureCreated(ctx context.Context) error {
 func (c *Context) EnsureDeleted(ctx context.Context) error {
 	d, target, err := c.ddl()
 	if err != nil {
+		return err
+	}
+
+	if err := d.Need("EnsureDeleted", schema.PartDDL); err != nil {
 		return err
 	}
 

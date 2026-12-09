@@ -91,7 +91,7 @@ func TestColumnTypeForNativeTypes(t *testing.T) {
 
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, ok := impl{}.ColumnType(c.t, c.f)
+			got, ok := parts{}.ColumnType(impl{}.Migrations(), c.t, c.f)
 			require.True(t, ok)
 			require.Equal(t, c.want, got)
 		})
@@ -113,7 +113,7 @@ func TestColumnTypeForSlicesItCannotKnow(t *testing.T) {
 		"a type named Decimal, not it": reflect.TypeFor[struct{ Decimal int }](),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, ok := impl{}.ColumnType(typ, schema.Facets{})
+			got, ok := parts{}.ColumnType(impl{}.Migrations(), typ, schema.Facets{})
 			require.False(t, ok, got)
 		})
 	}
@@ -123,7 +123,7 @@ func TestColumnTypeForSlicesItCannotKnow(t *testing.T) {
 // it, where PostgreSQL has no cast. TestUpgradeConvertsWhatAntStored runs these.
 func TestAlterColumnConvertsEarlierDefaults(t *testing.T) {
 	alter := func(from, to string) string {
-		out, err := impl{}.Statements(schema.AlterColumn{
+		out, err := impl{}.Migrations().Statements(schema.AlterColumn{
 			Table: schema.Ref{Name: "hooks"},
 			From:  &schema.Column{Name: "v", Type: from},
 			To:    &schema.Column{Name: "v", Type: to},

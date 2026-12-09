@@ -1,12 +1,16 @@
 package postgres
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/skudra-go/ant/schema"
+)
 
 // Split separates a script into statements. It understands quotes, comments,
 // dollar quoting, parentheses, and BEGIN ATOMIC bodies, so a semicolon inside any
 // of them stays in its statement. Comments before a statement stay with it, and
 // a piece holding only comments is dropped.
-func (impl) Split(script string) []string {
+func (parts) Split(d *schema.Dialect, script string) []string {
 	var out []string
 
 	start, depth, atomic := 0, 0, 0

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
@@ -235,9 +236,13 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 
 		return q
 	}
-	// Casts tell PostgreSQL what a bound value is. A dialect with no column types
-	// takes that from the values.
-	d, err := schema.Of(s.dialect)
+	// Casts tell PostgreSQL what a bound value is. A dialect with no column
+	// types, or one that says it needs no casts, takes that from the values.
+	d, err := migrationsOf(s.dialect, s.settings)
+	if err == nil && (d.Types == nil || dialect.SyntaxOf(s.dialect).UntypedValues) {
+		err = schema.ErrUnsupported
+	}
+
 	if err != nil && !errors.Is(err, schema.ErrUnsupported) {
 		q.fail(err)
 
