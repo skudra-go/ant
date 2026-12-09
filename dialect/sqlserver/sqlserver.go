@@ -104,6 +104,14 @@ func state(err error) string {
 		return "23502"
 	case 1205:
 		return "40P01"
+	case 1222: // lock request timeout
+		return "55P03"
+	case 2628, 8152: // string or binary data would be truncated
+		return "22001"
+	case 220, 8115: // arithmetic overflow
+		return "22003"
+	case 241: // conversion failed for a date or time string
+		return "22007"
 	case 208: // invalid object name
 		return "42P01"
 	}
