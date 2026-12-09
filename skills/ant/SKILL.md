@@ -295,7 +295,7 @@ every database, and pass values as arguments, never in the text:
 
 ```go
 rows, err := ant.Raw[User](db, `SELECT * FROM users WHERE age > ?`, 18).All(ctx) // []User
-countPtr, err := ant.Raw[int](db, `SELECT count(*) FROM users`).First(ctx) // *int
+countPtr, err := ant.Raw[int](db, `SELECT count(*) FROM users`).First(ctx)       // *int
 ```
 
 ## Writes
@@ -339,16 +339,16 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   `ant.KindUnavailable`, `ant.KindCanceled` or `ant.KindInternal`, from the
   SQLSTATE or the sentinel:
 
-  ```go
-  switch ant.KindOf(err) {
-  case ant.KindNotFound: // 404
-  case ant.KindInvalid: // 400
-  case ant.KindConflict: // 409
-  case ant.KindRetry, ant.KindUnavailable: // 503
-  case ant.KindCanceled: // the client stopped waiting
-  default: // ant.KindInternal: log it as a server bug, 500
-  }
-  ```
+```go
+switch ant.KindOf(err) {
+case ant.KindNotFound: // 404
+case ant.KindInvalid: // 400
+case ant.KindConflict: // 409
+case ant.KindRetry, ant.KindUnavailable: // 503
+case ant.KindCanceled: // the client stopped waiting
+default: // ant.KindInternal: log it as a server bug, 500
+}
+```
 
 ## Change tracking and sessions
 
@@ -468,13 +468,12 @@ that does not exist gives `ant.SQLState(err) == "42P01"` on every database.
 ## Databases
 
 PostgreSQL has everything. MySQL, MariaDB, SQLite and SQL Server have queries,
-writes, relations, tracking and transactions, but **no migrations and no
-`EnsureCreated`**: create their tables with your own SQL or tool. Some features vary:
+writes, relations, tracking, transactions and migrations. Some features vary:
 SQL Server has no upsert (use `ant.Merge`), `MERGE` needs PostgreSQL 15 or SQL Server,
 `UpdateReturning` is not on MySQL or MariaDB. When unsure, fetch
 <https://skudra.net/reference/databases.md>.
 
-## Migrations (PostgreSQL)
+## Migrations
 
 Structs are the source of truth. `diff` writes a plain SQL file from what changed;
 `up` applies it. There are no down migrations: undo with a new migration. The tool is
@@ -497,7 +496,16 @@ func main() {
 }
 ```
 
-If the application opens with `ant.WithNaming` or `ant.WithConvention`, pass the same options in `migrate.Config{Options: ...}`, or the migrations use the default names.
+Pass the dialect the application uses: `mysql.Dialect`, `sqlite.Dialect` and the rest
+work the same way. If the application opens with `ant.WithNaming`, `ant.WithConvention`
+or `ant.WithMigrations`, pass the same options in `migrate.Config{Options: ...}`, or the
+migrations use the default names and types.
+
+What a database lacks, `diff` refuses with `schema.ErrUnsupported` and the reason. On
+MySQL and MariaDB a file that changes tables runs without a transaction (`diff` marks
+it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
+`migrate repair`. On SQLite most column changes rebuild the table; that long file is
+expected.
 
 ```bash
 go run ./cmd/migrate diff add_bio   # writes migrations/versions/0002_add_bio.up.sql

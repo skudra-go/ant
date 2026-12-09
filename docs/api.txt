@@ -69,6 +69,7 @@ ant: func (c *Context) Dialect() dialect.Dialect
 ant: func (c *Context) EnsureCreated(ctx context.Context) error
 ant: func (c *Context) EnsureDeleted(ctx context.Context) error
 ant: func (c *Context) HasChanges(ctx context.Context) (bool, error)
+ant: func (c *Context) Migrations() (*schema.Dialect, error)
 ant: func (c *Context) Release(ctx context.Context, name string) error
 ant: func (c *Context) Rollback() error
 ant: func (c *Context) RollbackTo(ctx context.Context, name string) error
@@ -458,6 +459,7 @@ ant: func MaxOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error)
 ant: func MaxRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[V]]
 ant: func Max[V any](field *V) Expr[V]
 ant: func Merge[T, S any](t *Table[T], source *Query[S], on ...Cond) *Merger[T]
+ant: func MigrationsOf(d dialect.Dialect, options ...Option) (*schema.Dialect, error)
 ant: func MinOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error)
 ant: func MinRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[V]]
 ant: func Min[V any](field *V) Expr[V]
@@ -524,6 +526,7 @@ ant: func WithEvents(e Events) Option
 ant: func WithInterceptor(i Interceptor) Option
 ant: func WithLogger(logger *slog.Logger, options ...LogOption) Option
 ant: func WithLooseScan() Option
+ant: func WithMigrations(m *schema.Dialect) Option
 ant: func WithNaming(naming Naming) Option
 ant: func WithNow(now func() time.Time) Option
 ant: func WithReplicas(pools ...*sql.DB) Option
@@ -879,9 +882,16 @@ qb: type Update
 qb: type Values
 qb: type When
 qb: type Window
+schema: const DeferForeignKeys
 schema: const Format
 schema: const Generated
 schema: const NoTransaction
+schema: const PartDDL
+schema: const PartInspector
+schema: const PartNames
+schema: const PartRunner
+schema: const PartTypes
+schema: func (RebuildTable) DefersForeignKeys() bool
 schema: func (c AddCheck) String() string
 schema: func (c AddCheck) Warning() string
 schema: func (c AddColumn) String() string
@@ -918,6 +928,9 @@ schema: func (c DropSequence) String() string
 schema: func (c DropTable) String() string
 schema: func (c DropTable) Warning() string
 schema: func (c MoveTable) String() string
+schema: func (c RebuildTable) Copied(d *Dialect) (columns, values []string)
+schema: func (c RebuildTable) String() string
+schema: func (c RebuildTable) Warning() string
 schema: func (c RemoveEnumValue) String() string
 schema: func (c RemoveEnumValue) Warning() string
 schema: func (c RenameColumn) String() string
@@ -931,11 +944,20 @@ schema: func (c Repartition) String() string
 schema: func (c Repartition) Warning() string
 schema: func (c SetColumnComment) String() string
 schema: func (c SetTableComment) String() string
+schema: func (d *Dialect) List(names []string) string
+schema: func (d *Dialect) Literal(value any) string
+schema: func (d *Dialect) MaxIdentifier() int
+schema: func (d *Dialect) Need(what string, parts ...Part) error
+schema: func (d *Dialect) Quote(name string) string
+schema: func (d *Dialect) Statements(c Change) ([]string, error)
+schema: func (d *Dialect) Table(ref Ref) string
 schema: func (h Hint) Change() Change
 schema: func (h Hint) Flag() string
 schema: func (h Hint) String() string
 schema: func (p *Plan) Empty() bool
+schema: func (p *Plan) From() *Schema
 schema: func (p *Plan) Online() bool
+schema: func (p *Plan) To() *Schema
 schema: func (p *Plan) Warnings() []string
 schema: func (r Ref) String() string
 schema: func (s *Schema) Clone() *Schema
@@ -947,19 +969,24 @@ schema: func (s *Schema) Table(ref Ref) *Table
 schema: func (t *Table) Column(name string) *Column
 schema: func (t *Table) Ref() Ref
 schema: func (v *View) Ref() Ref
-schema: func Backfill(d Dialect, p *Plan)
-schema: func CheckNames(d Dialect, c Change) error
+schema: func Backfill(d *Dialect, p *Plan)
+schema: func CheckName(d *Dialect, table string, columns ...string) string
+schema: func CheckNames(d *Dialect, c Change) error
 schema: func Comment(text string) string
 schema: func Decode(data []byte) (*Schema, error)
 schema: func Diff(from, to *Schema, renames ...string) (*Plan, error)
-schema: func ForeignKeyName(d Dialect, table string, columns ...string) string
-schema: func IndexName(d Dialect, table string, columns ...string) string
+schema: func ForeignKeyName(d *Dialect, table string, columns ...string) string
+schema: func IndexName(d *Dialect, table string, columns ...string) string
+schema: func NoDeferral(d *Dialect) error
 schema: func NullsOrder(desc, first bool) string
-schema: func Of(d any) (Dialect, error)
-schema: func PrimaryKeyName(d Dialect, table string) string
-schema: func Script(d Dialect, p *Plan) (string, error)
-schema: func Statements(d Dialect, p *Plan) ([]string, error)
-schema: func UniqueName(d Dialect, table string, columns ...string) string
+schema: func Of(d any) (*Dialect, error)
+schema: func PrimaryKeyName(d *Dialect, table string) string
+schema: func Rebuild(p *Plan, changes []Change, inPlace func(Change) bool) []Change
+schema: func Reconcile(d *Dialect, live, expected *Schema)
+schema: func Script(d *Dialect, p *Plan) (string, error)
+schema: func Statements(d *Dialect, p *Plan) ([]string, error)
+schema: func TableOf(c Change) (Ref, bool)
+schema: func UniqueName(d *Dialect, table string, columns ...string) string
 schema: type AddCheck
 schema: type AddColumn
 schema: type AddEnumValue
@@ -976,6 +1003,8 @@ schema: type CreateIndex
 schema: type CreateSchema
 schema: type CreateSequence
 schema: type CreateTable
+schema: type DDL
+schema: type Deferring
 schema: type Dialect
 schema: type DropColumn
 schema: type DropConstraint
@@ -986,22 +1015,26 @@ schema: type DropPrimaryKey
 schema: type DropSequence
 schema: type DropTable
 schema: type Enum
+schema: type EnumColumn
 schema: type ExternalType
-schema: type ExternalTypes
 schema: type Facets
 schema: type Failure
 schema: type ForeignKey
 schema: type Hint
 schema: type Index
 schema: type IndexPart
+schema: type Inspector
 schema: type Key
 schema: type MoveTable
+schema: type Names
 schema: type Online
+schema: type Part
 schema: type Partition
 schema: type Plan
+schema: type Provider
 schema: type Querier
+schema: type RebuildTable
 schema: type Ref
-schema: type RelationColumns
 schema: type RemoveEnumValue
 schema: type RenameColumn
 schema: type RenameConstraint
@@ -1010,6 +1043,7 @@ schema: type RenameIndex
 schema: type RenameTable
 schema: type ReorderEnum
 schema: type Repartition
+schema: type Runner
 schema: type Schema
 schema: type Sequence
 schema: type SetColumnComment
@@ -1018,10 +1052,11 @@ schema: type Summary
 schema: type Table
 schema: type TableSummary
 schema: type Typed
+schema: type Types
 schema: type View
 schema: var ErrNewerFormat
 schema: var ErrUnsupported
-secure: func (Value[V]) ColumnType(string) string
+secure: func (Value[V]) ColumnType(dialect string) string
 secure: func (Value[V]) MarshalJSON() ([]byte, error)
 secure: func (Value[V]) String() string
 secure: func (s *Value[V]) Scan(src any) error

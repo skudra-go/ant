@@ -15,7 +15,7 @@ tests: [tests/features/README.md]
 
 **In short:** Feature examples run on PostgreSQL only, each test in its own schema.
 
-> **Note.** Still PostgreSQL-only: fixture.Each uses testdb.ForOnly postgres; per-test schema in testdb.go isolate.
+> **Note.** Still PostgreSQL-only: fixture.Each uses testdb.ForOnly postgres; per-test schema in testdb.go isolate. The exception is `tests/features/migrations`, which runs on every database in `ANT_TEST_DATABASES` ([decision 193](193-migrations-run-on-every-database.md)).
 
 ## Decision
 

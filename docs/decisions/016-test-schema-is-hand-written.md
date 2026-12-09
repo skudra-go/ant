@@ -15,7 +15,7 @@ tests: [tests/conformance_test.go]
 
 **In short:** The test schema for every database is written by hand in internal/testdb, not generated from migrations.
 
-> **Note.** Migrations still exist only for PostgreSQL (docs/databases.md), so the hand-written schema remains.
+> **Note.** Migrations run on every database since [decision 193](193-migrations-run-on-every-database.md). The hand-written schema remains: it is what the cross-database suite checks the queries against, and generating it from models is a separate change.
 
 ## Decision
 

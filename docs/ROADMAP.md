@@ -433,7 +433,7 @@ The work keeps to these. A change that breaks one needs a decision.
 
 ## Schema and migrations
 
-The model is defined in [decision 11](decisions/011-migration-model.md). The guide is [migrations](https://skudra.net/migrations/overview). Everything here works on PostgreSQL. Other dialects implement `schema.Dialect`, and return `schema.ErrUnsupported` until then.
+The model is defined in [decision 11](decisions/011-migration-model.md). The guide is [migrations](https://skudra.net/migrations/overview). Everything here works on all five databases, except what one lacks, which `diff` refuses with `schema.ErrUnsupported` ([databases](databases.md#migrations)).
 
 - [x] Schema model built from struct metadata
 - [x] Schema snapshot file: `migrations/versions/schema.snapshot.json`
@@ -473,7 +473,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Skip a migration through configuration
 - [x] Online index creation options: `.Concurrently()`
 - [ ] Instant column and DDL locking options on MySQL
-  - Skipped: MySQL only. PostgreSQL migrations are shipped, and `schema.Dialect` is where this goes when MySQL migrations exist.
+  - Skipped: MySQL picks `INSTANT` or `INPLACE` itself where it can, and a migration that names an algorithm fails on a server that cannot use it. A hand-written migration can still add `ALGORITHM=INSTANT`.
 - [x] Seeding: `migrate.Seeder` and `go run ./cmd/migrate seed`
 - [x] Seed as repeatable SQL in `migrations/code`
 - [x] Mute hooks while seeding
@@ -485,15 +485,17 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Accept the models with no migration: `migrate snapshot`
 - [x] Replaceable SQL generation: `migrate.Config{Render: fn}`
 - [x] Automatic index on foreign keys, removed with `.NoIndex()`
+- [x] Migrations on MySQL, MariaDB, SQLite and SQL Server
+- [x] Migration support made of replaceable parts: `ant.WithMigrations`, checked with `schema/schematest`
 
 ## Database support
 
 - [x] `Dialect` interface
 - [x] PostgreSQL dialect
 - [x] MySQL dialect
-  - Queries, writes, relations, tracking, and transactions, tested on 8.4 by the conformance suite. No migrations, so it stays behind PostgreSQL. See [databases](databases.md).
+  - Queries, writes, relations, tracking, transactions and migrations, tested on 8.4 by the conformance suite and the migration tests. See [databases](databases.md).
 - [x] MariaDB dialect
-  - Queries, writes, relations, tracking, and transactions, tested on 11.8 by the conformance suite. No migrations, so it stays behind PostgreSQL. See [databases](databases.md).
+  - Queries, writes, relations, tracking, transactions and migrations, tested on 11.8 by the conformance suite and the migration tests. See [databases](databases.md).
 - [x] SQLite dialect
   - Same scope, tested through modernc.org/sqlite.
 - [x] SQL Server dialect
@@ -501,8 +503,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] `LastInsertId` key retrieval where `RETURNING` is missing
 - [x] SQL Server `OUTPUT` key retrieval
 - [x] Dialect-specific paging: `LIMIT`, `OFFSET FETCH`
-- [ ] Dialect type mapping
-  - Skipped: Go values reach these databases through their drivers without it. Mapping Go types to column types only matters for generating DDL, which is `schema.Dialect`, and the owner chose to do migrations on PostgreSQL first. `EnsureCreated` and `SchemaOf` report `schema.ErrUnsupported` on the others.
+- [x] Dialect type mapping: each dialect's `schema.Types` ([decision 194](decisions/194-column-types-per-database.md))
 - [x] Database error classification: `ant.IsUniqueViolation`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsRetryable`
 - [x] What an error means to a caller, for a handler's status: `ant.KindOf`
 - [x] Dialect capability flags with clear errors: `dialect.Supports`, `ant.ErrUnsupported`

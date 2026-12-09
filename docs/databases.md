@@ -1,6 +1,6 @@
 # Databases
 
-ant runs on five databases. PostgreSQL has everything. The others run queries, writes, relations, change tracking, and transactions, but have no migrations yet.
+ant runs on five databases. PostgreSQL has everything. The others run queries, writes, relations, change tracking, transactions and migrations, and lack some of PostgreSQL's features, which the table and the sections below list.
 
 | | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
 | --- | --- | --- | --- | --- | --- |
@@ -8,8 +8,10 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 | Dialect | `postgres.Dialect` | `mysql.Dialect` | `mysql.MariaDB` | `sqlite.Dialect` | `sqlserver.Dialect` |
 | Driver name | `pgx` | `mysql` | `mysql` | `sqlite` | `sqlserver` |
 | Queries, relations, tracking, transactions | Yes | Yes | Yes | Yes | Yes |
-| Migrations, `EnsureCreated`, `SchemaOf` | Yes | No | No | No | No |
-| Whole feature suite (`tests/features`) | Yes | No | No | No | No |
+| Migrations, `EnsureCreated`, `SchemaOf` | Yes | Yes | Yes | Yes | Yes |
+| A migration that changes tables runs in a transaction | Yes | No | No | Yes | Yes |
+| `migrate script` that runs each migration once | Yes | No | No | No | Yes |
+| Whole feature suite (`tests/features`) | Yes | Migrations | Migrations | Migrations | Migrations |
 | Conformance suite (`tests/conformance_test.go`) | Yes | Yes | Yes | Yes | Yes |
 | Concurrency suite (`tests/concurrency`) | Yes | Yes | Yes | Yes | Yes |
 | Upsert | Yes | Yes | Yes | Yes | No |
@@ -25,7 +27,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 | `ILike`, `FILTER`, `NULLS FIRST` | Native | Emulated | Emulated | `ILike` emulated | Emulated |
 | `Explain` | `EXPLAIN` | `EXPLAIN FORMAT=TREE`, from 8.0.16 | `EXPLAIN FORMAT=JSON`, from 10.1.2 | `EXPLAIN QUERY PLAN` details | No |
 
-Only PostgreSQL runs the whole feature suite, whose tables are written in its DDL. The conformance suite covers what the dialects write differently, on every database, but it is smaller, so expect rough edges off PostgreSQL that nobody has hit yet.
+Only PostgreSQL runs the whole feature suite, whose tables are written in its DDL; the others run its migrations section. The conformance suite covers what the dialects write differently, on every database, but it is smaller, so expect rough edges off PostgreSQL that nobody has hit yet.
 
 ## When something is missing
 
@@ -129,6 +131,29 @@ Error helpers mean the same everywhere. `ant.IsUniqueViolation` works on all fiv
 
 Before ant mapped them, a `time.Duration` was `bigint` and a `net.IP` and a `json.RawMessage` were `bytea`. The next `diff` changes such a column, and converts its values as ant stored them: nanoseconds to an interval, the bytes of an address to `inet`, and JSON text to `jsonb`. To keep the column as it is, name its type, as `b.Column(&Hooks.Timeout).Type("bigint")`: the values read back from it as before.
 
+## Migrations
+
+`diff`, `up`, `drift`, `script`, `EnsureCreated` and `SchemaOf` work on every database. What one cannot do, `diff` refuses with `schema.ErrUnsupported` and the reason, when it writes the file, not when it runs. Decisions [193](decisions/193-migrations-run-on-every-database.md) to [197](decisions/197-sql-server-defaults-dependents-and-identity.md) give the reasons.
+
+| | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
+| --- | --- | --- | --- | --- | --- |
+| Enums | A type | `ENUM(...)` | `ENUM(...)` | Text and a `CHECK` | `nvarchar` and a `CHECK` |
+| Sequences | Yes | No | No | No | Yes |
+| Partial indexes | Yes | No | No | Yes | Yes |
+| Expression indexes | Yes | Yes | No | Yes | No |
+| `INCLUDE` columns | Yes | No | No | No | Yes |
+| Comments | Yes | Yes | Yes | Ignored | `MS_Description` |
+| Schemas | Yes | Yes | Yes | No | Yes |
+| A column that gains or loses identity | Yes | Yes | Yes | Rebuilds the table | No |
+
+**MySQL and MariaDB** commit around every statement that changes a table, so no transaction can hold a migration that has one. `diff` writes such a file with `-- ant:no-transaction` and a comment that says so. If it fails partway, what ran stays: `up` records the file as failed and names the statement, and refuses to go on until you finish the file by hand and run `migrate repair`. A file that only changes rows keeps its transaction.
+
+**SQLite** changes a column's type, nullability, default, key or checks by rebuilding the table, the way [SQLite's documentation](https://www.sqlite.org/lang_altertable.html#otheralter) gives: a new table, the rows copied, the old one dropped and the new one renamed. The file says so in a comment, and runs with foreign keys off, checking every row before it commits. SQLite cannot rename a constraint, so `drift` compares constraints by what they say.
+
+**SQL Server** finds a default by its column, so a default made by hand, with a name SQL Server gave it, is dropped too. Changing a column's type drops the indexes, keys and checks on it, and makes them again after. A column cannot gain or lose `IDENTITY`. A unique constraint allows one `NULL`, where the other databases allow many.
+
+**Column types.** A `string` with no length is `varchar(255)` on MySQL and MariaDB and `nvarchar(255)` on SQL Server, which can index it; set a length, or a type, for more. A `uuid.UUID` is `char(36)` on all three. [Decision 194](decisions/194-column-types-per-database.md) has the whole table.
+
 ## Drivers
 
 Import a driver in your application. ant does not choose one for you, with one exception: `dialect/mysql` imports `go-sql-driver/mysql`, because it has no other way to read the driver's error numbers.
@@ -146,4 +171,4 @@ Use `parseTime=true` in a MySQL or MariaDB DSN: without it times come back as by
 
 ## Adding a dialect
 
-A dialect implements `dialect.Dialect`. Its `Render` calls `dialect.Render`, and its `Syntax` method lists what differs from PostgreSQL, so it states only its differences. See `dialect/sqlite/sqlite.go`, which is about 70 lines. `dialect.RegisterErrors` connects its error codes. Migrations are a separate interface, `schema.Dialect`.
+A dialect implements `dialect.Dialect`. Its `Render` calls `dialect.Render`, and its `Syntax` method lists what differs from PostgreSQL, so it states only its differences. See `dialect/sqlite/sqlite.go`, which is about 70 lines. `dialect.RegisterErrors` connects its error codes. Migrations are a separate value, `schema.Dialect`, made of five parts: Names, Types, DDL, Inspector and Runner. A dialect provides it with a `Migrations()` method, and a project can replace one part of a built-in dialect with `ant.WithMigrations`. `schema/schematest` checks the result on a live database ([decision 192](decisions/192-migration-support-is-made-of-replaceable-parts.md)).

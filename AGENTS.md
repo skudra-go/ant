@@ -49,7 +49,7 @@ ANT_TEST_DATABASES=postgres go test ./schema ./migrate .    # packages outside .
 | `internal/track` | the tracker: entries, snapshots, identity map, claims, rollback histories |
 | `internal/exec`, `internal/scan` | the executor every statement goes through; row scanning |
 | `qb`, `dialect`, `dialect/<name>` | the SQL AST; rendering, quoting, placeholders and per-database syntax |
-| `schema`, `migrate` | DDL model, diff and inspection (PostgreSQL); the migration engine and CLI |
+| `schema`, `migrate` | DDL model and diff; the parts each dialect implements (`schema.Dialect`) and their kit (`schema/schematest`); the migration engine and CLI |
 | `anttest`, `secure`, `ids`, `validate`, `metrics` | test helpers; encrypted values; ID generators; validation rules; metrics |
 | `contrib/otel`, `tools/antvet`, `tools/antfmt`, `tools/compare` | nested modules: tracing, the analyzer, the formatter, benchmarks against other ORMs |
 | `skills/ant/SKILL.md` | the skill that teaches coding agents ant's API |
@@ -71,7 +71,7 @@ ANT_TEST_DATABASES=postgres go test ./schema ./migrate .    # packages outside .
 
 A fix is complete when it holds along every axis below that applies. Most review findings are a sibling that was missed.
 
-- **Databases.** PostgreSQL, MySQL, MariaDB, SQLite, SQL Server. Quoting, placeholders (`$1`, `?`, `@p1`), `RETURNING` (PostgreSQL, SQLite, MariaDB) against `OUTPUT` and `LAST_INSERT_ID`, `OFFSET ... FETCH` (SQL Server needs an `ORDER BY`), upsert syntax (`ON CONFLICT`, `ON DUPLICATE KEY`, `MERGE`), `DEFAULT` in a `VALUES` list (not SQLite), booleans and times (UTC everywhere), collations, and MySQL error 1093 when a write reads its own table. PostgreSQL comes first. A bug only on another database, outside the task, becomes its own issue labelled `dialect: <name>`. Migrations exist on PostgreSQL only.
+- **Databases.** PostgreSQL, MySQL, MariaDB, SQLite, SQL Server. Quoting, placeholders (`$1`, `?`, `@p1`), `RETURNING` (PostgreSQL, SQLite, MariaDB) against `OUTPUT` and `LAST_INSERT_ID`, `OFFSET ... FETCH` (SQL Server needs an `ORDER BY`), upsert syntax (`ON CONFLICT`, `ON DUPLICATE KEY`, `MERGE`), `DEFAULT` in a `VALUES` list (not SQLite), booleans and times (UTC everywhere), collations, and MySQL error 1093 when a write reads its own table. PostgreSQL comes first. A bug only on another database, outside the task, becomes its own issue labelled `dialect: <name>`. Migrations run on all five; each dialect's DDL, inspector and runner live in `dialect/<name>`, and `tests/migration_support_test.go` runs the kit on each.
 - **Query shape.** `Where`, model filters (`IgnoreFilters`, `Unfiltered`), scopes, `Has`/`HasNone`/`Related`, `InSub`, `Exists`, joins, `Include`/`Load`, `Project`/`Select`/`Pluck`, aggregates, `GroupBy`/`Having`, set operations, CTEs, `FromRaw`/`FromFunc`; and the order they are chained in.
 - **Paging.** `Page`, `Pages`, `Chunk`, `ChunkByKey`, `Each`, `First`, `Single`, keyset paging, `Limit`/`Offset`.
 - **Write paths.** `Insert`, `Update`, `Delete`, `Upsert`, `Merge`; the bulk ones, `InsertMany`, `UpdateMany`, `InsertFrom`, `PrepareBulk`, split by `BatchSize` at the parameter limit; `*Returning`, `ToSQL`, `DryRun`; `Fields`, `Omit`, `InsertOnly`; `OnConflict`, `DoUpdate`, `DoNothing`; `FirstOrCreate`; soft deletes against `ForceDelete`, `WithDeleted`, `Restore`. The bulk path usually builds its SQL apart from the single one.

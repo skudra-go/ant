@@ -224,13 +224,13 @@ Four of the [example projects](https://skudra.net/examples) are much bigger than
 | | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Queries and writes | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Migrations | ✅ | | | | |
+| Migrations | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 PostgreSQL gets every feature first. [Databases](https://skudra.net/reference/databases) lists what each one lacks and how ant handles the differences.
 
 ## What's missing
 
-- Migrations are PostgreSQL only. On MySQL, MariaDB, SQLite and SQL Server, ant reads and writes, and you manage the schema with your own tool or plain SQL.
+- Migrations off PostgreSQL lack what each database lacks: MySQL and MariaDB cannot run a migration that changes tables in a transaction, SQLite rebuilds a table for most column changes, and [Databases](https://skudra.net/reference/databases) lists the rest.
 - The full test suite runs on PostgreSQL only. The other databases run a smaller one, so expect more rough edges there.
 - ant is pre-1.0, so the API can still change. Each release lists its breaking changes.
 
