@@ -218,7 +218,7 @@ func TestRelationsApply(t *testing.T) {
 		// Report reads is there.
 		p.write(
 			"code/reports.sql",
-			p.view("reports", "SELECT CAST(1 AS bigint) AS id, CAST(2 AS bigint) AS pages"),
+			p.view("reports", "SELECT 1 AS id, 2 AS pages"),
 		)
 
 		must[LibraryDB](p, "diff", "start")

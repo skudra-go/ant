@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -122,14 +123,18 @@ func TestRepeatableAfterVersioned(t *testing.T) {
 // Seed data is a good fit for code/: idempotent SQL that reruns when edited.
 func TestSeedAsRepeatableSQL(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
-		p.write("versions/0001_roles.up.sql", "CREATE TABLE roles (name text PRIMARY KEY);")
-		p.write("code/seed_roles.sql", "INSERT INTO roles VALUES ('admin') ON CONFLICT DO NOTHING;")
+		// Each database skips a row it has its own way.
+		seed := "INSERT INTO roles VALUES %s ON CONFLICT DO NOTHING;"
+
+		if p.target.Name == "mysql" || p.target.Name == "mariadb" {
+			seed = "INSERT IGNORE INTO roles VALUES %s;"
+		}
+
+		p.write("versions/0001_roles.up.sql", "CREATE TABLE roles (name varchar(50) PRIMARY KEY);")
+		p.write("code/seed_roles.sql", fmt.Sprintf(seed, "('admin')"))
 		must[V1DB](p, "up")
 
-		p.write(
-			"code/seed_roles.sql",
-			"INSERT INTO roles VALUES ('admin'), ('editor') ON CONFLICT DO NOTHING;",
-		)
+		p.write("code/seed_roles.sql", fmt.Sprintf(seed, "('admin'), ('editor')"))
 
 		must[V1DB](p, "up")
 		require.Equal(t, 2, scalar[int](p, "SELECT count(*) FROM roles"))

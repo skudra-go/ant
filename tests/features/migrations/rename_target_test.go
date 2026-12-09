@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/schema"
 )
 
 // Member is a table that a later version calls people.
@@ -70,7 +71,12 @@ func TestRenameTargets(t *testing.T) {
 			must[PeopleDB](p, "diff", "rename", "--rename", "members=people")
 
 			text := p.read("versions/0002_rename.up.sql")
-			require.Contains(t, text, `ALTER TABLE "members" RENAME TO "people";`)
+
+			rename, err := p.migrations().Statements(
+				schema.RenameTable{Table: schema.Ref{Name: "members"}, To: "people"},
+			)
+			require.NoError(t, err)
+			require.Contains(t, text, rename[0]+";")
 			require.NotContains(t, text, "DROP TABLE")
 
 			must[PeopleDB](p, "up")

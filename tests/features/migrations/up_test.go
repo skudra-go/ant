@@ -113,7 +113,8 @@ func TestUpWithExistingRows(t *testing.T) {
 }
 
 // A failed migration rolls back completely, says where it failed, and can run
-// again once fixed.
+// again once fixed. On MySQL and MariaDB, which commit each statement that
+// changes a table, it says what it left: see mysql_test.go.
 func TestFailedMigration(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write("versions/0001_good.up.sql", "CREATE TABLE first (id int);")
@@ -128,11 +129,7 @@ func TestFailedMigration(t *testing.T) {
 		_, err := run[V1DB](p, "up")
 
 		t.Run("the error names the migration and the line", func(t *testing.T) {
-			require.ErrorContains(
-				t,
-				err,
-				"migration 0002_bad failed and was rolled back, at line 3",
-			)
+			require.ErrorContains(t, err, "migration 0002_bad "+p.failedAt(3))
 
 			require.ErrorContains(t, err, "3 | INSERT INTO second (nope) VALUES (1);")
 		})
@@ -141,12 +138,16 @@ func TestFailedMigration(t *testing.T) {
 			require.NotEmpty(t, p.columns("first"))
 		})
 
-		t.Run("nothing of it remains", func(t *testing.T) {
-			require.Empty(t, p.columns("second"))
-		})
-
 		t.Run("nothing after it ran", func(t *testing.T) {
 			require.Empty(t, p.columns("third"))
+		})
+
+		if !p.rollsBack() {
+			return // the table it made stays: see mysql_test.go
+		}
+
+		t.Run("nothing of it remains", func(t *testing.T) {
+			require.Empty(t, p.columns("second"))
 		})
 
 		t.Run("a rolled-back failure leaves no mark, so fixing it is enough", func(t *testing.T) {
@@ -177,9 +178,13 @@ func TestFailedMigrationWithoutAPosition(t *testing.T) {
 		require.Error(t, err)
 
 		t.Run("the error names the line and the statement", func(t *testing.T) {
-			require.ErrorContains(t, err, "failed and was rolled back, at line 3")
+			require.ErrorContains(t, err, p.failedAt(3))
 			require.ErrorContains(t, err, "ALTER TABLE beta ADD COLUMN note text;")
 		})
+
+		if !p.rollsBack() {
+			return // alpha stays: see mysql_test.go
+		}
 
 		t.Run("nothing of it remains", func(t *testing.T) {
 			require.Empty(t, p.columns("alpha"))
@@ -208,7 +213,7 @@ func TestFailedMigrationUnderAComment(t *testing.T) {
 
 		_, err := run[V1DB](p, "up")
 		require.Error(t, err)
-		require.ErrorContains(t, err, "failed and was rolled back, at line 5")
+		require.ErrorContains(t, err, p.failedAt(5))
 		require.ErrorContains(t, err, "5 | ALTER TABLE beta ADD COLUMN note text;")
 	})
 }
@@ -231,7 +236,7 @@ func TestFailedMigrationWithAPositionUnderAComment(t *testing.T) {
 
 		_, err := run[V1DB](p, "up")
 		require.Error(t, err)
-		require.ErrorContains(t, err, "failed and was rolled back, at line 6")
+		require.ErrorContains(t, err, p.failedAt(6))
 		require.ErrorContains(t, err, "6 | ('abc'::int);")
 	})
 }
@@ -254,7 +259,7 @@ func TestFailedMigrationUnderABlockComment(t *testing.T) {
 
 		_, err := run[V1DB](p, "up")
 		require.Error(t, err)
-		require.ErrorContains(t, err, "failed and was rolled back, at line 6")
+		require.ErrorContains(t, err, p.failedAt(6))
 		require.ErrorContains(t, err, "6 | ALTER TABLE beta ADD COLUMN note text;")
 	})
 }
@@ -272,7 +277,7 @@ func TestFailedMigrationAfterABlockCommentOnItsLine(t *testing.T) {
 
 		_, err := run[V1DB](p, "up")
 		require.Error(t, err)
-		require.ErrorContains(t, err, "failed and was rolled back, at line 3")
+		require.ErrorContains(t, err, p.failedAt(3))
 	})
 }
 
@@ -292,7 +297,7 @@ func TestFailedMigrationWithAPositionUnderABlockComment(t *testing.T) {
 
 		_, err := run[V1DB](p, "up")
 		require.Error(t, err)
-		require.ErrorContains(t, err, "failed and was rolled back, at line 7")
+		require.ErrorContains(t, err, p.failedAt(7))
 		require.ErrorContains(t, err, "7 | ('abc'::int);")
 	})
 }

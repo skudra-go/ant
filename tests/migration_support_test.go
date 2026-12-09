@@ -14,6 +14,14 @@ import (
 // then checks the DDL refuses, or, for Ignores, leaves out without a word.
 var lacking = map[string][]schematest.Option{
 	"sqlite": {schematest.Lacks(schematest.Sequences), schematest.Ignores(schematest.Comments)},
+	"mysql":  {schematest.Lacks(schematest.Sequences, schematest.PartialIndexes)},
+	"mariadb": {
+		schematest.Lacks(
+			schematest.Sequences,
+			schematest.PartialIndexes,
+			schematest.ExpressionIndexes,
+		),
+	},
 }
 
 // Every database's migration support passes the same checks that a dialect of

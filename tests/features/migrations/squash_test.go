@@ -24,7 +24,7 @@ func TestSquash(t *testing.T) {
 			require.Equal(t, []string{"0003_baseline.up.sql"}, listFiles(p, "versions"))
 			text := p.read("versions/0003_baseline.up.sql")
 			require.Contains(t, text, "-- ant:replaces 0002")
-			require.Contains(t, text, `"bio" text`)
+			require.Contains(t, text, p.quoted(`"bio"`))
 		})
 
 		t.Run("it warns that hand-written SQL is not carried over", func(t *testing.T) {
@@ -43,7 +43,8 @@ func TestSquash(t *testing.T) {
 		})
 
 		t.Run("a new database runs it", func(t *testing.T) {
-			p.sql("DROP TABLE accounts; DROP TABLE ant_migrations")
+			p.sql("DROP TABLE accounts")
+			p.sql("DROP TABLE ant_migrations")
 			must[V2DB](p, "up")
 			require.Contains(t, p.columns("accounts"), "bio")
 			require.Contains(t, must[V2DB](p, "drift"), "No drift")
@@ -81,7 +82,7 @@ func TestSquashKeep(t *testing.T) {
 
 		text := p.read("versions/0003_everything.up.sql")
 		require.Contains(t, text, "CREATE TABLE by_hand")
-		require.Contains(t, text, `CREATE TABLE "accounts"`)
+		require.Contains(t, text, p.quoted(`CREATE TABLE "accounts"`))
 		must[V1DB](p, "up")
 		require.NotEmpty(t, p.columns("by_hand"))
 	})

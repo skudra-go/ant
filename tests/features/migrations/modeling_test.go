@@ -223,7 +223,9 @@ func TestCompositeForeignKey(t *testing.T) {
 		require.Contains(
 			t,
 			p.read("versions/0001_start.up.sql"),
-			`FOREIGN KEY ("order_id", "region") REFERENCES "sharded_orders" ("id", "region") ON DELETE CASCADE`,
+			p.quoted(
+				`FOREIGN KEY ("order_id", "region") REFERENCES "sharded_orders" ("id", "region") ON DELETE CASCADE`,
+			),
 		)
 
 		must[ShardDB](p, "up")

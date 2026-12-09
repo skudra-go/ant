@@ -24,7 +24,7 @@ func TestDiff(t *testing.T) {
 			require.Contains(
 				t,
 				p.read("versions/0001_create_accounts.up.sql"),
-				`CREATE TABLE "accounts"`,
+				p.quoted(`CREATE TABLE "accounts"`),
 			)
 
 			require.True(t, p.exists("versions/schema.snapshot.json"))
@@ -38,7 +38,7 @@ func TestDiff(t *testing.T) {
 		t.Run("a change writes only the difference", func(t *testing.T) {
 			must[V2DB](p, "diff", "add_bio_and_age")
 			text := p.read("versions/0002_add_bio_and_age.up.sql")
-			require.Contains(t, text, `"bio"`)
+			require.Contains(t, text, p.quoted(`"bio"`))
 
 			if p.postgres() {
 				require.Contains(t, text, `ALTER TABLE "accounts" ADD COLUMN "bio" text;`)
@@ -78,7 +78,7 @@ func TestRenames(t *testing.T) {
 			require.Contains(
 				t,
 				out,
-				`--   ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`,
+				p.quoted(`--   ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`),
 			)
 
 			if p.postgres() {
@@ -96,7 +96,7 @@ func TestRenames(t *testing.T) {
 			require.Contains(
 				t,
 				text,
-				`ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`,
+				p.quoted(`ALTER TABLE "accounts" RENAME COLUMN "name" TO "display_name";`),
 			)
 
 			require.NotContains(t, text, "DROP COLUMN")

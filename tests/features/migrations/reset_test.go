@@ -130,6 +130,12 @@ func TestFileBodyIsChecked(t *testing.T) {
 		}
 
 		t.Run("savepoints stay inside the transaction", func(t *testing.T) {
+			if !p.rollsBack() {
+				t.Skip(
+					"MySQL commits each CREATE TABLE, which ends the transaction and its savepoints",
+				)
+			}
+
 			p.write(
 				"versions/0001_savepoint.up.sql",
 				"SAVEPOINT s;\nCREATE TABLE audit_a (id int);\n"+

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
-	"github.com/skudra-go/ant/dialect/mysql"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/migrate"
 	"github.com/skudra-go/ant/schema"
@@ -90,9 +90,14 @@ func TestChangeBecomesSQLWithNoDatabase(t *testing.T) {
 	require.NoError(t, migrate.Run[secondDB](ctx, postgres.Dialect, []string{"check"}, config))
 }
 
+// A dialect of a project's own with no migration support, which only embeds
+// the interface, cannot run migrations, and says so.
 func TestUnsupportedDialect(t *testing.T) {
-	err := migrate.Run[firstDB](t.Context(), mysql.Dialect, []string{"check"})
+	type custom struct{ dialect.Dialect }
+
+	err := migrate.Run[firstDB](t.Context(), custom{postgres.Dialect}, []string{"check"})
 	require.ErrorIs(t, err, schema.ErrUnsupported)
+	require.ErrorContains(t, err, "postgres has no migration support")
 }
 
 func TestHelp(t *testing.T) {

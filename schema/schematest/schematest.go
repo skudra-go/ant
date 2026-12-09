@@ -744,16 +744,25 @@ func (k *kit) wipe() {
 	k.fatal(err, "write the migration")
 	k.fatal(k.apply(create), "run:\n%s", create)
 
-	statements, err := k.d.Runner.Wipe(ctx, k.d, k.db, []string{""})
+	// Wipe's statements run in order on one connection, as reset runs them:
+	// a database can change a setting of the session around them.
+	conn, err := k.db.Conn(ctx)
+	k.fatal(err, "connect")
+
+	defer conn.Close()
+
+	statements, err := k.d.Runner.Wipe(ctx, k.d, conn, []string{""})
 	k.fatal(err, "Wipe")
 
 	for _, statement := range statements {
-		_, err := k.db.ExecContext(ctx, statement)
+		_, err := conn.ExecContext(ctx, statement)
 		k.fatal(err, "%s", statement)
 	}
 
-	_, err = k.db.QueryContext(ctx, "SELECT 1 FROM "+k.d.Quote(prefix+"wiped"))
+	rows, err := conn.QueryContext(ctx, "SELECT 1 FROM "+k.d.Quote(prefix+"wiped"))
 	if err == nil {
+		_ = rows.Close()
+
 		k.t.Fatal("the table is still there after Wipe")
 	}
 }

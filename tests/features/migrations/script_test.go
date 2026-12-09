@@ -61,8 +61,9 @@ func TestIdempotentScript(t *testing.T) {
 }
 
 // A migration that needs to run outside a transaction cannot sit in a DO block.
+// SQLite and MySQL write no guarded script at all: see their own files.
 func TestScriptRefusesNoTransaction(t *testing.T) {
-	each(t, func(t *testing.T, p *project) {
+	eachOf(t, guarding, func(t *testing.T, p *project) {
 		p.write("versions/0001_index.up.sql", "-- ant:no-transaction\nSELECT 1;")
 		_, err := run[V1DB](p, "script")
 		require.ErrorIs(t, err, migrate.ErrBadMigration)
@@ -165,7 +166,7 @@ func TestScriptFromAVersion(t *testing.T) {
 		t.Run("plain", func(t *testing.T) {
 			plain := must[V1DB](p, "script", "--plain", "--from", "3")
 			require.NotContains(t, plain, "0002_email_idx")
-			require.NotContains(t, plain, `CREATE TABLE "accounts"`)
+			require.NotContains(t, plain, p.quoted(`CREATE TABLE "accounts"`))
 			require.Contains(t, plain, "0003_note")
 		})
 
@@ -182,7 +183,7 @@ func TestPlainScript(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		must[V1DB](p, "diff", "start")
 		text := must[V1DB](p, "script", "--plain")
-		require.Contains(t, text, `CREATE TABLE "accounts"`)
+		require.Contains(t, text, p.quoted(`CREATE TABLE "accounts"`))
 		require.NotContains(t, text, "ant_migrations")
 		p.sql(text)
 		require.NotEmpty(t, p.columns("accounts"))
@@ -193,7 +194,7 @@ func TestPlainScript(t *testing.T) {
 func TestSchemaDump(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.config.DSN = ""
-		require.Contains(t, must[V3DB](p, "schema-dump"), `CREATE TABLE "notes"`)
+		require.Contains(t, must[V3DB](p, "schema-dump"), p.quoted(`CREATE TABLE "notes"`))
 
 		t.Run("--snapshot uses the snapshot", func(t *testing.T) {
 			_, err := run[V3DB](p, "schema-dump", "--snapshot")
@@ -211,7 +212,7 @@ func TestInspect(t *testing.T) {
 		p.config.DSN = ""
 		out := must[V3DB](p, "inspect")
 		require.Contains(t, out, "accounts")
-		require.Contains(t, out, "display_name text NOT NULL")
+		require.Contains(t, out, "display_name "+columnType[string](p)+" NOT NULL")
 		require.Contains(t, out, "foreign key (account_id) to accounts (id)")
 
 		t.Run("one table", func(t *testing.T) {

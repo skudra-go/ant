@@ -1,0 +1,363 @@
+package mysql
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/skudra-go/ant/schema"
+)
+
+func migrations(t *testing.T, of any) *schema.Dialect {
+	t.Helper()
+
+	m, err := schema.Of(of)
+	require.NoError(t, err)
+
+	return m
+}
+
+// Split cuts at the semicolons outside strings, names, comments and the body
+// of a stored routine, whose END IF and END LOOP close what they name and not
+// the body.
+func TestSplit(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	got := d.Runner.Split(d, `
+		-- a comment; with a semicolon
+		INSERT INTO t (a) VALUES ('it\'s; here'), ("x;y");
+		# a hash comment; too
+		CREATE TABLE `+"`a;b`"+` (id int); /* block; */
+		CREATE PROCEDURE p()
+		BEGIN
+			IF 1 = 1 THEN
+				SELECT CASE WHEN 1 THEN 2 END;
+			END IF;
+			WHILE 0 DO SELECT 1; END WHILE;
+		END;
+		SELECT 1`)
+
+	require.Len(t, got, 4, "%q", got)
+	require.True(t, strings.HasSuffix(got[0], `INSERT INTO t (a) VALUES ('it\'s; here'), ("x;y")`))
+	require.Equal(t, "# a hash comment; too\n\t\tCREATE TABLE `a;b` (id int)", got[1])
+	require.True(t, strings.HasPrefix(got[2], "/* block; */\n\t\tCREATE PROCEDURE p()"))
+	require.True(t, strings.HasSuffix(got[2], "END WHILE;\n\t\tEND"))
+	require.Equal(t, "SELECT 1", got[3])
+}
+
+// A statement that changes a table commits the transaction it runs in, but a
+// temporary table's, and a row's change, do not.
+func TestImplicitCommit(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	for statement, want := range map[string]bool{
+		"CREATE TABLE t (id int)":              true,
+		"alter table t add column a int":       true,
+		"/* why */ DROP INDEX i ON t":          true,
+		"RENAME TABLE a TO b":                  true,
+		"CREATE TEMPORARY TABLE t (id int)":    false,
+		"DROP TEMPORARY TABLE t":               false,
+		"INSERT INTO t VALUES (1)":             false,
+		"UPDATE t SET a = 'CREATE TABLE x'":    false,
+		"-- CREATE TABLE\nDELETE FROM t":       false,
+		"SET FOREIGN_KEY_CHECKS = 0":           false,
+		"TRUNCATE TABLE t":                     true,
+		"CREATE PROCEDURE p() BEGIN SELECT 1;": true,
+	} {
+		require.Equal(t, want, d.Runner.ImplicitCommit(d, statement), statement)
+	}
+}
+
+// typeName writes a type the one way both servers report it, so that a model's
+// type and the database's compare.
+func TestTypeName(t *testing.T) {
+	for in, want := range map[string]string{
+		"INT":                    "int",
+		"integer":                "int",
+		"int(11)":                "int",
+		"bigint(20) unsigned":    "bigint unsigned",
+		"BOOLEAN":                "tinyint(1)",
+		"tinyint(1)":             "tinyint(1)",
+		"tinyint(4)":             "tinyint",
+		"numeric(10, 2)":         "decimal(10,2)",
+		"VARCHAR(255)":           "varchar(255)",
+		"double precision":       "double",
+		"enum('A b','c''d')":     "enum('A b','c''d')",
+		"ENUM('Draft','Live')":   "enum('Draft','Live')",
+		"datetime(6)":            "datetime(6)",
+		" character varying(9) ": "varchar(9)",
+	} {
+		require.Equal(t, want, typeName(in), in)
+	}
+}
+
+// The values of an enum type are read from its definition.
+func TestEnumValues(t *testing.T) {
+	require.Equal(t, []string{"a b", "c'd", ""}, enumValues("enum('a b','c''d','')"))
+	require.Nil(t, enumValues("varchar(10)"))
+}
+
+// A string with a backslash is written in hexadecimal, which reads the same
+// whatever sql_mode says about backslashes.
+func TestLiteral(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	require.Equal(t, "'it''s'", d.Literal("it's"))
+	require.Equal(t, "_utf8mb4 X'615c62'", d.Literal(`a\b`))
+	require.Equal(t, "1", d.Literal(true))
+	require.Equal(t, "NULL", d.Literal(nil))
+}
+
+// Expressions are the same however the server printed them: MySQL quotes
+// names, wraps the whole in parentheses, and puts a character set before each
+// string.
+func TestSameExpression(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	same := [][2]string{
+		{"status IN ('a', 'b')", "(`status` in (_utf8mb4'a',_utf8mb4'b'))"},
+		{"now(6)", "CURRENT_TIMESTAMP(6)"},
+		{"1.5", "1.50"},
+		{"true", "1"},
+		{`"x"`, "'x'"},
+		{"a + b", "(`a` + `b`)"},
+	}
+
+	for _, pair := range same {
+		require.True(
+			t,
+			d.Inspector.SameExpression(d, pair[0], pair[1]),
+			"%s = %s",
+			pair[0],
+			pair[1],
+		)
+	}
+
+	require.False(t, d.Inspector.SameExpression(d, "a > 1", "a > 2"))
+	require.False(t, d.Inspector.SameExpression(d, "'A'", "'a'"))
+}
+
+// MySQL's information_schema escapes the quotes of an expression, and
+// MariaDB's does not.
+func TestStored(t *testing.T) {
+	require.Equal(t, "_utf8mb4'x' + 'a\\b'", parts{}.stored(`_utf8mb4\'x\' + \'a\\b\'`))
+	require.Equal(t, `'x\'`, parts{maria: true}.stored(`'x\'`))
+}
+
+func people() *schema.Schema {
+	return &schema.Schema{
+		Tables: []*schema.Table{{
+			Name: "people",
+			Columns: []*schema.Column{
+				{Name: "id", Type: "bigint", Identity: true},
+				{Name: "name", Type: "varchar(255)"},
+				{
+					Name:     "bio",
+					Type:     "text",
+					Nullable: true,
+					Default:  "'none'",
+				},
+				{Name: "born", Type: "datetime(6)", Default: "CURRENT_TIMESTAMP(6)"},
+			},
+			PrimaryKey: &schema.Key{Name: "people_pkey", Columns: []string{"id"}},
+			Uniques:    []*schema.Key{{Name: "people_name_key", Columns: []string{"name"}}},
+			Checks:     []*schema.Check{{Name: "people_name_check", Expr: "name <> ''"}},
+		}},
+	}
+}
+
+func script(t *testing.T, d *schema.Dialect, from, to *schema.Schema) string {
+	t.Helper()
+
+	plan, err := schema.Diff(from, to)
+	require.NoError(t, err)
+
+	schema.Backfill(d, plan)
+
+	out, err := schema.Script(d, plan)
+	require.NoError(t, err)
+
+	return out
+}
+
+// A table is created with its keys and checks inline, a text column's default
+// in parentheses, as MySQL takes it, and a datetime's bare.
+func TestCreateTable(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	out := script(t, d, nil, people())
+
+	require.Contains(t, out, schema.NoTransaction)
+
+	for _, want := range []string{
+		"CREATE TABLE `people` (",
+		"`id` bigint NOT NULL AUTO_INCREMENT,",
+		"`bio` text NULL DEFAULT ('none'),",
+		"`born` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),",
+		"PRIMARY KEY (`id`),",
+		"CONSTRAINT `people_name_key` UNIQUE KEY `people_name_key` (`name`),",
+		"CONSTRAINT `people_name_check` CHECK (name <> '')",
+	} {
+		require.Contains(t, out, want)
+	}
+}
+
+// A file with only rows to change keeps its transaction, as nothing in it
+// commits.
+func TestDataKeepsTransaction(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	plan := &schema.Plan{}
+	out, err := schema.Script(d, plan)
+	require.NoError(t, err)
+	require.NotContains(t, out, schema.NoTransaction)
+}
+
+// Each kind of constraint is dropped and renamed MySQL's way, and MariaDB's
+// check its own way; a comment is a MODIFY COLUMN, and a dropped foreign key
+// takes the index MySQL made for it along.
+func TestConstraints(t *testing.T) {
+	for _, of := range []any{Dialect, MariaDB} {
+		d := migrations(t, of)
+
+		t.Run(d.Name, func(t *testing.T) {
+			to := people()
+			to.Tables[0].Uniques = nil
+			to.Tables[0].Checks = nil
+			to.Tables[0].Columns[1].Comment = "the name"
+
+			out := script(t, d, people(), to)
+
+			require.Contains(t, out, "ALTER TABLE `people` DROP INDEX `people_name_key`;")
+
+			if d.Name == "mariadb" {
+				require.Contains(
+					t,
+					out,
+					"ALTER TABLE `people` DROP CONSTRAINT `people_name_check`;",
+				)
+			} else {
+				require.Contains(t, out, "ALTER TABLE `people` DROP CHECK `people_name_check`;")
+			}
+
+			require.Contains(
+				t,
+				out,
+				"ALTER TABLE `people` MODIFY COLUMN `name` varchar(255) NOT NULL COMMENT 'the name';",
+			)
+		})
+	}
+
+	d := migrations(t, Dialect)
+
+	pets := func() *schema.Schema {
+		s := people()
+		s.Tables = append(s.Tables, &schema.Table{
+			Name: "pets",
+			Columns: []*schema.Column{
+				{Name: "id", Type: "bigint"},
+				{Name: "owner_id", Type: "bigint"},
+			},
+			PrimaryKey: &schema.Key{Name: "pets_pkey", Columns: []string{"id"}},
+			ForeignKeys: []*schema.ForeignKey{{
+				Name:       "pets_owner_id_fkey",
+				Columns:    []string{"owner_id"},
+				RefTable:   "people",
+				RefColumns: []string{"id"},
+			}},
+		})
+
+		return s
+	}
+
+	to := pets()
+	to.Tables[1].ForeignKeys = nil
+
+	out := script(t, d, pets(), to)
+	require.Contains(t, out, "ALTER TABLE `pets` DROP FOREIGN KEY `pets_owner_id_fkey`;")
+	require.Contains(t, out, "DROP INDEX `pets_owner_id_fkey` ON `pets`;")
+
+	// An index that begins with the key's columns serves it, and MySQL made
+	// none.
+	served := func() *schema.Schema {
+		s := pets()
+		s.Tables[1].Indexes = []*schema.Index{{
+			Name:  "pets_owner_id_idx",
+			Parts: []schema.IndexPart{{Column: "owner_id"}, {Column: "id"}},
+		}}
+
+		return s
+	}
+
+	to = served()
+	to.Tables[1].ForeignKeys = nil
+
+	out = script(t, d, served(), to)
+	require.Contains(t, out, "DROP FOREIGN KEY")
+	require.NotContains(t, out, "DROP INDEX `pets_owner_id_fkey`")
+}
+
+// What MySQL or MariaDB cannot make is refused, and says what and why.
+func TestRefused(t *testing.T) {
+	with := func(i *schema.Index) *schema.Schema {
+		s := people()
+		s.Tables[0].Indexes = []*schema.Index{i}
+
+		return s
+	}
+
+	for _, c := range []struct {
+		of    any
+		index *schema.Index
+		want  string
+	}{
+		{Dialect, &schema.Index{Name: "i", Parts: []schema.IndexPart{{Column: "name"}}, Where: "id > 0"}, "partial indexes"},
+		{Dialect, &schema.Index{Name: "i", Parts: []schema.IndexPart{{Column: "name"}}, Method: "gin"}, "index method gin"},
+		{MariaDB, &schema.Index{Name: "i", Parts: []schema.IndexPart{{Expr: "lower(name)"}}}, "indexes on expressions"},
+	} {
+		d := migrations(t, c.of)
+
+		plan, err := schema.Diff(people(), with(c.index))
+		require.NoError(t, err)
+
+		_, err = schema.Script(d, plan)
+		require.ErrorIs(t, err, schema.ErrUnsupported)
+		require.ErrorContains(t, err, c.want)
+	}
+
+	d := migrations(t, Dialect)
+
+	_, err := d.Types.NextValue(d, "s")
+	require.ErrorIs(t, err, schema.ErrUnsupported)
+
+	_, err = d.Runner.Guarded(d, "1 = 1", "SELECT 1")
+	require.ErrorIs(t, err, schema.ErrUnsupported)
+}
+
+// MySQL takes an index on an expression in parentheses of its own.
+func TestExpressionIndex(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	s := people()
+	s.Tables[0].Indexes = []*schema.Index{{
+		Name:  "people_lower_idx",
+		Parts: []schema.IndexPart{{Expr: "lower(name)", Desc: true}},
+	}}
+
+	out := script(t, d, people(), s)
+	require.Contains(t, out, "CREATE INDEX `people_lower_idx` ON `people` ((lower(name)) DESC);")
+}
+
+// A required column is added with its zero value as a default that fills the
+// rows there, and the default is then dropped.
+func TestBackfill(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	to := people()
+	to.Tables[0].Columns = append(to.Tables[0].Columns, &schema.Column{Name: "age", Type: "int"})
+
+	out := script(t, d, people(), to)
+	require.Contains(t, out, "ALTER TABLE `people` ADD COLUMN `age` int NOT NULL DEFAULT 0;")
+	require.Contains(t, out, "ALTER TABLE `people` ALTER COLUMN `age` DROP DEFAULT;")
+}

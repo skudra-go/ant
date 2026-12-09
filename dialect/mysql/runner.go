@@ -1,0 +1,218 @@
+package mysql
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	driver "github.com/go-sql-driver/mysql"
+
+	"github.com/skudra-go/ant/schema"
+)
+
+// lockPoll is how often Lock asks again for a lock another migrator holds.
+const lockPoll = 200 * time.Millisecond
+
+// Lock takes the named lock of GET_LOCK, which lasts as long as conn's
+// session, past any commit, and goes when the session ends. A name longer than
+// the 64 characters GET_LOCK takes is shortened with a hash.
+func (parts) Lock(
+	ctx context.Context,
+	d *schema.Dialect,
+	conn *sql.Conn,
+	name string,
+) (func(context.Context) error, error) {
+	if len(name) > maxIdentifier {
+		sum := sha256.Sum256([]byte(name))
+		name = name[:maxIdentifier-17] + "_" + hex.EncodeToString(sum[:8])
+	}
+
+	for {
+		var locked sql.NullInt64
+		if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 0)", name).
+			Scan(&locked); err != nil {
+			return nil, err
+		}
+
+		if locked.Int64 == 1 {
+			return func(ctx context.Context) error {
+				_, err := conn.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", name)
+
+				return err
+			}, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(lockPoll):
+		}
+	}
+}
+
+// DeferForeignKeys is an error: SET FOREIGN_KEY_CHECKS = 0 lets rows that
+// break a key in, and nothing checks them afterwards. No change ant makes needs
+// it, as MySQL alters a table in place.
+func (parts) DeferForeignKeys(
+	ctx context.Context,
+	d *schema.Dialect,
+	conn *sql.Conn,
+) (func(context.Context, schema.Querier) error, func(context.Context) error, error) {
+	return nil, nil, schema.NoDeferral(d)
+}
+
+// Explain has nothing to add: the error's message already quotes the SQL near
+// the failure, and gives its line.
+func (parts) Explain(d *schema.Dialect, err error) schema.Failure { return schema.Failure{} }
+
+// errNoSuchTable is the driver's number for "Table doesn't exist".
+const errNoSuchTable = 1146
+
+// IsMissingTable reports error 1146, a table that does not exist.
+func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
+	var e *driver.MySQLError
+
+	return errors.As(err, &e) && e.Number == errNoSuchTable
+}
+
+// SessionReset is "": MySQL has no statement that undoes every setting, and a
+// migration's SET lasts until the connection closes.
+func (parts) SessionReset(d *schema.Dialect) string { return "" }
+
+// Database returns the database the connection uses.
+func (p parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
+	var name sql.NullString
+	if err := queryRow(ctx, q, []any{&name}, "SELECT DATABASE()"); err != nil {
+		return "", err
+	}
+
+	if !name.Valid {
+		return "", errors.New(
+			"mysql: the connection has no database: name one in the data source name",
+		)
+	}
+
+	return name.String, nil
+}
+
+// Wipe drops each named schema, which MySQL calls a database, and makes it
+// again. The default one is the connection's own, which it keeps: its tables,
+// views, routines and events are dropped one by one, with foreign key checks
+// off, and then as they were. The statements must run in order on q's
+// connection, as the setting is the session's.
+func (p parts) Wipe(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+	schemas []string,
+) ([]string, error) {
+	var out []string
+
+	for _, name := range schemas {
+		if name != "" {
+			out = append(
+				out,
+				"DROP SCHEMA IF EXISTS "+d.Quote(name),
+				"CREATE SCHEMA "+d.Quote(name),
+			)
+
+			continue
+		}
+
+		statements, err := p.wipeCurrent(ctx, d, q)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, statements...)
+	}
+
+	return out, nil
+}
+
+func (p parts) wipeCurrent(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+) ([]string, error) {
+	var checks int64
+	if err := queryRow(ctx, q, []any{&checks}, "SELECT @@foreign_key_checks"); err != nil {
+		return nil, err
+	}
+
+	rows, err := q.QueryContext(ctx, `
+		SELECT 'table', table_name, table_type FROM information_schema.tables
+		WHERE table_schema = DATABASE()
+		UNION ALL
+		SELECT 'routine', routine_name, routine_type FROM information_schema.routines
+		WHERE routine_schema = DATABASE()
+		UNION ALL
+		SELECT 'event', event_name, '' FROM information_schema.events
+		WHERE event_schema = DATABASE()`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var views, tables, others []string
+
+	for rows.Next() {
+		var kind, name, what string
+		if err := rows.Scan(&kind, &name, &what); err != nil {
+			return nil, err
+		}
+
+		switch {
+		case kind == "event":
+			others = append(others, "DROP EVENT IF EXISTS "+d.Quote(name))
+		case kind == "routine":
+			others = append(
+				others,
+				"DROP "+what+" IF EXISTS "+d.Quote(name),
+			) // PROCEDURE or FUNCTION
+		case what == "VIEW":
+			views = append(views, "DROP VIEW IF EXISTS "+d.Quote(name))
+		case what == "SEQUENCE": // MariaDB's
+			others = append(others, "DROP SEQUENCE IF EXISTS "+d.Quote(name))
+		default:
+			tables = append(tables, "DROP TABLE IF EXISTS "+d.Quote(name))
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := []string{"SET FOREIGN_KEY_CHECKS = 0"}
+	out = append(out, views...)
+	out = append(out, tables...)
+	out = append(out, others...)
+
+	return append(out, fmt.Sprintf("SET FOREIGN_KEY_CHECKS = %d", checks)), nil
+}
+
+func queryRow(ctx context.Context, q schema.Querier, into []any, query string, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		return sql.ErrNoRows
+	}
+
+	if err := rows.Scan(into...); err != nil {
+		return err
+	}
+
+	return rows.Close()
+}

@@ -3,8 +3,12 @@ package migrations
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -143,6 +147,10 @@ func eachOf(t *testing.T, databases []string, fn func(t *testing.T, p *project))
 	})
 }
 
+// guarding are the databases that can write a script that runs each migration
+// only once, as their SQL has an IF outside a routine.
+var guarding = []string{"postgres", "sqlserver"}
+
 // eachPostgres is each on PostgreSQL alone, for what only PostgreSQL has, such
 // as enum types, sequences, partitions and schemas, or for a test that reads
 // PostgreSQL's catalog.
@@ -259,6 +267,45 @@ func (p *project) view(name, query string) string {
 
 	return "DROP VIEW IF EXISTS " + name + ";\nCREATE VIEW " + name + " AS " + query + ";"
 }
+
+// rollsBack reports whether a failed file that changes tables leaves nothing
+// of itself behind, as on a database whose DDL runs in a transaction. MySQL
+// and MariaDB commit each such statement as they run it: mysql_test.go shows
+// what a failure leaves there, and how repair goes on from it.
+func (p *project) rollsBack() bool {
+	d := p.migrations()
+
+	return !d.Runner.ImplicitCommit(d, "CREATE TABLE t (id int)")
+}
+
+// failedAt is how up reports a file that failed at line n.
+func (p *project) failedAt(n int) string {
+	if p.rollsBack() {
+		return fmt.Sprintf("failed and was rolled back, at line %d", n)
+	}
+
+	return fmt.Sprintf("failed partway, outside a transaction, at line %d", n)
+}
+
+// columnType is the column type the project's database gives a T.
+func columnType[T any](p *project) string {
+	d := p.migrations()
+
+	out, ok := d.Types.ColumnType(d, reflect.TypeFor[T](), schema.Facets{})
+	require.True(p.t, ok)
+
+	return out
+}
+
+// quoted returns SQL written with PostgreSQL's quotes with the database's own,
+// for a test that looks for a statement every database writes alike.
+func (p *project) quoted(sql string) string {
+	return identifier.ReplaceAllStringFunc(sql, func(name string) string {
+		return p.migrations().Quote(strings.ReplaceAll(name[1:len(name)-1], `""`, `"`))
+	})
+}
+
+var identifier = regexp.MustCompile(`"(?:[^"]|"")*"`)
 
 // literal writes a value as the project's database reads it, such as true,
 // which SQL Server spells 1.

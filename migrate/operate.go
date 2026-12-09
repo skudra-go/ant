@@ -694,6 +694,12 @@ func script(
 		return b.String(), nil
 	}
 
+	// A database that cannot guard a statement at all says so first, before
+	// any file is found that it could not guard either.
+	if _, err := d.Runner.Guarded(d, "1 = 1"); err != nil {
+		return "", err
+	}
+
 	b.WriteString(
 		"-- Written by ant. Safe to run more than once: each block checks the history table first.\n\n",
 	)

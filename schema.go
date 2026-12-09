@@ -1332,8 +1332,11 @@ func (c *Context) EnsureCreated(ctx context.Context) error {
 	return c.apply(ctx, statements)
 }
 
-// EnsureDeleted drops the tables of the context's models, with their data and
-// whatever depends on them. It is for tests.
+// EnsureDeleted drops the tables of the context's models, with their data,
+// each before the tables it refers to. PostgreSQL drops whatever else depends
+// on them too; a database with no DROP TABLE ... CASCADE, such as MySQL,
+// refuses while a table no model knows has a foreign key to one. It is for
+// tests.
 func (c *Context) EnsureDeleted(ctx context.Context) error {
 	d, target, err := c.ddl()
 	if err != nil {
@@ -1346,7 +1349,7 @@ func (c *Context) EnsureDeleted(ctx context.Context) error {
 
 	var statements []string
 
-	for _, t := range target.Tables {
+	for _, t := range childrenFirst(target.Tables) {
 		drop, err := d.Statements(schema.DropTable{Table: t.Ref(), IfExists: true, Cascade: true})
 		if err != nil {
 			return err
@@ -1356,6 +1359,48 @@ func (c *Context) EnsureDeleted(ctx context.Context) error {
 	}
 
 	return c.apply(ctx, statements)
+}
+
+// childrenFirst orders tables so that each comes before the tables its foreign
+// keys point at, as a database that checks keys while it drops tables, and has
+// no CASCADE, as MySQL, needs them. Tables that point at each other in a
+// circle keep their order among themselves.
+func childrenFirst(tables []*schema.Table) []*schema.Table {
+	pointedAtBy := map[schema.Ref][]*schema.Table{}
+
+	for _, t := range tables {
+		for _, k := range t.ForeignKeys {
+			parent := schema.Ref{Schema: k.RefSchema, Name: k.RefTable}
+			if parent != t.Ref() {
+				pointedAtBy[parent] = append(pointedAtBy[parent], t)
+			}
+		}
+	}
+
+	out := make([]*schema.Table, 0, len(tables))
+	seen := map[*schema.Table]bool{}
+
+	var visit func(t *schema.Table)
+
+	visit = func(t *schema.Table) {
+		if seen[t] {
+			return
+		}
+
+		seen[t] = true
+
+		for _, child := range pointedAtBy[t.Ref()] {
+			visit(child)
+		}
+
+		out = append(out, t)
+	}
+
+	for _, t := range tables {
+		visit(t)
+	}
+
+	return out
 }
 
 func (c *Context) apply(ctx context.Context, statements []string) error {

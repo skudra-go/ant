@@ -25,6 +25,10 @@ type Facets struct {
 	Fixed     bool // Length is exact, not a limit
 	Precision int
 	Scale     int
+	// Long asks for a string with no length to have no practical limit
+	// either, as text: a database whose plain string has one, as MySQL's
+	// varchar(255), gives a longer type.
+	Long bool
 }
 
 // Failure is what a driver reports beyond its error message.
@@ -212,7 +216,9 @@ type Runner interface {
 	Guarded(d *Dialect, condition string, scripts ...string) (string, error)
 	// Wipe returns statements that remove everything in the given schemas. An
 	// empty name means the default schema. q reads what there is, for a
-	// database that cannot drop a schema whole, as SQLite cannot.
+	// database that cannot drop a schema whole, as SQLite cannot. The
+	// statements run in order on q's connection, so they can change a setting
+	// of the session and put it back, as MySQL's turn foreign key checks off.
 	Wipe(ctx context.Context, d *Dialect, q Querier, schemas []string) ([]string, error)
 }
 

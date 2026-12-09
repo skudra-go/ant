@@ -50,8 +50,8 @@ func TestMigrateOptions(t *testing.T) {
 		require.Contains(t, out, "0001_create_items")
 
 		file := p.read("versions/0001_create_items.up.sql")
-		require.Contains(t, file, `CREATE TABLE "tbl_nameditem"`)
-		require.Contains(t, file, `"col_fullname"`)
+		require.Contains(t, file, p.quoted(`CREATE TABLE "tbl_nameditem"`))
+		require.Contains(t, file, p.quoted(`"col_fullname"`))
 
 		must[NamedDB](p, "up")
 		require.Contains(t, must[NamedDB](p, "drift"), "No drift")

@@ -49,7 +49,9 @@ func (h history) name() string {
 // no SQL per database.
 func (h history) definition() (*schema.Table, error) {
 	column := func(name string, t reflect.Type, nullable bool) (*schema.Column, error) {
-		columnType, ok := h.d.Types.ColumnType(h.d, t, schema.Facets{})
+		// A failure's message has no limit, and a database that cuts it
+		// refuses the record that says the migration failed.
+		columnType, ok := h.d.Types.ColumnType(h.d, t, schema.Facets{Long: name == "error"})
 		if !ok {
 			return nil, fmt.Errorf("ant: dialect has no type for %s", t)
 		}
