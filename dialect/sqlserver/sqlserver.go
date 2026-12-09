@@ -48,6 +48,7 @@ var syntax = dialect.Syntax{
 	NoArrayParams:      true,
 	PlainValues:        true,
 	UntypedValues:      true,
+	NoEnumTypes:        true,
 }
 
 func (impl) Name() string       { return "sqlserver" }

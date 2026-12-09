@@ -419,9 +419,23 @@ func (r *renderer) node(e qb.Expr) {
 		r.write(" COLLATE ")
 		r.quote(e.Collation)
 	case qb.Cast:
+		if e.Enum && r.s.NoEnumTypes {
+			r.expr(e.Value)
+
+			return
+		}
+
 		r.write("CAST(")
 		r.expr(e.Value)
-		r.write(" AS " + e.Type + ")")
+		r.write(" AS ")
+
+		if e.Enum {
+			r.quote(e.Type)
+		} else {
+			r.write(e.Type)
+		}
+
+		r.write(")")
 	case qb.Row:
 		r.write("(")
 		list(r, e.Values, r.expr)

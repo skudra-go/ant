@@ -129,6 +129,10 @@ type Collate struct {
 type Cast struct {
 	Value Expr
 	Type  string
+	// Enum says Type names an enum type, which is quoted as a name. A
+	// database with no enum types, as Syntax.NoEnumTypes says, writes the
+	// value alone.
+	Enum bool
 }
 
 // Row is a parenthesized list of values, as in (a, b) IN ((1, 2)).
@@ -376,7 +380,7 @@ func aliasedExpr(e Expr, table *TableRef, alias string) Expr {
 	case Collate:
 		return Collate{expr(e.Value), e.Collation}
 	case Cast:
-		return Cast{expr(e.Value), e.Type}
+		return Cast{expr(e.Value), e.Type, e.Enum}
 	case Row:
 		return Row{aliasedExprs(e.Values, table, alias)}
 	}

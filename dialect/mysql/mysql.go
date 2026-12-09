@@ -68,6 +68,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		NoNullsOrder:     true,
 		ValuesUnion:      true,
 		UntypedValues:    true,
+		NoEnumTypes:      true,
 		GroupsBySelected: true,
 		IntegerDiv:       "DIV",
 		WrapLimitedIn:    true,

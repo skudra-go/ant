@@ -161,6 +161,10 @@ type Syntax struct {
 	// for a database that takes no array as a parameter. Otherwise such a list
 	// of plain values of one type is bound as one array, = ANY(?).
 	NoArrayParams bool
+	// NoEnumTypes leaves off a cast to an enum type, for a database that holds
+	// an enum in a column type of its own, as MySQL's ENUM, or as a string with
+	// a check, so a value assigns to the column as it is.
+	NoEnumTypes bool
 }
 
 // Lacks reports whether the database is missing f.

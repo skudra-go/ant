@@ -99,7 +99,7 @@ func SetExpr[V any](field *V, value Expr[V]) Assignment {
 // castCaseIntoEnum casts the parameters of a CASE to the enum type the column
 // declares. PostgreSQL resolves an unknown parameter inside a CASE to text, and
 // text does not assign to an enum column, so the caller would otherwise have to
-// write the cast on every value.
+// write the cast on every value. A database with no enum types renders none.
 func castCaseIntoEnum(node qb.Expr, enum *meta.Enum) qb.Expr {
 	if enum == nil || enum.Name == "" {
 		return node
@@ -115,7 +115,7 @@ func castCaseIntoEnum(node qb.Expr, enum *meta.Enum) qb.Expr {
 			return e
 		}
 
-		return qb.Cast{Value: e, Type: enum.Name}
+		return qb.Cast{Value: e, Type: enum.Name, Enum: true}
 	}
 
 	out := qb.Case{Else: cast(c.Else)}
