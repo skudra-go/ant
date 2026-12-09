@@ -1,17 +1,17 @@
 ---
-id: 197
+id: 199
 title: "SQL Server: defaults found by column, dependents remade around ALTER COLUMN, identity changes refused"
 area: migrations
 status: active
 tags: [sqlserver, Prepare, AlterColumn, default_constraints, dropDefault, IDENTITY, Guarded, script, sp_getapplock, MS_Description, SameExpression]
 issues: [305]
-related: [192, 193, 94, 144]
+related: [194, 195, 94, 144]
 changed_by: []
 code: [dialect/sqlserver/ddl.go, dialect/sqlserver/runner.go, dialect/sqlserver/inspect.go, dialect/sqlserver/split.go, migrate/migration.go]
 tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migrations_test.go, tests/migration_support_test.go]
 ---
 
-# 197. SQL Server: defaults found by column, dependents remade around ALTER COLUMN, identity changes refused
+# 199. SQL Server: defaults found by column, dependents remade around ALTER COLUMN, identity changes refused
 
 **In short:** a default is dropped by looking up its name in `sys.default_constraints`, whatever made it; a column that changes type, nullability or collation has the indexes, keys and checks on it dropped before and made again after; adding or removing IDENTITY is refused; `script` runs each statement in a batch of its own inside one transaction.
 

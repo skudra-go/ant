@@ -503,7 +503,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] `LastInsertId` key retrieval where `RETURNING` is missing
 - [x] SQL Server `OUTPUT` key retrieval
 - [x] Dialect-specific paging: `LIMIT`, `OFFSET FETCH`
-- [x] Dialect type mapping: each dialect's `schema.Types` ([decision 194](decisions/194-column-types-per-database.md))
+- [x] Dialect type mapping: each dialect's `schema.Types` ([decision 196](decisions/196-column-types-per-database.md))
 - [x] Database error classification: `ant.IsUniqueViolation`, `IsForeignKeyViolation`, `IsNotNullViolation`, `IsCheckViolation`, `IsRetryable`
 - [x] What an error means to a caller, for a handler's status: `ant.KindOf`
 - [x] Dialect capability flags with clear errors: `dialect.Supports`, `ant.ErrUnsupported`

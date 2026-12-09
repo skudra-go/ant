@@ -1,17 +1,17 @@
 ---
-id: 195
+id: 197
 title: "SQLite rebuilds a table for what ALTER TABLE cannot change"
 area: migrations
 status: active
 tags: [sqlite, RebuildTable, defer-foreign-keys, DeferForeignKeys, foreign_key_check, legacy_alter_table, Lock, lease, constraint-names, drift]
 issues: [305]
-related: [192, 193, 94]
+related: [194, 195, 94]
 changed_by: []
 code: [dialect/sqlite/ddl.go, dialect/sqlite/runner.go, dialect/sqlite/inspect.go, dialect/sqlite/parse.go, migrate/engine.go, schema/change.go]
 tests: [tests/features/migrations/sqlite_test.go, dialect/sqlite/migrations_test.go, tests/migration_support_test.go]
 ---
 
-# 195. SQLite rebuilds a table for what ALTER TABLE cannot change
+# 197. SQLite rebuilds a table for what ALTER TABLE cannot change
 
 **In short:** a change SQLite's ALTER TABLE cannot make (a type, a nullability, a default, a key, a check) rebuilds the table the way SQLite's documentation gives, in a file that turns foreign keys off around its transaction and checks every row before it commits; the migration lock is a lease row; constraints are compared by what they say, not by name.
 
@@ -29,4 +29,4 @@ tests: [tests/features/migrations/sqlite_test.go, dialect/sqlite/migrations_test
 
 **Identity** is SQLite's INTEGER PRIMARY KEY AUTOINCREMENT, so it needs the whole key to be one integer column, written inline.
 
-**Comments** are not kept ([decision 193](193-migrations-run-on-every-database.md)).
+**Comments** are not kept ([decision 195](195-migrations-run-on-every-database.md)).

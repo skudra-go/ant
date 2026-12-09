@@ -133,7 +133,7 @@ Before ant mapped them, a `time.Duration` was `bigint` and a `net.IP` and a `jso
 
 ## Migrations
 
-`diff`, `up`, `drift`, `script`, `EnsureCreated` and `SchemaOf` work on every database. What one cannot do, `diff` refuses with `schema.ErrUnsupported` and the reason, when it writes the file, not when it runs. Decisions [193](decisions/193-migrations-run-on-every-database.md) to [197](decisions/197-sql-server-defaults-dependents-and-identity.md) give the reasons.
+`diff`, `up`, `drift`, `script`, `EnsureCreated` and `SchemaOf` work on every database. What one cannot do, `diff` refuses with `schema.ErrUnsupported` and the reason, when it writes the file, not when it runs. Decisions [195](decisions/195-migrations-run-on-every-database.md) to [199](decisions/199-sql-server-defaults-dependents-and-identity.md) give the reasons.
 
 | | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
 | --- | --- | --- | --- | --- | --- |
@@ -152,7 +152,7 @@ Before ant mapped them, a `time.Duration` was `bigint` and a `net.IP` and a `jso
 
 **SQL Server** finds a default by its column, so a default made by hand, with a name SQL Server gave it, is dropped too. Changing a column's type drops the indexes, keys and checks on it, and makes them again after. A column cannot gain or lose `IDENTITY`. A unique constraint allows one `NULL`, where the other databases allow many.
 
-**Column types.** A `string` with no length is `varchar(255)` on MySQL and MariaDB and `nvarchar(255)` on SQL Server, which can index it; set a length, or a type, for more. A `uuid.UUID` is `char(36)` on all three. [Decision 194](decisions/194-column-types-per-database.md) has the whole table.
+**Column types.** A `string` with no length is `varchar(255)` on MySQL and MariaDB and `nvarchar(255)` on SQL Server, which can index it; set a length, or a type, for more. A `uuid.UUID` is `char(36)` on all three. [Decision 196](decisions/196-column-types-per-database.md) has the whole table.
 
 ## Drivers
 
@@ -171,4 +171,4 @@ Use `parseTime=true` in a MySQL or MariaDB DSN: without it times come back as by
 
 ## Adding a dialect
 
-A dialect implements `dialect.Dialect`. Its `Render` calls `dialect.Render`, and its `Syntax` method lists what differs from PostgreSQL, so it states only its differences. See `dialect/sqlite/sqlite.go`, which is about 70 lines. `dialect.RegisterErrors` connects its error codes. Migrations are a separate value, `schema.Dialect`, made of five parts: Names, Types, DDL, Inspector and Runner. A dialect provides it with a `Migrations()` method, and a project can replace one part of a built-in dialect with `ant.WithMigrations`. `schema/schematest` checks the result on a live database ([decision 192](decisions/192-migration-support-is-made-of-replaceable-parts.md)).
+A dialect implements `dialect.Dialect`. Its `Render` calls `dialect.Render`, and its `Syntax` method lists what differs from PostgreSQL, so it states only its differences. See `dialect/sqlite/sqlite.go`, which is about 70 lines. `dialect.RegisterErrors` connects its error codes. Migrations are a separate value, `schema.Dialect`, made of five parts: Names, Types, DDL, Inspector and Runner. A dialect provides it with a `Migrations()` method, and a project can replace one part of a built-in dialect with `ant.WithMigrations`. `schema/schematest` checks the result on a live database ([decision 194](decisions/194-migration-support-is-made-of-replaceable-parts.md)).

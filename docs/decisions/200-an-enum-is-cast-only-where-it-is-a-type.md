@@ -1,17 +1,17 @@
 ---
-id: 198
+id: 200
 title: "A value is cast to an enum only where the enum is a type of its own"
 area: dialects
 status: active
 tags: [Syntax.NoEnumTypes, Syntax.UntypedValues, qb.Cast, Case, SetExpr, InsertFrom, Values, enum]
 issues: [305]
-related: [172, 194]
+related: [172, 196]
 changed_by: []
 code: [assign.go, qb/qb.go, dialect/render.go, dialect/syntax.go, subquery.go]
 tests: [dialect/enum_cast_test.go, tests/enum_case_test.go]
 ---
 
-# 198. A value is cast to an enum only where the enum is a type of its own
+# 200. A value is cast to an enum only where the enum is a type of its own
 
 **In short:** a CASE set into an enum column casts its values to the enum's type, quoted, on PostgreSQL alone; and the values of a VALUES source are cast to their columns' types only where the database needs it.
 

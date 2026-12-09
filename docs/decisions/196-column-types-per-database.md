@@ -1,17 +1,17 @@
 ---
-id: 194
+id: 196
 title: "Which column type each database gives a Go type"
 area: migrations
 status: active
 tags: [Types, ColumnType, Facets, Facets.Long, varchar, nvarchar, uuid, decimal, time, bool, json]
 issues: [373, 305]
-related: [192, 193, 138]
+related: [194, 195, 138]
 changed_by: []
 code: [dialect/mysql/migrations.go, dialect/sqlite/migrations.go, dialect/sqlserver/migrations.go, schema/dialect.go, migrate/history.go]
 tests: [tests/migration_support_test.go, tests/features/migrations/native_types_test.go]
 ---
 
-# 194. Which column type each database gives a Go type
+# 196. Which column type each database gives a Go type
 
 **In short:** each database gives a Go type the column that holds every value of it and reads back the same, and a string with no length gets a type with a limit where the database cannot index one without, unless `Facets.Long` asks for no limit.
 

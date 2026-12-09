@@ -1,17 +1,17 @@
 ---
-id: 196
+id: 198
 title: "On MySQL and MariaDB a file that changes a table runs without a transaction"
 area: migrations
 status: active
 tags: [mysql, mariadb, ImplicitCommit, no-transaction, repair, GET_LOCK, FOREIGN_KEY_CHECKS, script, Guarded, DeferForeignKeys]
 issues: [305]
-related: [192, 193, 162]
+related: [194, 195, 162]
 changed_by: []
 code: [dialect/mysql/split.go, dialect/mysql/runner.go, dialect/mysql/ddl.go, dialect/mysql/inspect.go, migrate/engine.go, migrate/generate.go]
 tests: [tests/features/migrations/mysql_test.go, dialect/mysql/migrations_test.go, tests/migration_support_test.go]
 ---
 
-# 196. On MySQL and MariaDB a file that changes a table runs without a transaction
+# 198. On MySQL and MariaDB a file that changes a table runs without a transaction
 
 **In short:** MySQL commits around each statement that changes a table, so diff writes such a file with `-- ant:no-transaction` and a comment that says so; up runs it statement by statement, and a failure partway is recorded and names the statement, for someone to finish by hand and `repair`.
 

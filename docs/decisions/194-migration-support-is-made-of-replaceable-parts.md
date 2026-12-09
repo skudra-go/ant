@@ -1,17 +1,17 @@
 ---
-id: 192
+id: 194
 title: "Migration support is made of replaceable parts"
 area: migrations
 status: active
 tags: [schema.Dialect, Names, Types, DDL, Inspector, Runner, Need, WithMigrations, MigrationsOf, schematest, custom-dialect]
 issues: [305]
-related: [50, 49, 193]
+related: [50, 49, 195]
 changed_by: []
 code: [schema/dialect.go, options.go, schema.go, migrate/cli.go, schema/schematest/schematest.go]
 tests: [tests/migration_support_test.go, tests/features/migrations/parts_test.go]
 ---
 
-# 192. Migration support is made of replaceable parts
+# 194. Migration support is made of replaceable parts
 
 **In short:** `schema.Dialect` is a struct of five small interfaces, Names, Types, DDL, Inspector and Runner; every method takes the whole dialect, so a project replaces one part of a built-in dialect with `ant.WithMigrations` and the other parts use it, and `schematest.Run` checks the result on a live database.
 

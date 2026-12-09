@@ -1,17 +1,17 @@
 ---
-id: 200
+id: 202
 title: "EnsureDeleted drops children first, and Wipe runs on one connection"
 area: migrations
 status: active
 tags: [EnsureDeleted, Wipe, Runner, reset, foreign-key, FOREIGN_KEY_CHECKS, Querier]
 issues: [305]
-related: [192, 196]
+related: [194, 198]
 changed_by: []
 code: [schema.go, schema/dialect.go, migrate/operate.go, dialect/mysql/runner.go, dialect/sqlite/runner.go]
 tests: [tests/features/migrations/relations_test.go, tests/features/migrations/reset_test.go, tests/migration_support_test.go]
 ---
 
-# 200. EnsureDeleted drops children first, and Wipe runs on one connection
+# 202. EnsureDeleted drops children first, and Wipe runs on one connection
 
 **In short:** EnsureDeleted drops each table before the tables its foreign keys point at, and the Runner's Wipe gets a querier on one connection, on which its statements then run in order.
 
