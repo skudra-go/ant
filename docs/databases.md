@@ -16,7 +16,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 | Concurrency suite (`tests/concurrency`) | Yes | Yes | Yes | Yes | Yes |
 | Upsert | Yes | Yes | Yes | Yes | No |
 | `MERGE` | From 15 | No | No | No | Yes |
-| Row locks | Yes | Yes | `ForUpdate` only | Held by the transaction with `_txlock=immediate` | No |
+| Row locks | Yes | Yes | `ForUpdate`, `NoWait`, `SkipLocked` (InnoDB, 10.6+) | Held by the transaction with `_txlock=immediate` | No |
 | `FULL JOIN` | Yes | No | No | Yes | Yes |
 | Lateral joins | Yes | Yes | No | No | No |
 | `UpdateReturning` | Yes | No | No | Yes | Yes |
