@@ -21,4 +21,4 @@ PostgreSQL reads a bound value inside a CASE as text, and text does not assign t
 
 `qb.Cast` has `Enum`, which marks a cast to an enum type. The renderer quotes its name, and leaves the cast off where `Syntax.NoEnumTypes` says the database holds an enum in a plain column (MySQL, MariaDB, SQLite, SQL Server).
 
-A VALUES source (`InsertFrom`, `Values`) casts each bound value to its column's type for PostgreSQL, which would otherwise read it as text. Now that every database has column types, `Syntax.UntypedValues` says which take a value's type from the value (MySQL, MariaDB, SQLite), so they get no casts.
+A VALUES source (`InsertFrom`, `Values`) casts each bound value to its column's type for PostgreSQL, which would otherwise read it as text. Its cast to an enum is marked the same way, so the enum's name is quoted there too. Now that every database has column types, `Syntax.UntypedValues` says which take a value's type from the value (MySQL, MariaDB, SQLite), so they get no casts.

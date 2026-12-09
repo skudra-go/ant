@@ -252,6 +252,9 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 	model := q.model()
 	fields := model.Stored()
 	types := make([]string, len(fields))
+	// enums marks the casts to an enum's own type, which the renderer quotes,
+	// or leaves off where the database holds an enum in a plain column.
+	enums := make([]bool, len(fields))
 	values := &qb.Values{}
 
 	for i, f := range fields {
@@ -260,6 +263,7 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 		if err == nil {
 			valueType, _ := columnValue(f.Type)
 			types[i] = columnTypeFor(d, valueType, f.Storage)
+			enums[i] = f.Storage.Enum != nil && types[i] == f.Storage.Enum.Name
 		}
 	}
 
@@ -270,7 +274,7 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 			var cell qb.Expr = fieldParam(f, f.Value(unsafe.Pointer(&rows[r])).Interface())
 
 			if types[i] != "" {
-				cell = qb.Cast{Value: cell, Type: types[i]}
+				cell = qb.Cast{Value: cell, Type: types[i], Enum: enums[i]}
 			}
 
 			row[i] = cell
