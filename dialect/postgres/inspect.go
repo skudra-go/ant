@@ -52,7 +52,11 @@ func (parts) Inspect(
 
 // DefaultSchema returns the connection's current schema, which Inspect reports
 // with an empty name.
-func (parts) DefaultSchema(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
+func (parts) DefaultSchema(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+) (string, error) {
 	var current string
 	if err := queryRow(ctx, q, []any{&current}, "SELECT current_schema()"); err != nil {
 		return "", wrapInspect(err, "default schema")

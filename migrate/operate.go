@@ -224,7 +224,7 @@ func (e *engine) reset(
 			wiped = append(wiped, e.history.schema)
 		}
 
-		statements, err := e.d.Runner.Wipe(e.d, wiped)
+		statements, err := e.d.Runner.Wipe(ctx, e.d, conn, wiped)
 		if err != nil {
 			return fmt.Errorf("ant: reset: %w", err)
 		}
@@ -746,6 +746,7 @@ func script(
 			d.Literal(m.key()),
 			d.Literal(true),
 		)
+
 		guarded, err := d.Runner.Guarded(d, condition, m.SQL, h.insertScript(m))
 		if err != nil {
 			return "", err
@@ -773,6 +774,7 @@ func script(
 			d.Literal(string(Repeatable)),
 			d.Literal(m.key()),
 		)
+
 		guarded, err := d.Runner.Guarded(d, condition, m.SQL, clear, h.insertScript(m))
 		if err != nil {
 			return "", err

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
@@ -776,7 +777,12 @@ func (parts) Guarded(d *schema.Dialect, condition string, scripts ...string) (st
 
 // Wipe drops and recreates schemas, which removes every object in them,
 // including those no model knows about.
-func (parts) Wipe(d *schema.Dialect, schemas []string) ([]string, error) {
+func (parts) Wipe(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+	schemas []string,
+) ([]string, error) {
 	var out []string
 
 	for _, name := range schemas {

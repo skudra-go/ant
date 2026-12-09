@@ -92,8 +92,15 @@ type Value[V any] struct {
 // New returns a Value holding v.
 func New[V any](v V) Value[V] { return Value[V]{V: v} }
 
-// ColumnType implements schema.Typed.
-func (Value[V]) ColumnType(string) string { return "text" }
+// ColumnType implements schema.Typed: text, or nvarchar(max) on SQL Server,
+// where text is a deprecated type that cannot be compared.
+func (Value[V]) ColumnType(dialect string) string {
+	if dialect == "sqlserver" {
+		return "nvarchar(max)"
+	}
+
+	return "text"
+}
 
 // String hides the value, so that a log line or a %v cannot leak it.
 func (Value[V]) String() string { return "[encrypted]" }

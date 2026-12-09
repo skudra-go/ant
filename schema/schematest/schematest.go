@@ -110,11 +110,23 @@ const prefix = "ant_kit_"
 func Run(t *testing.T, d *schema.Dialect, db *sql.DB, options ...Option) {
 	t.Helper()
 
-	if err := d.Need("schematest", schema.PartNames, schema.PartTypes, schema.PartDDL, schema.PartRunner); err != nil {
+	if err := d.Need(
+		"schematest",
+		schema.PartNames,
+		schema.PartTypes,
+		schema.PartDDL,
+		schema.PartRunner,
+	); err != nil {
 		t.Fatal(err)
 	}
 
-	k := &kit{t: t, d: d, db: db, config: config{lacks: map[Feature]bool{}, quiet: map[Feature]bool{}}}
+	k := &kit{
+		t:      t,
+		d:      d,
+		db:     db,
+		config: config{lacks: map[Feature]bool{}, quiet: map[Feature]bool{}},
+	}
+
 	for _, option := range options {
 		option(&k.config)
 	}
@@ -155,6 +167,7 @@ func column[T any](k *kit, name string, f ...schema.Facets) *schema.Column {
 	k.t.Helper()
 
 	var facets schema.Facets
+
 	if len(f) > 0 {
 		facets = f[0]
 	}
@@ -194,7 +207,9 @@ func Apply(ctx context.Context, d *schema.Dialect, db *sql.DB, script string) er
 	statements := d.Runner.Split(d, script)
 
 	noTx := hasDirective(script, schema.NoTransaction) ||
-		slices.ContainsFunc(statements, func(s string) bool { return d.Runner.ImplicitCommit(d, s) })
+		slices.ContainsFunc(statements, func(s string) bool {
+			return d.Runner.ImplicitCommit(d, s)
+		})
 
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -289,6 +304,7 @@ func (k *kit) insert(table string, rows ...row) {
 
 func sortedKeys(r row) []string {
 	out := make([]string, 0, len(r))
+
 	for c := range r {
 		out = append(out, c)
 	}
@@ -310,6 +326,7 @@ func (k *kit) rows(table string, want ...row) {
 	columns := sortedKeys(want[0])
 
 	order := columns[0]
+
 	if _, ok := want[0]["id"]; ok {
 		order = "id"
 	}
@@ -335,6 +352,7 @@ func (k *kit) rows(table string, want ...row) {
 
 	for result.Next() {
 		into := make([]any, len(columns))
+
 		for i, c := range columns {
 			into[i] = reflect.New(reflect.TypeOf(want[0][c])).Interface()
 		}
@@ -342,6 +360,7 @@ func (k *kit) rows(table string, want ...row) {
 		k.fatal(result.Scan(into...), "scan %s", table)
 
 		r := row{}
+
 		for i, c := range columns {
 			r[c] = reflect.ValueOf(into[i]).Elem().Interface()
 
@@ -410,6 +429,7 @@ func (k *kit) matches(target *schema.Schema) {
 
 	if !plan.Empty() {
 		var what []string
+
 		for _, c := range plan.Changes {
 			what = append(what, "  "+c.String())
 		}
@@ -483,7 +503,9 @@ func (k *kit) scenario(s scenario) {
 	change, err := k.script(before, after, s.renames...)
 	k.fatal(err, "write the migration")
 
-	if strings.TrimSpace(strings.TrimPrefix(change, schema.Generated)) == "" {
+	ignored := slices.ContainsFunc(s.needs, func(f Feature) bool { return k.config.quiet[f] })
+
+	if strings.TrimSpace(strings.TrimPrefix(change, schema.Generated)) == "" && !ignored {
 		k.t.Fatalf("the migration has no statements")
 	}
 
@@ -709,16 +731,18 @@ func (k *kit) inspector() {
 func (k *kit) wipe() {
 	ctx := k.t.Context()
 
-	s := &schema.Schema{Tables: []*schema.Table{{
-		Name:    prefix + "wiped",
-		Columns: []*schema.Column{column[int64](k, "id")},
-	}}}
+	s := &schema.Schema{
+		Tables: []*schema.Table{{
+			Name:    prefix + "wiped",
+			Columns: []*schema.Column{column[int64](k, "id")},
+		}},
+	}
 
 	create, err := k.script(nil, s)
 	k.fatal(err, "write the migration")
 	k.fatal(k.apply(create), "run:\n%s", create)
 
-	statements, err := k.d.Runner.Wipe(k.d, []string{""})
+	statements, err := k.d.Runner.Wipe(ctx, k.d, k.db, []string{""})
 	k.fatal(err, "Wipe")
 
 	for _, statement := range statements {

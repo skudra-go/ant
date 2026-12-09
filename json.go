@@ -18,13 +18,20 @@ type JSON[V any] struct {
 	V V
 }
 
-// ColumnType implements schema.Typed.
+// ColumnType implements schema.Typed: jsonb on PostgreSQL, json on MySQL and
+// MariaDB, nvarchar(max) on SQL Server, which has no JSON type, and text on
+// SQLite and other databases.
 func (j JSON[V]) ColumnType(dialect string) string {
-	if dialect == "postgres" {
+	switch dialect {
+	case "postgres":
 		return "jsonb"
+	case "mysql", "mariadb":
+		return "json"
+	case "sqlserver":
+		return "nvarchar(max)"
 	}
 
-	return "json"
+	return "text"
 }
 
 // MarshalJSON writes the value inside, so that an API response shows the document
@@ -73,10 +80,17 @@ type Gob[V any] struct {
 	V V
 }
 
-// ColumnType implements schema.Typed.
+// ColumnType implements schema.Typed: bytea on PostgreSQL, longblob on MySQL
+// and MariaDB, whose blob holds only 64 KiB, varbinary(max) on SQL Server, and
+// blob on SQLite and other databases.
 func (g Gob[V]) ColumnType(dialect string) string {
-	if dialect == "postgres" {
+	switch dialect {
+	case "postgres":
 		return "bytea"
+	case "mysql", "mariadb":
+		return "longblob"
+	case "sqlserver":
+		return "varbinary(max)"
 	}
 
 	return "blob"

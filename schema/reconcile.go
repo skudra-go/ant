@@ -61,4 +61,3 @@ func Reconcile(d *Dialect, live, expected *Schema) {
 		}
 	}
 }
-

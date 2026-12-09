@@ -1241,6 +1241,7 @@ func migrationsOf(d dialect.Dialect, s settings) (*schema.Dialect, error) {
 // before it opens a context.
 func MigrationsOf(d dialect.Dialect, options ...Option) (*schema.Dialect, error) {
 	configured := defaultSettings()
+
 	for _, option := range options {
 		option(&configured)
 	}

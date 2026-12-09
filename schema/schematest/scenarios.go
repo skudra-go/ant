@@ -31,7 +31,10 @@ func usersTable(k *kit) *schema.Table {
 	}
 
 	t.PrimaryKey = &schema.Key{Name: schema.PrimaryKeyName(k.d, users), Columns: []string{"id"}}
-	t.Uniques = []*schema.Key{{Name: schema.UniqueName(k.d, users, "email"), Columns: []string{"email"}}}
+
+	t.Uniques = []*schema.Key{
+		{Name: schema.UniqueName(k.d, users, "email"), Columns: []string{"email"}},
+	}
 
 	return t
 }
@@ -110,10 +113,12 @@ func scenarios() []scenario {
 			check: func(k *kit) {
 				twoUsers(k)
 				k.insert(posts, row{"user_id": int64(2), "title": "Hello"})
+
 				k.rows(users,
 					row{"id": int64(1), "name": "Ann"},
 					row{"id": int64(2), "name": "Bob"},
 				)
+
 				k.rows(posts, row{"id": int64(1), "user_id": int64(2), "title": "Hello"})
 			},
 		},
@@ -127,14 +132,22 @@ func scenarios() []scenario {
 			}),
 			fill: twoUsers,
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "name": "Ann"}, row{"id": int64(2), "name": "Bob"})
+				k.rows(
+					users,
+					row{"id": int64(1), "name": "Ann"},
+					row{"id": int64(2), "name": "Bob"},
+				)
 			},
 		},
 		{
 			name:   "add a required column, which fills the rows there with its zero value",
 			before: plain,
 			after: changed(func(k *kit, t *schema.Table) {
-				t.Columns = append(t.Columns, column[int64](k, "points"), column[string](k, "nick", schema.Facets{Length: 50}))
+				t.Columns = append(
+					t.Columns,
+					column[int64](k, "points"),
+					column[string](k, "nick", schema.Facets{Length: 50}),
+				)
 			}),
 			fill: twoUsers,
 			check: func(k *kit) {
@@ -154,7 +167,11 @@ func scenarios() []scenario {
 			}),
 			fill: twoUsers,
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "active": true}, row{"id": int64(2), "active": true})
+				k.rows(
+					users,
+					row{"id": int64(1), "active": true},
+					row{"id": int64(2), "active": true},
+				)
 			},
 		},
 		{
@@ -167,7 +184,11 @@ func scenarios() []scenario {
 			after: plain,
 			fill:  twoUsers,
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "name": "Ann"}, row{"id": int64(2), "name": "Bob"})
+				k.rows(
+					users,
+					row{"id": int64(1), "name": "Ann"},
+					row{"id": int64(2), "name": "Bob"},
+				)
 			},
 		},
 		{
@@ -179,7 +200,11 @@ func scenarios() []scenario {
 			}),
 			fill: twoUsers,
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "full_name": "Ann"}, row{"id": int64(2), "full_name": "Bob"})
+				k.rows(
+					users,
+					row{"id": int64(1), "full_name": "Ann"},
+					row{"id": int64(2), "full_name": "Bob"},
+				)
 			},
 		},
 		{
@@ -196,7 +221,11 @@ func scenarios() []scenario {
 			},
 			fill: twoUsers,
 			check: func(k *kit) {
-				k.rows(people, row{"id": int64(1), "name": "Ann"}, row{"id": int64(2), "name": "Bob"})
+				k.rows(
+					people,
+					row{"id": int64(1), "name": "Ann"},
+					row{"id": int64(2), "name": "Bob"},
+				)
 			},
 		},
 		{
@@ -222,7 +251,11 @@ func scenarios() []scenario {
 			after: plain,
 			fill:  twoUsers,
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "age": int32(30)}, row{"id": int64(2), "age": int32(17)})
+				k.rows(
+					users,
+					row{"id": int64(1), "age": int32(30)},
+					row{"id": int64(2), "age": int32(17)},
+				)
 			},
 		},
 		{
@@ -234,6 +267,7 @@ func scenarios() []scenario {
 			fill: twoUsers,
 			check: func(k *kit) {
 				k.insert(users, row{"name": "Cid", "email": "cid@example.com"})
+
 				k.rows(users,
 					row{"id": int64(1), "name": "Ann"},
 					row{"id": int64(2), "name": "Bob"},
@@ -250,6 +284,7 @@ func scenarios() []scenario {
 			fill: twoUsers,
 			check: func(k *kit) {
 				k.insert(users, row{"name": "Cid", "email": "cid@example.com"})
+
 				k.rows(users,
 					row{"id": int64(1), "age": int32(30)},
 					row{"id": int64(2), "age": int32(17)},
@@ -265,7 +300,11 @@ func scenarios() []scenario {
 			after: plain,
 			fill:  twoUsers,
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "age": int32(30)}, row{"id": int64(2), "age": int32(17)})
+				k.rows(
+					users,
+					row{"id": int64(1), "age": int32(30)},
+					row{"id": int64(2), "age": int32(17)},
+				)
 			},
 		},
 		{
@@ -280,6 +319,7 @@ func scenarios() []scenario {
 			fill: twoUsers,
 			check: func(k *kit) {
 				k.insert(users, row{"name": "Ann", "email": "ann@example.com", "age": int32(31)})
+
 				k.rows(users,
 					row{"id": int64(1), "age": int32(30)},
 					row{"id": int64(2), "age": int32(17)},
@@ -300,7 +340,10 @@ func scenarios() []scenario {
 			before: plain,
 			after: changed(func(k *kit, t *schema.Table) {
 				t.Indexes = []*schema.Index{
-					{Name: schema.IndexName(k.d, users, "name"), Parts: []schema.IndexPart{{Column: "name"}}},
+					{
+						Name:  schema.IndexName(k.d, users, "name"),
+						Parts: []schema.IndexPart{{Column: "name"}},
+					},
 					{
 						Name:   schema.IndexName(k.d, users, "age", "name"),
 						Parts:  []schema.IndexPart{{Column: "age"}, {Column: "name"}},
@@ -314,8 +357,14 @@ func scenarios() []scenario {
 			name: "drop and rename indexes",
 			before: changed(func(k *kit, t *schema.Table) {
 				t.Indexes = []*schema.Index{
-					{Name: schema.IndexName(k.d, users, "name"), Parts: []schema.IndexPart{{Column: "name"}}},
-					{Name: schema.IndexName(k.d, users, "age"), Parts: []schema.IndexPart{{Column: "age"}}},
+					{
+						Name:  schema.IndexName(k.d, users, "name"),
+						Parts: []schema.IndexPart{{Column: "name"}},
+					},
+					{
+						Name:  schema.IndexName(k.d, users, "age"),
+						Parts: []schema.IndexPart{{Column: "age"}},
+					},
 				}
 			}),
 			after: changed(func(k *kit, t *schema.Table) {
@@ -366,12 +415,22 @@ func scenarios() []scenario {
 			name:   "add a check, and drop it",
 			before: plain,
 			after: changed(func(k *kit, t *schema.Table) {
-				t.Checks = []*schema.Check{{Name: prefix + "age_is_positive", Expr: k.d.Quote("age") + " >= 0"}}
+				t.Checks = []*schema.Check{
+					{Name: prefix + "age_is_positive", Expr: k.d.Quote("age") + " >= 0"},
+				}
 			}),
 			fill: twoUsers,
 			check: func(k *kit) {
-				query := "INSERT INTO " + k.d.Quote(users) + " (" + k.d.List([]string{"name", "email", "age"}) +
-					") VALUES (" + k.d.Literal("Neg") + ", " + k.d.Literal("neg@example.com") + ", -1)"
+				query := "INSERT INTO " + k.d.Quote(
+					users,
+				) + " (" + k.d.List(
+					[]string{"name", "email", "age"},
+				) +
+					") VALUES (" + k.d.Literal(
+					"Neg",
+				) + ", " + k.d.Literal(
+					"neg@example.com",
+				) + ", -1)"
 
 				if _, err := k.db.ExecContext(k.t.Context(), query); err == nil {
 					k.t.Fatal("the check let a negative age in")
@@ -381,15 +440,22 @@ func scenarios() []scenario {
 		{
 			name: "drop a check",
 			before: changed(func(k *kit, t *schema.Table) {
-				t.Checks = []*schema.Check{{Name: prefix + "age_is_positive", Expr: k.d.Quote("age") + " >= 0"}}
+				t.Checks = []*schema.Check{
+					{Name: prefix + "age_is_positive", Expr: k.d.Quote("age") + " >= 0"},
+				}
 			}),
 			after: plain,
 			fill:  twoUsers,
 		},
 		{
-			name:   "add a foreign key to a table with rows",
-			before: func(k *kit) *schema.Schema { p := postsTable(k); p.ForeignKeys = nil; return tables(usersTable(k), p) },
-			after:  func(k *kit) *schema.Schema { return tables(usersTable(k), postsTable(k)) },
+			name: "add a foreign key to a table with rows",
+			before: func(k *kit) *schema.Schema {
+				p := postsTable(k)
+				p.ForeignKeys = nil
+
+				return tables(usersTable(k), p)
+			},
+			after: func(k *kit) *schema.Schema { return tables(usersTable(k), postsTable(k)) },
 			fill: func(k *kit) {
 				twoUsers(k)
 				k.insert(posts, row{"user_id": int64(1), "title": "First"})
@@ -404,7 +470,12 @@ func scenarios() []scenario {
 		{
 			name:   "drop a foreign key",
 			before: func(k *kit) *schema.Schema { return tables(usersTable(k), postsTable(k)) },
-			after:  func(k *kit) *schema.Schema { p := postsTable(k); p.ForeignKeys = nil; return tables(usersTable(k), p) },
+			after: func(k *kit) *schema.Schema {
+				p := postsTable(k)
+				p.ForeignKeys = nil
+
+				return tables(usersTable(k), p)
+			},
 			fill: func(k *kit) {
 				twoUsers(k)
 				k.insert(posts, row{"user_id": int64(1), "title": "First"})
@@ -422,13 +493,21 @@ func scenarios() []scenario {
 			after: func(k *kit) *schema.Schema {
 				u := usersTable(k)
 				u.Columns[1] = column[string](k, "name", schema.Facets{Length: 150})
-				u.Checks = []*schema.Check{{Name: prefix + "age_is_positive", Expr: k.d.Quote("age") + " >= 0"}}
+
+				u.Checks = []*schema.Check{
+					{Name: prefix + "age_is_positive", Expr: k.d.Quote("age") + " >= 0"},
+				}
 
 				return tables(u, postsTable(k))
 			},
 			fill: func(k *kit) {
 				twoUsers(k)
-				k.insert(posts, row{"user_id": int64(1), "title": "First"}, row{"user_id": int64(2), "title": "Second"})
+
+				k.insert(
+					posts,
+					row{"user_id": int64(1), "title": "First"},
+					row{"user_id": int64(2), "title": "Second"},
+				)
 			},
 			check: func(k *kit) {
 				k.rows(posts,
@@ -436,13 +515,21 @@ func scenarios() []scenario {
 					row{"id": int64(2), "user_id": int64(2), "title": "Second"},
 				)
 
-				query := "INSERT INTO " + k.d.Quote(posts) + " (" + k.d.List([]string{"user_id", "title"}) +
-					") VALUES (99, " + k.d.Literal("Orphan") + ")"
+				query := "INSERT INTO " + k.d.Quote(
+					posts,
+				) + " (" + k.d.List(
+					[]string{"user_id", "title"},
+				) +
+					") VALUES (99, " + k.d.Literal(
+					"Orphan",
+				) + ")"
+
 				if _, err := k.db.ExecContext(k.t.Context(), query); err == nil {
 					k.t.Fatal("the foreign key let a post of no user in")
 				}
 
 				k.insert(users, row{"name": "Cid", "email": "cid@example.com", "age": int32(5)})
+
 				k.rows(users,
 					row{"id": int64(1), "name": "Ann"},
 					row{"id": int64(2), "name": "Bob"},
@@ -461,14 +548,33 @@ func scenarios() []scenario {
 				t.Columns[3] = column[int64](k, "age")
 				t.Columns[3].Default = k.d.Literal(int64(0))
 				t.Columns = append(t.Columns, column[int64](k, "points"))
-				t.Checks = []*schema.Check{{Name: prefix + "points_are_positive", Expr: k.d.Quote("points") + " >= 0"}}
-				t.Indexes = []*schema.Index{{Name: schema.IndexName(k.d, users, "points"), Parts: []schema.IndexPart{{Column: "points"}}}}
+
+				t.Checks = []*schema.Check{
+					{Name: prefix + "points_are_positive", Expr: k.d.Quote("points") + " >= 0"},
+				}
+
+				t.Indexes = []*schema.Index{
+					{
+						Name:  schema.IndexName(k.d, users, "points"),
+						Parts: []schema.IndexPart{{Column: "points"}},
+					},
+				}
 			}),
 			fill: twoUsers,
 			check: func(k *kit) {
 				k.rows(users,
-					row{"id": int64(1), "name": "Ann", "age": int64(30), "points": int64(0)},
-					row{"id": int64(2), "name": "Bob", "age": int64(17), "points": int64(0)},
+					row{
+						"id":     int64(1),
+						"name":   "Ann",
+						"age":    int64(30),
+						"points": int64(0),
+					},
+					row{
+						"id":     int64(2),
+						"name":   "Bob",
+						"age":    int64(17),
+						"points": int64(0),
+					},
 				)
 			},
 		},
@@ -483,12 +589,26 @@ func scenarios() []scenario {
 			}),
 			fill: func(k *kit) {
 				k.insert(users,
-					row{"id": int64(1), "name": "Ann", "email": "ann@example.com", "age": int32(30)},
-					row{"id": int64(2), "name": "Bob", "email": "bob@example.com", "age": int32(17)},
+					row{
+						"id":    int64(1),
+						"name":  "Ann",
+						"email": "ann@example.com",
+						"age":   int32(30),
+					},
+					row{
+						"id":    int64(2),
+						"name":  "Bob",
+						"email": "bob@example.com",
+						"age":   int32(17),
+					},
 				)
 			},
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "name": "Ann"}, row{"id": int64(2), "name": "Bob"})
+				k.rows(
+					users,
+					row{"id": int64(1), "name": "Ann"},
+					row{"id": int64(2), "name": "Bob"},
+				)
 			},
 		},
 		{
@@ -500,7 +620,11 @@ func scenarios() []scenario {
 				k.insert(posts, row{"user_id": int64(1), "title": "First"})
 			},
 			check: func(k *kit) {
-				k.rows(users, row{"id": int64(1), "name": "Ann"}, row{"id": int64(2), "name": "Bob"})
+				k.rows(
+					users,
+					row{"id": int64(1), "name": "Ann"},
+					row{"id": int64(2), "name": "Bob"},
+				)
 			},
 		},
 		{
@@ -525,9 +649,16 @@ func scenarios() []scenario {
 			check: func(k *kit) {
 				stamp := time.Date(2026, 12, 9, 10, 11, 12, 0, time.UTC)
 				values := row{
-					"id": int64(1), "flag": true, "small": int16(-7), "count": int32(70000),
-					"big": int64(1) << 40, "ratio": 0.25, "label": "ünïcode 'quoted'",
-					"payload": []byte{0, 1, 2, 255}, "amount": "12.34", "at": stamp,
+					"id":      int64(1),
+					"flag":    true,
+					"small":   int16(-7),
+					"count":   int32(70000),
+					"big":     int64(1) << 40,
+					"ratio":   0.25,
+					"label":   "ünïcode 'quoted'",
+					"payload": []byte{0, 1, 2, 255},
+					"amount":  "12.34",
+					"at":      stamp,
 				}
 
 				k.insert(orders, values)
@@ -544,10 +675,22 @@ func scenarios() []scenario {
 			},
 			check: func(k *kit) {
 				k.insert(orders, row{"id": int64(2), "state": "paid"})
-				k.rows(orders, row{"id": int64(1), "state": "sent"}, row{"id": int64(2), "state": "paid"})
 
-				query := "INSERT INTO " + k.d.Quote(orders) + " (" + k.d.List([]string{"id", "state"}) +
-					") VALUES (3, " + k.d.Literal("lost") + ")"
+				k.rows(
+					orders,
+					row{"id": int64(1), "state": "sent"},
+					row{"id": int64(2), "state": "paid"},
+				)
+
+				query := "INSERT INTO " + k.d.Quote(
+					orders,
+				) + " (" + k.d.List(
+					[]string{"id", "state"},
+				) +
+					") VALUES (3, " + k.d.Literal(
+					"lost",
+				) + ")"
+
 				if _, err := k.db.ExecContext(k.t.Context(), query); err == nil {
 					k.t.Fatal("the enum let a value it does not have in")
 				}
@@ -581,8 +724,13 @@ func scenarios() []scenario {
 			before: plain,
 			after: func(k *kit) *schema.Schema {
 				t := usersTable(k)
+
 				next, err := k.d.Types.NextValue(k.d, prefix+"tickets")
-				k.fatal(err, "NextValue")
+				if err != nil && k.config.lacks[Sequences] {
+					next = "0" // the DDL must refuse the sequence itself
+				} else {
+					k.fatal(err, "NextValue")
+				}
 
 				ticket := column[int64](k, "ticket")
 				ticket.Default = next
@@ -622,7 +770,10 @@ func oddTable(k *kit, more bool) *schema.Table {
 			column[int64](k, `Key Column`),
 			column[string](k, `Some "Value"`, schema.Facets{Length: 50}),
 		},
-		PrimaryKey: &schema.Key{Name: schema.PrimaryKeyName(k.d, name), Columns: []string{`Key Column`}},
+		PrimaryKey: &schema.Key{
+			Name:    schema.PrimaryKeyName(k.d, name),
+			Columns: []string{`Key Column`},
+		},
 		Indexes: []*schema.Index{{
 			Name:  prefix + `Odd "Index"`,
 			Parts: []schema.IndexPart{{Column: `Some "Value"`}},
@@ -634,7 +785,10 @@ func oddTable(k *kit, more bool) *schema.Table {
 		extra.Nullable = true
 		t.Columns = append(t.Columns, extra)
 		t.Columns[1] = column[string](k, `Some "Value"`, schema.Facets{Length: 80})
-		t.Checks = []*schema.Check{{Name: prefix + `Odd "Check"`, Expr: k.d.Quote(`Key Column`) + " > 0"}}
+
+		t.Checks = []*schema.Check{
+			{Name: prefix + `Odd "Check"`, Expr: k.d.Quote(`Key Column`) + " > 0"},
+		}
 	}
 
 	return t

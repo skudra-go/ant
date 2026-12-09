@@ -87,7 +87,11 @@ func (parts) Explain(d *schema.Dialect, err error) schema.Failure {
 func (parts) SessionReset(d *schema.Dialect) string { return "RESET ALL" }
 
 // Summary reads the server version and each table's estimated rows and size.
-func (parts) Summary(ctx context.Context, d *schema.Dialect, q schema.Querier) (*schema.Summary, error) {
+func (parts) Summary(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+) (*schema.Summary, error) {
 	out := new(schema.Summary)
 
 	err := queryRow(

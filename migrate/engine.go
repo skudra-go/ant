@@ -83,7 +83,13 @@ func newEngine[DB any](db *DB, config Config) (*engine, error) {
 		return nil, err
 	}
 
-	if err := d.Need("applying migrations", schema.PartNames, schema.PartTypes, schema.PartDDL, schema.PartRunner); err != nil {
+	if err := d.Need(
+		"applying migrations",
+		schema.PartNames,
+		schema.PartTypes,
+		schema.PartDDL,
+		schema.PartRunner,
+	); err != nil {
 		return nil, err
 	}
 
@@ -518,6 +524,7 @@ func (e *engine) absorb(ctx context.Context, conn *sql.Conn, m Migration) error 
 // DDL, runs as a file with no transaction would, since one would not hold.
 func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err error) {
 	var statements []string
+
 	if m.run == nil {
 		statements = e.d.Runner.Split(e.d, m.SQL)
 		if len(statements) == 0 {
@@ -551,7 +558,10 @@ func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err er
 			// The connection goes back to the pool, so the checks come back on
 			// whatever happened, and even once the context has ended.
 			if restored := restore(context.WithoutCancel(ctx)); restored != nil {
-				err = errors.Join(err, fmt.Errorf("ant: turn foreign key checks back on: %w", restored))
+				err = errors.Join(
+					err,
+					fmt.Errorf("ant: turn foreign key checks back on: %w", restored),
+				)
 			}
 		}()
 	}
@@ -668,7 +678,11 @@ func (e *engine) applyPlain(
 	} else if m.run == nil {
 		failure = e.explain(m, failure, "failed partway, outside a transaction")
 	} else {
-		failure = fmt.Errorf("ant: migration %s failed partway, outside a transaction: %w", m.ID(), failure)
+		failure = fmt.Errorf(
+			"ant: migration %s failed partway, outside a transaction: %w",
+			m.ID(),
+			failure,
+		)
 	}
 
 	r.Duration = time.Since(r.AppliedAt)

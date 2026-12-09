@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// ErrUnsupported reports a dialect with no migration support, or without the
-// part of it a command needs.
-var ErrUnsupported = errors.New("ant: dialect does not support migrations")
+// ErrUnsupported reports a dialect with no migration support, one without the
+// part of it a command needs, or a change its database cannot make.
+var ErrUnsupported = errors.New("ant: not supported by the dialect's migrations")
 
 // Typed is implemented by Go types that know their column type, such as
 // ant.JSON. It is how a custom type joins migrations without configuration.
@@ -211,8 +211,9 @@ type Runner interface {
 	// is true, for idempotent exports. Each script can hold several statements.
 	Guarded(d *Dialect, condition string, scripts ...string) (string, error)
 	// Wipe returns statements that remove everything in the given schemas. An
-	// empty name means the default schema.
-	Wipe(d *Dialect, schemas []string) ([]string, error)
+	// empty name means the default schema. q reads what there is, for a
+	// database that cannot drop a schema whole, as SQLite cannot.
+	Wipe(ctx context.Context, d *Dialect, q Querier, schemas []string) ([]string, error)
 }
 
 // ExternalType is a type that columns use and the schema does not create.
@@ -261,7 +262,7 @@ func Of(d any) (*Dialect, error) {
 	}
 
 	if named, ok := d.(interface{ Name() string }); ok {
-		return nil, fmt.Errorf("%w: %s", ErrUnsupported, named.Name())
+		return nil, fmt.Errorf("%w: %s has no migration support", ErrUnsupported, named.Name())
 	}
 
 	return nil, ErrUnsupported

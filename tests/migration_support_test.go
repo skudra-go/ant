@@ -12,7 +12,9 @@ import (
 
 // lacking lists what each database's migrations leave out, which schematest
 // then checks the DDL refuses, or, for Ignores, leaves out without a word.
-var lacking = map[string][]schematest.Option{}
+var lacking = map[string][]schematest.Option{
+	"sqlite": {schematest.Lacks(schematest.Sequences), schematest.Ignores(schematest.Comments)},
+}
 
 // Every database's migration support passes the same checks that a dialect of
 // a project's own would run: each change a model goes through is written,
