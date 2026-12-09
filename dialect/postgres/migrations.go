@@ -96,4 +96,3 @@ func (parts) DeferForeignKeys(
 ) (func(context.Context, schema.Querier) error, func(context.Context) error, error) {
 	return nil, nil, schema.NoDeferral(d)
 }
-

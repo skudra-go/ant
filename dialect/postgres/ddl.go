@@ -184,8 +184,6 @@ func (parts) Zero(d *schema.Dialect, columnType string) string {
 	return ""
 }
 
-
-
 func column(d *schema.Dialect, c *schema.Column) string {
 	var b strings.Builder
 	b.WriteString(d.Quote(c.Name))
