@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unsafe"
 
+	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -140,6 +142,8 @@ func ensureTable(d *schema.Dialect, t *schema.Table) ([]string, error) {
 	return append(out, create...), nil
 }
 
+var readTime = meta.ReaderFor(reflect.TypeFor[time.Time]())
+
 // read returns every row, or nothing if the table does not exist yet.
 func (h history) read(ctx context.Context, q schema.Querier) ([]record, error) {
 	rows, err := q.QueryContext(
@@ -169,7 +173,9 @@ func (h history) read(ctx context.Context, q schema.Querier) ([]record, error) {
 			&r.Key,
 			&r.Name,
 			&r.Checksum,
-			&r.AppliedAt,
+			// As a model's time field reads it: SQLite's driver gives text for
+			// a column that is not declared as a time, as in a STRICT table.
+			readTime(unsafe.Pointer(&r.AppliedAt)),
 			&ms,
 			&r.Success,
 			&failure,

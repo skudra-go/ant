@@ -192,3 +192,29 @@ func TestSQLiteHasNoIdempotentScript(t *testing.T) {
 		require.ErrorContains(t, err, "run migrate up")
 	})
 }
+
+// A history table whose applied_at is text, as in a STRICT table, which has no
+// date type, still reads: SQLite's driver turns text into a time only for a
+// column declared as one, and history reads the text the way a model's time
+// field does.
+func TestSQLiteHistoryWithTextTimes(t *testing.T) {
+	eachSQLite(t, func(t *testing.T, p *project) {
+		p.sql(`CREATE TABLE ant_migrations (
+			kind TEXT NOT NULL,
+			version TEXT NOT NULL,
+			name TEXT NOT NULL,
+			checksum TEXT NOT NULL,
+			applied_at TEXT NOT NULL,
+			duration_ms INTEGER NOT NULL,
+			success INTEGER NOT NULL,
+			error TEXT,
+			PRIMARY KEY (kind, version)
+		) STRICT`)
+
+		must[V1DB](p, "diff", "start")
+		must[V1DB](p, "up")
+
+		require.Contains(t, must[V1DB](p, "status"), "applied")
+		require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
+	})
+}
