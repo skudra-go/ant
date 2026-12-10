@@ -60,7 +60,14 @@ def failed_excerpt(log):
     to the first error, at most LOG_LINES of them."""
     lines = [TIMESTAMP.sub("", ESCAPE.sub("", line)) for line in log.splitlines()]
 
-    end = next((i for i, l in enumerate(lines) if l.startswith("##[error]")), len(lines))
+    # The step ends at the runner's "Process completed" error. Errors before it
+    # are the tool's own findings, which are the most useful lines to show.
+    end = next(
+        (i for i, l in enumerate(lines) if l.startswith("##[error]Process completed")),
+        len(lines),
+    )
+    if end == len(lines):
+        end = next((i + 1 for i, l in enumerate(lines) if l.startswith("##[error]")), len(lines))
     start = max((i for i in range(end) if lines[i].startswith("##[group]Run ")), default=0)
 
     kept = []
@@ -71,6 +78,12 @@ def failed_excerpt(log):
     for l in lines[start:end]:
         if l.startswith(("##[group]", "##[endgroup]", "shell: ")):
             continue
+
+        if l.startswith("##[error]Process completed"):
+            continue
+
+        if l.startswith("##[error]"):
+            l = "error: " + l.removeprefix("##[error]")
 
         if l == "env:":
             in_env = True
@@ -157,6 +170,15 @@ def hint(job, step):
     return "This step failed.", "See the log below."
 
 
+def label(step):
+    """A step's name for the heading. An unnamed step is named after its whole
+    script ("Run probes=... if ..."), which says nothing, so drop it."""
+    if step.startswith("Run ") and (len(step) > 40 or "\n" in step or "=" in step):
+        return ""
+
+    return step
+
+
 def job_logs(repo, job):
     try:
         return gh("--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
@@ -169,7 +191,7 @@ def body_for(repo, run_url, jobs):
 
     for job in jobs:
         steps = [s["name"] for s in job.get("steps") or [] if s["conclusion"] == "failure"]
-        step = steps[0] if steps else ""
+        step = label(steps[0]) if steps else ""
         what, fix = hint(job["name"], step)
 
         parts += [

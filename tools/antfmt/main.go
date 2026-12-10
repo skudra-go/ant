@@ -161,7 +161,8 @@ func annotate(path string, hunks []hunk) {
 			}
 		}
 
-		msg := "Not formatted the way `make fmt` formats it. Run `make fmt`.\nExpected:\n" + strings.Join(added, "\n")
+		msg := "Not formatted the way `make fmt` formats it. Run `make fmt`.\nExpected:\n" +
+			strings.Join(added, "\n")
 		fmt.Printf(
 			"::error file=%s,line=%d,title=Needs formatting::%s\n",
 			name,
