@@ -118,6 +118,142 @@ func TestParseIndex(t *testing.T) {
 	require.Equal(t, `"a" > 0`, i.where)
 }
 
+func TestInspectPrimaryKeyNullability(t *testing.T) {
+	cases := []struct {
+		name     string
+		columns  string
+		options  string
+		nullable bool
+		identity bool
+	}{
+		{name: "rowid with a unique index", columns: "id integer PRIMARY KEY, email text UNIQUE"},
+		{name: "table-level desc", columns: "id INTEGER, PRIMARY KEY (id DESC)"},
+		{name: "inline desc", columns: "id INTEGER PRIMARY KEY DESC", nullable: true},
+		{name: "int", columns: "id INT PRIMARY KEY", nullable: true},
+		{
+			name:     "composite",
+			columns:  "id INTEGER, other INTEGER, PRIMARY KEY (id, other)",
+			nullable: true,
+		},
+		{name: "without rowid", columns: "id INTEGER PRIMARY KEY", options: " WITHOUT ROWID"},
+		{name: "strict rowid", columns: "id INTEGER PRIMARY KEY", options: " STRICT"},
+		{name: "strict inline desc", columns: "id INTEGER PRIMARY KEY DESC", options: " STRICT"},
+		{name: "autoincrement", columns: "id INTEGER PRIMARY KEY AUTOINCREMENT", identity: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := migrations(t)
+			db := open(t)
+			ctx := t.Context()
+
+			const name = `customer's "table".name ?`
+
+			_, err := db.ExecContext(
+				ctx,
+				"CREATE TABLE "+d.Quote(name)+" ("+tc.columns+")"+tc.options,
+			)
+			require.NoError(t, err)
+
+			live, err := d.Inspector.Inspect(ctx, d, db, nil)
+			require.NoError(t, err)
+
+			table := live.Table(schema.Ref{Name: name})
+			require.NotNil(t, table)
+
+			id := table.Column("id")
+			require.NotNil(t, id)
+			require.Equal(t, tc.nullable, id.Nullable)
+			require.Equal(t, tc.identity, id.Identity)
+		})
+	}
+}
+
+func TestInspectPrimaryKeyNullabilityWithTempTable(t *testing.T) {
+	cases := []struct {
+		name     string
+		mainKey  string
+		tempKey  string
+		nullable bool
+	}{
+		{
+			name:     "temp rowid over main inline desc",
+			mainKey:  "INTEGER PRIMARY KEY DESC",
+			tempKey:  "INTEGER PRIMARY KEY",
+			nullable: true,
+		},
+		{
+			name:    "temp inline desc over main rowid",
+			mainKey: "INTEGER PRIMARY KEY",
+			tempKey: "INTEGER PRIMARY KEY DESC",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := migrations(t)
+			ctx := t.Context()
+
+			conn, err := open(t).Conn(ctx)
+			require.NoError(t, err)
+
+			defer conn.Close()
+
+			_, err = conn.ExecContext(ctx, "CREATE TABLE main.customers (id "+tc.mainKey+")")
+			require.NoError(t, err)
+
+			_, err = conn.ExecContext(ctx, "CREATE TEMP TABLE customers (id "+tc.tempKey+")")
+			require.NoError(t, err)
+
+			live, err := d.Inspector.Inspect(ctx, d, conn, nil)
+			require.NoError(t, err)
+
+			table := live.Table(schema.Ref{Name: "customers"})
+			require.NotNil(t, table)
+
+			id := table.Column("id")
+			require.NotNil(t, id)
+			require.Equal(t, tc.nullable, id.Nullable)
+		})
+	}
+}
+
+func TestInspectColumnsWithTempTable(t *testing.T) {
+	d := migrations(t)
+	ctx := t.Context()
+
+	conn, err := open(t).Conn(ctx)
+	require.NoError(t, err)
+
+	defer conn.Close()
+
+	for _, statement := range []string{
+		"CREATE TABLE main.customers (id INTEGER PRIMARY KEY)",
+		"CREATE TABLE main.orders (customer_id INTEGER REFERENCES customers)",
+		"CREATE TEMP TABLE customers (temp_id INTEGER PRIMARY KEY)",
+	} {
+		_, err := conn.ExecContext(ctx, statement)
+		require.NoError(t, err)
+	}
+
+	live, err := d.Inspector.Inspect(ctx, d, conn, nil)
+	require.NoError(t, err)
+
+	t.Run("table columns", func(t *testing.T) {
+		customers := live.Table(schema.Ref{Name: "customers"})
+		require.NotNil(t, customers)
+		require.Len(t, customers.Columns, 1)
+		require.Equal(t, "id", customers.Columns[0].Name)
+	})
+
+	t.Run("foreign key", func(t *testing.T) {
+		orders := live.Table(schema.Ref{Name: "orders"})
+		require.NotNil(t, orders)
+		require.Len(t, orders.ForeignKeys, 1)
+		require.Equal(t, []string{"id"}, orders.ForeignKeys[0].RefColumns)
+	})
+}
+
 // A trigger's body holds semicolons that do not end it, and a CASE in it ends
 // with END too.
 func TestSplit(t *testing.T) {
