@@ -42,6 +42,8 @@ func TestConformanceMissingTableSaysHowToCreateIt(t *testing.T) {
 			require.ErrorContains(t, err, "ghosts")
 			require.ErrorContains(t, err, "the table does not exist")
 			require.ErrorContains(t, err, "EnsureCreated")
+			require.NotContains(t, err.Error(), "on PostgreSQL", "migrations run on every database now")
+			require.ErrorContains(t, err, "with a migration")
 			require.Equal(t, "42P01", ant.SQLState(err))
 		}
 	})

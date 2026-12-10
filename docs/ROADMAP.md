@@ -21,7 +21,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - Hooks, interceptors, and observers each have tests of their order.
 - Sensitive values never appear in default logs, which a test checks.
 - Tracing adds no dependency to the root package.
-- A model change produces SQL with no database connection, and that SQL applies cleanly on PostgreSQL, the database with migrations. `check` fails CI when the models and the snapshot differ. Replacing `migrate.Source` is covered by a test.
+- A model change produces SQL with no database connection, and that SQL applies cleanly on every database ant migrates. `check` fails CI when the models and the snapshot differ. Replacing `migrate.Source` is covered by a test.
 - The analyzer runs under `go vet -vettool`.
 - Fixtures and factories are used by ant's own integration suite.
 - Benchmarks are published and reproducible.

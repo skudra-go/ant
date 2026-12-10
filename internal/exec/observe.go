@@ -49,9 +49,10 @@ func (e *Error) Error() string {
 	msg := e.Err.Error()
 
 	// The drivers' messages say only that the table is not there (#301).
-	// Migrations are PostgreSQL's alone, and EnsureCreated runs everywhere.
+	// Migrations run on every database ant migrates (#454), and so does
+	// EnsureCreated, so the hint must not send anyone to PostgreSQL alone (#479).
 	if undefinedTable(e.Err) {
-		msg += "; the table does not exist: create it with EnsureCreated, or with a migration on PostgreSQL"
+		msg += "; the table does not exist: create it with EnsureCreated, or with a migration"
 	}
 
 	if e.Detailed {

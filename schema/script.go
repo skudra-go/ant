@@ -251,7 +251,7 @@ func Script(d *Dialect, p *Plan) (string, error) {
 		)
 
 		b.WriteString(
-			"-- If it fails partway, the statements before the failing one stay applied: finish it by hand, then run repair.\n",
+			"-- If it fails partway, the statements before the failing one stay applied: finish it by hand and run baseline for this version, or remove what ran and run repair.\n",
 		)
 	}
 
