@@ -432,7 +432,8 @@ Before changing a file, read the decisions about it.
 | `dialect/sqlserver/migrations_test.go` | [199](199-sql-server-defaults-dependents-and-identity.md) |
 | `dialect/sqlserver/runner.go` | [199](199-sql-server-defaults-dependents-and-identity.md) |
 | `dialect/sqlserver/split.go` | [199](199-sql-server-defaults-dependents-and-identity.md) |
-| `dialect/sqlserver/sqlserver.go` | [74](074-dialects-state-their-differences.md) [76](076-one-clock-for-times-without-a-zone.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [152](152-open-refuses-values-the-driver-cannot-take.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md) |
+| `dialect/sqlserver/sqlserver.go` | [74](074-dialects-state-their-differences.md) [76](076-one-clock-for-times-without-a-zone.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [152](152-open-refuses-values-the-driver-cannot-take.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
+| `dialect/sqlserver/sqlserver_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `dialect/syntax.go` | [31](031-failed-saves.md) [45](045-errors-are-classified-not-wrapped.md) [74](074-dialects-state-their-differences.md) [76](076-one-clock-for-times-without-a-zone.md) [85](085-mysql-reads-the-table-it-writes-through-a-derived-table.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [152](152-open-refuses-values-the-driver-cannot-take.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md) [190](190-arithmetic-on-integers-stays-integer.md) [200](200-an-enum-is-cast-only-where-it-is-a-type.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) |
 | `dialect/syntax_test.go` | [74](074-dialects-state-their-differences.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) |
 | `dialect/utc_test.go` | [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) |
@@ -557,6 +558,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/developer_tooling/logging_test.go` | [46](046-interceptors.md) |
 | `tests/features/developer_tooling/mysql_error_kind_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `tests/features/developer_tooling/sensitive_test.go` | [68](068-sensitive-values-are-wrapped-when-bound.md) [146](146-ne-matches-null-as-go-does.md) |
+| `tests/features/developer_tooling/sqlserver_error_kind_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `tests/features/fixture/fixture.go` | [26](026-feature-examples-run-on-postgresql-only.md) |
 | `tests/features/keys_and_identity/generated_key_test.go` | [19](019-a-zero-generated-key-means-assign-one.md) |
 | `tests/features/keys_and_identity/string_uuid_keys_test.go` | [150](150-a-zero-key-nothing-fills-is-refused.md) |

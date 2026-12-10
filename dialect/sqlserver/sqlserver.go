@@ -112,6 +112,12 @@ func state(err error) string {
 		return "22003"
 	case 241: // conversion failed for a date or time string
 		return "22007"
+	case 8134: // divide by zero
+		return "22012"
+	case 245, 8114: // a value that will not convert to the column's type
+		return "22018"
+	case 242: // a date or time value out of range
+		return "22008"
 	case 208: // invalid object name
 		return "42P01"
 	}
