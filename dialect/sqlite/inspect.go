@@ -10,8 +10,8 @@ import (
 	"github.com/skudra-go/ant/schema"
 )
 
-// Inspect reads the tables of the database. SQLite has no schemas, so any but
-// the default is an error. Constraint names, checks, collations, defaults and
+// Inspect reads the tables of the main database. SQLite migrations use only
+// the default schema. Constraint names, checks, collations, defaults and
 // generated expressions are read from the CREATE TABLE statement SQLite keeps,
 // and a constraint with no name gets the name ant would give it.
 func (parts) Inspect(
@@ -91,7 +91,7 @@ func readTable(
 
 	rows, err := q.QueryContext(
 		ctx,
-		`SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?) WHERE hidden <> 1 ORDER BY cid`,
+		`SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?, 'main') WHERE hidden <> 1 ORDER BY cid`,
 		o.name,
 	)
 	if err != nil {
@@ -142,6 +142,18 @@ func readTable(
 
 	for i := 1; i <= len(keyAt); i++ {
 		key = append(key, keyAt[i])
+	}
+
+	if len(key) == 1 {
+		if c := t.Column(key[0]); c != nil && c.Nullable && c.Type == "integer" {
+			// An inline INTEGER PRIMARY KEY DESC has a primary key index of its own.
+			indexed, err := hasPrimaryKeyIndex(ctx, d, q, t.Name)
+			if err != nil {
+				return nil, err
+			}
+
+			c.Nullable = indexed
+		}
 	}
 
 	if len(key) > 0 {
@@ -201,11 +213,42 @@ func orName(name, otherwise string) string {
 	return otherwise
 }
 
+func hasPrimaryKeyIndex(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+	table string,
+) (bool, error) {
+	// A table named pragma_index_list can shadow the table-valued function.
+	rows, err := q.QueryContext(ctx, "PRAGMA main.index_list("+d.Quote(table)+")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			seq, unique, partial int
+			name, origin         string
+		)
+
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			return false, err
+		}
+
+		if origin == "pk" {
+			return true, rows.Close()
+		}
+	}
+
+	return false, rows.Err()
+}
+
 // primaryKey reads a table's primary key columns, in order.
 func primaryKey(ctx context.Context, q schema.Querier, table string) ([]string, error) {
 	rows, err := q.QueryContext(
 		ctx,
-		"SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+		"SELECT name FROM pragma_table_info(?, 'main') WHERE pk > 0 ORDER BY pk",
 		table,
 	)
 	if err != nil {

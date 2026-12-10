@@ -507,6 +507,10 @@ it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
 `migrate repair`. On SQLite most column changes rebuild the table; that long file is
 expected.
 
+When adopting a SQLite database, `drift` treats an `INTEGER PRIMARY KEY` that
+aliases the rowid as non-nullable. A model that expects `AUTOINCREMENT` still
+reports `add identity` if the table has a plain rowid key.
+
 ```bash
 go run ./cmd/migrate diff add_bio   # writes migrations/versions/0002_add_bio.up.sql
 go run ./cmd/migrate up             # connects using --dsn, DATABASE_URL, or Config.DSN
