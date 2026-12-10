@@ -91,9 +91,9 @@ jobs:
       - run: make build
       - name: go vet and antvet
         run: make govet
-      # A failure here means the layout differs from make fmt's: the log holds
-      # the diff, and each change is annotated on its line in the pull request.
-      - name: layout (run make fmt)
+      # A failure here means a file is not formatted the way make fmt formats
+      # it: the log shows the diff, and the pull request marks each line.
+      - name: format check
         if: ${{ !cancelled() }}
         run: make layout
       # Only main saves its caches, which pull requests then start from.

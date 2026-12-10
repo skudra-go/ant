@@ -24,6 +24,9 @@ BODY_LIMIT = 60000
 
 TIMESTAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ")
 
+# The runner's checkout folder, shown so paths read as in the repository.
+WORKSPACE = re.compile(r"/home/runner/work/[^/\s]+/[^/\s]+/?")
+
 # Colour codes and other terminal escapes, which a review would show as text.
 ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]")
 
@@ -60,46 +63,146 @@ def failed_excerpt(log):
     end = next((i for i, l in enumerate(lines) if l.startswith("##[error]")), len(lines))
     start = max((i for i in range(end) if lines[i].startswith("##[group]Run ")), default=0)
 
-    kept = [
-        l
-        for l in lines[start : end + 1]
-        if not l.startswith(("##[group]", "##[endgroup]"))
-    ]
+    kept = []
+    in_env = False
+
+    # Drop the runner's own lines: group markers, the shell and env it prints
+    # before the command's output, and its closing "Process completed" error.
+    for l in lines[start:end]:
+        if l.startswith(("##[group]", "##[endgroup]", "shell: ")):
+            continue
+
+        if l == "env:":
+            in_env = True
+
+            continue
+
+        if in_env and l.startswith("  "):
+            continue
+
+        in_env = False
+        kept.append(WORKSPACE.sub("", l))
 
     return "\n".join(kept[-LOG_LINES:])
 
 
+# HINTS turns a failed job and step into what went wrong and how to fix it. The
+# first pattern that matches "<job> <step>" wins.
+HINTS = [
+    (
+        r"format check|layout|antfmt",
+        "Some files are not formatted the way `make fmt` formats them.",
+        "Run `make fmt`, then commit and push.",
+    ),
+    (
+        r"go vet|antvet|govet",
+        "`go vet` or antvet found a problem.",
+        "Run `make govet` and fix what it reports.",
+    ),
+    (
+        r"golangci",
+        "golangci-lint found a problem.",
+        "Run `make fmt`, then `make golangci` and fix what is left.",
+    ),
+    (
+        r"staticcheck",
+        "staticcheck found a problem.",
+        "Run `make staticcheck` and fix what it reports.",
+    ),
+    (
+        r"make build",
+        "The code does not build.",
+        "Run `make build` and fix the errors.",
+    ),
+    (
+        r"postgres",
+        "Tests failed on PostgreSQL.",
+        "Run `make db-up DATABASES=postgres`, then `make test-pg`.",
+    ),
+    (
+        r"mariadb",
+        "Tests failed on MariaDB.",
+        "Run `make db-up DATABASES=mariadb`, then `make test-mariadb`.",
+    ),
+    (
+        r"mysql",
+        "Tests failed on MySQL.",
+        "Run `make db-up DATABASES=mysql`, then `make test-mysql`.",
+    ),
+    (
+        r"mssql|sqlserver",
+        "Tests failed on SQL Server.",
+        "Run `make db-up DATABASES=mssql`, then `make test-mssql`.",
+    ),
+    (
+        r"sqlite",
+        "Tests failed on SQLite.",
+        "Run `make test-sqlite`.",
+    ),
+    (
+        r"test",
+        "Tests failed.",
+        "Find the failing test in the log and run it locally.",
+    ),
+]
+
+
+def hint(job, step):
+    text = f"{job} {step}".lower()
+
+    for pattern, what, fix in HINTS:
+        if re.search(pattern, text):
+            return what, fix
+
+    return "This step failed.", "See the log below."
+
+
+def job_logs(repo, job):
+    try:
+        return gh("--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+    except subprocess.CalledProcessError:
+        return ""
+
+
 def body_for(repo, run_url, jobs):
-    parts = [
-        MARKER,
-        f"CI failed on this head ([run]({run_url})). "
-        "Fix the jobs below and push; this request is dismissed once CI passes.",
-        "",
-    ]
+    parts = [MARKER, "## CI failed", ""]
 
     for job in jobs:
         steps = [s["name"] for s in job.get("steps") or [] if s["conclusion"] == "failure"]
-        parts.append(f"**{job['name']}** failed at: {', '.join(steps) or 'unknown step'}")
+        step = steps[0] if steps else ""
+        what, fix = hint(job["name"], step)
 
-        if any(s.startswith("layout") for s in steps):
-            parts.append("The layout differs from `make fmt`'s: run `make fmt` and commit the result.")
+        parts += [
+            f"**{job['name']} › {step}**" if step else f"**{job['name']}**",
+            what,
+            f"**Fix:** {fix}",
+            "",
+        ]
 
-        try:
-            log = gh("--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
-        except subprocess.CalledProcessError:
-            log = ""
-
-        excerpt = failed_excerpt(log).replace("~~~~", "~ ~ ~ ~")
+        excerpt = failed_excerpt(job_logs(repo, job)).replace("~~~~", "~ ~ ~ ~")
         if excerpt:
-            parts += ["", "~~~~text", excerpt, "~~~~"]
+            parts += [
+                "<details><summary>Log</summary>",
+                "",
+                "~~~~text",
+                excerpt,
+                "~~~~",
+                "</details>",
+                "",
+            ]
 
-        parts.append("")
+    footer = [
+        "",
+        "---",
+        f"<sub>Posted automatically from [this CI run]({run_url}). "
+        "It is dismissed when CI passes.</sub>",
+    ]
 
     body = "\n".join(parts)
     if len(body) > BODY_LIMIT:
-        body = body[:BODY_LIMIT] + "\n~~~~\n\n(cut; the run has the rest)"
+        body = body[:BODY_LIMIT] + "\n~~~~\n</details>\n\n(Cut short. The CI run has the full log.)\n"
 
-    return body
+    return body + "\n".join(footer)
 
 
 def reviews(repo, pr):
@@ -147,7 +250,7 @@ def dismiss(repo, pr, head):
                 f"repos/{repo}/pulls/{pr}/reviews/{r['id']}/dismissals",
                 "--input",
                 "-",
-                data={"message": f"CI passes at {head}."},
+                data={"message": f"CI passes now (commit {head[:7]})."},
             )
 
 

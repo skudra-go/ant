@@ -81,7 +81,7 @@ func main() {
 	if m.check() && changed > 0 {
 		fmt.Fprintf(
 			os.Stderr,
-			"antfmt: %d file(s) are not laid out as antfmt lays them out; run `make fmt` and commit the result\n",
+			"antfmt: %d file(s) need formatting. Run `make fmt`, then commit the result.\n",
 			changed,
 		)
 
@@ -161,9 +161,9 @@ func annotate(path string, hunks []hunk) {
 			}
 		}
 
-		msg := "antfmt would change this; run `make fmt`.\nwant:\n" + strings.Join(added, "\n")
+		msg := "Not formatted the way `make fmt` formats it. Run `make fmt`.\nExpected:\n" + strings.Join(added, "\n")
 		fmt.Printf(
-			"::error file=%s,line=%d,title=antfmt layout::%s\n",
+			"::error file=%s,line=%d,title=Needs formatting::%s\n",
 			name,
 			line,
 			escapeAnnotation(msg),
