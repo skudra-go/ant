@@ -19,7 +19,7 @@ integration = go test -count=1 -parallel $(PARALLEL) $(TESTFLAGS) $(or $(TESTS),
 MODULES := . tools/antvet tools/antfmt tools/compare contrib/otel
 NESTED_MODULES := $(filter-out .,$(MODULES))
 
-.PHONY: build tidy deps bench test test-modules lint vet golangci golangci-modules staticcheck fmt db-up db-down dialect-tests test-integration test-pg test-mysql test-mariadb test-sqlite test-mssql
+.PHONY: build tidy deps bench test test-modules lint vet govet layout golangci golangci-modules staticcheck fmt db-up db-down dialect-tests test-integration test-pg test-mysql test-mariadb test-sqlite test-mssql
 
 build:
 	@for module in $(MODULES); do (cd $$module && go build -o /dev/null ./...) || exit 1; done
@@ -72,11 +72,18 @@ ANTVET := $(shell go env GOCACHE)/antvet-lint
 # least time, and golangci and staticcheck once it passes, beside the tests.
 lint: vet golangci staticcheck
 
-vet:
+# vet is go vet and antvet, then layout. CI runs the two as separate steps, so the
+# failing step's name says which one failed.
+vet: govet layout
+
+govet:
 	go vet ./...
 	go build -C tools/antvet -o $(ANTVET) ./cmd/antvet
 	go vet -vettool=$(ANTVET) ./...
-	go run -C tools/antfmt . -l $(CURDIR)
+
+# layout fails on any file make fmt would change, and prints the change as a diff.
+layout:
+	go run -C tools/antfmt . -l -d $(CURDIR)
 
 golangci:
 	golangci-lint run $(PACKAGES)

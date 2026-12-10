@@ -1,0 +1,60 @@
+name: CI review
+
+# When PR CI fails on a pull request, this requests changes on it with the failed
+# jobs, their failed steps and the end of each one's log, so the author sees what
+# broke without opening the run. When a later run passes, it dismisses its own
+# earlier change requests.
+#
+# It runs on workflow_run, in this repository and with its token, because the
+# token of a pull request from a fork cannot write reviews. It never checks out
+# or runs the pull request's code: the logs are only quoted.
+on:
+  workflow_run:
+    workflows: [PR CI]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+    steps:
+      # The default branch's copy of the script, never the pull request's.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: find the pull request
+        id: pr
+        run: |
+          # pull_requests is empty for a fork, so look the head commit up.
+          number=$(gh pr list --state open --search "$HEAD_SHA" --json number,headRefOid \
+            --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number" | head -n1)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          [ -n "$number" ] || echo "no open pull request has head $HEAD_SHA"
+
+      - name: request changes
+        if: steps.pr.outputs.number != '' && env.CONCLUSION == 'failure'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: python3 .github/scripts/ci_review.py request
+
+      - name: dismiss earlier change requests
+        if: steps.pr.outputs.number != '' && env.CONCLUSION == 'success'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: python3 .github/scripts/ci_review.py dismiss
