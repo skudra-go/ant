@@ -26,6 +26,10 @@ runs:
     - uses: actions/setup-go@v7
       with:
         go-version-file: go.mod
+        # go.mod says 1.27, and without this setup-go takes whichever 1.27 the
+        # runner image has cached, which can miss a security release that the
+        # deps job's govulncheck then reports in the standard library.
+        check-latest: true
         cache: false
 
     - id: dirs
