@@ -71,12 +71,28 @@ func TestConformanceInsertManyLeavesZeroDefaultsToTheDatabase(t *testing.T) {
 
 		all, err := db.Issues.OrderBy(&Issues.ID).All(ctx)
 		require.NoError(t, err)
+
 		require.Equal(
 			t,
 			[]*Issue{
-				{ID: 1, Title: "Login fails", Status: "open", Active: true},
-				{ID: 2, Title: "Typo", Status: "closed", Active: true},
-				{ID: 3, Title: "Slow page", Status: "closed", Active: true},
+				{
+					ID:     1,
+					Title:  "Login fails",
+					Status: "open",
+					Active: true,
+				},
+				{
+					ID:     2,
+					Title:  "Typo",
+					Status: "closed",
+					Active: true,
+				},
+				{
+					ID:     3,
+					Title:  "Slow page",
+					Status: "closed",
+					Active: true,
+				},
 			},
 			all,
 		)
