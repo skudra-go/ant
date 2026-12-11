@@ -3516,6 +3516,25 @@ func TestConformanceIncludeLimitThroughATable(t *testing.T) {
 			})
 		}
 
+		// With no order, Limit and Offset keep the first rows in key order, on
+		// every database. SQL Server refused a ROW_NUMBER with none (#400). The
+		// rows then come back in no set order, so only which ones is checked.
+		t.Run("many-to-many, no order", func(t *testing.T) {
+			kept := actNames(func(q *ant.Query[Act]) *ant.Query[Act] { return q.Limit(2) })
+
+			for _, names := range kept {
+				slices.Sort(names)
+			}
+
+			require.Equal(t, [][]string{{"a1", "a2"}, {"a2", "a3"}, {}}, kept)
+
+			require.Equal(
+				t,
+				[][]string{{"a3"}, {"a4"}, {}},
+				actNames(func(q *ant.Query[Act]) *ant.Query[Act] { return q.Offset(2) }),
+			)
+		})
+
 		gigTitles := func(shape func(*ant.Query[Gig]) *ant.Query[Gig]) [][]string {
 			venues, err := db.Venues.OrderBy(&Venues.ID).Include(&Venues.Gigs, shape).All(ctx)
 			require.NoError(t, err)
@@ -3561,6 +3580,14 @@ func TestConformanceIncludeLimitThroughATable(t *testing.T) {
 				require.Equal(t, c.want, gigTitles(c.shape))
 			})
 		}
+
+		t.Run("through a table, no order", func(t *testing.T) {
+			require.Equal(
+				t,
+				[][]string{{"g2"}, {"g5"}, {}},
+				gigTitles(func(q *ant.Query[Gig]) *ant.Query[Gig] { return q.Offset(1).Limit(1) }),
+			)
+		})
 
 		// Which rows a parent keeps is told by their key, so a related model
 		// with none can be loaded whole, and not limited.
