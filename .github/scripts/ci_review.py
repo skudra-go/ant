@@ -1,7 +1,7 @@
 """Request changes on a pull request whose PR CI run failed, or dismiss those
 requests once a run passes. Run by .github/workflows/ci-review.yml.
 
-    ci_review.py request | dismiss
+    ci_review.py request | dismiss | ready
 
 It reads GH_REPO, PR, RUN_ID, RUN_URL and HEAD_SHA from the environment and
 calls the GitHub API through the gh CLI.
@@ -276,6 +276,51 @@ def dismiss(repo, pr, head):
             )
 
 
+def ready(repo, pr, head, reviewer):
+    """Ask the maintainer to review a pull request whose CI is green, once per
+    head: the review request is the one notification they get for it."""
+    if not reviewer:
+        return
+
+    p = json.loads(gh(f"repos/{repo}/pulls/{pr}"))
+
+    if p["draft"] or p["head"]["sha"] != head:
+        print("draft, or the head moved since this run")
+
+        return
+
+    if p.get("mergeable_state") == "dirty":
+        print("conflicts with the base branch")
+
+        return
+
+    if p["user"]["login"] == reviewer:
+        print("the maintainer opened it")
+
+        return
+
+    if any(r["login"] == reviewer for r in p.get("requested_reviewers") or []):
+        print("review already requested")
+
+        return
+
+    mine = [r for r in reviews(repo, pr) if (r.get("user") or {}).get("login") == reviewer]
+    if mine and mine[-1]["commit_id"] == head:
+        print("the maintainer already reviewed this head")
+
+        return
+
+    gh(
+        "-X",
+        "POST",
+        f"repos/{repo}/pulls/{pr}/requested_reviewers",
+        "--input",
+        "-",
+        data={"reviewers": [reviewer]},
+    )
+    print(f"requested a review from {reviewer}")
+
+
 def main():
     env = os.environ
     repo, pr, head = env["GH_REPO"], env["PR"], env["HEAD_SHA"]
@@ -284,6 +329,8 @@ def main():
         request(repo, pr, env["RUN_ID"], env["RUN_URL"], head)
     elif sys.argv[1:] == ["dismiss"]:
         dismiss(repo, pr, head)
+    elif sys.argv[1:] == ["ready"]:
+        ready(repo, pr, head, env.get("REVIEWER", ""))
     else:
         sys.exit(__doc__)
 

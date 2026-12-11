@@ -3,7 +3,11 @@ name: CI review
 # When PR CI fails on a pull request, this requests changes on it with the failed
 # jobs, their failed steps and the end of each one's log, so the author sees what
 # broke without opening the run. When a later run passes, it dismisses its own
-# earlier change requests.
+# earlier change requests, and asks the maintainer to review: that request is
+# the one email the maintainer gets for a pull request that is ready.
+#
+# REVIEWER is the repository variable CI_REVIEWER: a user, not the organization.
+# Without it this step does nothing.
 #
 # It runs on workflow_run, in this repository and with its token, because the
 # token of a pull request from a fork cannot write reviews. It never checks out
@@ -58,3 +62,10 @@ jobs:
         env:
           PR: ${{ steps.pr.outputs.number }}
         run: python3 .github/scripts/ci_review.py dismiss
+
+      - name: ask the maintainer to review
+        if: steps.pr.outputs.number != '' && env.CONCLUSION == 'success'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+          REVIEWER: ${{ vars.CI_REVIEWER }}
+        run: python3 .github/scripts/ci_review.py ready
