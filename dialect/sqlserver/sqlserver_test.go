@@ -55,13 +55,20 @@ func TestState(t *testing.T) {
 
 // 547 covers a foreign key and a check failure, told apart by the message.
 func TestStateCheckConstraint(t *testing.T) {
-	check := &fakeSQLError{number: 547, message: "The INSERT statement conflicted with the CHECK constraint \"age_limit\"."}
+	check := &fakeSQLError{
+		number:  547,
+		message: "The INSERT statement conflicted with the CHECK constraint \"age_limit\".",
+	}
 
 	if got := state(check); got != "23514" {
 		t.Errorf("a check failure: state %q, want %q", got, "23514")
 	}
 
-	foreign := &fakeSQLError{number: 547, message: "The INSERT statement conflicted with the FOREIGN KEY constraint \"posts_user_id_fkey\"."}
+	foreign := &fakeSQLError{
+		number: 547,
+		message: "The INSERT statement conflicted with the FOREIGN KEY " +
+			"constraint \"posts_user_id_fkey\".",
+	}
 
 	if got := state(foreign); got != "23503" {
 		t.Errorf("a foreign key failure: state %q, want %q", got, "23503")
