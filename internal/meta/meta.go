@@ -1472,9 +1472,9 @@ func (m *Model) Column(name string) *Field { return m.columns[name] }
 
 // Rename applies naming functions to a model not yet used, keeping names set
 // explicitly. Nil functions keep the conventions.
-func (m *Model) Rename(table, column func(string) string) {
+func (m *Model) Rename(table, column func(goName, defaultName string) string) {
 	if table != nil {
-		m.Table.Name = table(m.Type.Name())
+		m.Table.Name = table(m.Type.Name(), m.Table.Name)
 	}
 
 	if column == nil {
@@ -1485,7 +1485,8 @@ func (m *Model) Rename(table, column func(string) string) {
 
 	for _, f := range m.Fields {
 		if !f.Named {
-			f.Column = f.Prefix + column(f.Short)
+			defaultName := strings.TrimPrefix(f.Column, f.Prefix)
+			f.Column = f.Prefix + column(f.Short, defaultName)
 		}
 
 		m.columns[f.Column] = f

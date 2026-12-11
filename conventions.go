@@ -8,11 +8,13 @@ import (
 	"github.com/skudra-go/ant/internal/meta"
 )
 
-// Naming replaces the conventions that turn Go names into database names. A nil
-// function keeps the convention. It receives the type or field name.
+// Naming customizes table and column names. Each function receives the Go name
+// and its conventional database name, such as ("Author", "authors") for Table
+// or ("FullName", "full_name") for Column. An embedded field's prefix is added
+// after Column returns. A nil function keeps the convention.
 type Naming struct {
-	Table  func(goName string) string
-	Column func(goName string) string
+	Table  func(goName, defaultName string) string
+	Column func(goName, defaultName string) string
 }
 
 // conventions holds what WithNaming and WithConvention set. Model metadata is
@@ -32,6 +34,10 @@ type conventionRule struct {
 // existing database. Names set explicitly are kept. Metadata is global, and each
 // model is named once, on first use, so a process has one strategy, set in the
 // first Open.
+//
+//	ant.WithNaming(ant.Naming{
+//		Table: func(_, defaultName string) string { return "tbl_" + defaultName },
+//	})
 func WithNaming(naming Naming) Option {
 	return func(*settings) {
 		conventions.Lock()

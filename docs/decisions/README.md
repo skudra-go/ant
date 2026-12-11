@@ -92,6 +92,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [178](178-a-zero-key-names-a-generator-of-its-own-type.md) | A zero key names a generator of its own type | active | `ErrZeroKey` `GenerateKey` `ids.UUIDv7` `ids.UUID` `zero-value` |
 | [179](179-time-ordered-ids-increase-within-a-millisecond.md) | Time-ordered IDs increase within a millisecond | active | `ids.UUIDv7` `ids.UUID` `ids.ULID` `monotonic` `uuid` `keys` |
 | [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) | A ValidationError names the JSON field, and Check audits stored rows | active | `ValidationError` `Field` `json` `Query.Check` `Check` `b.Validate` `client` `422` `breaking` |
+| [203](203-naming-callbacks-receive-the-default-name.md) | Naming callbacks receive the default name | active | `WithNaming` `naming` |
 
 #### Values and types
 
@@ -375,7 +376,7 @@ Before changing a file, read the decisions about it.
 | `contrib/otel` | [46](046-interceptors.md) [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `contrib/otel/otel.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) |
 | `contrib/otel/otel_test.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) |
-| `conventions.go` | [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) |
+| `conventions.go` | [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) [203](203-naming-callbacks-receive-the-default-name.md) |
 | `diagnostics.go` | [70](070-dryrun-really-runs.md) |
 | `dialect/appender_test.go` | [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) |
 | `dialect/bind.go` | [24](024-raw-sql-arguments.md) [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
@@ -448,7 +449,7 @@ Before changing a file, read the decisions about it.
 | `internal/meta/interval.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
 | `internal/meta/json_path_test.go` | [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) |
 | `internal/meta/key_test.go` | [138](138-a-uint64-column-on-postgresql-is-numeric.md) |
-| `internal/meta/meta.go` | [19](019-a-zero-generated-key-means-assign-one.md) [25](025-scanning.md) [40](040-soft-deletes-are-a-filter.md) [41](041-automatic-timestamps.md) [51](051-modeling-added-for-migrations.md) [64](064-through-relations-are-read-only-pivots.md) [65](065-scoped-relations-use-the-same-filter-path.md) [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [87](087-an-embedded-field-must-be-a-struct-value.md) [92](092-tracked-values-compare-as-stored.md) [95](095-in-means-eq-and-other-value-rules.md) [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [101](101-probes-are-pinned.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [125](125-open-refuses-a-model-it-would-misread.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [151](151-deletedat-is-a-time-or-null-in-json.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) |
+| `internal/meta/meta.go` | [19](019-a-zero-generated-key-means-assign-one.md) [25](025-scanning.md) [40](040-soft-deletes-are-a-filter.md) [41](041-automatic-timestamps.md) [51](051-modeling-added-for-migrations.md) [64](064-through-relations-are-read-only-pivots.md) [65](065-scoped-relations-use-the-same-filter-path.md) [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [87](087-an-embedded-field-must-be-a-struct-value.md) [92](092-tracked-values-compare-as-stored.md) [95](095-in-means-eq-and-other-value-rules.md) [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [101](101-probes-are-pinned.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [125](125-open-refuses-a-model-it-would-misread.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [151](151-deletedat-is-a-time-or-null-in-json.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [203](203-naming-callbacks-receive-the-default-name.md) |
 | `internal/meta/meta_test.go` | [66](066-several-models-can-share-a-table.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [87](087-an-embedded-field-must-be-a-struct-value.md) [101](101-probes-are-pinned.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) |
 | `internal/meta/read.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [152](152-open-refuses-values-the-driver-cannot-take.md) [160](160-sqlite-time-aggregates-read-text.md) |
 | `internal/meta/read_test.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [160](160-sqlite-time-aggregates-read-text.md) |
@@ -567,6 +568,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/migrations/models_test.go` | [51](051-modeling-added-for-migrations.md) |
 | `tests/features/migrations/mysql_test.go` | [195](195-migrations-run-on-every-database.md) [198](198-mysql-ddl-files-run-without-a-transaction.md) |
 | `tests/features/migrations/native_types_test.go` | [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [196](196-column-types-per-database.md) |
+| `tests/features/migrations/options_test.go` | [203](203-naming-callbacks-receive-the-default-name.md) |
 | `tests/features/migrations/parts_test.go` | [194](194-migration-support-is-made-of-replaceable-parts.md) |
 | `tests/features/migrations/relations_test.go` | [54](054-foreign-keys.md) [131](131-a-foreign-key-column-follows-its-target.md) [174](174-drift-checks-the-views-that-view-models-read.md) [202](202-ensuredeleted-drops-children-first-and-wipe-runs-on-one-connection.md) |
 | `tests/features/migrations/rename_target_test.go` | [55](055-renames.md) [82](082-a-rename-must-land-on-a-name-the-models-have.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) |
@@ -589,7 +591,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/model_definition/custom_types_test.go` | [42](042-converters-are-scanner-and-valuer.md) |
 | `tests/features/model_definition/embedded_test.go` | [87](087-an-embedded-field-must-be-a-struct-value.md) |
 | `tests/features/model_definition/field_roles_test.go` | [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) |
-| `tests/features/model_definition/inheritance_test.go` | [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) |
+| `tests/features/model_definition/inheritance_test.go` | [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) [203](203-naming-callbacks-receive-the-default-name.md) |
 | `tests/features/model_definition/json_keys_test.go` | [176](176-ants-structs-have-camelcase-json-keys.md) |
 | `tests/features/model_definition/nullable_test.go` | [51](051-modeling-added-for-migrations.md) |
 | `tests/features/model_definition/refused_test.go` | [125](125-open-refuses-a-model-it-would-misread.md) [132](132-default-names-are-valid-and-distinct.md) |
@@ -820,7 +822,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Morph`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md)
 - `MySQL`: [140](140-an-update-that-changed-nothing-is-checked-against-the-row.md) [186](186-insertmany-reads-back-what-the-database-fills.md)
 - `mysql`: [13](013-mariadb-shares-the-mysql-package.md) [75](075-generated-values-without-returning.md) [85](085-mysql-reads-the-table-it-writes-through-a-derived-table.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [122](122-what-the-database-fills-is-read-back-by-key.md) [164](164-explain-reads-each-databases-plan-statement.md) [170](170-insertfrom-takes-a-conflict-clause.md) [195](195-migrations-run-on-every-database.md) [198](198-mysql-ddl-files-run-without-a-transaction.md)
-- `naming`: [53](053-names-follow-postgresqls-defaults.md) [67](067-naming-and-conventions-are-global.md) [100](100-probes-are-named-after-their-model-in-the-plural.md) [117](117-the-migrate-program-takes-the-applications-options.md) [132](132-default-names-are-valid-and-distinct.md)
+- `naming`: [53](053-names-follow-postgresqls-defaults.md) [67](067-naming-and-conventions-are-global.md) [100](100-probes-are-named-after-their-model-in-the-plural.md) [117](117-the-migrate-program-takes-the-applications-options.md) [132](132-default-names-are-valid-and-distinct.md) [203](203-naming-callbacks-receive-the-default-name.md)
 - `Ne`: [7](007-eq-with-a-nil-pointer.md) [146](146-ne-matches-null-as-go-does.md)
 - `netip`: [125](125-open-refuses-a-model-it-would-misread.md) [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md)
 - `nextval`: [114](114-an-identity-columns-default-is-not-ants-to-change.md) [158](158-drift-compares-two-explicit-serial-defaults.md)
@@ -935,7 +937,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `WithConflict`: [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) [170](170-insertfrom-takes-a-conflict-clause.md)
 - `WithConvention`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md)
 - `WithLogger`: [46](046-interceptors.md) [61](061-sessions-take-options.md)
-- `WithNaming`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md)
+- `WithNaming`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) [203](203-naming-callbacks-receive-the-default-name.md)
 - `WithoutAutoTx`: [31](031-failed-saves.md) [63](063-savechanges-batches-inserts.md)
 - `WithReplicas`: [48](048-replicas.md) [61](061-sessions-take-options.md) [187](187-reads-that-serve-a-write-use-the-primary.md)
 - `WithTracking`: [29](029-sessions.md) [61](061-sessions-take-options.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md)

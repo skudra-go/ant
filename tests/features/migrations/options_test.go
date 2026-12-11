@@ -33,8 +33,8 @@ func TestMigrateOptions(t *testing.T) {
 	fixture.Serial(t) // the naming is process-wide while it is set
 
 	naming := ant.WithNaming(ant.Naming{
-		Table:  func(name string) string { return "tbl_" + strings.ToLower(name) },
-		Column: func(name string) string { return "col_" + strings.ToLower(name) },
+		Table:  func(goName, _ string) string { return "tbl_" + strings.ToLower(goName) },
+		Column: func(goName, _ string) string { return "col_" + strings.ToLower(goName) },
 	})
 
 	// Metadata is global, so the test leaves things as it found them.
