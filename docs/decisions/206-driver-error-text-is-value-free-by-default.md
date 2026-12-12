@@ -1,5 +1,5 @@
 ---
-id: 204
+id: 206
 title: "Driver error text is value-free in logs and spans by default"
 area: security
 status: active
@@ -11,7 +11,7 @@ code: [intercept.go, errors_kind.go, contrib/otel/otel.go]
 tests: [intercept_error_test.go, error_safe_driver_test.go, contrib/otel/error_redact_test.go, tests/features/developer_tooling/error_text_test.go]
 ---
 
-# 204. Driver error text is value-free in logs and spans by default
+# 206. Driver error text is value-free in logs and spans by default
 
 **In short:** The logging interceptor and the otel tracer no longer copy the driver's raw `Error()` text into a log line or span unless the caller explicitly opts into values; they record `SafeErrorText`, the classified SQLSTATE and kind.
 

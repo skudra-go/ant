@@ -929,7 +929,7 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 
 // lastColumns reads the last column of each row as text.
 func lastColumns(rows *sql.Rows) (out []string, err error) {
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	columns, err := rows.Columns()
 	if err != nil || len(columns) == 0 {

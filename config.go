@@ -682,7 +682,9 @@ func (c *ColumnBuilder) Comment(text string) *ColumnBuilder {
 	return c.set(func(f *meta.Field) { f.Storage.Comment = text })
 }
 
-// Sensitive keeps the column's values out of logs, even with LogValues.
+// Sensitive keeps the column's bound values out of logs, even with LogValues.
+// A database error can quote the value too; that text is left out of logs and
+// spans by default, and LogValues logs it in full (decision 206).
 func (c *ColumnBuilder) Sensitive() *ColumnBuilder {
 	return c.set(func(f *meta.Field) { f.Sensitive = true })
 }

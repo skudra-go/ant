@@ -962,7 +962,7 @@ func (t *Table[T]) readBackGenerated(
 		return nil, err
 	}
 
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	dest := make([]any, len(fills))
 
@@ -1038,7 +1038,7 @@ func (t *Table[T]) readBackByKey(
 		return nil, err
 	}
 
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	stored = make([]*T, len(batch))
 	dest := make([]any, 1+len(fills))

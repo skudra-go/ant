@@ -328,7 +328,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | # | Decision | Status | Tags |
 |---|---|---|---|
 | [68](068-sensitive-values-are-wrapped-when-bound.md) | Sensitive values are wrapped when bound | active | `Sensitive` `qb.Secret` `redacted` `readsSensitive` `logging` `LogValues` |
-| [204](204-driver-error-text-is-value-free-by-default.md) | Driver error text is value-free in logs and spans by default | active | `Sensitive` `logging` `LogValues` `otel` `SQLState` `redacted` `errors` |
+| [206](206-driver-error-text-is-value-free-by-default.md) | Driver error text is value-free in logs and spans by default | active | `Sensitive` `logging` `LogValues` `otel` `SQLState` `redacted` `errors` |
 
 #### Testing
 
@@ -380,8 +380,8 @@ Before changing a file, read the decisions about it.
 | `cond.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [7](007-eq-with-a-nil-pointer.md) [23](023-guarding-bulk-writes.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [95](095-in-means-eq-and-other-value-rules.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) |
 | `config.go` | [19](019-a-zero-generated-key-means-assign-one.md) [21](021-configuration-runs-when-a-context-opens.md) [41](041-automatic-timestamps.md) [51](051-modeling-added-for-migrations.md) [54](054-foreign-keys.md) [64](064-through-relations-are-read-only-pivots.md) [65](065-scoped-relations-use-the-same-filter-path.md) [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [145](145-helpers-take-a-field-of-any-type.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) |
 | `contrib/otel` | [46](046-interceptors.md) [71](071-dependencies-stay-out-of-the-root-package.md) |
-| `contrib/otel/error_redact_test.go` | [204](204-driver-error-text-is-value-free-by-default.md) |
-| `contrib/otel/otel.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [204](204-driver-error-text-is-value-free-by-default.md) |
+| `contrib/otel/error_redact_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
+| `contrib/otel/otel.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) |
 | `contrib/otel/otel_test.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) |
 | `conventions.go` | [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) |
 | `decimal_internal_test.go` | [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) |
@@ -437,9 +437,9 @@ Before changing a file, read the decisions about it.
 | `dialect/utc_test.go` | [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) |
 | `docs/DECISIONS.md` | [8](008-step-1-file-count.md) |
 | `entry.go` | [28](028-identity-and-relation-slices.md) [30](030-tracking-follows-keys-not-addresses.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
-| `error_safe_driver_test.go` | [204](204-driver-error-text-is-value-free-by-default.md) |
+| `error_safe_driver_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
 | `errors.go` | [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [31](031-failed-saves.md) [65](065-scoped-relations-use-the-same-filter-path.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) |
-| `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) [204](204-driver-error-text-is-value-free-by-default.md) |
+| `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) [206](206-driver-error-text-is-value-free-by-default.md) |
 | `errors_kind_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `example_test.go` | [100](100-probes-are-named-after-their-model-in-the-plural.md) |
 | `expr.go` | [35](035-typed-expressions.md) [43](043-database-specific-helpers.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [190](190-arithmetic-on-integers-stays-integer.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) |
@@ -449,8 +449,8 @@ Before changing a file, read the decisions about it.
 | `ids/ids.go` | [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) |
 | `ids/ids_test.go` | [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) |
 | `include.go` | [33](033-include-shape-functions.md) [44](044-many-to-many.md) [65](065-scoped-relations-use-the-same-filter-path.md) [93](093-tracking-follows-what-a-save-wrote.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) |
-| `intercept.go` | [46](046-interceptors.md) [204](204-driver-error-text-is-value-free-by-default.md) |
-| `intercept_error_test.go` | [204](204-driver-error-text-is-value-free-by-default.md) |
+| `intercept.go` | [46](046-interceptors.md) [206](206-driver-error-text-is-value-free-by-default.md) |
+| `intercept_error_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
 | `internal/errs/errs.go` | [17](017-implemented-ahead-of-the-skeleton.md) [125](125-open-refuses-a-model-it-would-misread.md) |
 | `internal/exec/exec.go` | [69](069-errors-carry-their-sql.md) |
 | `internal/exec/observe.go` | [46](046-interceptors.md) |
@@ -550,7 +550,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/change_tracking/sessions_test.go` | [29](029-sessions.md) [61](061-sessions-take-options.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `tests/features/change_tracking/states_test.go` | [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) |
 | `tests/features/developer_tooling/diagnostics_test.go` | [69](069-errors-carry-their-sql.md) [70](070-dryrun-really-runs.md) |
-| `tests/features/developer_tooling/error_text_test.go` | [204](204-driver-error-text-is-value-free-by-default.md) |
+| `tests/features/developer_tooling/error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
 | `tests/features/developer_tooling/errors_test.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `tests/features/developer_tooling/interceptor_test.go` | [46](046-interceptors.md) |
 | `tests/features/developer_tooling/logging_test.go` | [46](046-interceptors.md) |
@@ -772,7 +772,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ErrCursor`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
 - `ErrNoColumnType`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [152](152-open-refuses-values-the-driver-cannot-take.md)
 - `error`: [162](162-a-failed-migration-names-its-statement.md) [177](177-drift-names-what-it-compared.md)
-- `errors`: [143](143-paging-arguments-out-of-range-are-errpaging.md) [204](204-driver-error-text-is-value-free-by-default.md)
+- `errors`: [143](143-paging-arguments-out-of-range-are-errpaging.md) [206](206-driver-error-text-is-value-free-by-default.md)
 - `ErrTxDone`: [31](031-failed-saves.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
 - `ErrUnsupported`: [50](050-three-layers-for-migrations.md) [74](074-dialects-state-their-differences.md) [195](195-migrations-run-on-every-database.md)
 - `ErrWrongModel`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md)
@@ -827,8 +827,8 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Latest`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md)
 - `LeftJoin`: [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
 - `lint`: [77](077-layout-is-enforced-by-tools.md) [191](191-ci-runs-vet-before-the-rest.md)
-- `logging`: [68](068-sensitive-values-are-wrapped-when-bound.md) [204](204-driver-error-text-is-value-free-by-default.md)
-- `LogValues`: [46](046-interceptors.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [204](204-driver-error-text-is-value-free-by-default.md)
+- `logging`: [68](068-sensitive-values-are-wrapped-when-bound.md) [206](206-driver-error-text-is-value-free-by-default.md)
+- `LogValues`: [46](046-interceptors.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [206](206-driver-error-text-is-value-free-by-default.md)
 - `many-to-many`: [33](033-include-shape-functions.md) [64](064-through-relations-are-read-only-pivots.md) [93](093-tracking-follows-what-a-save-wrote.md)
 - `ManyToMany`: [44](044-many-to-many.md) [125](125-open-refuses-a-model-it-would-misread.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)
 - `mariadb`: [13](013-mariadb-shares-the-mysql-package.md) [75](075-generated-values-without-returning.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [164](164-explain-reads-each-databases-plan-statement.md) [192](192-mysql-data-source-locations-use-a-fixed-utc-clock.md) [195](195-migrations-run-on-every-database.md) [198](198-mysql-ddl-files-run-without-a-transaction.md)
@@ -866,7 +866,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `OrderBy`: [1](001-ant-ordered-replaces-cmp-ordered.md) [20](020-queries-are-immutable.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `Ordered`: [1](001-ant-ordered-replaces-cmp-ordered.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `orphan`: [30](030-tracking-follows-keys-not-addresses.md) [149](149-a-has-one-pointer-is-the-truth-about-its-row.md)
-- `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [204](204-driver-error-text-is-value-free-by-default.md)
+- `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md)
 - `Page`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [176](176-ants-structs-have-camelcase-json-keys.md)
 - `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
 - `partitions`: [72](072-partitions-are-not-migrations.md) [130](130-partitioning-is-part-of-the-table.md) [161](161-a-month-is-read-from-its-bounds.md)
@@ -884,7 +884,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `read-write-split`: [48](048-replicas.md) [187](187-reads-that-serve-a-write-use-the-primary.md)
 - `readonly`: [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [122](122-what-the-database-fills-is-read-back-by-key.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [186](186-insertmany-reads-back-what-the-database-fills.md)
 - `Recursive`: [36](036-derived-tables-keep-the-models-name.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md)
-- `redacted`: [68](068-sensitive-values-are-wrapped-when-bound.md) [204](204-driver-error-text-is-value-free-by-default.md)
+- `redacted`: [68](068-sensitive-values-are-wrapped-when-bound.md) [206](206-driver-error-text-is-value-free-by-default.md)
 - `reflection`: [87](087-an-embedded-field-must-be-a-struct-value.md) [185](185-an-unexported-embedded-struct-promotes-its-exported-fields.md)
 - `relation-reconcile`: [30](030-tracking-follows-keys-not-addresses.md) [149](149-a-has-one-pointer-is-the-truth-about-its-row.md)
 - `relations`: [54](054-foreign-keys.md) [93](093-tracking-follows-what-a-save-wrote.md) [125](125-open-refuses-a-model-it-would-misread.md)
@@ -911,7 +911,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `script`: [144](144-script-stops-before-a-go-migration.md) [195](195-migrations-run-on-every-database.md) [198](198-mysql-ddl-files-run-without-a-transaction.md) [199](199-sql-server-defaults-dependents-and-identity.md)
 - `secure.Value`: [95](095-in-means-eq-and-other-value-rules.md) [109](109-numbers-inside-an-interface-read-as-json-number.md)
 - `Select`: [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md)
-- `Sensitive`: [68](068-sensitive-values-are-wrapped-when-bound.md) [204](204-driver-error-text-is-value-free-by-default.md)
+- `Sensitive`: [68](068-sensitive-values-are-wrapped-when-bound.md) [206](206-driver-error-text-is-value-free-by-default.md)
 - `sequence`: [73](073-drift-compares-what-models-declare.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [188](188-load-keeps-generated-keys-ahead.md)
 - `serial`: [114](114-an-identity-columns-default-is-not-ants-to-change.md) [158](158-drift-compares-two-explicit-serial-defaults.md)
 - `Session`: [29](029-sessions.md) [61](061-sessions-take-options.md) [120](120-the-root-does-not-track-and-a-session-does.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [148](148-a-query-with-computed-fields-stays-tracked.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [154](154-the-ctx-carries-the-transaction.md)
@@ -923,7 +923,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `sql.Null`: [51](051-modeling-added-for-migrations.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
 - `sqlite`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [160](160-sqlite-time-aggregates-read-text.md) [164](164-explain-reads-each-databases-plan-statement.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [170](170-insertfrom-takes-a-conflict-clause.md) [195](195-migrations-run-on-every-database.md) [197](197-sqlite-rebuilds-a-table-for-what-alter-cannot-change.md) [201](201-diff-writes-no-file-when-there-is-nothing-to-run.md)
 - `sqlserver`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md) [195](195-migrations-run-on-every-database.md) [199](199-sql-server-defaults-dependents-and-identity.md)
-- `SQLState`: [45](045-errors-are-classified-not-wrapped.md) [204](204-driver-error-text-is-value-free-by-default.md)
+- `SQLState`: [45](045-errors-are-classified-not-wrapped.md) [206](206-driver-error-text-is-value-free-by-default.md)
 - `status`: [129](129-status-check-fails-a-deploy-gate.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md)
 - `step-1`: [8](008-step-1-file-count.md) [9](009-owner-review-of-step-1.md)
 - `subquery`: [37](037-references-to-outer-queries.md) [38](038-bulk-writes.md) [83](083-antvet-judges-only-what-it-can-see.md) [165](165-sql-server-orders-only-where-it-counts.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md)

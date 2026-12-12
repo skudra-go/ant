@@ -147,15 +147,15 @@ func TestUseTxHoldsNothingItCannotSettle(t *testing.T) {
 	}
 }
 
-// joinRollback returns the callback's error itself when the rollback succeeded,
-// and joins the rollback's error to it only when the rollback failed.
-func TestJoinRollbackOnlyJoinsAFailedRollback(t *testing.T) {
+// joinCleanup returns the error itself when the cleanup succeeded, and joins
+// the cleanup's error to it only when the cleanup failed.
+func TestJoinCleanupOnlyJoinsAFailedCleanup(t *testing.T) {
 	boom := errors.New("boom")
 
-	require.Equal(t, boom, joinRollback(boom, nil), "a succeeded rollback keeps the error")
+	require.Equal(t, boom, joinCleanup(boom, nil), "a succeeded rollback keeps the error")
 
 	rollbackErr := errors.New("rollback failed")
-	err := joinRollback(boom, rollbackErr)
+	err := joinCleanup(boom, rollbackErr)
 	require.ErrorIs(t, err, boom)
 	require.ErrorIs(t, err, rollbackErr)
 }

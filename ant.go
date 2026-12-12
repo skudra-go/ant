@@ -27,7 +27,6 @@ package ant
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -183,7 +182,7 @@ func Open[DB any](
 	}
 
 	if err := pool.PingContext(ctx); err != nil {
-		return nil, errors.Join(err, pool.Close())
+		return nil, joinCleanup(err, pool.Close())
 	}
 
 	if locker, ok := d.(dialect.BeginLocker); ok && locker.BeginLocks(dsn) {
@@ -192,7 +191,7 @@ func Open[DB any](
 
 	db, err := wrap[DB](pool, pool, d, options)
 	if err != nil {
-		return nil, errors.Join(err, pool.Close())
+		return nil, joinCleanup(err, pool.Close())
 	}
 
 	return db, nil
@@ -351,7 +350,7 @@ func (c *Context) Close() error {
 	err := c.state.db.Close()
 
 	for _, replica := range c.state.settings.replicas {
-		err = errors.Join(err, replica.Close())
+		err = joinCleanup(err, replica.Close())
 	}
 
 	return err

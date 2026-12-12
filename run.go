@@ -174,7 +174,7 @@ func (s *state) checkColumns(rows *sql.Rows, model *meta.Model) error {
 // holds. Read into an interface, a NUMERIC or BIGINT UNSIGNED column came as
 // text, which matched no integer key (#206).
 func collectKeys(rows *sql.Rows, fields ...*meta.Field) (out [][]any, err error) {
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	values := make([]reflect.Value, len(fields))
 	dests := make([]any, len(fields))
@@ -208,7 +208,7 @@ func collectKeys(rows *sql.Rows, fields ...*meta.Field) (out [][]any, err error)
 
 // collect reads all rows and closes them.
 func collect[T any](rows *sql.Rows) (out []T, err error) {
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -244,7 +244,7 @@ const entityBlock = 1024
 // the statement can return, or 0 if it has no limit: the first block is no
 // larger, so that reading one row by its key does not allocate eight.
 func collectEntities[T any](rows *sql.Rows, limit int) (out []*T, err error) {
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -290,7 +290,7 @@ func first[T any](rows *sql.Rows) (*T, error) {
 
 // readInto scans one row into v and closes the rows, or returns ErrNotFound.
 func readInto[T any](rows *sql.Rows, v *T) (err error) {
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {

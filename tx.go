@@ -469,14 +469,15 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 	return t, nil
 }
 
-// joinRollback returns err unchanged when the rollback succeeded, so a caller
-// sees the error it was given (#426). Only a failed rollback is joined to it.
-func joinRollback(err, rollback error) error {
-	if rollback == nil {
+// joinCleanup returns err unchanged when the cleanup after it (a rollback, or
+// closing rows or a pool) succeeded, so a caller sees the error it was given,
+// and err == ErrX still holds (#426). Only a failed cleanup is joined to it.
+func joinCleanup(err, cleanup error) error {
+	if cleanup == nil {
 		return err
 	}
 
-	return errors.Join(err, rollback)
+	return errors.Join(err, cleanup)
 }
 
 // commit commits the transaction and gives back its connection. If the context
@@ -486,7 +487,7 @@ func (t *txState) commit() error {
 	defer t.giveBack()
 
 	if t.ended() {
-		return joinRollback(t.ctx.Err(), t.rollback())
+		return joinCleanup(t.ctx.Err(), t.rollback())
 	}
 
 	return t.tx.Commit()
@@ -596,7 +597,7 @@ func (s *state) transactHooked(
 	if err := write(inner, run); err != nil {
 		t.abort(ctx)
 
-		return joinRollback(err, t.rollback())
+		return joinCleanup(err, t.rollback())
 	}
 
 	if err := t.commit(); err != nil {
@@ -646,7 +647,7 @@ func (s *state) savepoint(ctx context.Context, body func() error) error {
 	}
 
 	if err := body(); err != nil {
-		return joinRollback(err, s.rollbackSavepoint(ctx, sp))
+		return joinCleanup(err, s.rollbackSavepoint(ctx, sp))
 	}
 
 	return s.releaseSavepoint(ctx, sp)
@@ -948,7 +949,7 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 
 	db, err := bindState[DB](s.child(t))
 	if err != nil {
-		return joinRollback(err, t.rollback())
+		return joinCleanup(err, t.rollback())
 	}
 
 	defer func() {
@@ -963,13 +964,13 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 	if err := f(db); err != nil {
 		t.abort(ctx)
 
-		return joinRollback(err, t.rollback())
+		return joinCleanup(err, t.rollback())
 	}
 
 	if t.lost != nil {
 		t.abort(ctx)
 
-		return joinRollback(t.lost, t.rollback())
+		return joinCleanup(t.lost, t.rollback())
 	}
 
 	t.done = true
@@ -1023,7 +1024,7 @@ func Begin[DB any](ctx context.Context, db *DB, options ...TxOption) (*DB, error
 
 	tx, err := bindState[DB](s.child(t))
 	if err != nil {
-		return nil, joinRollback(err, t.rollback())
+		return nil, joinCleanup(err, t.rollback())
 	}
 
 	return tx, nil
@@ -1047,7 +1048,7 @@ func beginSavepoint[DB any](ctx context.Context, c *Context) (*DB, error) {
 
 	tx, err := bindState[DB](&child)
 	if err != nil {
-		return nil, joinRollback(err, child.rollbackSavepoint(ctx, sp))
+		return nil, joinCleanup(err, child.rollbackSavepoint(ctx, sp))
 	}
 
 	return tx, nil
@@ -1136,7 +1137,7 @@ func (c *Context) Commit() error {
 	if t.lost != nil {
 		t.abort(context.Background())
 
-		return joinRollback(t.lost, t.rollback())
+		return joinCleanup(t.lost, t.rollback())
 	}
 
 	t.done = true

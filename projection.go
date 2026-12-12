@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"fmt"
 	"iter"
 	"reflect"
@@ -360,7 +359,7 @@ func (p *Projection[R]) open(ctx context.Context) (*sql.Rows, func() (R, error),
 
 	read, err := p.reader(rows)
 	if err != nil {
-		return nil, nil, errors.Join(err, rows.Close())
+		return nil, nil, joinCleanup(err, rows.Close())
 	}
 
 	return rows, read, nil
@@ -372,7 +371,7 @@ func (p *Projection[R]) All(ctx context.Context) (out []R, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	out = []R{}
 

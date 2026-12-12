@@ -61,7 +61,8 @@ type Field struct {
 	Named bool
 	// Prefix is what an embedded struct adds to the column name.
 	Prefix string
-	// Sensitive values stay out of logs, even with LogValues.
+	// Sensitive bound values stay out of logs, even with LogValues. A database
+	// error that quotes one is logged in full only with LogValues (decision 206).
 	Sensitive bool
 	// Generator makes a key for a new entity in Go.
 	Generator func(entity unsafe.Pointer)
