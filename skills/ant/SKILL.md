@@ -513,7 +513,7 @@ migrations use the default names and types.
 What a database lacks, `diff` refuses with `schema.ErrUnsupported` and the reason. On
 MySQL and MariaDB a file that changes tables runs without a transaction (`diff` marks
 it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
-`migrate repair`. On SQLite most column changes rebuild the table; that long file is
+`migrate baseline <version>`, or undo what ran and run `migrate repair` to run it again. On SQLite most column changes rebuild the table; that long file is
 expected.
 
 ```bash

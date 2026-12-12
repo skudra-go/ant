@@ -206,7 +206,7 @@ What the numbers say:
 - [Change tracking](https://skudra.net/tracking/save-changes): load, edit, call `SaveChanges`, and only the changed columns are written.
 - [Writes](https://skudra.net/writing/insert): whole graphs in one call, `Upsert`, `MERGE`, `COPY` and bulk updates, and a guard against an `UPDATE` or `DELETE` with no condition.
 - [Transactions](https://skudra.net/transactions) with savepoints, isolation levels, retries and read replicas.
-- [Lifecycle](https://skudra.net/lifecycle/soft-deletes): soft deletes, timestamps, tenant filters, hooks, validation and optimistic concurrency.
+- [Lifecycle](https://skudra.net/lifecycle/soft-deletes): soft deletes, timestamps, global filters (a tenant per request, say) that guard writes by key as well as reads, hooks, validation and optimistic concurrency.
 - [Migrations](https://skudra.net/migrations/overview): plain SQL that `diff` writes from your structs and `drift` checks against the database, with no down migrations and no lock-in.
 - [Tooling](https://skudra.net/tooling/diagnostics): N+1 warnings, `log/slog` logging, a `go vet` analyzer, metrics, OpenTelemetry, and test helpers in `anttest`.
 

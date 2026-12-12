@@ -146,7 +146,7 @@ Before ant mapped them, a `time.Duration` was `bigint` and a `net.IP` and a `jso
 | Schemas | Yes | Yes | Yes | No | Yes |
 | A column that gains or loses identity | Yes | Yes | Yes | Rebuilds the table | No |
 
-**MySQL and MariaDB** commit around every statement that changes a table, so no transaction can hold a migration that has one. `diff` writes such a file with `-- ant:no-transaction` and a comment that says so. If it fails partway, what ran stays: `up` records the file as failed and names the statement, and refuses to go on until you finish the file by hand and run `migrate repair`. A file that only changes rows keeps its transaction.
+**MySQL and MariaDB** commit around every statement that changes a table, so no transaction can hold a migration that has one. `diff` writes such a file with `-- ant:no-transaction` and a comment that says so. If it fails partway, what ran stays: `up` records the file as failed and names the statement, and refuses to go on until you either finish the file by hand and run `migrate baseline <version>`, or undo what ran and run `migrate repair` so `up` runs it again. A file that only changes rows keeps its transaction.
 
 **SQLite** changes a column's type, nullability, default, key or checks by rebuilding the table, the way [SQLite's documentation](https://www.sqlite.org/lang_altertable.html#otheralter) gives: a new table, the rows copied, the old one dropped and the new one renamed. The file says so in a comment, and runs with foreign keys off, checking every row before it commits. SQLite cannot rename a constraint, so `drift` compares constraints by what they say.
 
