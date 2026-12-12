@@ -35,51 +35,51 @@ The tables hold 1000 users with 5 posts each.
 
 ## Results
 
-[results.txt](results.txt), from 2026-11-14: Ryzen 5 3600, Go 1.27.3, PostgreSQL 17.11 in Docker on WSL2, with ant's allocation work ([#138](https://github.com/skudra-go/ant/issues/138)). The earlier results, from 2026-11-10, are in this file's history.
+[results.txt](results.txt), from 2026-12-12: ant v0.8.0, Ryzen 5 3600, Go 1.27.3, PostgreSQL 17.11 in Docker on WSL2. `Read1000`, `FilteredQuery` and `Include100` come from one run, and the other four from a second run on an idle machine, after writes in the first were disturbed. Earlier results are in this file's history.
 
-Each number is the median of 10 runs, and each run repeats the operation for a second and averages. The round trip to the database is in every number. Run-to-run spread was within ±10%, except ant on `FindOne` (±11%) and Plain SQL on `LoadEditSave` (±13%). Absolute numbers depend on the machine, so compare within a row.
+Each number is the median of 10 runs, and each run repeats the operation for a second and averages. The round trip to the database is in every number. Run-to-run spread was within ±10%, except Plain SQL and ent on `Read1000` (±12%, ±11%) and ent on `Include100` (±14%). Absolute numbers depend on the machine, so compare within a row.
 
 Time per operation, in µs:
 
 | | ant | ant<br><sub>NoTracking</sub> | GORM | Bun | ent | | Plain SQL<br><sub>baseline</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
-| Read1000 | 2,075 | 🟢 **1,692** | 3,361 | 2,370 | 2,240 | | 1,692 |
-| FindOne | 442 | 397 | 405 | 🟢 **384** | 398 | | 398 |
-| FilteredQuery | 557 | 🟢 **539** | 568 | 🟢 **535** | 556 | | 535 |
-| Include100 | 2,238 | 🟢 **1,774** | 2,731 | 2,030 | 2,031 | | 1,581 |
-| Insert | 410 | – | 420 | 1,112 | 🟢 **404** | | 392 |
-| UpdateOneColumn | 🟢 **399** | – | 407 | 424 | 🟢 **402** | | 390 |
-| LoadEditSave | 🟢 **805** | – | 818 | 🟢 **812** | 1,869 | | 798 |
+| Read1000 | 2,194 | 🟢 **1,903** | 3,383 | 2,456 | 2,439 | | 1,684 |
+| FindOne | 433 | 422 | 439 | 🟢 **406** | 413 | | 405 |
+| FilteredQuery | 611 | 🟢 **543** | 561 | 586 | 639 | | 581 |
+| Include100 | 2,722 | 2,405 | 3,383 | 2,459 | 🟢 **2,335** | | 1,631 |
+| Insert | 🟢 **426** | – | 446 | 1,230 | 453 | | 415 |
+| UpdateOneColumn | 🟢 **423** | – | 442 | 472 | 433 | | 415 |
+| LoadEditSave | 🟢 **891** | – | 902 | 918 | 2,055 | | 838 |
 
 Memory per operation, in KiB:
 
 | | ant | ant<br><sub>NoTracking</sub> | GORM | Bun | ent | | Plain SQL<br><sub>baseline</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
-| Read1000 | 582 | 🟢 **275** | 392 | 295 | 589 | | 257 |
-| FindOne | 3.8 | 🟢 **3.5** | 5.7 | 6.3 | 4.9 | | 1.5 |
-| FilteredQuery | 11.5 | 🟢 **7.9** | 9.7 | 9.2 | 11.9 | | 3.8 |
-| Include100 | 486 | 🟢 **241** | 362 | 277 | 335 | | 257 |
-| Insert | 🟢 **2.5** | – | 7.0 | 6.8 | 3.7 | | 1.3 |
-| UpdateOneColumn | 🟢 **2.5** | – | 5.6 | 5.0 | 3.1 | | 0.3 |
-| LoadEditSave | 🟢 **5.8** | – | 11.2 | 11.2 | 10.7 | | 1.8 |
+| Read1000 | 582 | 🟢 **276** | 392 | 295 | 589 | | 257 |
+| FindOne | 4.0 | 🟢 **3.5** | 5.7 | 6.3 | 4.9 | | 1.5 |
+| FilteredQuery | 11.7 | 🟢 **8.0** | 9.7 | 9.3 | 11.9 | | 3.8 |
+| Include100 | 487 | 🟢 **241** | 362 | 277 | 335 | | 257 |
+| Insert | 🟢 **1.9** | – | 7.1 | 6.8 | 3.7 | | 1.3 |
+| UpdateOneColumn | 🟢 **2.4** | – | 5.6 | 5.0 | 3.1 | | 0.3 |
+| LoadEditSave | 🟢 **6.0** | – | 11.2 | 11.2 | 10.7 | | 1.8 |
 
 Allocations per operation:
 
 | | ant | ant<br><sub>NoTracking</sub> | GORM | Bun | ent | | Plain SQL<br><sub>baseline</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
-| Read1000 | 6,850 | 🟢 **6,794** | 14,810 | 8,790 | 15,843 | | 7,772 |
-| FindOne | 67 | 52 | 89 | 🟢 **41** | 126 | | 36 |
-| FilteredQuery | 146 | 🟢 **115** | 219 | 124 | 305 | | 99 |
-| Include100 | 5,011 | 🟢 **3,144** | 9,558 | 6,218 | 8,152 | | 4,063 |
-| Insert | 🟢 **47** | – | 79 | 54 | 86 | | 23 |
-| UpdateOneColumn | 27 | – | 61 | 🟢 **14** | 64 | | 8 |
-| LoadEditSave | 116 | – | 146 | 🟢 **52** | 269 | | 44 |
+| Read1000 | 🟢 **6,851** | 🟢 **6,794** | 14,810 | 8,790 | 15,840 | | 7,772 |
+| FindOne | 68 | 52 | 89 | 🟢 **41** | 126 | | 36 |
+| FilteredQuery | 147 | 🟢 **115** | 219 | 124 | 305 | | 99 |
+| Include100 | 5,013 | 🟢 **3,146** | 9,558 | 6,218 | 8,152 | | 4,063 |
+| Insert | 🟢 **34** | – | 79 | 54 | 86 | | 23 |
+| UpdateOneColumn | 26 | – | 61 | 🟢 **14** | 64 | | 8 |
+| LoadEditSave | 117 | – | 146 | 🟢 **52** | 269 | | 44 |
 
 🟢 is the best library in each row, shared by any within 1% of it. Plain SQL is the baseline and doesn't compete.
 
 ## Reading them
 
-- Small queries cost about the same everywhere: within 11% of Plain SQL, mostly the round trip, apart from the two defaults below.
-- Change tracking costs on large reads. ant keeps a copy of each loaded row to find changes, so 1000 rows take 1.2 times as long and twice the memory as with `NoTracking`, with about the same number of allocations. With `NoTracking`, ant is level with Plain SQL on 1000 rows and the fastest library on `Include100`.
+- Small queries cost about the same everywhere: within 14% of Plain SQL, mostly the round trip, apart from the two defaults below.
+- Change tracking costs on large reads. ant keeps a copy of each loaded row to find changes, so 1000 rows take about 15% longer and twice the memory as with `NoTracking`, with about the same number of allocations. With `NoTracking`, ant is the fastest library on 1000 rows, 13% over Plain SQL, and 3% behind ent on `Include100`.
 - Writes are close, with two exceptions caused by defaults. Bun puts values into the SQL text, so pgx prepares every insert as a new statement, an extra round trip; `default_query_exec_mode=simple_protocol` in the DSN brought it to 452 µs (measured on 2026-11-10). ent's `UpdateOne` reads the row back in a transaction, so `LoadEditSave` sends four statements instead of two.
-- ant uses the least memory in every row. Bun allocates the least on single-row reads and updates; ant allocates the least on large reads, filtered queries and inserts.
+- ant uses the least memory in every row, with `NoTracking` where it applies. Bun allocates the least on single-row reads and updates; ant allocates the least on large reads, filtered queries and inserts.

@@ -180,22 +180,22 @@ Each cell was tested by compiling the mistake. GORM also has an optional [CLI](h
 
 ## Performance
 
-[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17 on one machine (Ryzen 5 3600, Docker on WSL2). Each number is the median of 10 runs, and each run repeats the operation hundreds to thousands of times. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL (a hand-written query and `Scan`, what sqlc generates) is the baseline. Lower is better; 🟢 is the best in each row, shared by any within 1%. Time per operation, in microseconds:
+[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17 on one machine (Ryzen 5 3600, Docker on WSL2), with ant v0.8.0 on 2026-12-12. Each number is the median of 10 runs, and each run repeats the operation hundreds to thousands of times. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL (a hand-written query and `Scan`, what sqlc generates) is the baseline. Lower is better; 🟢 is the best in each row, shared by any within 1%. Time per operation, in microseconds:
 
 | µs per operation | ant | ant<br><sub>NoTracking</sub> | GORM | Bun | ent | | Plain SQL<br><sub>baseline</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
-| Read 1000 rows | 2,075 | 🟢 **1,692** | 3,361 | 2,370 | 2,240 | | 1,692 |
-| Find one by key | 442 | 397 | 405 | 🟢 **384** | 398 | | 398 |
-| Filter, sort, 10 rows | 557 | 🟢 **539** | 568 | 🟢 **535** | 556 | | 535 |
-| 100 users, 500 posts | 2,238 | 🟢 **1,774** | 2,731 | 2,030 | 2,031 | | 1,581 |
-| Insert one | 410 | – | 420 | 1,112 | 🟢 **404** | | 392 |
-| Update one column | 🟢 **399** | – | 407 | 424 | 🟢 **402** | | 390 |
-| Load, edit, save | 🟢 **805** | – | 818 | 🟢 **812** | 1,869 | | 798 |
+| Read 1000 rows | 2,194 | 🟢 **1,903** | 3,383 | 2,456 | 2,439 | | 1,684 |
+| Find one by key | 433 | 422 | 439 | 🟢 **406** | 413 | | 405 |
+| Filter, sort, 10 rows | 611 | 🟢 **543** | 561 | 586 | 639 | | 581 |
+| 100 users, 500 posts | 2,722 | 2,405 | 3,383 | 2,459 | 🟢 **2,335** | | 1,631 |
+| Insert one | 🟢 **426** | – | 446 | 1,230 | 453 | | 415 |
+| Update one column | 🟢 **423** | – | 442 | 472 | 433 | | 415 |
+| Load, edit, save | 🟢 **891** | – | 902 | 918 | 2,055 | | 838 |
 
 What the numbers say:
 
 - Small queries cost about the same in every library.
-- Change tracking costs on large reads: 1000 rows take 1.2 times as long and twice the memory, because ant keeps a copy of each row to find changes. With `NoTracking`, ant is level with plain SQL here.
+- Change tracking costs on large reads: 1000 rows take about 15% longer and twice the memory, because ant keeps a copy of each row to find changes. With `NoTracking`, ant is the fastest library here, 13% over plain SQL.
 - With `NoTracking` where it applies, ant uses the least memory of the four libraries in every operation. [Benchmarks](https://skudra.net/reference/benchmarks) has the memory and allocation tables.
 - Bun's insert is slow by default (it prepares every insert as a new statement), and ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
 
