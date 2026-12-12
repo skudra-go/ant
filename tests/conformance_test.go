@@ -475,10 +475,6 @@ func TestConformanceUpsertZeroDefault(t *testing.T) {
 		})
 
 		t.Run("InsertMany, rows that differ in what they leave zero", func(t *testing.T) {
-			if !has(target, dialect.DefaultKeyword) {
-				t.Skip("no DEFAULT in a VALUES list on " + target.Name)
-			}
-
 			seven := 7
 			rows := []*Defaulted{
 				{ID: 200, Email: "c@x"},
