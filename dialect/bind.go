@@ -40,12 +40,45 @@ func Bind(d Dialect, query string, args []any) (string, []any, error) {
 	for i, a := range bound {
 		out[i] = addressed(unnameSlice(a))
 
+		if SyntaxOf(d).BindInt8AsInt64 {
+			out[i] = coerceInt8Kind(out[i])
+		}
+
 		if SyntaxOf(d).UTCTimes {
 			out[i] = utc(out[i])
 		}
 	}
 
 	return text, out, nil
+}
+
+// coerceInt8Kind rewrites a value whose dynamic kind is int8 to int64 so a
+// driver that encodes one-byte ints as unsigned tinyint cannot wrap a negative
+// value. Named types with an int8 underlying kind are converted too, as are
+// non-nil pointers to them; a nil pointer is left as nil. Values of every other
+// kind pass through unchanged.
+func coerceInt8Kind(v any) any {
+	if v == nil {
+		return v
+	}
+
+	rv := reflect.ValueOf(v)
+
+	switch rv.Kind() {
+	case reflect.Int8:
+		return int64(rv.Int())
+	case reflect.Ptr:
+		if rv.IsNil() || rv.Elem().Kind() != reflect.Int8 {
+			return v
+		}
+
+		n := rv.Elem().Int()
+		out := int64(n)
+
+		return &out
+	}
+
+	return v
 }
 
 // addressed passes v by pointer when only its pointer converts itself, as a

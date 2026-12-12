@@ -277,6 +277,10 @@ func (r *renderer) bind(v any) {
 func Arg(d Dialect, v any) any { return boundValue(SyntaxOf(d), v) }
 
 func boundValue(s *Syntax, v any) any {
+	if s.BindInt8AsInt64 {
+		v = coerceInt8Kind(v)
+	}
+
 	if plain(v) {
 		return v
 	}

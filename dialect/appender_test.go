@@ -374,8 +374,22 @@ func TestPlainValuesBindAsTheyAre(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if !reflect.DeepEqual(args, values) {
-			t.Errorf("%s bound %v, want %v", d.Name(), args, values)
+		// SQL Server's driver encodes a one-byte int as unsigned tinyint, so
+		// ant binds int8 as int64 there; every other plain value stays as is.
+		want := values
+
+		if d.Name() == "sqlserver" {
+			want = append([]any(nil), values...)
+
+			for i, v := range want {
+				if n, ok := v.(int8); ok {
+					want[i] = int64(n)
+				}
+			}
+		}
+
+		if !reflect.DeepEqual(args, want) {
+			t.Errorf("%s bound %v, want %v", d.Name(), args, want)
 		}
 
 		for i, a := range args {
