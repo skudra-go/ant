@@ -366,6 +366,7 @@ func Past[V any](field *V) Cond { return Col(field).LtExpr(SQL[V]("CURRENT_TIMES
 func Future[V any](field *V) Cond { return Col(field).GtExpr(SQL[V]("CURRENT_TIMESTAMP")) }
 
 // Today matches rows where a time column falls on the database's current date.
+// It returns ErrUnsupported on SQLite and SQL Server.
 func Today[V any](field *V) Cond {
 	c := SQLCond("CAST(? AS date) = CURRENT_DATE", Col(field))
 	c.node = needing(c.node, dialect.DateCast)
