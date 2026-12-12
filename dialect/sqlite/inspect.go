@@ -294,6 +294,50 @@ func (parts) Canonical(
 			if c.Identity {
 				c.Nullable = false
 			}
+
+			k := t.PrimaryKey
+			if !c.Nullable || c.Type != "integer" || k == nil || len(k.Columns) != 1 ||
+				k.Columns[0] != c.Name {
+				continue
+			}
+
+			// table_xinfo also reads views, which may refer to missing tables.
+			// Check separately since a table can shadow the pragma function.
+			var tableExists bool
+
+			err := conn.QueryRowContext(
+				ctx,
+				"SELECT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE)",
+				t.Name,
+			).Scan(&tableExists)
+			if err != nil {
+				return nil, err
+			}
+
+			if !tableExists {
+				continue
+			}
+
+			// An older snapshot can mark a rowid key as nullable. Only check a
+			// key that exists already, so a new table keeps its CREATE statement.
+			var live bool
+
+			err = conn.QueryRowContext(
+				ctx,
+				"SELECT EXISTS (SELECT 1 FROM pragma_table_xinfo(?, 'main') WHERE pk = 1 AND name = ?)",
+				t.Name,
+				c.Name,
+			).Scan(&live)
+			if err != nil {
+				return nil, err
+			}
+
+			if live {
+				c.Nullable, err = hasPrimaryKeyIndex(ctx, d, conn, t.Name)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 
 		for _, i := range t.Indexes {
@@ -381,7 +425,7 @@ func (parts) RelationColumns(
 
 	rows, err := q.QueryContext(
 		ctx,
-		"SELECT name FROM pragma_table_xinfo(?) WHERE hidden <> 1 ORDER BY cid",
+		"SELECT name FROM pragma_table_xinfo(?, 'main') WHERE hidden <> 1 ORDER BY cid",
 		ref.Name,
 	)
 	if err != nil {
