@@ -1556,9 +1556,13 @@ func (t *Table[T]) UpdateMany(
 	return total, nil
 }
 
-// Truncate removes every row, faster than Delete, and cannot be used on a table
-// that others refer to unless they are empty too. It stops tracking nothing, so
-// call ClearTracked if the context holds these rows.
+// Truncate removes every row, faster than Delete. On PostgreSQL, MySQL, MariaDB,
+// and SQL Server, it runs TRUNCATE TABLE and cannot be used on a table that
+// others refer to unless they are empty too. On SQLite, it runs DELETE FROM:
+// foreign keys with ON DELETE CASCADE or SET NULL quietly delete or null child
+// rows instead of refusing, and AUTOINCREMENT is not reset (like PostgreSQL,
+// unlike MySQL and SQL Server). It stops tracking nothing, so call ClearTracked
+// if the context holds these rows.
 func (t *Table[T]) Truncate(ctx context.Context) error {
 	model, err := t.model()
 	if err != nil {
@@ -1571,7 +1575,7 @@ func (t *Table[T]) Truncate(ctx context.Context) error {
 		name = t.state.dialect.Quote(model.Table.Schema) + "." + name
 	}
 
-	_, err = t.state.exec.ExecContext(ctx, "TRUNCATE TABLE "+name)
+	_, err = t.state.exec.ExecContext(ctx, dialect.SyntaxOf(t.state.dialect).TruncateCommand()+name)
 
 	return err
 }

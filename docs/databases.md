@@ -26,6 +26,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 | `WITH` in a subquery, as in `Update` or `Delete` after `FromCTE` or `Recursive` | Yes | Yes | Yes | Yes | No |
 | `ILike`, `FILTER`, `NULLS FIRST` | Native | Emulated | Emulated | `ILike` emulated | Emulated |
 | `Explain` | `EXPLAIN` | `EXPLAIN FORMAT=TREE`, from 8.0.16 | `EXPLAIN FORMAT=JSON`, from 10.1.2 | `EXPLAIN QUERY PLAN` details | No |
+| `Truncate` | `TRUNCATE TABLE` | `TRUNCATE TABLE` | `TRUNCATE TABLE` | `DELETE FROM` | `TRUNCATE TABLE` |
 
 Only PostgreSQL runs the whole feature suite, whose tables are written in its DDL; the others run its migrations section. The conformance suite covers what the dialects write differently, on every database, but it is smaller, so expect rough edges off PostgreSQL that nobody has hit yet.
 
@@ -76,6 +77,8 @@ Error helpers mean the same everywhere. `ant.IsUniqueViolation` works on all fiv
 **Row locks.** `ForUpdate` and `ForShare` lock the rows a query returns. SQLite has no row locks, and refuses them with `ErrUnsupported`, except in a writable transaction from a context `Open` made with `_txlock=immediate` or `exclusive`: that transaction holds the database's write lock from its first statement, so the lock is left out of the SQL. A read-only transaction begins with a plain `BEGIN`, and ant cannot read the DSN of a pool given to `Wrap` or a transaction given to `UseTx`, so those still refuse. `Count`, `Exists`, the aggregates, and the total of `Page` read no rows to lock, and PostgreSQL refuses a lock on them, so they run without it on every database. With `IncludeJoined` the lock is on the query's own table (`FOR UPDATE OF`), since PostgreSQL refuses to lock the nullable side of a left join. MariaDB has no `OF` and locks the related rows as well.
 
 **Writers at once on SQLite.** SQLite has one writer at a time. A second connection that writes fails at once with "database is locked" unless the DSN makes it wait, and a transaction that reads and then writes can fail even then, unless it takes the write lock when it begins: use `_pragma=busy_timeout(5000)&_txlock=immediate`. `PRAGMA journal_mode=WAL` lets readers go on while one writes; it stays with the file, so run it once rather than in the DSN, where every new connection would need the write lock to set it.
+
+**`Truncate` on SQLite.** SQLite has no `TRUNCATE TABLE`, so `Truncate` runs `DELETE FROM`. Unlike PostgreSQL, MySQL, MariaDB and SQL Server, where `Truncate` refuses a table another table refers to, SQLite quietly cascades or nulls child rows when the foreign key carries `ON DELETE CASCADE` or `SET NULL`. `AUTOINCREMENT` counters are not reset on SQLite (same as sequences on PostgreSQL, unlike MySQL and SQL Server).
 
 **Paging on SQL Server.** `OFFSET ... FETCH` needs an `ORDER BY`, so ant adds a meaningless one if the query has none, or `ORDER BY 1` after `Distinct`, which takes only items of the select list. SQL Server refuses a `Limit` of zero.
 

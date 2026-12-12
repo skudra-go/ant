@@ -157,6 +157,10 @@ type Syntax struct {
 	// EXPLAIN QUERY PLAN. The plan's text is in the last column of each row it
 	// returns. Empty is EXPLAIN.
 	Explain string
+	// Truncate is the command put before a table name to empty it, such as
+	// DELETE FROM for SQLite, which has no TRUNCATE TABLE statement. Empty is
+	// TRUNCATE TABLE.
+	Truncate string
 
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
@@ -192,6 +196,15 @@ func (s *Syntax) ExplainCommand() string {
 	}
 
 	return s.Explain + " "
+}
+
+// TruncateCommand returns the command put before a table name to empty it.
+func (s *Syntax) TruncateCommand() string {
+	if s.Truncate == "" {
+		return "TRUNCATE TABLE "
+	}
+
+	return s.Truncate + " "
 }
 
 // SavepointCommands returns the commands that take a savepoint's name. An empty

@@ -690,6 +690,7 @@ dialect: func (s *Syntax) ExplainCommand() string
 dialect: func (s *Syntax) Lacks(f Feature) bool
 dialect: func (s *Syntax) ParameterLimit() int
 dialect: func (s *Syntax) SavepointCommands() (save, rollback, release string)
+dialect: func (s *Syntax) TruncateCommand() string
 dialect: func AppendNumbered(dst []byte, prefix string, n int) []byte
 dialect: func AppendQuoteWith(dst []byte, ident, open, close string) []byte
 dialect: func Arg(d Dialect, v any) any
