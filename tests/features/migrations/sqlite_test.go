@@ -207,6 +207,34 @@ func TestSQLiteDriftWithPragmaIndexListTable(t *testing.T) {
 	})
 }
 
+// Rebuilding a table cannot make its rowid take NULL, even if an older
+// snapshot marks the key as nullable.
+func TestSQLiteDriftWithOlderRowidSnapshot(t *testing.T) {
+	eachSQLite(t, func(t *testing.T, p *project) {
+		p.sql("CREATE TABLE customers (id INTEGER PRIMARY KEY)")
+
+		saved, err := ant.SchemaOf[SQLiteCustomerDB](p.target.Dialect)
+		require.NoError(t, err)
+
+		saved.Table(schema.Ref{Name: "customers"}).Column("id").Nullable = true
+		data, err := saved.Encode()
+		require.NoError(t, err)
+		p.write("versions/schema.snapshot.json", string(data))
+
+		require.Contains(t, must[SQLiteCustomerDB](p, "drift", "--sql"), "matches the snapshot")
+
+		t.Run("a broken view replaces the ignored table", func(t *testing.T) {
+			p.sql("DROP TABLE customers")
+			p.sql("CREATE VIEW customers AS SELECT id FROM gone")
+			p.config.Ignore = []string{"customers"}
+
+			out, err := run[SQLiteCustomerDB](p, "drift", "--sql")
+			require.NoError(t, err)
+			require.Contains(t, out, "matches the snapshot")
+		})
+	})
+}
+
 func TestSQLiteDriftPreservesNullablePrimaryKey(t *testing.T) {
 	eachSQLite(t, func(t *testing.T, p *project) {
 		p.sql("CREATE TABLE customers (id INTEGER PRIMARY KEY DESC)")

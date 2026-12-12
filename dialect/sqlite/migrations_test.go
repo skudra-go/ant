@@ -246,6 +246,14 @@ func TestInspectColumnsWithTempTable(t *testing.T) {
 		require.Equal(t, "id", customers.Columns[0].Name)
 	})
 
+	t.Run("relation columns", func(t *testing.T) {
+		ref := schema.Ref{Name: "customers"}
+		columns, found, err := d.Inspector.RelationColumns(ctx, d, conn, ref)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, []string{"id"}, columns)
+	})
+
 	t.Run("foreign key", func(t *testing.T) {
 		orders := live.Table(schema.Ref{Name: "orders"})
 		require.NotNil(t, orders)
