@@ -540,6 +540,7 @@ func Collate[V any](field *V, collation string) Expr[V] {
 
 // DatePart extracts part of a date column, such as "year" or "month". The field
 // is a time of any Go type, as with Past.
+// It returns ErrUnsupported on databases other than PostgreSQL.
 func DatePart[V any](field *V, part string) Expr[float64] {
 	e := SQL[float64]("DATE_PART(?, ?)", part, Col(field))
 	e.node = needing(e.node, dialect.DatePart)
