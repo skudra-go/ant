@@ -144,10 +144,18 @@ var (
 type ConcurrencyError struct {
 	Model string
 	Key   any
+
+	// by names the row by the columns an Upsert conflicted on, when the entity
+	// came without a key: its zero key is no row (#502).
+	by string
 }
 
 // Error implements error.
 func (e *ConcurrencyError) Error() string {
+	if e.by != "" {
+		return fmt.Sprintf("%v: %s with %s", ErrConcurrency, e.Model, e.by)
+	}
+
 	return fmt.Sprintf("%v: %s %v", ErrConcurrency, e.Model, e.Key)
 }
 

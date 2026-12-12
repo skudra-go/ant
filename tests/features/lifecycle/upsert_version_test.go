@@ -204,6 +204,26 @@ func TestUpsertKeepsVersions(t *testing.T) {
 			require.EqualValues(t, 4, got.Version)
 		})
 
+		// A copy that came without a key is named by the column it conflicted
+		// on, not by its zero key, which is no row (#502).
+		t.Run("a stale copy without a key is named by its conflict column", func(t *testing.T) {
+			seed(t, "keyless")
+
+			stale := &Article{Slug: "keyless", Title: "stale", Version: 1}
+			_, err := db.Articles.Upsert(ctx, stale, onSlug)
+			require.ErrorIs(t, err, ant.ErrConcurrency)
+
+			require.EqualError(
+				t,
+				err,
+				`ant: row was changed or removed since it was loaded: Article with slug "keyless"`,
+			)
+
+			var conflict *ant.ConcurrencyError
+			require.True(t, errors.As(err, &conflict))
+			require.Equal(t, "Article", conflict.Model)
+		})
+
 		// Without RETURNING, the row count tells whether the version let the
 		// update through.
 		t.Run("a stale copy is refused without RETURNING too", func(t *testing.T) {
