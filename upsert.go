@@ -237,21 +237,23 @@ func (c *Conflict) clause(
 		out.Set = append(out.Set, nextVersion(model))
 	}
 
-	// A model that shares its table with another by a discriminator updates only
-	// its own rows, as every query of it reads only those (#391).
-	out.Where = append(out.Where, ownKind(model)...)
+	// The update touches only rows the model's queries see: its own kind's
+	// (#391) and, under a tenant filter, its own tenant's (#397).
+	out.Where = append(out.Where, writeFilters(model)...)
 
 	return out, nil
 }
 
-// ownKind returns the discriminator's condition for a model that shares its table
-// with another, and none for a model without one. It is the filter that keeps
-// the model's queries to its own rows, which an upsert's update must keep too.
-func ownKind(model *meta.Model) []qb.Cond {
+// writeFilters returns the model's global filters for a write by key: an
+// upsert's update, and SaveChanges' updates and deletes. They keep those writes
+// to the rows the model's queries see, so a key from a request body cannot reach
+// another tenant's row (#397) or another kind's (#391). The soft delete is not
+// one of them: a write by key may update a soft-deleted row, as before.
+func writeFilters(model *meta.Model) []qb.Cond {
 	var out []qb.Cond
 
 	for _, f := range model.Filters {
-		if f.Name == meta.DiscriminatorFilter {
+		if f.Name != meta.SoftDeleteFilter {
 			out = append(out, qb.Lazy{Build: f.Build})
 		}
 	}
@@ -653,9 +655,9 @@ func (t *Table[T]) upsertRows(
 		)
 	}
 
-	// A conflict on another model's row, which the update left alone, is not
+	// A conflict on a row the filters hide, which the update left alone, is not
 	// this model's row to read back.
-	read.Where = append(read.Where, ownKind(model)...)
+	read.Where = append(read.Where, writeFilters(model)...)
 
 	return t.state.queryOn(ctx, to, read)
 }
@@ -677,12 +679,14 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 
 // InsertMany writes many rows quickly, in multi-row statements inside one
 // transaction, and returns how many were inserted. Unlike Insert, it ignores
-// relations and does not track the rows. What the database fills is read back
-// into the structs, as Insert does: generated keys, columns with a default a row
-// leaves zero, and read-only columns. Rows whose key the database fills from a
-// default go in one at a time, since nothing else ties a returned row to its
-// struct, and a database with no RETURNING refuses them, as Insert does. With
-// WithConflict, where rows may be skipped, only generated keys are read back.
+// relations, runs no hooks and does not track the rows, so a column a
+// BeforeInsert hook would set, such as a tenant, must be set on each row. What
+// the database fills is read back into the structs, as Insert does: generated
+// keys, columns with a default a row leaves zero, and read-only columns. Rows
+// whose key the database fills from a default go in one at a time, since
+// nothing else ties a returned row to its struct, and a database with no
+// RETURNING refuses them, as Insert does. With WithConflict, where rows may be
+// skipped, only generated keys are read back.
 func (t *Table[T]) InsertMany(
 	ctx context.Context,
 	entities []*T,

@@ -246,9 +246,13 @@ func (b *ModelBuilder[E]) NoKey() { b.model.SetKey() }
 func (b *ModelBuilder[E]) NoTimestamps() { b.model.Created, b.model.Updated = nil, nil }
 
 // Filter adds a global filter, applied to every query of this model, including
-// joins and subqueries. It receives the call's context, which suits tenancy. A
-// filter that returns a Cond with an error fails the query. Query.IgnoreFilters
-// switches it off.
+// joins and subqueries, and to writes by key: SaveChanges' updates and deletes,
+// and an upsert's update. A key from a request body therefore cannot reach a row
+// the filter hides: SaveChanges returns ErrConcurrency and an upsert writes
+// nothing. Inserts are not filtered, so set the filtered column on a new row
+// (InsertMany runs no hooks). It receives the call's context, which suits
+// tenancy. A filter that returns a Cond with an error fails the query.
+// Query.IgnoreFilters switches it off for a query.
 func (b *ModelBuilder[E]) Filter(name string, filter func(context.Context) Cond) {
 	b.model.Filters = append(b.model.Filters, meta.Filter{
 		Name: name,

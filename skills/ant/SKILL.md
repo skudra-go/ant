@@ -420,7 +420,9 @@ err = session.SaveChanges(ctx)
   `json:"-"`.
 - `SaveChanges` returns `ant.ErrConcurrency` when the row was deleted, or its
   version changed, since it was loaded. A version set on a loaded entity, such
-  as the one a client sent back, is the one checked.
+  as the one a client sent back, is the one checked. Global filters hold for its
+  updates and deletes too, so a key for a row the filter hides, such as another
+  tenant's, also gives `ErrConcurrency`, and an upsert's update skips that row.
 - Hooks are methods on the model: `BeforeInsert(ctx context.Context) error`,
   `AfterLoad`, `BeforeUpdate`, `BeforeDelete` and the rest. A query made in a hook
   must use the hook's `ctx`, or it fails with `ErrConcurrentUse`. That `ctx` is

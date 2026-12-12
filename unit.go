@@ -1627,13 +1627,16 @@ func (u *unit) touch(ctx context.Context, to exec.Executor) error {
 			if _, err := u.s.runOn(ctx, to, &qb.Update{
 				Table: link.Target.Table,
 				Set:   []qb.Assignment{{Column: updated.Column, Value: qb.Param{Value: now}}},
-				Where: []qb.Cond{
-					qb.Compare{
-						Left:  link.Target.Col(link.Foreign),
-						Op:    qb.OpEq,
-						Right: qb.Param{Value: key},
+				Where: append(
+					[]qb.Cond{
+						qb.Compare{
+							Left:  link.Target.Col(link.Foreign),
+							Op:    qb.OpEq,
+							Right: qb.Param{Value: key},
+						},
 					},
-				},
+					writeFilters(link.Target)...,
+				),
 			}); err != nil {
 				return err
 			}
@@ -2208,6 +2211,7 @@ func (u *unit) update(ctx context.Context, to exec.Executor, n *node) error {
 
 	byKey := slices.Clip(where)
 	where = append(where, u.tokenConditions(n)...)
+	where = append(where, writeFilters(n.model)...)
 	u.bumpVersion(n)
 
 	stmt := &qb.Update{Table: n.model.Table, Where: where}
@@ -2461,6 +2465,7 @@ func (u *unit) delete(ctx context.Context, to exec.Executor, n *node) error {
 	}
 
 	where = append(where, u.tokenConditions(n)...)
+	where = append(where, writeFilters(n.model)...)
 
 	if soft := n.model.SoftDelete; soft != nil {
 		now := u.s.settings.timestamp()
