@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
 	"github.com/skudra-go/ant/qb"
@@ -529,7 +530,7 @@ func (q *Query[T]) readyToRead() error {
 
 // fetch runs stmt and returns entities with their includes loaded.
 func (q *Query[T]) fetch(ctx context.Context, stmt *qb.Select) ([]*T, error) {
-	return q.fetchWith(ctx, stmt.Limit, func(ctx context.Context) (*sql.Rows, error) {
+	return q.fetchWith(ctx, stmt.Limit, func(ctx context.Context) (exec.Rows, error) {
 		q.addJoined(stmt)
 
 		return q.query(ctx, stmt)
@@ -544,7 +545,7 @@ func (q *Query[T]) fetchSQL(
 	text string,
 	args []any,
 ) ([]*T, error) {
-	return q.fetchWith(ctx, limit, func(ctx context.Context) (*sql.Rows, error) {
+	return q.fetchWith(ctx, limit, func(ctx context.Context) (exec.Rows, error) {
 		return q.state.querySQL(ctx, text, args)
 	})
 }
@@ -581,7 +582,7 @@ func (q *Query[T]) read(
 func (q *Query[T]) fetchWith(
 	ctx context.Context,
 	limit *int,
-	query func(context.Context) (*sql.Rows, error),
+	query func(context.Context) (exec.Rows, error),
 ) ([]*T, error) {
 	ctx, release, err := q.state.claim(ctx, q.tracked())
 	if err != nil {
@@ -928,7 +929,7 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 }
 
 // lastColumns reads the last column of each row as text.
-func lastColumns(rows *sql.Rows) (out []string, err error) {
+func lastColumns(rows exec.Rows) (out []string, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	columns, err := rows.Columns()
@@ -997,7 +998,7 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 		}
 
 		var (
-			rows *sql.Rows
+			rows exec.Rows
 			err  error
 		)
 

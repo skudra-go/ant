@@ -14,13 +14,15 @@ import (
 // change it. Args holds real values, so take care what you record.
 type Statement = exec.Statement
 
-// Outcome is what happened to a statement. Duration ends when the database
-// answered, before rows are read.
+// Outcome is what happened to a statement. For a query, Duration runs until the
+// database answers; the final After is delivered when the rows close, and Err
+// includes an error found while reading them.
 type Outcome = exec.Outcome
 
 // Interceptor observes every statement a context runs, for logging, metrics,
 // and tracing. Before can return a new context, as tracing needs, and an error
-// from it stops the statement.
+// from it stops the statement. EnsureCreated's schema introspection is a
+// documented exception; see exec.Interceptor.
 type Interceptor = exec.Interceptor
 
 // WithInterceptor adds an interceptor. Several run in order, and After runs in

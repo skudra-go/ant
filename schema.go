@@ -1310,6 +1310,26 @@ func (c *Context) ddl() (*schema.Dialect, *schema.Schema, error) {
 	return d, target, err
 }
 
+// schemaQuerier returns the concrete database/sql handle introspection runs
+// on, preserving the same transaction/connection/context binding as the
+// observing executor. schema.Querier returns the concrete *sql.Rows, so the
+// observing exec.Executor (which returns exec.Rows) cannot serve it directly.
+// This deliberately bypasses interceptors for the introspection reads (the
+// DDL still passes through the observing ExecContext); the exec.Interceptor
+// doc states the exception and TestEnsureCreatedIntrospectionBypassesInterceptors
+// pins it.
+func (s *state) schemaQuerier(ctx context.Context) schema.Querier {
+	if t := s.txOf(ctx); t != nil {
+		return t.tx
+	}
+
+	if s.conn != nil {
+		return s.conn
+	}
+
+	return s.db
+}
+
 // EnsureCreated creates the tables, indexes, and foreign keys of models that have
 // no table yet, and the enums and sequences they use that are not there, directly
 // from the structs, and leaves existing ones as they are.
@@ -1325,12 +1345,17 @@ func (c *Context) EnsureCreated(ctx context.Context) error {
 	}
 
 	// Inspect names the default schema "", which a model may name outright.
-	target, err = liveschema.Relative(ctx, d, c.state.exec, target)
+	// Introspection needs the concrete *sql.Rows schema.Querier, so it uses the
+	// physical handle the context runs on rather than the observing executor
+	// (which returns exec.Rows); this keeps transaction/connection binding.
+	q := c.state.schemaQuerier(ctx)
+
+	target, err = liveschema.Relative(ctx, d, q, target)
 	if err != nil {
 		return err
 	}
 
-	live, err := d.Inspector.Inspect(ctx, d, c.state.exec, target.Schemas)
+	live, err := d.Inspector.Inspect(ctx, d, q, target.Schemas)
 	if err != nil {
 		return err
 	}

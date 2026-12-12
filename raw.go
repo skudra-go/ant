@@ -2,12 +2,12 @@ package ant
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io/fs"
 	"reflect"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 )
 
@@ -65,7 +65,7 @@ func (r *RawQuery[T]) prepare() (*state, string, []any, error) {
 	return s, text, args, err
 }
 
-func (r *RawQuery[T]) rows(ctx context.Context) (*sql.Rows, error) {
+func (r *RawQuery[T]) rows(ctx context.Context) (exec.Rows, error) {
 	s, text, args, err := r.prepare()
 	if err != nil {
 		return nil, err

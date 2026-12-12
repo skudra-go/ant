@@ -11,6 +11,13 @@ import (
 	"github.com/skudra-go/ant/internal/meta"
 )
 
+// Row is the subset of *sql.Rows the scanner reads. It also accepts an
+// executor's rows wrapper that reports an error arriving while rows are read.
+type Row interface {
+	Scan(dest ...any) error
+	Columns() ([]string, error)
+}
+
 // For returns a function that scans the current row into a *T. A value type
 // such as int takes the single result column. A struct takes columns by name:
 // columns with no field are ignored, and fields with no column are left alone.
@@ -18,30 +25,42 @@ import (
 // from each table, and taking the last would give the row the other's id.
 // A time is held in UTC, whatever zone the driver decoded it in, and a type
 // database/sql cannot fill by itself is read as meta.ReaderFor says.
-func For[T any](rows *sql.Rows) (func(*T) error, error) { return reader[T](rows, nil) }
+func For[T any](rows Row) (func(*T) error, error) { return reader[T](rows, nil) }
 
 // Projected is For for a projection's result: a NULL into a field that zero
 // says to read as its zero value leaves that field zero, where database/sql
 // would refuse it. An aggregate over no rows, or a column of an outer join's
 // side with no row, gives one in ordinary use.
 func Projected[T any](
-	rows *sql.Rows,
+	rows Row,
 	zero func(*meta.Field) bool,
 ) (func(*T) error, error) {
 	return reader[T](rows, zero)
 }
 
-func reader[T any](rows *sql.Rows, zero func(*meta.Field) bool) (func(*T) error, error) {
+func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error) {
 	if meta.IsValue(reflect.TypeFor[T]()) {
 		utc := meta.InUTC(reflect.TypeFor[T]())
 		read := meta.ReaderFor(reflect.TypeFor[T]())
 
+		// Reuse one one-element argument slice across rows: passing a single
+		// value to the variadic Scan through an interface builds a fresh []any
+		// per row, which the allocation budget counts. Scan reads the values
+		// synchronously, so the slice is safe to reuse (as the struct path does).
+		arg := make([]any, 1)
+
 		switch {
 		case utc == nil && read == nil:
-			return func(dst *T) error { return rows.Scan(dst) }, nil
+			return func(dst *T) error {
+				arg[0] = dst
+
+				return rows.Scan(arg...)
+			}, nil
 		case read != nil:
 			return func(dst *T) error {
-				if err := rows.Scan(read(unsafe.Pointer(dst))); err != nil {
+				arg[0] = read(unsafe.Pointer(dst))
+
+				if err := rows.Scan(arg...); err != nil {
 					return err
 				}
 
@@ -54,7 +73,9 @@ func reader[T any](rows *sql.Rows, zero func(*meta.Field) bool) (func(*T) error,
 		}
 
 		return func(dst *T) error {
-			if err := rows.Scan(dst); err != nil {
+			arg[0] = dst
+
+			if err := rows.Scan(arg...); err != nil {
 				return err
 			}
 

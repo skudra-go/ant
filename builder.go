@@ -2,7 +2,6 @@ package ant
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
 )
@@ -525,7 +525,7 @@ func filteredSource(s source, filters []qb.Cond) qb.Source {
 
 // query runs stmt, a statement that returns rows, and logs it first if Debug
 // was called.
-func (b *builder) query(ctx context.Context, stmt qb.Statement) (*sql.Rows, error) {
+func (b *builder) query(ctx context.Context, stmt qb.Statement) (exec.Rows, error) {
 	if b.debug {
 		b.state.debugStatement(ctx, stmt)
 	}

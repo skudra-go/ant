@@ -3,7 +3,6 @@ package ant
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
@@ -615,7 +614,7 @@ func (t *Table[T]) upsertRows(
 	stmt *qb.Insert,
 	e unsafe.Pointer,
 	checked bool,
-) (*sql.Rows, error) {
+) (exec.Rows, error) {
 	if t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey {
 		stmt.Returning = storedColumns(model)
 

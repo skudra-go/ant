@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/scan"
 	"github.com/skudra-go/ant/qb"
@@ -25,7 +26,7 @@ func (q *Query[T]) base() *builder { return &q.builder }
 type Projection[R any] struct {
 	builder
 	columns []qb.Selected
-	reader  func(*sql.Rows) (func() (R, error), error)
+	reader  func(exec.Rows) (func() (R, error), error)
 }
 
 // Project selects only the mapped expressions, and scans them into R. Use it
@@ -60,7 +61,7 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 		}
 	}
 
-	p.reader = func(rows *sql.Rows) (func() (R, error), error) {
+	p.reader = func(rows exec.Rows) (func() (R, error), error) {
 		into, err := scan.Projected[R](rows, zeroOnNull)
 		if err != nil {
 			return nil, err
@@ -90,7 +91,7 @@ func zeroOnNull(f *meta.Field) bool {
 // projectRows reads every source of b into fresh values and passes them to f.
 func projectRows[R any](b builder, f func([]unsafe.Pointer) R) *Projection[R] {
 	p := &Projection[R]{builder: b.cloned(), columns: b.allColumns()}
-	p.reader = func(rows *sql.Rows) (func() (R, error), error) {
+	p.reader = func(rows exec.Rows) (func() (R, error), error) {
 		row := newRowReader(p.sources, rows)
 
 		return func() (R, error) {
@@ -110,7 +111,7 @@ func projectRows[R any](b builder, f func([]unsafe.Pointer) R) *Projection[R] {
 
 // rowReader scans a joined row into one value per source.
 type rowReader struct {
-	rows    *sql.Rows
+	rows    exec.Rows
 	sources []source
 	fields  [][]*meta.Field
 	// drivers holds, for a source that may have no row, the columns only the
@@ -121,7 +122,7 @@ type rowReader struct {
 	seen    []bool
 }
 
-func newRowReader(sources []source, rows *sql.Rows) *rowReader {
+func newRowReader(sources []source, rows exec.Rows) *rowReader {
 	r := &rowReader{
 		rows:    rows,
 		sources: sources,
@@ -343,7 +344,7 @@ func (p *Projection[R]) Exists(ctx context.Context) (bool, error) {
 	return existsRows(ctx, &p.builder, p.selection, true)
 }
 
-func (p *Projection[R]) open(ctx context.Context) (*sql.Rows, func() (R, error), error) {
+func (p *Projection[R]) open(ctx context.Context) (exec.Rows, func() (R, error), error) {
 	if err := p.runnable(); err != nil {
 		return nil, nil, err
 	}
