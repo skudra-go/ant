@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -518,7 +519,11 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		case missed && checked:
 			key, _ := model.KeyOf(unsafe.Pointer(e))
 
-			return false, &ConcurrencyError{Model: model.Type.Name(), Key: key}
+			return false, &ConcurrencyError{
+				Model: model.Type.Name(),
+				Key:   key,
+				by:    conflictNames(model, conflict, unsafe.Pointer(e)),
+			}
 		case missed:
 			return false, nil
 		}
@@ -1592,4 +1597,40 @@ func Clone[T any](entity *T) *T {
 	}
 
 	return out
+}
+
+// conflictNames names the row an upsert conflicted on by its conflict columns,
+// as `slug "a"`, when the entity has no key to name it by. It is empty when the
+// entity has a key, or when the conflict has no columns to name.
+func conflictNames(model *meta.Model, conflict *Conflict, e unsafe.Pointer) string {
+	for _, f := range model.Keys {
+		if !f.Value(e).IsZero() {
+			return ""
+		}
+	}
+
+	parts := make([]string, 0, len(conflict.columns))
+
+	for _, name := range conflict.columns {
+		f := model.Column(name)
+		if f == nil {
+			return ""
+		}
+
+		value := f.Value(e)
+		for value.Kind() == reflect.Pointer && !value.IsNil() {
+			value = value.Elem()
+		}
+
+		switch {
+		case value.Kind() == reflect.Pointer:
+			parts = append(parts, name+" NULL")
+		case value.Kind() == reflect.String:
+			parts = append(parts, fmt.Sprintf("%s %q", name, value.String()))
+		default:
+			parts = append(parts, fmt.Sprintf("%s %v", name, value.Interface()))
+		}
+	}
+
+	return strings.Join(parts, ", ")
 }
