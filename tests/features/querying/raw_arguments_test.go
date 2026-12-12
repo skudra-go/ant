@@ -20,6 +20,42 @@ type namedStatuses []CampaignStatus
 // CampaignStatus is the named element type from the report.
 type CampaignStatus string
 
+func TestRawPostgresEscapeStringArguments(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		ctx := t.Context()
+
+		t.Run("positional argument after an escape string", func(t *testing.T) {
+			got, err := ant.Raw[string](
+				db,
+				`SELECT E'O\'Brien? @note' || CAST(? AS text)`,
+				" Jr.",
+			).First(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "O'Brien? @note Jr.", *got)
+		})
+
+		t.Run("named argument after a lowercase escape string", func(t *testing.T) {
+			got, err := ant.Raw[string](
+				db,
+				`SELECT e'O\'Brien? @note' || CAST(@suffix AS text)`,
+				sql.Named("suffix", " Jr."),
+			).First(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "O'Brien? @note Jr.", *got)
+		})
+
+		t.Run("placeholder in a typed condition", func(t *testing.T) {
+			fixture.Seed(t, db)
+
+			got, err := db.Users.Where(
+				ant.SQLCond(`name <> E'O\'Brien? @note' AND age > ?`, 18),
+			).Count(ctx)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), got)
+		})
+	})
+}
+
 // Raw SQL can use ? instead of $1, and a slice fills an IN list.
 func TestRawArguments(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {

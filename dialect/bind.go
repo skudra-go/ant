@@ -97,7 +97,7 @@ func bind(d Dialect, query string, args []any) (string, []any, error) {
 		return "", nil, errors.New("ant: raw query mixes named and positional arguments")
 	case len(named) > 0:
 		return bindNamed(d, query, named)
-	case usesQuestionMarks(query, len(args)):
+	case usesQuestionMarks(d, query, len(args)):
 		return bindMarks(d, query, args)
 	}
 
@@ -435,9 +435,10 @@ func pointsToTime(t reflect.Type) bool {
 func bindNamed(d Dialect, query string, named map[string]any) (string, []any, error) {
 	b := &binder{d: d}
 	used := map[string]string{}
+	postgres := d.Name() == "postgres"
 
 	for i := 0; i < len(query); {
-		if end := skipQuoted(query, i); end > i {
+		if end := skipQuoted(query, i, postgres); end > i {
 			b.out.WriteString(query[i:end])
 			i = end
 
@@ -485,9 +486,10 @@ func numbered(d Dialect) bool { return d.Placeholder(1) != d.Placeholder(2) }
 
 func bindMarks(d Dialect, query string, args []any) (string, []any, error) {
 	b := &binder{d: d}
+	postgres := d.Name() == "postgres"
 
 	for i := 0; i < len(query); {
-		if end := skipQuoted(query, i); end > i {
+		if end := skipQuoted(query, i, postgres); end > i {
 			b.out.WriteString(query[i:end])
 			i = end
 
@@ -510,15 +512,16 @@ func bindMarks(d Dialect, query string, args []any) (string, []any, error) {
 }
 
 // usesQuestionMarks reports whether ? marks are this query's placeholders.
-func usesQuestionMarks(query string, args int) bool {
+func usesQuestionMarks(d Dialect, query string, args int) bool {
 	if args == 0 {
 		return false
 	}
 
 	marks := 0
+	postgres := d.Name() == "postgres"
 
 	for i := 0; i < len(query); {
-		if end := skipQuoted(query, i); end > i {
+		if end := skipQuoted(query, i, postgres); end > i {
 			i = end
 
 			continue
@@ -719,12 +722,20 @@ func isNameByte(c byte, first bool) bool {
 
 // skipQuoted returns the end of the quoted region starting at i, or i if none
 // starts there.
-func skipQuoted(q string, i int) int {
+func skipQuoted(q string, i int, postgres bool) int {
 	rest := q[i:]
 
 	switch {
 	case rest[0] == '\'', rest[0] == '"':
+		escapes := postgres && rest[0] == '\'' && postgresEscapePrefix(q, i)
+
 		for j := 1; j < len(rest); j++ {
+			if escapes && rest[j] == '\\' {
+				j++
+
+				continue
+			}
+
 			if rest[j] == rest[0] {
 				if j+1 < len(rest) && rest[j+1] == rest[0] {
 					j++
@@ -768,4 +779,19 @@ func skipQuoted(q string, i int) int {
 	}
 
 	return i
+}
+
+// postgresEscapePrefix reports whether the quote at i follows a standalone E.
+func postgresEscapePrefix(q string, i int) bool {
+	if i == 0 || q[i-1] != 'e' && q[i-1] != 'E' {
+		return false
+	}
+
+	if i == 1 {
+		return true
+	}
+
+	c := q[i-2]
+
+	return !isNameByte(c, false) && c != '$' && c < 0x80
 }
