@@ -153,6 +153,7 @@ func TestConformanceLikeAndContainsOnOneColumn(t *testing.T) {
 				[]string{"100% cotton"},
 				names(ant.Contains(&fixture.Users.Name, "100%")),
 			)
+
 			require.Equal(t, []string{"wow!"}, names(ant.Like(&fixture.Users.Name, "wow!")))
 		}
 	})
