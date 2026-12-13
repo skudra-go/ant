@@ -154,3 +154,21 @@ func TestAliasedKeepsIntegerArithmetic(t *testing.T) {
 		got.(qb.Compare).Left,
 	)
 }
+
+// Aliased keeps what a comparison says besides its expressions: a LIKE's
+// escape character and a decimal's cast.
+func TestAliasedKeepsCompareOptions(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	c := qb.Compare{
+		Left:    qb.Column{Table: table, Name: "title"},
+		Op:      qb.OpLike,
+		Right:   qb.Param{Value: "50!%"},
+		Decimal: true,
+		Escape:  '!',
+	}
+
+	got := qb.Aliased(c, table, "ant_related").(qb.Compare)
+	require.Equal(t, '!', got.Escape)
+	require.True(t, got.Decimal)
+	require.Equal(t, "ant_related", got.Left.(qb.Column).Alias)
+}

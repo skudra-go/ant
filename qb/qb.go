@@ -286,6 +286,7 @@ func Aliased(c Cond, table *TableRef, alias string) Cond {
 			Op:      c.Op,
 			Right:   expr(c.Right),
 			Decimal: c.Decimal,
+			Escape:  c.Escape,
 		}
 	case In:
 		return In{expr(c.Left), aliasedExprs(c.Values, table, alias), c.Sub, c.Negate}
