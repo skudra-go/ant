@@ -212,7 +212,10 @@ Builder methods never return errors; the terminal call returns everything collec
 Conditions: `ant.Eq`, `Ne`, `Gt`, `Gte`, `Lt`, `Lte`, `Between`, `In`, `NotIn`,
 `Like`, `ILike`, `IsNull`, `IsNotNull`, `EqCol` (column to column), `And`, `Or`, `Not`,
 `InTuples`, `AnyOf`. Several conditions in one `Where`, or several `Where` calls, are
-joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing.
+joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing. For a
+search box, use `ant.Contains(&Users.Name, term)` (or `StartsWith`, `EndsWith`, and
+`IContains` to ignore case), never `ant.Like(field, "%"+term+"%")`: `Contains`
+matches the term as written, while `Like` reads a `%` or `_` in it as a wildcard.
 
 NULL reads as Go: `ant.Eq(&Users.Bio, nil)` is `IS NULL`, and on a nullable column
 `ant.Ne(&Users.Bio, &x)`, `NotIn` and `ant.Not(ant.Eq(...))` with a value also match
@@ -560,6 +563,10 @@ func TestSignup(t *testing.T) {
 	}
 }
 ```
+
+Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
+join of several one-to-many relations: load relations with `Include`, or pass
+`anttest.NoDiagnostics()` for a test that reads row by row on purpose.
 
 `anttest.NewFactory` builds valid entities, and `q.ToSQL()` returns a query's SQL
 without a database.

@@ -30,8 +30,20 @@ import (
 // next test on a tracking db finds nothing to save. Code that commits for real,
 // such as through a second connection, does not see its rows, so a test of
 // concurrency needs a database of its own.
-func Isolate[DB any](t testing.TB, db *DB) *DB {
+//
+// Every statement through the returned context counts as one scope for
+// ant.Diagnostics, and a warning fails the test: a read that runs more than
+// ant.DefaultRepeatLimit times, which looks like N+1, or a query that joins
+// several one-to-many relations. Diagnostics changes the limits, and
+// NoDiagnostics turns the check off for a test.
+func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 	t.Helper()
+
+	config := isolation{diagnostics: &ant.Diagnostics{}}
+	for _, option := range options {
+		option(&config)
+	}
+
 	// Detached, because the test's context ends before its cleanups run.
 	tx, err := ant.Begin(context.WithoutCancel(t.Context()), db)
 	if err != nil {
@@ -44,7 +56,44 @@ func Isolate[DB any](t testing.TB, db *DB) *DB {
 		}
 	})
 
-	return tx
+	if config.diagnostics == nil {
+		return tx
+	}
+
+	d := *config.diagnostics
+	if d.Alert == nil {
+		d.Alert = func(_ context.Context, a ant.Alert) {
+			t.Helper()
+
+			text := "anttest: " + a.Message
+			if a.SQL != "" {
+				text += "\n\tsql: " + a.SQL
+			}
+
+			t.Error(text + "\n\t(anttest.NoDiagnostics() turns this check off)")
+		}
+	}
+
+	return ant.Diagnose(tx, d)
+}
+
+// Option changes what Isolate does.
+type Option func(*isolation)
+
+type isolation struct {
+	diagnostics *ant.Diagnostics
+}
+
+// Diagnostics replaces the limits Isolate checks the test's statements
+// against. An Alert in d receives the warnings in place of failing the test.
+func Diagnostics(d ant.Diagnostics) Option {
+	return func(i *isolation) { i.diagnostics = &d }
+}
+
+// NoDiagnostics turns off Isolate's check for N+1 reads and cartesian joins,
+// for a test that reads one row at a time on purpose.
+func NoDiagnostics() Option {
+	return func(i *isolation) { i.diagnostics = nil }
 }
 
 // Load inserts rows from JSON files. Each file is named after a table and holds an
@@ -219,20 +268,41 @@ func advanceSequences(
 
 	slices.Sort(columns)
 
-	for _, column := range columns {
-		sequence, err := ant.Raw[*string](
-			h,
-			"SELECT pg_get_serial_sequence(?, ?)",
-			d.Quote(table),
-			column,
-		).First(ctx)
-		if err != nil {
-			return err
-		}
+	if len(columns) == 0 {
+		return nil
+	}
 
-		if *sequence == nil {
+	// One read finds every column's sequence, rather than one per column.
+	values := make([]string, len(columns))
+	args := make([]any, 0, len(columns)+1)
+	args = append(args, d.Quote(table))
+
+	for i, column := range columns {
+		values[i] = "(?)"
+		args = append(args, column)
+	}
+
+	type serial struct {
+		Name     string
+		Sequence *string
+	}
+
+	serials, err := ant.Raw[serial](
+		h,
+		"SELECT c AS name, pg_get_serial_sequence(?, c) AS sequence FROM (VALUES "+
+			strings.Join(values, ", ")+") AS v(c) ORDER BY c",
+		args...,
+	).All(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, s := range serials {
+		if s.Sequence == nil {
 			continue
 		}
+
+		column, sequence := s.Name, *s.Sequence
 
 		// A sequence never called yet reports no last value: its start, less
 		// one, is where it stands.
@@ -247,10 +317,10 @@ func advanceSequences(
 				d.Quote(column),
 				d.Quote(table),
 			),
-			**sequence,
+			sequence,
 		).Exec(ctx)
 		if err != nil {
-			return fmt.Errorf("move %s on: %w", **sequence, err)
+			return fmt.Errorf("move %s on: %w", sequence, err)
 		}
 	}
 
