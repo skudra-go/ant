@@ -78,6 +78,7 @@ func TestConformanceNotFoundNamesModelAndKey(t *testing.T) {
 		_, single := db.Plans.Where(ant.Eq(&Plans.Name, "x")).Single(ctx)
 		_, tableFirst := db.Plans.First(ctx)
 		_, findKey := db.Seats.FindKey(ctx, 3, 7)
+		_, findOneKey := db.Plans.FindKey(ctx, int64(99999))
 
 		_, projected := ant.Project[PlanRow](
 			db.Plans.Where(ant.Eq(&Plans.Name, "x")),
@@ -97,6 +98,7 @@ func TestConformanceNotFoundNamesModelAndKey(t *testing.T) {
 			{"Single", single, "ant: not found: Plan"},
 			{"Table.First", tableFirst, "ant: not found: Plan"},
 			{"FindKey", findKey, "ant: not found: Seat [3 7]"},
+			{"FindKey of one column", findOneKey, "ant: not found: Plan 99999"},
 			{"DeleteByID", db.Plans.DeleteByID(ctx, int64(99999)), "ant: not found: Plan 99999"},
 			{"Reload", db.Plans.Reload(ctx, reload), "ant: not found: Plan 99999"},
 			{"Project.First", projected, "ant: not found: Plan"},

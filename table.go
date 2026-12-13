@@ -203,6 +203,11 @@ func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error) {
 
 	found, err := q.First(ctx)
 	if errors.Is(err, ErrNotFound) {
+		// One part is the key itself, as Find prints it.
+		if len(parts) == 1 {
+			return nil, notFound(model, parts[0])
+		}
+
 		return nil, notFound(model, slices.Clone(parts))
 	}
 
