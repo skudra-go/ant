@@ -174,7 +174,16 @@ func violation(err error) (dialect.Violation, bool) {
 
 	switch e.Code() {
 	case 1555, 2067: // primary key, unique
-		return dialect.Violation{Columns: failedColumns(msg, "UNIQUE constraint failed: ")}, true
+		const marker = "UNIQUE constraint failed: "
+
+		// A unique index on an expression is reported by its name, as
+		// index 'users_lower_email', having no columns to list.
+		text := failedText(msg, marker)
+		if name, ok := strings.CutPrefix(text, "index '"); ok && strings.HasSuffix(name, "'") {
+			return dialect.Violation{Name: strings.TrimSuffix(name, "'")}, true
+		}
+
+		return dialect.Violation{Columns: failedColumns(msg, marker)}, true
 	case 1299:
 		return dialect.Violation{Columns: failedColumns(msg, "NOT NULL constraint failed: ")}, true
 	case 275:

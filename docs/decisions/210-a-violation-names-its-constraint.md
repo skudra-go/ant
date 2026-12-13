@@ -24,10 +24,10 @@ tests: [tests/conformance/developer_tooling/constraint_test.go, dialect/postgres
 | PostgreSQL | `PgError.ConstraintName` | `PgError.ColumnName` (NOT NULL) |
 | MySQL, MariaDB | from the message: `for key '...'` (the last one, after the quoted value; MySQL's `table.` prefix dropped), `` CONSTRAINT `...` ``, `constraint '...'` | NOT NULL: `Column '...'` |
 | SQL Server | from the message: `constraint '...'`, `unique index '...'`, `constraint "..."` | NOT NULL: `into column '...'` |
-| SQLite | named CHECK only | unique and primary key columns, NOT NULL column |
+| SQLite | named CHECK, unique index on an expression | unique and primary key columns, NOT NULL column |
 
 - Two functions with one answer each, not a struct: the common case is one comparison, `ant.ConstraintName(err) == "users_email_key"`.
-- MySQL, MariaDB and SQL Server give the name only in the message. Each is read after a fixed phrase that comes with the error number, and never includes the value the message quotes: MySQL's value comes before the last `for key`, SQL Server's after the name.
+- MySQL, MariaDB and SQL Server give the name only in the message. Each is read after a fixed phrase that comes with the error number, and never includes the value the message quotes: MySQL's value comes before the last `for key`, SQL Server's after the name. The phrases are the servers' English ones: on a SQL Server or MySQL whose messages are set to another language, the name and the columns are empty rather than wrong. SQLite names a unique index on an expression (`index 'users_lower_email'`) in place of its columns, and that is read as the name.
 - SQLite never names a unique or foreign key constraint. Looking the name up from the columns would need a query (`PRAGMA index_list`), which a classifier must not run, or the models of the context, which a free function of an error does not have. `ConstraintColumns` gives the columns instead; a foreign key on SQLite has neither.
 - PostgreSQL's fields are read by reflection, as `Explain` reads pgx, so the dialect still imports no driver.
 

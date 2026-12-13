@@ -298,6 +298,15 @@ func TestViolation(t *testing.T) {
 			"org,handle",
 		},
 		{codeError{1555, "UNIQUE constraint failed: users.id"}, "", "id"},
+		// A unique index on an expression is reported by its name.
+		{
+			codeError{
+				2067,
+				"constraint failed: UNIQUE constraint failed: index 'users_lower_email' (2067)",
+			},
+			"users_lower_email",
+			"",
+		},
 		{
 			codeError{1299, "constraint failed: NOT NULL constraint failed: users.nick (1299)"},
 			"",

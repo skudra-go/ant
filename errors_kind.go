@@ -279,7 +279,9 @@ func kindLabel(k ErrorKind) string {
 // such as users_email_key, instead of reading the driver's error. It is "" if
 // err is no violation, or the database does not name it: SQLite names no
 // unique or foreign key constraint, and ConstraintColumns gives a unique one's
-// columns there.
+// columns there; a unique index on an expression is named. MySQL, MariaDB and
+// SQL Server give the name only in the message's English text, so on a server
+// whose messages are in another language it is "".
 //
 // The name is a schema detail, not a message for the client. Unlike the
 // driver's message, it never holds the row's values.
