@@ -157,6 +157,7 @@ type ModelBuilder[T any] struct{}
 func (b *ModelBuilder[T]) Table(name string)               {}
 func (b *ModelBuilder[T]) View(name string)                {}
 func (b *ModelBuilder[T]) Schema(name string)              {}
+func (b *ModelBuilder[T]) ExcludeFromMigrations()          {}
 func (b *ModelBuilder[T]) Key[V any](field *V) *KeyBuilder { return nil }
 func (b *ModelBuilder[T]) CompositeKey(fields ...FieldRef) {}
 func (b *ModelBuilder[T]) NoKey()                          {}
@@ -192,3 +193,7 @@ type Naming struct {
 type Option func()
 
 func WithNaming(naming Naming) Option { return nil }
+
+type ModelConvention struct{}
+
+func WithConvention(rule func(*ModelConvention)) Option { return nil }

@@ -135,6 +135,10 @@ func queries(ctx context.Context, db *DB, table string) {
 	ant.Raw[Customer](db, `SELECT mail FROM customers`)   // want `column mail is not in customers \(Customer\); did you mean Customer\.Mail \(e_mail\)\?`
 	ant.Raw[Customer](db, `SELECT secret FROM customers`) // want `column secret is not in customers \(Customer\)`
 
+	// A hint comes only for a near name: rank is two edits from name, too
+	// many for a name of four letters.
+	ant.Raw[Customer](db, `SELECT rank FROM customers`) // want `column rank is not in customers \(Customer\)$`
+
 	// Configure names a table, here and in another package.
 	ant.Raw[Legacy](db, `SELECT id, cod FROM old_legacy`) // want `column cod is not in old_legacy \(Legacy\); did you mean Legacy\.Code \(code\)\?`
 	ant.Raw[Legacy](db, `SELECT id, cod FROM legacies`)

@@ -16,6 +16,8 @@ func catalog() Catalog {
 				"email":      true,
 				"age":        true,
 				"created_at": true,
+				"tags":       true,
+				"data":       true,
 			},
 		},
 		"posts": {
@@ -174,6 +176,12 @@ func TestCheckMissing(t *testing.T) {
 		{`UPDATE users SET emial = 1`, "skip"},
 		{`INSERT INTO users (emial) VALUES (1)`, "skip"},
 		{"SELECT `emial` FROM users", "skip"},
+		{"SELECT id FROM users WHERE `UserName` = ?", "skip"},
+		{`SELECT user_id, count(*) FROM posts GROUP BY user_id ORDER BY count DESC`, ""},
+		{`SELECT user_id, count(*) FROM posts WHERE count > 1 GROUP BY user_id`, "2:count"},
+		{`SELECT id, emial FROM users WHERE xmin::text::bigint > 5`, "1:emial"},
+		{`SELECT id FROM users WHERE name = 'x' AND n > 1`, "1:n"},
+		{`SELECT id FROM users WHERE normalize(name, NFC) = normalize(emial, NFKD)`, "1:emial"},
 		{`SELECT TOP 10 emial FROM users`, "skip"},
 		{`SELECT xmlelement(name foo, emial) FROM users`, "skip"},
 		{`SELECT id FROM users TABLESAMPLE system (10)`, "skip"},
@@ -192,6 +200,85 @@ func TestCheckMissing(t *testing.T) {
 
 		if got != c.want {
 			t.Errorf("%s\n got %q, want %q", c.sql, got, c.want)
+		}
+	}
+}
+
+// TestCheckValid holds statements that are right on at least one database ant
+// supports, and so must give no report: a false report teaches users to turn
+// the check off (#522).
+func TestCheckValid(t *testing.T) {
+	valid := []string{
+		// Output names of functions, in ORDER BY and GROUP BY.
+		`SELECT user_id, count(*) FROM posts GROUP BY user_id ORDER BY count DESC`,
+		`SELECT lower(name) FROM users ORDER BY lower`,
+		`SELECT max(id) FROM users ORDER BY max`,
+		`SELECT sum(age) FROM users ORDER BY sum`,
+		`SELECT date_trunc('day', created_at), count(*) FROM users GROUP BY date_trunc`,
+		`SELECT coalesce(name, email) FROM users ORDER BY coalesce`,
+
+		// System columns.
+		`SELECT ctid, id FROM users`,
+		`SELECT id FROM users WHERE xmin::text::bigint > 5`,
+		`SELECT tableoid::regclass, u.cmin, u.cmax, u.xmax FROM users u`,
+		`SELECT "ctid" FROM users`,
+		`SELECT u."xmin" FROM users u`,
+
+		// Output names in WHERE and HAVING, as MySQL, MariaDB and SQLite allow.
+		`SELECT name, count(*) c FROM users GROUP BY name HAVING c > 1`,
+		`SELECT user_id, sum(id) AS s FROM posts GROUP BY user_id HAVING s > 10`,
+		`SELECT age * 2 AS dbl FROM users WHERE dbl > 5`,
+
+		// Normalization forms.
+		`SELECT id FROM users WHERE normalize(name, NFC) = 'x'`,
+		`SELECT id FROM users WHERE name IS NORMALIZED`,
+		`SELECT id FROM users WHERE name IS NOT NFKC NORMALIZED`,
+
+		// Shapes of PostgreSQL that the resolver follows.
+		`SELECT u.id, u.name FROM users u`,
+		`SELECT u.id FROM users AS u WHERE u.email = $1`,
+		`SELECT p.* FROM posts p`,
+		`SELECT id FROM users JOIN posts USING (id)`,
+		`SELECT title FROM users NATURAL JOIN posts`,
+		`SELECT u.id, p.title FROM users u, LATERAL (SELECT title FROM posts WHERE posts.user_id = u.id) p`,
+		`WITH users AS (SELECT 1 AS x) SELECT x FROM users`,
+		`WITH r AS (SELECT id FROM users) SELECT id FROM r ORDER BY id`,
+		`SELECT name FROM users UNION SELECT title FROM posts ORDER BY name`,
+		`SELECT id FROM users INTERSECT SELECT user_id FROM posts`,
+		`SELECT id FROM users EXCEPT SELECT user_id FROM posts`,
+		`SELECT row_number() OVER (PARTITION BY age ORDER BY id) FROM users`,
+		`SELECT sum(age) OVER w FROM users WINDOW w AS (ORDER BY id)`,
+		`SELECT name, count(*) FROM users GROUP BY 1 ORDER BY 2`,
+		`SELECT count(*) FILTER (WHERE age > 1) FROM users`,
+		`SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY age) FROM users`,
+		`SELECT age::text, CAST(age AS bigint) FROM users`,
+		`SELECT data->'a', data->>'b', data #>> '{c}' FROM users WHERE data @> '{}'`,
+		`SELECT tags[1], tags[1:2] FROM users`,
+		`SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM posts p WHERE p.user_id = u.id)`,
+		`SELECT id FROM users WHERE id IN (SELECT user_id FROM posts)`,
+		`SELECT id FROM public.users`,
+		`SELECT id FROM other.users WHERE nothing = 1`,
+		`SELECT a.id, b.id FROM users a JOIN users b ON a.id = b.id`,
+		`SELECT "name" FROM users`,
+		`SELECT "Name" FROM users`,
+		`SELECT id FROM users WHERE name = $tag$x$tag$ AND email = E'\''`,
+		`SELECT id FROM users -- nothing
+			/* nothing */`,
+		`SELECT id FROM users WHERE id = $1 AND name = ? AND email = @email`,
+		`SELECT DISTINCT ON (age) id FROM users ORDER BY age, id`,
+		`SELECT id FROM users u FOR UPDATE OF u SKIP LOCKED`,
+		`SELECT x FROM (VALUES (1), (2)) v(x)`,
+		`SELECT u.x FROM unnest(ARRAY[1, 2]) AS u(x)`,
+		`SELECT n, o FROM unnest(ARRAY[1]) WITH ORDINALITY AS t(n, o)`,
+		`SELECT u FROM users u`,
+		`SELECT row_to_json(u) FROM users u`,
+		`SELECT id FROM users WHERE name = "bob"`,
+	}
+
+	for _, sql := range valid {
+		r, _ := Check(sql, catalog())
+		if got := missing(r); got != "" {
+			t.Errorf("%s\n reports %q", sql, got)
 		}
 	}
 }
