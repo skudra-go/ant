@@ -326,6 +326,7 @@ func TestDiagnosticsDefaults(t *testing.T) {
 				target,
 				ant.WithDiagnostics(ant.Diagnostics{RepeatLimit: 2, Alert: found.add}),
 			)
+
 			scope := ant.Watch(ctx)
 
 			for i := range 5 {

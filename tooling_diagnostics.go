@@ -227,6 +227,7 @@ func readsRows(sql string) bool {
 	}
 
 	word := sql
+
 	if i := strings.IndexFunc(sql, func(r rune) bool { return !unicode.IsLetter(r) }); i >= 0 {
 		word = sql[:i]
 	}

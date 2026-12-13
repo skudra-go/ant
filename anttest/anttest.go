@@ -40,6 +40,7 @@ func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 	t.Helper()
 
 	config := isolation{diagnostics: &ant.Diagnostics{}}
+
 	for _, option := range options {
 		option(&config)
 	}
@@ -66,6 +67,7 @@ func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 			t.Helper()
 
 			text := "anttest: " + a.Message
+
 			if a.SQL != "" {
 				text += "\n\tsql: " + a.SQL
 			}

@@ -78,10 +78,12 @@ func TestConformanceNotFoundNamesModelAndKey(t *testing.T) {
 		_, single := db.Plans.Where(ant.Eq(&Plans.Name, "x")).Single(ctx)
 		_, tableFirst := db.Plans.First(ctx)
 		_, findKey := db.Seats.FindKey(ctx, 3, 7)
+
 		_, projected := ant.Project[PlanRow](
 			db.Plans.Where(ant.Eq(&Plans.Name, "x")),
 			ant.Into(&PlanRows.Name, &Plans.Name),
 		).First(ctx)
+
 		_, raw := ant.Raw[PlanRow](db, "SELECT name FROM plans WHERE id = 99999").First(ctx)
 
 		cases := []struct {
