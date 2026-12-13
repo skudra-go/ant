@@ -413,6 +413,7 @@ var unjudged = map[string]bool{
 	"TrackGraph":   true, // root entity *T
 	"Begin":        true, // DB handle *DB
 	"DryRun":       true, // DB handle *DB
+	"Diagnose":     true, // DB handle *DB
 	"Session":      true, // DB handle *DB
 	"UseConn":      true, // DB handle *DB and a concrete *sql.Conn
 	"UseTx":        true, // DB handle *DB and a concrete *sql.Tx

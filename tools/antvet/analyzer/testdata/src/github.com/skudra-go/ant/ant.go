@@ -9,18 +9,19 @@ import (
 
 type Cond struct{}
 
-func Fields[T any]() *T                           { return new(T) }
-func Eq[V comparable](field *V, v V) Cond         { return Cond{} }
-func Gt[V any](field *V, v V) Cond                { return Cond{} }
-func EqCol[V comparable](a, b *V) Cond            { return Cond{} }
-func AnyOf[V comparable](v V, fields ...*V) Cond  { return Cond{} }
-func NoneOf[V comparable](v V, fields ...*V) Cond { return Cond{} }
-func Exists(q any) Cond                           { return Cond{} }
-func Has[R any](rel *[]R, conds ...Cond) Cond     { return Cond{} }
-func And(c ...Cond) Cond                          { return Cond{} }
-func Or(c ...Cond) Cond                           { return Cond{} }
-func Not(c Cond) Cond                             { return Cond{} }
-func Past(field *time.Time) Cond                  { return Cond{} }
+func Fields[T any]() *T                                { return new(T) }
+func Eq[V comparable](field *V, v V) Cond              { return Cond{} }
+func Gt[V any](field *V, v V) Cond                     { return Cond{} }
+func Contains[V any, S ~string](field *V, text S) Cond { return Cond{} }
+func EqCol[V comparable](a, b *V) Cond                 { return Cond{} }
+func AnyOf[V comparable](v V, fields ...*V) Cond       { return Cond{} }
+func NoneOf[V comparable](v V, fields ...*V) Cond      { return Cond{} }
+func Exists(q any) Cond                                { return Cond{} }
+func Has[R any](rel *[]R, conds ...Cond) Cond          { return Cond{} }
+func And(c ...Cond) Cond                               { return Cond{} }
+func Or(c ...Cond) Cond                                { return Cond{} }
+func Not(c Cond) Cond                                  { return Cond{} }
+func Past(field *time.Time) Cond                       { return Cond{} }
 
 type Sub[V any] struct{}
 
