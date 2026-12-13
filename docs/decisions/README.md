@@ -354,7 +354,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) | A skill for coding agents ships in the module | active | `skill` `SKILL.md` `llms.txt` `claude-plugin` `agents` `doccheck` |
 | [175](175-antvet-follows-a-query-built-up-in-a-variable.md) | antvet follows a query built up in a variable | active | `antvet` `analyzer` `subquery` `variable` |
 | [191](191-ci-runs-vet-before-the-rest.md) | CI runs vet before the linters and the databases | active | `ci` `github-actions` `lint` `vet` `golangci-lint` `staticcheck` `wsl_v5` |
-| [221](221-antvet-checks-raw-select-columns-against-the-models.md) | antvet checks the columns of a raw SELECT against the models | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` `PostgreSQL` `antvet-ignore` |
+| [221](221-antvet-checks-raw-select-columns-against-the-models.md) | antvet checks the columns of a raw SELECT against the models | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` `PostgreSQL` `antvet-ignore` `WithNaming` `WithConvention` `rawsql-flag` |
 
 #### Process and history
 
@@ -974,9 +974,9 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `warning`: [52](052-new-not-null-columns-fill-existing-rows.md) [55](055-renames.md)
 - `Where`: [18](018-wrong-model-detection.md) [37](037-references-to-outer-queries.md) [65](065-scoped-relations-use-the-same-filter-path.md) [156](156-scoped-relation-saves-apply-target-eq-values.md) [163](163-includejoined-applies-the-relations-own-conditions.md)
 - `WithConflict`: [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) [170](170-insertfrom-takes-a-conflict-clause.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md)
-- `WithConvention`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md)
+- `WithConvention`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `WithLogger`: [46](046-interceptors.md) [61](061-sessions-take-options.md)
-- `WithNaming`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md)
+- `WithNaming`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `WithoutAutoTx`: [31](031-failed-saves.md) [63](063-savechanges-batches-inserts.md)
 - `WithReplicas`: [48](048-replicas.md) [61](061-sessions-take-options.md) [187](187-reads-that-serve-a-write-use-the-primary.md)
 - `WithTracking`: [29](029-sessions.md) [61](061-sessions-take-options.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md)
