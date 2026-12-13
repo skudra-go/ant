@@ -207,32 +207,40 @@ func (d *diagnostics) After(ctx context.Context, s *Statement, o Outcome) {
 }
 
 // readsRows reports whether sql reads rows, by its first word after any
-// comments and hints: SELECT, or WITH, which ant writes only before a SELECT.
-// A raw statement is judged the same way, so a data-modifying WITH counts as a
+// comments (-- and /* */) and hints: SELECT, or WITH, which ant writes only
+// before a SELECT. A raw statement is judged the same way, so a data-modifying WITH counts as a
 // read, which can only add a warning.
 func readsRows(sql string) bool {
 	for {
 		sql = strings.TrimLeft(sql, " \t\r\n(")
 
-		if !strings.HasPrefix(sql, "/*") {
-			break
+		switch {
+		case strings.HasPrefix(sql, "--"):
+			end := strings.IndexByte(sql, '\n')
+			if end < 0 {
+				return false
+			}
+
+			sql = sql[end+1:]
+		case strings.HasPrefix(sql, "/*"):
+			end := strings.Index(sql, "*/")
+			if end < 0 {
+				return false
+			}
+
+			sql = sql[end+2:]
+		default:
+			word := sql
+
+			if i := strings.IndexFunc(sql, func(r rune) bool {
+				return !unicode.IsLetter(r)
+			}); i >= 0 {
+				word = sql[:i]
+			}
+
+			return strings.EqualFold(word, "SELECT") || strings.EqualFold(word, "WITH")
 		}
-
-		end := strings.Index(sql, "*/")
-		if end < 0 {
-			return false
-		}
-
-		sql = sql[end+2:]
 	}
-
-	word := sql
-
-	if i := strings.IndexFunc(sql, func(r rune) bool { return !unicode.IsLetter(r) }); i >= 0 {
-		word = sql[:i]
-	}
-
-	return strings.EqualFold(word, "SELECT") || strings.EqualFold(word, "WITH")
 }
 
 // warnCartesian reports a query joining several to-many relations.

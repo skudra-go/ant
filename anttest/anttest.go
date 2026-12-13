@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/skudra-go/ant"
@@ -51,6 +52,12 @@ func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 		t.Fatalf("anttest: begin: %v", err)
 	}
 
+	// Registered first, so it runs last: a statement from a goroutine the test
+	// left behind must not fail a test that has already ended.
+	var ended atomic.Bool
+
+	t.Cleanup(func() { ended.Store(true) })
+
 	t.Cleanup(func() {
 		if err := any(tx).(interface{ Rollback() error }).Rollback(); err != nil {
 			t.Errorf("anttest: rollback: %v", err)
@@ -65,6 +72,10 @@ func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 	if d.Alert == nil {
 		d.Alert = func(_ context.Context, a ant.Alert) {
 			t.Helper()
+
+			if ended.Load() {
+				return
+			}
 
 			text := "anttest: " + a.Message
 
