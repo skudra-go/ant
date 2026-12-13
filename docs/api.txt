@@ -623,6 +623,7 @@ ant: type Statement
 ant: type Sub
 ant: type Table
 ant: type TxOption
+ant: type UnixMilli
 ant: type UnixTime
 ant: type ValidationError
 ant: type Validator

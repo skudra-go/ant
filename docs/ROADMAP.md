@@ -83,6 +83,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [ ] Table triggers declaration
   - Skipped: Triggers go in `migrations/code`, where they are plain SQL that the runner reapplies when the file changes. Declaring one in Go would only wrap the same SQL in a string, and `drift` could not compare it. `examples/ledger` in ant-examples does this.
 - [x] Mixins through embedded configuration: `ConfigureMixin(m *ant.Mixin)`
+- [x] A base struct's own `Configure` runs on every model that embeds it, so a key generator, column types and rules are said once
 - [x] Field validators: `b.Validate(&Users.Age, fn)`
 - [x] A failed rule names the field the client sent, by its JSON path including nested embedded paths, and `q.Check` runs the rules over stored rows: `ValidationError.Field`
 - [x] Built-in validators: package `validate`
@@ -328,7 +329,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Replicate an entity without its key: `ant.Clone(user)`
 - [x] Automatic timestamps for `CreatedAt` and `UpdatedAt`
 - [x] Skip timestamps: `b.NoTimestamps()`
-- [x] Unix timestamp columns: `ant.UnixTime`
+- [x] Unix timestamp columns: `ant.UnixTime`, and `ant.UnixMilli` for milliseconds
 - [x] Soft deletes: `ant.DeletedAt` field
 - [x] Include deleted: `q.WithDeleted()`
 - [x] Only deleted: `q.OnlyDeleted()`

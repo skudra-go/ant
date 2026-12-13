@@ -1434,9 +1434,14 @@ func setTime(f *meta.Field, entity unsafe.Pointer, now time.Time) {
 	f.Value(entity).Set(timeValue(f, now))
 }
 
+// timeValue is now as field f holds it. A time stored as a Unix integer is cut
+// to what the column keeps, so the struct holds what was written.
 func timeValue(f *meta.Field, now time.Time) reflect.Value {
-	if f.Type == reflect.TypeFor[UnixTime]() {
-		return reflect.ValueOf(UnixTime{Time: now})
+	switch f.Type {
+	case reflect.TypeFor[UnixTime]():
+		return reflect.ValueOf(UnixTime{Time: now.Truncate(time.Second)})
+	case reflect.TypeFor[UnixMilli]():
+		return reflect.ValueOf(UnixMilli{Time: now.Truncate(time.Millisecond)})
 	}
 
 	return reflect.ValueOf(now)

@@ -132,7 +132,9 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
   `ant.ErrZeroKey`. For keys that sort by time, even within one millisecond,
   generate with `ids.UUIDv7[uuid.UUID]` (package `ant/ids`): a `uuid.UUID` key
   is a `uuid` column, while a `string` key, such as one `ids.UUID` fills, is a
-  `text` column.
+  `text` column. An app's own base struct, embedded in every model, can carry
+  the generator in its own `Configure(b *ant.ModelBuilder[Entity])`: it runs on
+  each model that embeds it, before the model's own `Configure`.
 - `time.Time` fields named `CreatedAt` and `UpdatedAt` are maintained by ant, on any
   model. `ant.Base` is just `ID`, `CreatedAt` and `UpdatedAt`. A zero `UpdatedAt`,
   as in a struct decoded from a request body, is stamped on every save.

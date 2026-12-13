@@ -48,6 +48,11 @@ type DeletedAt = meta.DeletedAt
 // back as the zero time.
 type UnixTime = meta.UnixTime
 
+// UnixMilli is a time stored as milliseconds since 1970, which keeps the order
+// of times within one second. On CreatedAt and UpdatedAt, it is maintained like
+// a time.Time, and the zero time is stored as 0, as with UnixTime.
+type UnixMilli = meta.UnixMilli
+
 // Base is an optional embeddable model base. ID is a generated primary key. Any
 // model's time.Time fields named CreatedAt and UpdatedAt are maintained for it.
 // In JSON its fields are id, createdAt and updatedAt.

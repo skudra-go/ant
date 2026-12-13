@@ -1111,6 +1111,41 @@ func (t *UnixTime) Scan(src any) error {
 	return nil
 }
 
+// UnixMilli is a time stored as milliseconds since 1970, for a schema that keeps
+// integers and needs order within a second. On CreatedAt and UpdatedAt, it is
+// maintained like a time.Time. The zero time is stored as 0, as with UnixTime.
+type UnixMilli struct {
+	time.Time
+}
+
+// ColumnType implements schema.Typed.
+func (UnixMilli) ColumnType(string) string { return "bigint" }
+
+// Value implements driver.Valuer.
+func (t UnixMilli) Value() (driver.Value, error) {
+	if t.IsZero() {
+		return int64(0), nil
+	}
+
+	return t.UnixMilli(), nil
+}
+
+// Scan implements sql.Scanner.
+func (t *UnixMilli) Scan(src any) error {
+	var millis sql.NullInt64
+	if err := millis.Scan(src); err != nil {
+		return err
+	}
+
+	t.Time = time.Time{}
+
+	if millis.Int64 != 0 {
+		t.Time = time.UnixMilli(millis.Int64).UTC()
+	}
+
+	return nil
+}
+
 func (m *Model) field(short string) *Field {
 	for _, f := range m.Fields {
 		if f.Short == short {
@@ -1732,9 +1767,9 @@ func build(t reflect.Type) *Model {
 		m.columns[f.Column] = f
 
 		switch {
-		case (f.Type == timeType || f.Type == unixTimeType) && f.Short == "CreatedAt":
+		case stampType(f.Type) && f.Short == "CreatedAt":
 			m.Created = f
-		case (f.Type == timeType || f.Type == unixTimeType) && f.Short == "UpdatedAt":
+		case stampType(f.Type) && f.Short == "UpdatedAt":
 			m.Updated = f
 		case f.Type == deletedAtType:
 			m.SoftDelete = f
@@ -1986,6 +2021,7 @@ var (
 	timeType      = reflect.TypeFor[time.Time]()
 	deletedAtType = reflect.TypeFor[DeletedAt]()
 	unixTimeType  = reflect.TypeFor[UnixTime]()
+	unixMilliType = reflect.TypeFor[UnixMilli]()
 	scannerType   = reflect.TypeFor[sql.Scanner]()
 	valuerType    = reflect.TypeFor[driver.Valuer]()
 )
@@ -2264,4 +2300,10 @@ func plural(s string) string {
 	}
 
 	return s + "s"
+}
+
+// stampType reports whether a CreatedAt or UpdatedAt field of type t is
+// maintained: a time.Time, or one stored as a Unix integer.
+func stampType(t reflect.Type) bool {
+	return t == timeType || t == unixTimeType || t == unixMilliType
 }
