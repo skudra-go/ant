@@ -256,9 +256,19 @@ func TestConformanceUnixMilli(t *testing.T) {
 		first := &Event{Name: "a"}
 		require.NoError(t, db.Events.Insert(ctx, first))
 		require.False(t, first.CreatedAt.IsZero())
-		require.Equal(t, first.CreatedAt.Truncate(time.Millisecond), first.CreatedAt.Time, "held as stored")
 
-		stored, err := ant.Raw[int64](db, "SELECT created_at FROM events WHERE id = ?", first.ID).First(ctx)
+		require.Equal(
+			t,
+			first.CreatedAt.Truncate(time.Millisecond),
+			first.CreatedAt.Time,
+			"held as stored",
+		)
+
+		stored, err := ant.Raw[int64](
+			db,
+			"SELECT created_at FROM events WHERE id = ?",
+			first.ID,
+		).First(ctx)
 		require.NoError(t, err)
 		require.Equal(t, first.CreatedAt.UnixMilli(), *stored)
 
@@ -266,7 +276,12 @@ func TestConformanceUnixMilli(t *testing.T) {
 
 		second := &Event{Name: "b"}
 		require.NoError(t, db.Events.Insert(ctx, second))
-		require.True(t, second.CreatedAt.After(first.CreatedAt.Time), "milliseconds apart, in order")
+
+		require.True(
+			t,
+			second.CreatedAt.After(first.CreatedAt.Time),
+			"milliseconds apart, in order",
+		)
 
 		found, err := db.Events.Find(ctx, first.ID)
 		require.NoError(t, err)
@@ -276,6 +291,7 @@ func TestConformanceUnixMilli(t *testing.T) {
 		time.Sleep(3 * time.Millisecond)
 
 		found.Name = "renamed"
+
 		require.NoError(t, db.SaveChanges(ctx))
 		require.True(t, found.UpdatedAt.After(found.CreatedAt.Time), "UpdatedAt moved on")
 

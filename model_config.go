@@ -132,6 +132,7 @@ func configureBases(model *meta.Model, t reflect.Type, path string) error {
 		}
 
 		at := sf.Name
+
 		if path != "" {
 			at = path + "." + sf.Name
 		}
