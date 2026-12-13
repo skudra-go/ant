@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"unsafe"
 
 	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/internal/meta"
@@ -13,7 +14,8 @@ import (
 // Errors returned by terminal calls.
 var (
 	// ErrNotFound reports that a query for one row matched none. KindOf gives it
-	// KindNotFound.
+	// KindNotFound. Reads and deletes return it as a *NotFoundError, which
+	// names the model and the key: test with errors.Is, never ==.
 	ErrNotFound = errors.New("ant: not found")
 	// ErrMultipleRows reports that Single matched more than one row.
 	ErrMultipleRows = errors.New("ant: query matched more than one row")
@@ -153,6 +155,75 @@ func (e *ConcurrencyError) Error() string {
 
 // Unwrap makes errors.Is(err, ErrConcurrency) true.
 func (e *ConcurrencyError) Unwrap() error { return ErrConcurrency }
+
+// NotFoundError is the ErrNotFound a read or a delete returns, naming the model
+// it looked in and, for a lookup by primary key, the key. errors.Is(err,
+// ErrNotFound) matches it, and KindOf gives it KindNotFound. Condition values
+// are left out, since they can be personal data.
+type NotFoundError struct {
+	// Model is the name of the model's Go type, or of the row type of a raw
+	// statement.
+	Model string
+	// Key is the primary key looked up by Find, DeleteByID or Reload, or its
+	// parts in key order for a composite key from FindKey. It is nil for a
+	// query by conditions, and for a key whose column is Sensitive, which
+	// Error prints as [redacted].
+	Key any
+
+	redacted bool
+}
+
+// Error implements error.
+func (e *NotFoundError) Error() string {
+	switch {
+	case e.redacted:
+		return fmt.Sprintf("%v: %s [redacted]", ErrNotFound, e.Model)
+	case e.Key == nil:
+		return fmt.Sprintf("%v: %s", ErrNotFound, e.Model)
+	}
+
+	return fmt.Sprintf("%v: %s %v", ErrNotFound, e.Model, e.Key)
+}
+
+// Unwrap makes errors.Is(err, ErrNotFound) true.
+func (e *NotFoundError) Unwrap() error { return ErrNotFound }
+
+// notFound returns the ErrNotFound of a query on model. key is the primary key
+// it looked up, or nil for a query by conditions. A key with a Sensitive column
+// is left out (decision 68).
+func notFound(model *meta.Model, key any) error {
+	e := &NotFoundError{Model: model.Type.Name(), Key: key}
+
+	if key != nil {
+		for _, f := range model.Keys {
+			if f.Sensitive {
+				e.Key = nil
+				e.redacted = true
+			}
+		}
+	}
+
+	return e
+}
+
+// notFoundRow is notFound for an entity's own key: the value of a single key,
+// or the parts of a composite one in key order.
+func notFoundRow(model *meta.Model, entity unsafe.Pointer) error {
+	parts := make([]any, 0, len(model.Keys))
+
+	for _, f := range model.Keys {
+		parts = append(parts, f.Value(entity).Interface())
+	}
+
+	switch len(parts) {
+	case 0:
+		return notFound(model, nil)
+	case 1:
+		return notFound(model, parts[0])
+	}
+
+	return notFound(model, parts)
+}
 
 // ValidationError reports a field that failed a rule from ModelBuilder.Validate.
 // KindOf gives it KindInvalid.

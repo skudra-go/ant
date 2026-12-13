@@ -398,6 +398,10 @@ func (p *Projection[R]) First(ctx context.Context) (*R, error) {
 	case err != nil:
 		return nil, err
 	case len(found) == 0:
+		if len(p.sources) > 0 && p.sources[0].model != nil {
+			return nil, notFound(p.sources[0].model, nil)
+		}
+
 		return nil, ErrNotFound
 	}
 

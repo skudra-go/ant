@@ -2,9 +2,11 @@ package ant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"reflect"
+	"slices"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
@@ -199,7 +201,12 @@ func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error) {
 		q.where = append(q.where, keyEquals(model, f, parts[i])...)
 	}
 
-	return q.First(ctx)
+	found, err := q.First(ctx)
+	if errors.Is(err, ErrNotFound) {
+		return nil, notFound(model, slices.Clone(parts))
+	}
+
+	return found, err
 }
 
 // DeleteByID removes the entity with the given primary key, and stops tracking
@@ -233,7 +240,7 @@ func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error {
 	}
 
 	if n == 0 {
-		return ErrNotFound
+		return notFound(model, key)
 	}
 
 	if v, ok := meta.KeyValue(key); ok {
@@ -304,6 +311,10 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 	// was.
 	var read T
 	if err := readInto(rows, &read); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return notFoundRow(model, unsafe.Pointer(e))
+		}
+
 		return err
 	}
 

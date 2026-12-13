@@ -3,6 +3,7 @@ package ant
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"reflect"
@@ -112,7 +113,22 @@ func (r *RawQuery[T]) First(ctx context.Context) (*T, error) {
 		return nil, err
 	}
 
-	return first[T](rows)
+	found, err := first[T](rows)
+	if errors.Is(err, ErrNotFound) {
+		return nil, &NotFoundError{Model: typeName(reflect.TypeFor[T]())}
+	}
+
+	return found, err
+}
+
+// typeName is t's name without its package, or its full spelling for a type
+// with no name, such as []byte.
+func typeName(t reflect.Type) string {
+	if t.Name() != "" {
+		return t.Name()
+	}
+
+	return t.String()
 }
 
 // Exec runs the statement and returns the number of rows affected.
