@@ -289,10 +289,25 @@ func TestViolation(t *testing.T) {
 		name    string
 		columns string
 	}{
-		{codeError{2067, "constraint failed: UNIQUE constraint failed: users.org, users.handle (2067)"}, "", "org,handle"},
+		{
+			codeError{
+				2067,
+				"constraint failed: UNIQUE constraint failed: users.org, users.handle (2067)",
+			},
+			"",
+			"org,handle",
+		},
 		{codeError{1555, "UNIQUE constraint failed: users.id"}, "", "id"},
-		{codeError{1299, "constraint failed: NOT NULL constraint failed: users.nick (1299)"}, "", "nick"},
-		{codeError{275, "constraint failed: CHECK constraint failed: users_age_check (275)"}, "users_age_check", ""},
+		{
+			codeError{1299, "constraint failed: NOT NULL constraint failed: users.nick (1299)"},
+			"",
+			"nick",
+		},
+		{
+			codeError{275, "constraint failed: CHECK constraint failed: users_age_check (275)"},
+			"users_age_check",
+			"",
+		},
 		{codeError{275, "constraint failed: CHECK constraint failed: age >= 0 (275)"}, "", ""},
 		{codeError{787, "constraint failed: FOREIGN KEY constraint failed (787)"}, "", ""},
 	}

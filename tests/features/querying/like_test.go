@@ -46,7 +46,10 @@ func TestContains(t *testing.T) {
 		ctx := t.Context()
 
 		for _, name := range []string{"100% Cotton", "100 Percent"} {
-			require.NoError(t, db.Users.Insert(ctx, &fixture.User{Name: name, Email: name + "@example.com"}))
+			require.NoError(
+				t,
+				db.Users.Insert(ctx, &fixture.User{Name: name, Email: name + "@example.com"}),
+			)
 		}
 
 		term := "100%" // from a request
@@ -57,7 +60,13 @@ func TestContains(t *testing.T) {
 
 		got, err = db.Users.Where(ant.Like(&Users.Name, "%"+term+"%")).All(ctx)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{"100 Percent", "100% Cotton"}, fixture.Names(got), "Like reads % as any text")
+
+		require.ElementsMatch(
+			t,
+			[]string{"100 Percent", "100% Cotton"},
+			fixture.Names(got),
+			"Like reads % as any text",
+		)
 
 		got, err = db.Users.Where(ant.IStartsWith(&Users.Name, "100% c")).All(ctx)
 		require.NoError(t, err)

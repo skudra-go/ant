@@ -151,7 +151,10 @@ func TestConformanceConstraintNameAndColumns(t *testing.T) {
 		}
 
 		// A NOT NULL failure names its column where the database does.
-		err = db.Accounts.Insert(ctx, &Account{Email: "dee@example.com", Org: "acme", Handle: "dee"})
+		err = db.Accounts.Insert(
+			ctx,
+			&Account{Email: "dee@example.com", Org: "acme", Handle: "dee"},
+		)
 		require.True(t, ant.IsNotNullViolation(err), "%v", err)
 		require.Equal(t, []string{"nick"}, ant.ConstraintColumns(err), "%v", err)
 

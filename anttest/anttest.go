@@ -281,6 +281,7 @@ func advanceSequences(
 
 	for i, column := range columns {
 		values[i] = "(?)"
+
 		args = append(args, column)
 	}
 

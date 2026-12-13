@@ -309,6 +309,7 @@ func TestDiagnosticsDefaults(t *testing.T) {
 			)
 			alice, err := db.Users.First(ctx)
 			require.NoError(t, err)
+
 			scope := ant.Watch(ctx)
 
 			for range 3 * ant.DefaultRepeatLimit {

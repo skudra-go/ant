@@ -25,26 +25,38 @@ func TestViolation(t *testing.T) {
 		columns string
 	}{
 		{
-			numberedError{2627, "Violation of UNIQUE KEY constraint 'users_email_key'. Cannot insert duplicate key " +
-				"in object 'dbo.users'. The duplicate key value is (o'neil@example.com)."},
+			numberedError{
+				2627,
+				"Violation of UNIQUE KEY constraint 'users_email_key'. Cannot insert duplicate key " +
+					"in object 'dbo.users'. The duplicate key value is (o'neil@example.com).",
+			},
 			"users_email_key",
 			"",
 		},
 		{
-			numberedError{2601, "Cannot insert duplicate key row in object 'dbo.users' with unique index " +
-				"'users_org_handle_idx'. The duplicate key value is (acme, ann)."},
+			numberedError{
+				2601,
+				"Cannot insert duplicate key row in object 'dbo.users' with unique index " +
+					"'users_org_handle_idx'. The duplicate key value is (acme, ann).",
+			},
 			"users_org_handle_idx",
 			"",
 		},
 		{
-			numberedError{547, `The INSERT statement conflicted with the FOREIGN KEY constraint "posts_user_id_fkey". ` +
-				`The conflict occurred in database "db", table "dbo.users", column 'id'.`},
+			numberedError{
+				547,
+				`The INSERT statement conflicted with the FOREIGN KEY constraint "posts_user_id_fkey". ` +
+					`The conflict occurred in database "db", table "dbo.users", column 'id'.`,
+			},
 			"posts_user_id_fkey",
 			"",
 		},
 		{
-			numberedError{515, "Cannot insert the value NULL into column 'nick', table 'db.dbo.users'; column does " +
-				"not allow nulls. INSERT fails."},
+			numberedError{
+				515,
+				"Cannot insert the value NULL into column 'nick', table 'db.dbo.users'; column does " +
+					"not allow nulls. INSERT fails.",
+			},
 			"",
 			"nick",
 		},

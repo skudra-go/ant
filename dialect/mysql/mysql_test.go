@@ -153,8 +153,16 @@ func TestViolation(t *testing.T) {
 		message string
 		want    dialect.Violation
 	}{
-		{1062, "Duplicate entry 'a' for key 'users.users_email_key'", dialect.Violation{Name: "users_email_key"}},
-		{1062, "Duplicate entry 'a' for key 'users_email_key'", dialect.Violation{Name: "users_email_key"}},
+		{
+			1062,
+			"Duplicate entry 'a' for key 'users.users_email_key'",
+			dialect.Violation{Name: "users_email_key"},
+		},
+		{
+			1062,
+			"Duplicate entry 'a' for key 'users_email_key'",
+			dialect.Violation{Name: "users_email_key"},
+		},
 		{
 			1062,
 			"Duplicate entry 'x' for key 'y' for key 'users.users_email_key'",
@@ -166,14 +174,25 @@ func TestViolation(t *testing.T) {
 				"CONSTRAINT `posts_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`))",
 			dialect.Violation{Name: "posts_user_id_fkey"},
 		},
-		{3819, "Check constraint 'users_age_check' is violated.", dialect.Violation{Name: "users_age_check"}},
-		{4025, "CONSTRAINT `users_age_check` failed for `db`.`users`", dialect.Violation{Name: "users_age_check"}},
+		{
+			3819,
+			"Check constraint 'users_age_check' is violated.",
+			dialect.Violation{Name: "users_age_check"},
+		},
+		{
+			4025,
+			"CONSTRAINT `users_age_check` failed for `db`.`users`",
+			dialect.Violation{Name: "users_age_check"},
+		},
 		{1048, "Column 'email' cannot be null", dialect.Violation{Columns: []string{"email"}}},
 	}
 
 	for _, c := range cases {
-		got, ok := violation(fmt.Errorf("wrapped: %w", &mysql.MySQLError{Number: c.number, Message: c.message}))
-		if !ok || got.Name != c.want.Name || strings.Join(got.Columns, ",") != strings.Join(c.want.Columns, ",") {
+		got, ok := violation(
+			fmt.Errorf("wrapped: %w", &mysql.MySQLError{Number: c.number, Message: c.message}),
+		)
+		if !ok || got.Name != c.want.Name ||
+			strings.Join(got.Columns, ",") != strings.Join(c.want.Columns, ",") {
 			t.Errorf("%d %q: got %+v, %v; want %+v", c.number, c.message, got, ok, c.want)
 		}
 	}

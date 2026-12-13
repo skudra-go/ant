@@ -64,13 +64,29 @@ func TestConformanceLiteralMatches(t *testing.T) {
 			{"backslash", ant.Contains(&fixture.Users.Name, `a\b`), []string{`a\b`}},
 			{"bracket", ant.Contains(&fixture.Users.Name, "[ab]"), []string{"[ab]c"}},
 			{"escape character", ant.EndsWith(&fixture.Users.Name, "w!"), []string{"wow!"}},
-			{"starts with", ant.StartsWith(&fixture.Users.Name, "100"), []string{"100% cotton", "100 percent"}},
+			{
+				"starts with",
+				ant.StartsWith(&fixture.Users.Name, "100"),
+				[]string{"100% cotton", "100 percent"},
+			},
 			{"ends with", ant.EndsWith(&fixture.Users.Name, "c"), []string{"[ab]c", "bc"}},
 			{"shared prefix", ant.StartsWith(&fixture.Users.Name, "wo"), []string{"wow!", "wow"}},
 			{"case folded", ant.IContains(&fixture.Users.Name, "ED c"), []string{"Mixed Case"}},
-			{"case folded prefix", ant.IStartsWith(&fixture.Users.Name, "mIx"), []string{"Mixed Case"}},
-			{"case folded suffix", ant.IEndsWith(&fixture.Users.Name, "% COTTON"), []string{"100% cotton"}},
-			{"negated", ant.Not(ant.Contains(&fixture.Users.Name, "o")), []string{"100 percent", "x_y", "xzy", `a\b`, "[ab]c", "bc", "Mixed Case"}},
+			{
+				"case folded prefix",
+				ant.IStartsWith(&fixture.Users.Name, "mIx"),
+				[]string{"Mixed Case"},
+			},
+			{
+				"case folded suffix",
+				ant.IEndsWith(&fixture.Users.Name, "% COTTON"),
+				[]string{"100% cotton"},
+			},
+			{
+				"negated",
+				ant.Not(ant.Contains(&fixture.Users.Name, "o")),
+				[]string{"100 percent", "x_y", "xzy", `a\b`, "[ab]c", "bc", "Mixed Case"},
+			},
 		}
 
 		for _, c := range cases {
