@@ -1,5 +1,5 @@
 ---
-id: 209
+id: 224
 title: "Not found names the model and the key"
 area: tooling
 status: active
@@ -11,7 +11,7 @@ code: [errors.go, query.go, table.go, query_projection.go, query_raw.go]
 tests: [tests/conformance/developer_tooling/not_found_test.go]
 ---
 
-# 209. Not found names the model and the key
+# 224. Not found names the model and the key
 
 **In short:** Reads and deletes that find no row return a `*NotFoundError` that names the model and, for a lookup by key, the key: `ant: not found: Subscription 99999`. It unwraps to `ErrNotFound`, so `errors.Is` and `KindOf` work as before.
 
