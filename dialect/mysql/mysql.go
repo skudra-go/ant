@@ -168,12 +168,16 @@ func state(err error) string {
 		return "23502"
 	case 3819, 4025: // MySQL, MariaDB
 		return "23514"
-	case 1406: // data too long for column
+	case 1265, 1406: // data truncated or too long for column
 		return "22001"
 	case 1264: // out of range value
 		return "22003"
 	case 1292: // incorrect date/time value
 		return "22007"
+	case 1366, 1367: // incorrect value for column or type
+		return "22P02"
+	case 1205: // lock wait timeout
+		return "55P03"
 	case 1213:
 		return "40P01"
 	case 1146:

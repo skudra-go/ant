@@ -2,11 +2,11 @@
 id: 180
 title: "One kind tells a handler what an error is"
 area: errors
-status: active
+status: amended
 tags: [KindOf, ErrorKind, KindNotFound, KindInvalid, KindConflict, KindRetry, KindUnavailable, KindCanceled, handler, http, status]
 issues: [343, 449]
 related: [45, 69]
-changed_by: []
+changed_by: [209]
 code: [errors_kind.go, dialect/mysql/mysql.go]
 tests: [tests/conformance/developer_tooling/error_kind_test.go, tests/features/developer_tooling/errors_test.go, dialect/mysql/mysql_test.go, tests/features/developer_tooling/mysql_error_kind_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/developer_tooling/error_kind_test.go, tests/features/d
 # 180. One kind tells a handler what an error is
 
 **In short:** `ant.KindOf` answers `ant.ErrorKind` for an error, from its SQLSTATE or its sentinel, so an HTTP handler picks a status without knowing which of ant's 41 sentinels it got.
+
+> **Amended by [209](209-mysql-data-errors-and-lock-wait-timeouts.md).** MySQL and MariaDB lock wait timeout 1205 now maps to `55P03`. Errors 1265, 1366 and 1367 join class 22.
 
 ## Decision
 

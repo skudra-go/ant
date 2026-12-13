@@ -22,13 +22,17 @@ func TestState(t *testing.T) {
 		1048: "23502",
 		4025: "23514",
 		1213: "40P01",
+		1205: "55P03", // lock wait timeout
 		1146: "42P01",
 		1020: "40001",
 		// Data exceptions are the request's fault, so they carry the class 22
 		// SQLSTATEs PostgreSQL gives and classify as KindInvalid (#449).
 		1406: "22001", // data too long
+		1265: "22001", // data truncated
 		1264: "22003", // out of range value
 		1292: "22007", // invalid datetime/date
+		1366: "22P02", // incorrect value for column
+		1367: "22P02", // illegal value for type
 		1064: "",
 	}
 

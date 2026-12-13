@@ -357,6 +357,9 @@ default: // ant.KindInternal: log it as a server bug, 500
 }
 ```
 
+On MySQL and MariaDB, a lock wait timeout (1205) gives `ant.KindRetry`.
+`ant.IsRetryable` stays false, so `ant.Attempts` leaves the retry to the caller.
+
 ## Change tracking and sessions
 
 The context from `ant.Open` does not track: share it between requests, and read
