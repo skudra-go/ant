@@ -7,7 +7,7 @@ tags: [WithNaming, WithConvention, migrate-config, SchemaOf, naming]
 issues: [81]
 related: [67]
 changed_by: []
-code: [migrate/config.go, migrate/cli.go, schema.go, conventions.go]
+code: [migrate/config.go, migrate/cli.go, model_schema.go, options_conventions.go]
 tests: [tests/features/migrations, tests/features/model_definition/inheritance_test.go]
 ---
 

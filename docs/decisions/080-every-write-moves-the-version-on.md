@@ -7,7 +7,7 @@ tags: [version, optimistic-concurrency, Upsert, Merge, DoUpdate, ConcurrencyErro
 issues: [87, 88]
 related: [89, 91, 98, 102]
 changed_by: [89, 91, 98]
-code: [upsert.go, merge.go, query.go, table.go]
+code: [write_upsert.go, write_merge.go, query.go, table.go]
 tests: [tests/features/writing, tests/features/change_tracking/relations_test.go]
 ---
 

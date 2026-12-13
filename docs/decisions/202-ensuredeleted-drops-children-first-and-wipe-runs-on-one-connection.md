@@ -7,8 +7,8 @@ tags: [EnsureDeleted, Wipe, Runner, reset, foreign-key, FOREIGN_KEY_CHECKS, Quer
 issues: [305]
 related: [194, 198]
 changed_by: []
-code: [schema.go, schema/dialect.go, migrate/operate.go, dialect/mysql/runner.go, dialect/sqlite/runner.go]
-tests: [tests/features/migrations/relations_test.go, tests/features/migrations/reset_test.go, tests/migration_support_test.go]
+code: [model_schema.go, schema/dialect.go, migrate/operate.go, dialect/mysql/runner.go, dialect/sqlite/runner.go]
+tests: [tests/features/migrations/relations_test.go, tests/features/migrations/reset_test.go, tests/conformance/migrations/dialect_support_test.go]
 ---
 
 # 202. EnsureDeleted drops children first, and Wipe runs on one connection

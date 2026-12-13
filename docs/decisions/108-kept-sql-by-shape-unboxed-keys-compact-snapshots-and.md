@@ -7,8 +7,8 @@ tags: [shape-cache, IntKey, Snapshot, reconcile, adopt, Static, Include, identit
 issues: [138]
 related: [107]
 changed_by: []
-code: [shape.go, internal/meta/meta.go, internal/track/track.go, unit.go]
-tests: [shape_internal_test.go, tests/benchmarks/budget_test.go, tests/features/change_tracking/probes_test.go]
+code: [query_plan.go, internal/meta/meta.go, internal/track/track.go, track_unit.go]
+tests: [query_plan_internal_test.go, tests/benchmarks/budget_test.go, tests/features/change_tracking/probes_test.go]
 ---
 
 # 108. Kept SQL by shape, unboxed keys, compact snapshots, and moved elements followed

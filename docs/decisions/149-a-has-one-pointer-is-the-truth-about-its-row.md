@@ -7,8 +7,8 @@ tags: [HasOne, SaveChanges, orphan, unlink, relation-reconcile, unique]
 issues: [292]
 related: [30, 32, 93]
 changed_by: []
-code: [unit.go]
-tests: [tests/has_one_replace_test.go]
+code: [track_unit.go]
+tests: [tests/conformance/change_tracking/has_one_test.go]
 ---
 
 # 149. A has-one pointer is the truth about its row

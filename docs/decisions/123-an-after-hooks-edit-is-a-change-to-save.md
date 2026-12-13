@@ -7,7 +7,7 @@ tags: [hooks, AfterInsert, AfterUpdate, snapshot, SaveChanges, Upsert]
 issues: [108]
 related: [47, 93]
 changed_by: []
-code: [hooks.go, unit.go, upsert.go, internal/track/track.go]
+code: [lifecycle_hooks.go, track_unit.go, write_upsert.go, internal/track/track.go]
 tests: [tests/features/lifecycle/hooks_test.go]
 ---
 # 123. An After hook's edit is a change still to save

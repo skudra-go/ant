@@ -7,7 +7,7 @@ tags: [generated-key, NotGenerated, zero-value, primary-key]
 issues: []
 related: [8]
 changed_by: [150]
-code: [config.go, unit.go, internal/meta/meta.go]
+code: [model_config.go, track_unit.go, internal/meta/meta.go]
 tests: [tests/features/keys_and_identity/generated_key_test.go]
 ---
 

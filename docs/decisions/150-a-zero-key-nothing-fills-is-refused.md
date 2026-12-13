@@ -7,8 +7,8 @@ tags: [primary-key, uuid, zero-value, GenerateKey, default, ErrZeroKey]
 issues: [297]
 related: [19]
 changed_by: [178]
-code: [unit.go, upsert.go, merge.go, errors.go]
-tests: [tests/zero_key_test.go, tests/features/keys_and_identity/string_uuid_keys_test.go]
+code: [track_unit.go, write_upsert.go, write_merge.go, errors.go]
+tests: [tests/conformance/keys_and_identity/zero_key_test.go, tests/features/keys_and_identity/string_uuid_keys_test.go]
 ---
 
 # 150. A zero key that nothing fills is refused

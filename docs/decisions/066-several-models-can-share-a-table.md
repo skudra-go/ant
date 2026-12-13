@@ -7,7 +7,7 @@ tags: [Discriminator, table-splitting, b.Table, ErrBadSchema, Open, SchemaOf, Co
 issues: [202, 205]
 related: [54]
 changed_by: []
-code: [schema.go, ant.go, internal/meta/meta.go]
+code: [model_schema.go, ant.go, internal/meta/meta.go]
 tests: [tests/features/model_definition/table_groups_test.go, tests/features/model_definition/configure_test.go, tests/features/model_definition/inheritance_test.go, internal/meta/meta_test.go]
 ---
 

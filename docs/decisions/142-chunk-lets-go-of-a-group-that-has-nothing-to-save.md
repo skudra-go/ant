@@ -7,8 +7,8 @@ tags: [Chunk, ChunkByKey, tracking, memory, Session, SaveChanges, ForgetAlone]
 issues: [151]
 related: [79, 121]
 changed_by: []
-code: [paging.go, internal/track/track.go]
-tests: [tests/chunk_tracking_test.go, tests/features/performance/chunk_test.go]
+code: [query_paging.go, internal/track/track.go]
+tests: [tests/conformance/performance/chunk_test.go, tests/features/performance/chunk_test.go]
 ---
 
 # 142. Chunk lets go of a group that has nothing to save

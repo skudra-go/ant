@@ -7,7 +7,7 @@ tags: [Select, Join2, closure, Project, client-side]
 issues: []
 related: [9]
 changed_by: []
-code: [join.go, projection.go]
+code: [query_join.go, query_projection.go]
 tests: [tests/features/relations/join_test.go, tests/features/relations/project_test.go]
 ---
 

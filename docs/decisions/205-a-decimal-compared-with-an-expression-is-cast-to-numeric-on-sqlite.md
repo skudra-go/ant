@@ -7,8 +7,8 @@ tags: [Syntax.CastNumeric, qb.Compare, Decimal, decimal, SQLite, HAVING, Sum]
 issues: [384]
 related: []
 changed_by: []
-code: [expr.go, qb/qb.go, dialect/render.go, dialect/syntax.go, dialect/sqlite/sqlite.go]
-tests: [decimal_internal_test.go, dialect/sqlite/sqlite_test.go, tests/having_decimal_test.go]
+code: [query_expr.go, qb/qb.go, dialect/render.go, dialect/syntax.go, dialect/sqlite/sqlite.go]
+tests: [query_expr_internal_test.go, dialect/sqlite/sqlite_test.go, tests/conformance/querying/having_decimal_test.go]
 ---
 
 # 205. A decimal compared with an expression is cast to NUMERIC on SQLite

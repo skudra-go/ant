@@ -7,7 +7,7 @@ tags: [Configure, Open, Fields, probes, table-name]
 issues: []
 related: []
 changed_by: []
-code: [config.go, ant.go, schema.go]
+code: [model_config.go, ant.go, model_schema.go]
 tests: [tests/features/model_definition/configure_test.go]
 ---
 

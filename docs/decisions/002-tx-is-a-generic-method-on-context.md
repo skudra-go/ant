@@ -8,7 +8,7 @@ issues: []
 related: []
 changed_by: []
 code: [tx.go]
-tests: [tests/features/transactions/tx_test.go, tests/tx_test.go]
+tests: [tests/features/transactions/tx_test.go, tests/conformance/transactions/tx_test.go]
 ---
 
 # 2. `Tx` is a generic method on `Context`

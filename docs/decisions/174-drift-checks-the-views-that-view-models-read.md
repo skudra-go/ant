@@ -7,7 +7,7 @@ tags: [drift, view, materialized-view, db-show, migrations]
 issues: [232]
 related: [116, 173]
 changed_by: []
-code: [migrate/operate.go, migrate/cli.go, schema.go, schema/schema.go, schema/dialect.go, dialect/postgres/inspect.go, dialect/postgres/session.go, internal/liveschema/liveschema.go]
+code: [migrate/operate.go, migrate/cli.go, model_schema.go, schema/schema.go, schema/dialect.go, dialect/postgres/inspect.go, dialect/postgres/session.go, internal/liveschema/liveschema.go]
 tests: [tests/features/migrations/drift_test.go, tests/features/migrations/relations_test.go, tests/features/migrations/script_test.go]
 ---
 

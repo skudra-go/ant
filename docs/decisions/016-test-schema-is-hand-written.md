@@ -8,7 +8,7 @@ issues: []
 related: []
 changed_by: []
 code: [internal/testdb/schema.go, internal/testdb/testdb.go]
-tests: [tests/conformance_test.go]
+tests: [tests/conformance]
 ---
 
 # 16. Test schema is hand-written

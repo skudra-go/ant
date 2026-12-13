@@ -7,8 +7,8 @@ tags: [UpdateMany, version, UpdatedAt, global-filter, soft-delete, tenant-filter
 issues: [86]
 related: [80, 89, 98]
 changed_by: []
-code: [upsert.go, query.go]
-tests: [tests/features/writing/bulk_changes_test.go, tests/features/writing/update_test.go, tests/conformance_test.go]
+code: [write_upsert.go, query.go]
+tests: [tests/features/writing/bulk_changes_test.go, tests/features/writing/update_test.go, tests/conformance]
 ---
 
 # 102. UpdateMany keeps what a bulk Update keeps

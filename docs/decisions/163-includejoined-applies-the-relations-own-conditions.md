@@ -7,8 +7,8 @@ tags: [IncludeJoined, Morph, Where, Latest, Oldest, has-one, scope]
 issues: [310]
 related: [17, 136]
 changed_by: []
-code: [joined.go]
-tests: [tests/joined_relations_test.go]
+code: [relation_joined.go]
+tests: [tests/conformance/loading/include_joined_test.go]
 ---
 
 # 163. IncludeJoined applies the relation's own conditions in its join

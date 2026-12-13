@@ -7,7 +7,7 @@ tags: [ErrConcurrentUse, tracker-claim, SaveChanges, WithTracking, rollback-reve
 issues: []
 related: [29, 98]
 changed_by: [120, 121]
-code: [ant.go, internal/track/track.go, tx.go, entry.go, unit.go, upsert.go]
+code: [ant.go, internal/track/track.go, tx.go, track_entry.go, track_unit.go, write_upsert.go]
 tests: [tests/features/change_tracking/concurrent_use_test.go, tests/concurrency/tracking_test.go, internal/track/track_test.go, tests/concurrency/tx_test.go, tests/concurrency/callbacks_test.go]
 ---
 

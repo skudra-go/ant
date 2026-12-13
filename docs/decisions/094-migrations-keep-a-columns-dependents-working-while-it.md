@@ -7,7 +7,7 @@ tags: [postgres, migrations, generated-column, enum, rename, foreign-key, identi
 issues: []
 related: []
 changed_by: []
-code: [schema/diff.go, schema/script.go, schema/change.go, schema/rename.go, schema/dialect.go, schema.go]
+code: [schema/diff.go, schema/script.go, schema/change.go, schema/rename.go, schema/dialect.go, model_schema.go]
 tests: [schema/diff_test.go, schema/retype_test.go, schema/probes_test.go, tests/features/migrations/generated_test.go, tests/features/migrations/rename_target_test.go, tests/features/migrations/modeling_test.go]
 ---
 

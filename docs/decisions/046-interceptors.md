@@ -7,7 +7,7 @@ tags: [Interceptor, WithLogger, LogValues, WithInterceptor, executor, otel]
 issues: []
 related: [68, 71]
 changed_by: []
-code: [intercept.go, internal/exec/observe.go, contrib/otel]
+code: [tooling_intercept.go, internal/exec/observe.go, contrib/otel]
 tests: [tests/features/developer_tooling/interceptor_test.go, tests/features/developer_tooling/logging_test.go, tests/concurrency/callbacks_test.go]
 ---
 

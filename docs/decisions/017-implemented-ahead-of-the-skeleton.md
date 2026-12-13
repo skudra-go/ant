@@ -8,7 +8,7 @@ issues: []
 related: []
 changed_by: []
 code: [errors.go, internal/errs/errs.go]
-tests: [ant_test.go]
+tests: [tests/conformance/developer_tooling/builder_errors_test.go]
 ---
 
 # 17. Implemented ahead of the skeleton

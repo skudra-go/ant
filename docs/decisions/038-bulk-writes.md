@@ -7,7 +7,7 @@ tags: [bulk-write, Update, Delete, subquery, FromCTE, InsertMany, SQL-Server, My
 issues: []
 related: [23, 85]
 changed_by: []
-code: [query.go, upsert.go, dialect/render.go]
+code: [query.go, write_upsert.go, dialect/render.go]
 tests: [tests/features/writing/bulk_changes_test.go, tests/matrix/matrix_test.go, tests/features/writing/no_condition_guard_test.go, dialect/self_reads_test.go]
 ---
 

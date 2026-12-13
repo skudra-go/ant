@@ -7,8 +7,8 @@ tags: [joins, projections, Count, Exists, ToSQL, Debug, Distinct, Offset, GroupB
 issues: [169]
 related: [5, 34, 165, 167]
 changed_by: []
-code: [join.go, projection.go, aggregate.go, builder.go, query.go]
-tests: [tests/join_terminals_test.go, tests/features/relations/join_test.go]
+code: [query_join.go, query_projection.go, query_aggregate.go, query_builder.go, query.go]
+tests: [tests/conformance/relations/join_terminals_test.go, tests/features/relations/join_test.go]
 ---
 
 # 169. A join and a projection count, test for rows, show their SQL and log it, as a query does

@@ -7,8 +7,8 @@ tags: [HasManyThrough, HasOneThrough, read-only, pivot, many-to-many]
 issues: []
 related: [44]
 changed_by: []
-code: [config.go, pivot.go, internal/meta/meta.go]
-tests: [tests/features/relations/advanced_test.go, tests/conformance_test.go]
+code: [model_config.go, relation_pivot.go, internal/meta/meta.go]
+tests: [tests/features/relations/advanced_test.go, tests/conformance]
 ---
 
 # 64. Through relations are read-only pivots

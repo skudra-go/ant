@@ -86,7 +86,7 @@ type state struct {
 // sharedState is mutable state shared by a context's sessions.
 type sharedState struct {
 	nextReplica atomic.Uint64
-	// selects and inserts keep the SQL of statements by shape (shape.go). The
+	// selects and inserts keep the SQL of statements by shape (query_plan.go). The
 	// SQL depends on the dialect, which a context's sessions share.
 	selects plans[selectShape]
 	inserts plans[insertShape]

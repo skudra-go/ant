@@ -21,6 +21,8 @@ Each folder here is a section of the [roadmap](../../docs/ROADMAP.md), and each 
 
 Most examples run with tracking off, so that each read shows what the database holds. Those about tracking use `fixture.RunTracked`. Tracking is on by default in applications.
 
+These examples teach. What ant guarantees beyond them, on every database, is in [tests/conformance](../conformance/), in folders of the same names. [AGENTS.md](../../AGENTS.md#tests) says which kind of test goes where.
+
 The shared models and helpers are in [fixture](fixture/fixture.go). `fixture.Run` gives each example an empty database, and `fixture.Seed` adds Alice (30), Bob (17), and Carol (40, with a bio).
 
 ## Running them

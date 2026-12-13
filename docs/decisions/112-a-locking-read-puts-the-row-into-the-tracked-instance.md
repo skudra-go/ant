@@ -7,8 +7,8 @@ tags: [ForUpdate, ForShare, Reload, identity-map, refreshLocked, ConcurrencyErro
 issues: [223]
 related: [28]
 changed_by: []
-code: [query.go, unit.go]
-tests: [tests/features/querying/locks_test.go, tests/conformance_test.go, tests/concurrency/sessions_test.go]
+code: [query.go, track_unit.go]
+tests: [tests/features/querying/locks_test.go, tests/conformance, tests/concurrency/sessions_test.go]
 ---
 
 # 112. A locking read puts the row into the tracked instance

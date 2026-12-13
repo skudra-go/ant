@@ -7,7 +7,7 @@ tags: [atomic.Pointer, copy-on-write, registry, keyring, Observe, contention, lo
 issues: [135]
 related: [101]
 changed_by: []
-code: [internal/meta/meta.go, secure/secure.go, hooks.go]
+code: [internal/meta/meta.go, secure/secure.go, lifecycle_hooks.go]
 tests: [tests/benchmarks/parallel_test.go, tests/concurrency/callbacks_test.go, internal/meta/meta_test.go]
 ---
 

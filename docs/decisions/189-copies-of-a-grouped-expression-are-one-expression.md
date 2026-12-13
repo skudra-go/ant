@@ -8,7 +8,7 @@ issues: [434]
 related: [147]
 changed_by: []
 code: [dialect/render.go, dialect/syntax.go, dialect/mysql/mysql.go]
-tests: [tests/group_expr_values_test.go]
+tests: [tests/conformance/querying/group_by_test.go]
 ---
 
 # 189. Copies of a grouped expression are one expression to the database

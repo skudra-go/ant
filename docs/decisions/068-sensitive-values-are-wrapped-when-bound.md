@@ -7,7 +7,7 @@ tags: [Sensitive, qb.Secret, redacted, readsSensitive, logging, LogValues]
 issues: [77]
 related: [46, 69]
 changed_by: []
-code: [sensitive.go, expr.go, cond.go, qb/qb.go]
+code: [tooling_sensitive.go, query_expr.go, query_cond.go, qb/qb.go]
 tests: [tests/features/developer_tooling/sensitive_test.go]
 ---
 

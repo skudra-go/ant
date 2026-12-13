@@ -7,8 +7,8 @@ tags: [Upsert, OnConflict, InsertMany, WithConflict, partial-index, soft-delete]
 issues: [150]
 related: [40, 119]
 changed_by: []
-code: [upsert.go, qb/qb.go, dialect/render.go]
-tests: [tests/partial_conflict_test.go]
+code: [write_upsert.go, qb/qb.go, dialect/render.go]
+tests: [tests/conformance/writing/upsert_partial_index_test.go]
 ---
 # 124. A conflict target repeats a partial unique index's predicate
 

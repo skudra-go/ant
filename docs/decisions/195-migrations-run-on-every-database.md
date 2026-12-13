@@ -8,7 +8,7 @@ issues: [305, 382, 184, 232]
 related: [49, 50, 194, 196, 197, 198, 199]
 changed_by: []
 code: [dialect/mysql/migrations.go, dialect/sqlite/migrations.go, dialect/sqlserver/migrations.go, dialect/postgres/migrations.go]
-tests: [tests/migration_support_test.go, tests/features/migrations/setup_test.go, tests/features/migrations/mysql_test.go, tests/features/migrations/sqlite_test.go, tests/features/migrations/sqlserver_test.go]
+tests: [tests/conformance/migrations/dialect_support_test.go, tests/features/migrations/setup_test.go, tests/features/migrations/mysql_test.go, tests/features/migrations/sqlite_test.go, tests/features/migrations/sqlserver_test.go]
 ---
 
 # 195. Migrations run on every database, and each says what it refuses

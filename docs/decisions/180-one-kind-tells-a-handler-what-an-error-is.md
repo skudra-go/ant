@@ -8,7 +8,7 @@ issues: [343, 449]
 related: [45, 69]
 changed_by: []
 code: [errors_kind.go, dialect/mysql/mysql.go]
-tests: [errors_kind_test.go, tests/features/developer_tooling/errors_test.go, dialect/mysql/mysql_test.go, tests/features/developer_tooling/mysql_error_kind_test.go]
+tests: [tests/conformance/developer_tooling/error_kind_test.go, tests/features/developer_tooling/errors_test.go, dialect/mysql/mysql_test.go, tests/features/developer_tooling/mysql_error_kind_test.go]
 ---
 
 # 180. One kind tells a handler what an error is

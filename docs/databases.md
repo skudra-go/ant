@@ -12,7 +12,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 | A migration that changes tables runs in a transaction | Yes | No | No | Yes | Yes |
 | `migrate script` that runs each migration once | Yes | No | No | No | Yes |
 | Whole feature suite (`tests/features`) | Yes | Migrations | Migrations | Migrations | Migrations |
-| Conformance suite (`tests/conformance_test.go`) | Yes | Yes | Yes | Yes | Yes |
+| Conformance suite (`tests/conformance`) | Yes | Yes | Yes | Yes | Yes |
 | Concurrency suite (`tests/concurrency`) | Yes | Yes | Yes | Yes | Yes |
 | Upsert | Yes | Yes | Yes | Yes | No |
 | `MERGE` | From 15 | No | No | No | Yes |

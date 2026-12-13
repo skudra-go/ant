@@ -7,7 +7,7 @@ tags: [self-join, alias, Join, probes]
 issues: []
 related: []
 changed_by: []
-code: [builder.go, join.go]
+code: [query_builder.go, query_join.go]
 tests: [tests/features/relations/self_reference_test.go]
 ---
 

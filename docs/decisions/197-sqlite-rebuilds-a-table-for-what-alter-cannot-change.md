@@ -8,7 +8,7 @@ issues: [305]
 related: [194, 195, 94]
 changed_by: []
 code: [dialect/sqlite/ddl.go, dialect/sqlite/runner.go, dialect/sqlite/inspect.go, dialect/sqlite/parse.go, migrate/engine.go, schema/change.go]
-tests: [tests/features/migrations/sqlite_test.go, dialect/sqlite/migrations_test.go, tests/migration_support_test.go]
+tests: [tests/features/migrations/sqlite_test.go, dialect/sqlite/migrations_test.go, tests/conformance/migrations/dialect_support_test.go]
 ---
 
 # 197. SQLite rebuilds a table for what ALTER TABLE cannot change

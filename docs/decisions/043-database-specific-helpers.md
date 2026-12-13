@@ -7,7 +7,7 @@ tags: [postgres, SQL, SQLCond, dialect-helpers, neutral-core]
 issues: []
 related: [49, 74]
 changed_by: []
-code: [dialect/postgres/functions.go, dialect/postgres/postgres.go, expr.go]
+code: [dialect/postgres/functions.go, dialect/postgres/postgres.go, query_expr.go]
 tests: [tests/features/value_handling/postgres_test.go, dialect/postgres/array_test.go]
 ---
 

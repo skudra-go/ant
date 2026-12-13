@@ -8,7 +8,7 @@ issues: []
 related: [38]
 changed_by: []
 code: [dialect/render.go, dialect/mysql/mysql.go, dialect/syntax.go]
-tests: [dialect/self_reads_test.go, tests/conformance_test.go]
+tests: [dialect/self_reads_test.go, tests/conformance]
 ---
 
 # 85. MySQL reads the table it writes through a derived table

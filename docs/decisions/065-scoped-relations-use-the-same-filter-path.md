@@ -7,7 +7,7 @@ tags: [Where, Morph, Latest, Oldest, ErrNoForeignKey, polymorphic, Include, Has]
 issues: [198]
 related: [44]
 changed_by: [156]
-code: [config.go, internal/meta/meta.go, include.go, errors.go]
+code: [model_config.go, internal/meta/meta.go, relation_include.go, errors.go]
 tests: [tests/features/relations/ambiguous_test.go, tests/features/relations/advanced_test.go]
 ---
 

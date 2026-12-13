@@ -7,7 +7,7 @@ tags: [hooks, BeforeInsert, AfterInsert, Validate, Upsert, Observer, transaction
 issues: []
 related: [63]
 changed_by: []
-code: [hooks.go, upsert.go, unit.go, tx.go]
+code: [lifecycle_hooks.go, write_upsert.go, track_unit.go, tx.go]
 tests: [tests/features/lifecycle/hooks_test.go, tests/features/lifecycle/validate_test.go, tests/features/writing/upsert_test.go, tests/concurrency/callbacks_test.go]
 ---
 

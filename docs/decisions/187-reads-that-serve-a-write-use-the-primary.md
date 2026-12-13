@@ -7,8 +7,8 @@ tags: [WithReplicas, replica, OnPrimary, FirstOrCreate, FirstOrNew, Reload, read
 issues: [425]
 related: [48]
 changed_by: []
-code: [upsert.go, table.go]
-tests: [tests/replica_writes_test.go]
+code: [write_upsert.go, table.go]
+tests: [tests/conformance/transactions/replicas_test.go]
 ---
 
 # 187. Reads that serve a write use the primary

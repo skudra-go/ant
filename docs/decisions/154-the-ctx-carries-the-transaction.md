@@ -7,8 +7,8 @@ tags: [InTx, Tx, hooks, ctx, savepoint, root, Session]
 issues: [144, 146]
 related: [2, 121, 155]
 changed_by: []
-code: [tx.go, ant.go, unit.go, upsert.go, table.go, query.go, run.go, hooks.go]
-tests: [tests/hook_tx_test.go, tests/bound_ctx_test.go]
+code: [tx.go, ant.go, track_unit.go, write_upsert.go, table.go, query.go, exec.go, lifecycle_hooks.go]
+tests: [tests/conformance/lifecycle/hooks_test.go, tests/conformance/transactions/bound_context_test.go]
 ---
 
 # 154. The ctx carries the transaction

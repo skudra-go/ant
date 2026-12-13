@@ -8,7 +8,7 @@ issues: [305]
 related: [194, 195, 162]
 changed_by: []
 code: [dialect/mysql/split.go, dialect/mysql/runner.go, dialect/mysql/ddl.go, dialect/mysql/inspect.go, migrate/engine.go, migrate/generate.go]
-tests: [tests/features/migrations/mysql_test.go, dialect/mysql/migrations_test.go, tests/migration_support_test.go]
+tests: [tests/features/migrations/mysql_test.go, dialect/mysql/migrations_test.go, tests/conformance/migrations/dialect_support_test.go]
 ---
 
 # 198. On MySQL and MariaDB a file that changes a table runs without a transaction

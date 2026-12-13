@@ -7,7 +7,7 @@ tags: [DryRun, Rollback, diagnostics, Statement, sequences]
 issues: []
 related: []
 changed_by: []
-code: [diagnostics.go, tx.go]
+code: [tooling_diagnostics.go, tx.go]
 tests: [tests/features/developer_tooling/diagnostics_test.go]
 ---
 

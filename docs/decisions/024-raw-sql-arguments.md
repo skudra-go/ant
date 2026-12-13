@@ -7,7 +7,7 @@ tags: [Raw, Bind, placeholder, slice-expansion, In, named-args]
 issues: []
 related: []
 changed_by: []
-code: [dialect/bind.go, raw.go]
+code: [dialect/bind.go, query_raw.go]
 tests: [dialect/bind_test.go, tests/features/querying/raw_arguments_test.go, tests/features/querying/raw_test.go]
 ---
 

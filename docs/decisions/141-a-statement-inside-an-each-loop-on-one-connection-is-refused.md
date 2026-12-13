@@ -7,8 +7,8 @@ tags: [Each, ErrQueryInEach, transactions, UseConn, UseTx, Begin, RunsWhileStrea
 issues: [163]
 related: [33, 79]
 changed_by: []
-code: [run.go, tx.go, query.go, projection.go, dialect/syntax.go, dialect/sqlite/sqlite.go]
-tests: [tests/each_stream_test.go]
+code: [exec.go, tx.go, query.go, query_projection.go, dialect/syntax.go, dialect/sqlite/sqlite.go]
+tests: [tests/conformance/querying/each_test.go]
 ---
 
 # 141. A statement inside an Each loop on one connection is refused

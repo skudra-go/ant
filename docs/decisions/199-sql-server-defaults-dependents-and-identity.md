@@ -8,7 +8,7 @@ issues: [305]
 related: [194, 195, 94, 144]
 changed_by: []
 code: [dialect/sqlserver/ddl.go, dialect/sqlserver/runner.go, dialect/sqlserver/inspect.go, dialect/sqlserver/split.go, migrate/migration.go]
-tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migrations_test.go, tests/migration_support_test.go]
+tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migrations_test.go, tests/conformance/migrations/dialect_support_test.go]
 ---
 
 # 199. SQL Server: defaults found by column, dependents remade around ALTER COLUMN, identity changes refused

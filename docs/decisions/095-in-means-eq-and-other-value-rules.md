@@ -7,8 +7,8 @@ tags: [In, NotIn, Eq, null, any-array, secure.Value, UnixTime, utf8]
 issues: [94, 107]
 related: [89]
 changed_by: [134, 146]
-code: [cond.go, dialect/render.go, json.go, secure/secure.go, internal/meta/meta.go]
-tests: [tests/features/querying/in_test.go, tests/features/querying/not_in_test.go, tests/features/querying/is_null_test.go, json_test.go, secure/secure_test.go]
+code: [query_cond.go, dialect/render.go, value_json.go, secure/secure.go, internal/meta/meta.go]
+tests: [tests/features/querying/in_test.go, tests/features/querying/not_in_test.go, tests/features/querying/is_null_test.go, tests/conformance/value_handling/json_test.go, secure/secure_test.go]
 ---
 
 # 95. In means Eq, and other value rules

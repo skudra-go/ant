@@ -7,8 +7,8 @@ tags: [immutable, readonly, computed, Update, Set, DoUpdate, UpdateMany, WhenMat
 issues: [62]
 related: [80, 89]
 changed_by: []
-code: [upsert.go, query.go, internal/meta/meta.go]
-tests: [tests/features/model_definition/field_roles_test.go, tests/features/writing/bulk_changes_test.go, tests/conformance_test.go]
+code: [write_upsert.go, query.go, internal/meta/meta.go]
+tests: [tests/features/model_definition/field_roles_test.go, tests/features/writing/bulk_changes_test.go, tests/conformance]
 ---
 
 # 98. An explicit write refuses the columns ant keeps

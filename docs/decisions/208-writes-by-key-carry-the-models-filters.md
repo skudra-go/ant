@@ -7,8 +7,8 @@ tags: [global-filter, tenant, SaveChanges, Upsert, InsertMany, ErrConcurrency, s
 issues: [397]
 related: [39, 204]
 changed_by: []
-code: [unit.go, upsert.go, config.go]
-tests: [tests/tenant_writes_test.go, tests/discriminator_upsert_test.go]
+code: [track_unit.go, write_upsert.go, model_config.go]
+tests: [tests/conformance/lifecycle/tenant_writes_test.go, tests/conformance/writing/upsert_discriminator_test.go]
 ---
 
 # 208. Writes by key carry the model's filters

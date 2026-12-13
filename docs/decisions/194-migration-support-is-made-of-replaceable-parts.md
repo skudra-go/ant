@@ -7,8 +7,8 @@ tags: [schema.Dialect, Names, Types, DDL, Inspector, Runner, Need, WithMigration
 issues: [305]
 related: [50, 49, 195]
 changed_by: []
-code: [schema/dialect.go, options.go, schema.go, migrate/cli.go, schema/schematest/schematest.go]
-tests: [tests/migration_support_test.go, tests/features/migrations/parts_test.go]
+code: [schema/dialect.go, options.go, model_schema.go, migrate/cli.go, schema/schematest/schematest.go]
+tests: [tests/conformance/migrations/dialect_support_test.go, tests/features/migrations/parts_test.go]
 ---
 
 # 194. Migration support is made of replaceable parts

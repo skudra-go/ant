@@ -7,7 +7,7 @@ tags: [ErrNoCondition, Unfiltered, Update, Delete, bulk-write, guard]
 issues: []
 related: [38]
 changed_by: []
-code: [query.go, cond.go]
+code: [query.go, query_cond.go]
 tests: [tests/features/writing/no_condition_guard_test.go, tests/features/writing/bulk_changes_test.go]
 ---
 

@@ -7,8 +7,8 @@ tags: [InTx, tracker, rollback, settle, goroutines, ErrTxDone]
 issues: [144, 146]
 related: [79, 121, 154]
 changed_by: []
-code: [tx.go, ant.go, unit.go]
-tests: [tests/bound_ctx_test.go]
+code: [tx.go, ant.go, track_unit.go]
+tests: [tests/conformance/transactions/bound_context_test.go]
 ---
 
 # 155. A bound transaction settles what its contexts did

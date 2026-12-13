@@ -7,7 +7,7 @@ tags: [foreign-key, OnDelete, NoAction, NoIndex, index, relations]
 issues: []
 related: [8, 66]
 changed_by: []
-code: [config.go, schema.go, schema/schema.go]
+code: [model_config.go, model_schema.go, schema/schema.go]
 tests: [tests/features/migrations/relations_test.go, schema/diff_test.go]
 ---
 

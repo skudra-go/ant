@@ -7,8 +7,8 @@ tags: [global-filter, join-on, RightJoinOn, FullJoinOn, tenant, derived-table]
 issues: [446]
 related: [39]
 changed_by: []
-code: [builder.go]
-tests: [tests/wide_join_filters_test.go]
+code: [query_builder.go]
+tests: [tests/conformance/relations/join_filters_test.go]
 ---
 
 # 203. Wide joins filter a derived table

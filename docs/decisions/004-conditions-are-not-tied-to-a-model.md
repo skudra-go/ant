@@ -7,8 +7,8 @@ tags: [Cond, ErrWrongModel, antvet, probes, go-vet]
 issues: []
 related: [18]
 changed_by: []
-code: [cond.go, builder.go, tools/antvet/analyzer]
-tests: [ant_test.go, tools/antvet/analyzer/analyzer_test.go]
+code: [query_cond.go, query_builder.go, tools/antvet/analyzer]
+tests: [tests/conformance/developer_tooling/builder_errors_test.go, tools/antvet/analyzer/analyzer_test.go]
 ---
 
 # 4. Conditions are not tied to a model

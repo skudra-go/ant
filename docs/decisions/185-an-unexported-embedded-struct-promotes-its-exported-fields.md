@@ -8,7 +8,7 @@ issues: [388]
 related: [87]
 changed_by: []
 code: [internal/meta/meta.go]
-tests: [tests/unexported_embedded_test.go]
+tests: [tests/conformance/model_definition/embedded_test.go]
 ---
 
 # 185. An unexported embedded struct promotes its exported fields

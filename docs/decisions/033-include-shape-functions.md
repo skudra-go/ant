@@ -7,7 +7,7 @@ tags: [Include, ROW_NUMBER, ErrIncludeInEach, ErrNoKey, per-parent-limit, many-t
 issues: [160]
 related: []
 changed_by: []
-code: [include.go, query.go]
+code: [relation_include.go, query.go]
 tests: [tests/features/loading/shaped_include_test.go, tests/features/loading/include_test.go]
 ---
 

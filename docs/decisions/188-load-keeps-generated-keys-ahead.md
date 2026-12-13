@@ -8,7 +8,7 @@ issues: [428, 448]
 related: []
 changed_by: []
 code: [anttest/anttest.go]
-tests: [tests/anttest_test.go]
+tests: [tests/conformance/testing/anttest_test.go]
 ---
 
 # 188. Load keeps generated keys ahead of the rows it writes

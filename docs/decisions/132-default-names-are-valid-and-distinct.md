@@ -7,7 +7,7 @@ tags: [naming, IndexName, UTF-8, Enum, Sequence, quoting, ErrBadSchema]
 issues: [100, 112]
 related: [53]
 changed_by: []
-code: [schema.go, schema/naming.go, schema/script.go]
+code: [model_schema.go, schema/naming.go, schema/script.go]
 tests: [schema/naming_test.go, tests/features/model_definition/refused_test.go, tests/features/migrations/modeling_test.go]
 ---
 # 132. Names ant writes are valid, quoted, and distinct

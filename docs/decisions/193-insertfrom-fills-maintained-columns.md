@@ -7,8 +7,8 @@ tags: [InsertFrom, timestamps, version, Discriminator, INSERT SELECT]
 issues: []
 related: [38, 41, 66, 80, 170]
 changed_by: []
-code: [upsert.go, merge.go]
-tests: [tests/insert_from_stamps_test.go, tests/features/writing/bulk_test.go]
+code: [write_upsert.go, write_merge.go]
+tests: [tests/conformance/writing/insert_from_stamps_test.go, tests/features/writing/bulk_test.go]
 ---
 
 # 193. InsertFrom fills maintained columns

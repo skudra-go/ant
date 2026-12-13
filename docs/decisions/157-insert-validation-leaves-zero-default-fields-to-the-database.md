@@ -7,7 +7,7 @@ tags: [Validate, default, Insert, Upsert, Required, zero-value]
 issues: [309]
 related: [47, 119]
 changed_by: []
-code: [hooks.go]
+code: [lifecycle_hooks.go]
 tests: [tests/features/lifecycle/validate_test.go]
 ---
 

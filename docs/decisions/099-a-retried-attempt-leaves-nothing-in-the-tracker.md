@@ -7,7 +7,7 @@ tags: [Attempts, retry, deadlock, tracker, Rollback, serialization-failure]
 issues: [63]
 related: [79]
 changed_by: [121]
-code: [tx.go, unit.go, internal/track/track.go]
+code: [tx.go, track_unit.go, internal/track/track.go]
 tests: [tests/features/transactions/retry_test.go, tests/features/transactions/retry_policy_test.go, tests/concurrency/tx_test.go]
 ---
 

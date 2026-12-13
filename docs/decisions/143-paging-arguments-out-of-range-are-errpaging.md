@@ -7,8 +7,8 @@ tags: [Page, Chunk, ChunkByKey, After, Limit, Offset, ErrPaging, ErrCursor, erro
 issues: [172]
 related: [81]
 changed_by: []
-code: [errors.go, paging.go, builder.go]
-tests: [tests/features/performance/paging_test.go, tests/features/performance/chunk_test.go, tests/features/querying/limit_offset_test.go, tests/conformance_test.go]
+code: [errors.go, query_paging.go, query_builder.go]
+tests: [tests/features/performance/paging_test.go, tests/features/performance/chunk_test.go, tests/features/querying/limit_offset_test.go, tests/conformance]
 ---
 
 # 143. Paging arguments out of range are ErrPaging

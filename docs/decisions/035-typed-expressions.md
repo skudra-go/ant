@@ -7,7 +7,7 @@ tags: [Expr, IntoExpr, Project, aggregate, typed-expression]
 issues: []
 related: []
 changed_by: []
-code: [expr.go, projection.go]
+code: [query_expr.go, query_projection.go]
 tests: [tests/features/querying/expressions_test.go, tests/features/relations/project_test.go]
 ---
 
