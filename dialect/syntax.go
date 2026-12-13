@@ -251,3 +251,46 @@ func StateOf(err error) string {
 
 	return ""
 }
+
+// Violation is what a driver's error says about the constraint a statement
+// broke, without the values the database may quote in its message: the
+// constraint's or unique index's name, and the columns where the database
+// lists them instead of a name, or for a NOT NULL failure.
+type Violation struct {
+	Name    string
+	Columns []string
+}
+
+var (
+	violationsMu sync.RWMutex
+	violations   []func(error) (Violation, bool)
+)
+
+// RegisterViolations adds a function that reads a driver's error for the
+// constraint it broke. A dialect calls it when imported, beside
+// RegisterErrors, which is what lets ant.ConstraintName work everywhere.
+func RegisterViolations(read func(error) (Violation, bool)) {
+	violationsMu.Lock()
+	defer violationsMu.Unlock()
+
+	violations = append(violations, read)
+}
+
+// ViolationOf returns what a registered dialect finds in err about the
+// constraint it broke. ok is false if no dialect recognizes err.
+func ViolationOf(err error) (v Violation, ok bool) {
+	if err == nil {
+		return Violation{}, false
+	}
+
+	violationsMu.RLock()
+	defer violationsMu.RUnlock()
+
+	for _, read := range violations {
+		if v, ok := read(err); ok {
+			return v, true
+		}
+	}
+
+	return Violation{}, false
+}

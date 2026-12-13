@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -77,7 +78,43 @@ func (d impl) Render(stmt qb.Statement) (string, []any, error) {
 	return dialect.Render(d, stmt)
 }
 
-func init() { dialect.RegisterErrors(state) }
+func init() {
+	dialect.RegisterErrors(state)
+	dialect.RegisterViolations(violation)
+}
+
+// violation reads the constraint a statement broke from SQL Server's message,
+// which is the only place it gives it. Each number has a fixed phrase before
+// the name, and the duplicate value a unique failure quotes comes after it.
+func violation(err error) (dialect.Violation, bool) {
+	var e interface {
+		SQLErrorNumber() int32
+		SQLErrorMessage() string
+	}
+
+	if !errors.As(err, &e) {
+		return dialect.Violation{}, false
+	}
+
+	msg := e.SQLErrorMessage()
+
+	switch e.SQLErrorNumber() {
+	case 2627:
+		return dialect.Violation{Name: errs.Quoted(msg, "constraint '", "'")}, true
+	case 2601:
+		return dialect.Violation{Name: errs.Quoted(msg, "unique index '", "'")}, true
+	case 547:
+		return dialect.Violation{Name: errs.Quoted(msg, "constraint \"", "\"")}, true
+	case 515:
+		if column := errs.Quoted(msg, "into column '", "'"); column != "" {
+			return dialect.Violation{Columns: []string{column}}, true
+		}
+
+		return dialect.Violation{}, true
+	}
+
+	return dialect.Violation{}, false
+}
 
 // state translates SQL Server's error numbers, read through an interface so that
 // ant does not import the driver. Number 547 covers two kinds of constraint.

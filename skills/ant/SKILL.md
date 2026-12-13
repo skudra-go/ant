@@ -340,7 +340,11 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   the condition is on a unique column. In a transaction, a row another writer
   inserted first is read `FOR UPDATE`, so changing it next cannot deadlock.
 - Constraint errors are the same on every database: `ant.IsUniqueViolation(err)`,
-  `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`.
+  `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`. `ant.ConstraintName(err)`
+  says which constraint, such as `users_email_key`, so a handler can answer "email
+  already taken"; SQLite names no unique constraint, and `ant.ConstraintColumns(err)`
+  gives its columns there. Never show the driver's message to a client: it quotes
+  the row's values.
 - For a handler that maps errors to statuses, `ant.KindOf(err)` returns one of
   `ant.KindNotFound`, `ant.KindInvalid`, `ant.KindConflict`, `ant.KindRetry`,
   `ant.KindUnavailable`, `ant.KindCanceled` or `ant.KindInternal`, from the
@@ -468,8 +472,9 @@ err := db.Tx(ctx, func(tx *AppDB) error {
 
 ## Errors
 
-Match with `errors.Is` and `errors.As`, never by text. The common ones:
-`ErrNotFound`, `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
+Match with `errors.Is` and `errors.As`, never by text or `==`. The common ones:
+`ErrNotFound` (returned as a `*ant.NotFoundError` naming the model and key, such
+as `ant: not found: User 42`), `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
 `ErrConcurrentUse`, `ErrUnsupported` (the database can't do it; ant refuses before
 sending SQL), `ErrNotProbe`, `ErrWrongModel`, `ErrKeyType`, `ErrNoForeignKey`,
 `ErrPaging` (a page number or size below 1, or a negative `Limit` or `Offset`: a

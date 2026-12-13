@@ -272,3 +272,29 @@ func kindLabel(k ErrorKind) string {
 		return "internal"
 	}
 }
+
+// ConstraintName returns the name of the constraint or unique index a write
+// broke: a unique, foreign key or check violation. A handler answers "email
+// already taken" by comparing it with the name the model gave the constraint,
+// such as users_email_key, instead of reading the driver's error. It is "" if
+// err is no violation, or the database does not name it: SQLite names no
+// unique or foreign key constraint, and ConstraintColumns gives a unique one's
+// columns there.
+//
+// The name is a schema detail, not a message for the client. Unlike the
+// driver's message, it never holds the row's values.
+func ConstraintName(err error) string {
+	v, _ := dialect.ViolationOf(err)
+
+	return v.Name
+}
+
+// ConstraintColumns returns the columns of a violated constraint where the
+// database lists them: the column a NOT NULL failure names on every database,
+// and the columns of a unique or primary key on SQLite, which gives no name.
+// It is nil otherwise.
+func ConstraintColumns(err error) []string {
+	v, _ := dialect.ViolationOf(err)
+
+	return v.Columns
+}

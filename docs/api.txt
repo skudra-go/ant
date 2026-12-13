@@ -85,6 +85,8 @@ ant: func (e *ConcurrencyError) Error() string
 ant: func (e *ConcurrencyError) Unwrap() error
 ant: func (e *EntityEntry[T]) Changed() []string
 ant: func (e *EntityEntry[T]) State() State
+ant: func (e *NotFoundError) Error() string
+ant: func (e *NotFoundError) Unwrap() error
 ant: func (e *ValidationError) Error() string
 ant: func (e *ValidationError) Unwrap() error
 ant: func (e Expr[V]) Asc() Sort
@@ -394,6 +396,8 @@ ant: func Clone[T any](entity *T) *T
 ant: func Coalesce[V any](field *V, fallback V) Expr[V]
 ant: func Col[V any](field *V) Expr[V]
 ant: func Collate[V any](field *V, collation string) Expr[V]
+ant: func ConstraintColumns(err error) []string
+ant: func ConstraintName(err error) string
 ant: func Count() Expr[int64]
 ant: func CountDistinct[V any](field *V) Expr[int64]
 ant: func CountOf[V any](field *V) Expr[int64]
@@ -590,6 +594,7 @@ ant: type MixinConfigurer
 ant: type ModelBuilder
 ant: type ModelConvention
 ant: type Naming
+ant: type NotFoundError
 ant: type Number
 ant: type Observer
 ant: type Option
@@ -697,10 +702,12 @@ dialect: func Bind(d Dialect, query string, args []any) (string, []any, error)
 dialect: func Numbered(prefix string, n int) string
 dialect: func QuoteWith(ident, open, close string) string
 dialect: func RegisterErrors(state func(error) string)
+dialect: func RegisterViolations(read func(error) (Violation, bool))
 dialect: func Render(d Dialect, stmt qb.Statement) (string, []any, error)
 dialect: func StateOf(err error) string
 dialect: func Supports(d Dialect, f Feature) bool
 dialect: func SyntaxOf(d Dialect) *Syntax
+dialect: func ViolationOf(err error) (v Violation, ok bool)
 dialect: type Appender
 dialect: type BeginLocker
 dialect: type ChangedRowsOnly
@@ -709,6 +716,7 @@ dialect: type Dialect
 dialect: type Feature
 dialect: type Syntactic
 dialect: type Syntax
+dialect: type Violation
 dialect/postgres: func (Point) ColumnType(string) string
 dialect/postgres: func (Vector) ColumnType(string) string
 dialect/postgres: func (a *Array[V]) Scan(src any) error
