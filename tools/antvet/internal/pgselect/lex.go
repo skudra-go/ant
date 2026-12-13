@@ -26,8 +26,10 @@ type token struct {
 	quoted bool   // an identifier written in double quotes
 }
 
-// opChars are the characters PostgreSQL builds operators from.
-const opChars = "+-*/<>=~!@#%^&|`"
+// opChars are the characters PostgreSQL builds operators from, but the
+// backquote, which PostgreSQL allows in an operator but which no built-in one
+// has, and which is MySQL's quote for names: text with one is not read.
+const opChars = "+-*/<>=~!@#%^&|"
 
 // lex splits text into tokens as PostgreSQL does, or reports false for text it
 // does not take apart with certainty, such as a Unicode escape.

@@ -28,8 +28,11 @@ const antPath = "github.com/skudra-go/ant"
 // "column emial is not in customers (Customer); did you mean Customer.Email
 // (email)?". It stays silent on SQL it cannot resolve for sure: a statement
 // that is not a constant or not a SELECT it reads, a table no model maps, a
-// column of a subquery, function or CTE, and every query of a package that
-// sees ant.WithNaming (decision 221). A comment //antvet:ignore at the end of a
+// column of a subquery, function or CTE, system columns, views and tables
+// ant's migrations leave alone, and every query of a module that calls
+// ant.WithNaming or ant.WithConvention (decision 221). A table that has columns
+// its model leaves out, in a database ant adopted, is still reported: the flag
+// -rawsql=false turns the raw SQL check off. A comment //antvet:ignore at the end of a
 // report's line, or on a line of its own above it, silences it, for code that is
 // wrong on purpose.
 var Analyzer = &analysis.Analyzer{

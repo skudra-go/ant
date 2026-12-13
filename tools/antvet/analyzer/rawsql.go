@@ -1,15 +1,20 @@
 package analyzer
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"golang.org/x/tools/go/analysis"
@@ -81,26 +86,49 @@ type rawColumn struct {
 	Field  string
 }
 
-// modelGenerics are ant's generic types and functions whose type argument is a
-// model.
+// modelGenerics are ant's generic types whose type argument is a model: a
+// table of a context, and the builder of a Configure method. ant.Fields is not
+// one, since a probe is taken of any struct, such as a row a raw query fills.
 var modelGenerics = map[string]bool{
 	"Table":        true,
-	"Fields":       true,
 	"ModelBuilder": true,
+}
+
+// rawSQL is the -rawsql flag, which turns the raw SQL check off.
+var rawSQL = true
+
+func init() {
+	Analyzer.Flags.BoolVar(
+		&rawSQL,
+		"rawsql",
+		true,
+		"check the columns of raw PostgreSQL SELECTs against the models",
+	)
+}
+
+// namings are ant's options after which no name need be the convention's.
+var namings = map[string]bool{
+	"WithNaming":     true,
+	"WithConvention": true,
 }
 
 // checkRawSQL checks the SELECT statements given to ant.Raw and ant.FromRaw as
 // constants against the models of this package and of those it imports: each
 // column they name on a model's table must be one of its columns (#522). A
 // statement it cannot read for sure, a table no model maps, and any package
-// that sees a call to ant.WithNaming are left alone.
+// that sees a call to ant.WithNaming or ant.WithConvention, or whose module
+// holds one, are left alone.
 func checkRawSQL(pass *analysis.Pass, in *inspector.Inspector) {
+	if !rawSQL {
+		return
+	}
+
 	findTables(pass)
 
 	own := &modelsFact{Models: findModels(pass)}
 
 	in.Preorder([]ast.Node{(*ast.CallExpr)(nil)}, func(n ast.Node) {
-		if calleeName(pass, n.(*ast.CallExpr)) == "WithNaming" {
+		if namings[calleeName(pass, n.(*ast.CallExpr))] {
 			own.Naming = true
 		}
 	})
@@ -126,6 +154,7 @@ func checkRawSQL(pass *analysis.Pass, in *inspector.Inspector) {
 
 		if catalog == nil {
 			catalog = newCatalog(pass, own)
+			catalog.naming = catalog.naming || moduleNames(pass)
 		}
 
 		if catalog.naming {
@@ -175,12 +204,17 @@ func findTables(pass *analysis.Pass) {
 
 // configuredTable reads the table and schema a Configure method sets, and
 // reports false if it sets neither and cannot. A name is known only when one
-// call that always runs sets it to a constant.
+// call that always runs sets it to a constant. A view, and a table ant's
+// migrations leave alone, may have columns the model does not map, so their
+// table is unknown.
 func configuredTable(pass *analysis.Pass, fn *ast.FuncDecl) (*tableFact, bool) {
 	run := builderRuns(pass, fn)
 	fact := &tableFact{}
 
-	var tables, schemas int
+	var (
+		tables, schemas int
+		unmanaged       bool
+	)
 
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -199,7 +233,11 @@ func configuredTable(pass *analysis.Pass, fn *ast.FuncDecl) (*tableFact, bool) {
 		var into *string
 
 		switch ast.Unparen(indexed(call.Fun)).(*ast.SelectorExpr).Sel.Name {
-		case "Table", "View":
+		case "View", "ExcludeFromMigrations":
+			unmanaged = true
+
+			return true
+		case "Table":
 			tables++
 			into = &fact.Table
 		case "Schema":
@@ -224,11 +262,11 @@ func configuredTable(pass *analysis.Pass, fn *ast.FuncDecl) (*tableFact, bool) {
 		return true
 	})
 
-	if tables == 0 && schemas == 0 && !run.escaped {
+	if tables == 0 && schemas == 0 && !run.escaped && !unmanaged {
 		return nil, false
 	}
 
-	if tables > 1 || schemas > 1 || run.escaped || run.returns {
+	if tables > 1 || schemas > 1 || run.escaped || run.returns || unmanaged {
 		fact.Unknown = true
 	}
 
@@ -240,7 +278,8 @@ func configuredTable(pass *analysis.Pass, fn *ast.FuncDecl) (*tableFact, bool) {
 }
 
 // findModels returns the models this package names as type arguments of
-// ant.Table, ant.Fields and ant.ModelBuilder, in the order they first appear,
+// ant.Table, and of ant.ModelBuilder for a type with a Configure method, in
+// the order they first appear,
 // by file name and offset: token.Pos alone orders files as they were parsed,
 // which may change from run to run, and the fact with it.
 func findModels(pass *analysis.Pass) []rawModel {
@@ -258,7 +297,12 @@ func findModels(pass *analysis.Pass) []rawModel {
 			continue
 		}
 
-		uses = append(uses, use{pass.Fset.Position(id.Pos()), instance.TypeArgs.At(0)})
+		model := instance.TypeArgs.At(0)
+		if object.Name() == "ModelBuilder" && !hasConfigure(model) {
+			continue
+		}
+
+		uses = append(uses, use{pass.Fset.Position(id.Pos()), model})
 	}
 
 	slices.SortFunc(uses, func(a, b use) int {
@@ -281,6 +325,24 @@ func findModels(pass *analysis.Pass) []rawModel {
 	}
 
 	return out
+}
+
+// hasConfigure reports whether t, or a pointer to it, has a Configure method.
+func hasConfigure(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return false
+	}
+
+	object, _, _ := types.LookupFieldOrMethod(
+		types.NewPointer(named),
+		true,
+		named.Obj().Pkg(),
+		"Configure",
+	)
+	_, ok = object.(*types.Func)
+
+	return ok
 }
 
 // rawModelOf maps a model to its table and columns, or reports false for one
@@ -620,8 +682,11 @@ func newCatalog(pass *analysis.Pass, own *modelsFact) *rawCatalog {
 
 			t.models = append(t.models, m)
 
+			// MySQL, MariaDB, SQLite and SQL Server match names in any case,
+			// so a column tagged UserName is found as username too.
 			for _, column := range m.Columns {
 				t.table.Columns[column.Column] = true
+				t.table.Columns[strings.ToLower(column.Column)] = true
 			}
 		}
 	}
@@ -698,6 +763,105 @@ func (c *rawCatalog) missing(m pgselect.Missing) string {
 	return message
 }
 
+// moduleNaming holds, by module directory, whether the module's code calls
+// WithNaming or WithConvention.
+var moduleNaming sync.Map
+
+// moduleNames reports whether the module of pass's package may set a naming
+// or a convention, in a package this one does not import, such as main. It
+// reads the module's Go files as text, once a run, and errs toward yes: a name
+// in a comment counts too. Those files are no input of the pass, so go vet's
+// cache may keep a result after one of them changes (decision 221).
+func moduleNames(pass *analysis.Pass) bool {
+	if len(pass.Files) == 0 {
+		return false
+	}
+
+	dir, err := filepath.Abs(filepath.Dir(pass.Fset.File(pass.Files[0].FileStart).Name()))
+	if err != nil {
+		return true
+	}
+
+	root := moduleDir(dir)
+	if root == "" {
+		return false
+	}
+
+	if found, ok := moduleNaming.Load(root); ok {
+		return found.(bool)
+	}
+
+	found := namesIn(root)
+	moduleNaming.Store(root, found)
+
+	return found
+}
+
+// moduleDir returns the directory of the go.mod that holds dir, or "" if
+// there is none, or if the way up passes a testdata or vendor directory, whose
+// packages are no part of the module above them.
+func moduleDir(dir string) string {
+	for {
+		if base := filepath.Base(dir); base == "testdata" || base == "vendor" {
+			return ""
+		}
+
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+
+		dir = parent
+	}
+}
+
+// namesIn reports whether a Go file of the module at root, not a test, calls
+// WithNaming or WithConvention, as far as its text says. Nested modules,
+// testdata, vendor, and hidden directories are left out, as the go command
+// leaves them out of the module. A file it cannot read counts as a call.
+func namesIn(root string) bool {
+	found := false
+
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			found = true
+
+			return fs.SkipAll
+		case d.IsDir() && path != root:
+			name := d.Name()
+			if name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") ||
+				strings.HasPrefix(name, "_") {
+				return fs.SkipDir
+			}
+
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return fs.SkipDir
+			}
+
+			return nil
+		case d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go"):
+			return nil
+		}
+
+		text, err := os.ReadFile(path)
+		if err != nil || bytes.Contains(text, []byte("WithNaming(")) ||
+			bytes.Contains(text, []byte("WithConvention(")) {
+			found = true
+
+			return fs.SkipAll
+		}
+
+		return nil
+	})
+
+	return found
+}
+
 // quoteName writes a name as it would have to be written in SQL to mean it.
 func quoteName(s string) string {
 	for i, r := range s {
@@ -712,7 +876,8 @@ func quoteName(s string) string {
 // closest returns the column meant by name: that of a field whose own name
 // gives name by the convention, as mail is for Mail renamed e_mail, or else the
 // column nearest to name by edit distance, if one is near enough to be a
-// misspelling of it.
+// misspelling of it: one edit for a name under five letters, a third of its
+// length for a longer one, so that a short name does not match anything.
 func closest(name string, columns []rawColumn) (rawColumn, bool) {
 	var (
 		best rawColumn
@@ -732,26 +897,35 @@ func closest(name string, columns []rawColumn) (rawColumn, bool) {
 		}
 	}
 
-	if dist < 0 || dist > max(1, len([]rune(name))/2) {
+	limit := len([]rune(name)) / 3
+
+	if len([]rune(name)) < 5 {
+		limit = 1
+	}
+
+	if dist < 0 || dist > limit {
 		return rawColumn{}, false
 	}
 
 	return best, true
 }
 
-// distance is the Levenshtein distance between a and b.
+// distance is the edit distance between a and b, where swapping two letters
+// side by side, the commonest slip, is one edit, as in emial for email.
 func distance(a, b string) int {
 	x, y := []rune(a), []rune(b)
-	row := make([]int, len(y)+1)
 
-	for j := range row {
-		row[j] = j
+	d := make([][]int, len(x)+1)
+	for i := range d {
+		d[i] = make([]int, len(y)+1)
+		d[i][0] = i
+	}
+
+	for j := range d[0] {
+		d[0][j] = j
 	}
 
 	for i := 1; i <= len(x); i++ {
-		prev := row[0]
-		row[0] = i
-
 		for j := 1; j <= len(y); j++ {
 			cost := 1
 
@@ -759,9 +933,13 @@ func distance(a, b string) int {
 				cost = 0
 			}
 
-			prev, row[j] = row[j], min(row[j]+1, row[j-1]+1, prev+cost)
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+
+			if i > 1 && j > 1 && x[i-1] == y[j-2] && x[i-2] == y[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
 		}
 	}
 
-	return row[len(y)]
+	return d[len(x)][len(y)]
 }

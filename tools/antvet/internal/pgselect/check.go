@@ -42,8 +42,11 @@ type Result struct {
 // A name it cannot resolve for sure is never reported: one in a FROM list with
 // a subquery, a function, a CTE, or a table the catalog does not know; a quoted
 // name in mixed case, which only a naming convention the caller cannot see
-// would produce; and a quoted name with no table before it, which MySQL and
-// SQLite may read as a string, as in name = "bob".
+// would produce; a quoted name with no table before it, which MySQL and
+// SQLite may read as a string, as in name = "bob"; a system column such as
+// ctid; an output name in WHERE or HAVING, which MySQL, MariaDB and SQLite
+// allow; and any name in ORDER BY or GROUP BY when an output is named after
+// its function, as count(*) is.
 func Check(text string, catalog Catalog) (result Result, ok bool) {
 	toks, ok := lex(text)
 	if !ok {
@@ -102,8 +105,19 @@ type rel struct {
 type scope struct {
 	rels    []rel
 	outputs map[string]bool // output names, which GROUP BY and ORDER BY may use
+	open    bool            // an output has a name the resolver does not know, such as count's
 	outer   *scope
 	ons     []*expr
+}
+
+// systemColumns are the columns PostgreSQL gives every table.
+var systemColumns = map[string]bool{
+	"ctid":     true,
+	"xmin":     true,
+	"xmax":     true,
+	"cmin":     true,
+	"cmax":     true,
+	"tableoid": true,
 }
 
 // ctes are the CTE names in scope, which hide tables of the same name.
@@ -201,14 +215,23 @@ func (r *resolver) arm(c *core, outer *scope, names *ctes) *scope {
 		}
 	}
 
-	for _, e := range c.exprs {
-		r.expr(e, s, names)
-	}
-
 	withOutputs := &scope{rels: s.rels, outer: outer, outputs: map[string]bool{}}
 
 	for _, o := range outputs(&query{arms: []*core{c}}) {
 		withOutputs.outputs[o.name] = true
+	}
+
+	// WHERE and HAVING may use output names on MySQL, MariaDB and SQLite, and
+	// the resolver cannot tell which database a statement is for.
+	for _, e := range c.exprs {
+		r.expr(e, withOutputs, names)
+	}
+
+	// PostgreSQL names an expression's output after its function, as count
+	// for count(*), which ORDER BY and GROUP BY may use, though WHERE may not
+	// on any database.
+	for _, it := range c.items {
+		withOutputs.open = withOutputs.open || !it.star && it.alias == nil && it.e.bare == nil
 	}
 
 	for _, e := range c.group {
@@ -246,7 +269,9 @@ func (r *resolver) source(src source, s *scope, names *ctes) {
 		around := s.outer
 
 		if src.lateral {
-			around = &scope{rels: append([]rel(nil), s.rels...), outer: s.outer}
+			// A full slice expression shares the sources so far without
+			// copying them, and keeps later ones out.
+			around = &scope{rels: s.rels[:len(s.rels):len(s.rels)], outer: s.outer}
 		}
 
 		if src.query != nil {
@@ -331,7 +356,7 @@ func (r *resolver) ref(ref colRef, s *scope) {
 		}
 
 		for sc := s; sc != nil; sc = sc.outer {
-			if sc.outputs[col.name] {
+			if sc.outputs[col.name] || sc.open {
 				return
 			}
 
@@ -389,9 +414,10 @@ func (r *resolver) ref(ref colRef, s *scope) {
 }
 
 // report adds col as missing from tables, unless it is a quoted name in mixed
-// case, which only a naming convention the catalog does not know would give.
+// case, which only a naming convention the catalog does not know would give,
+// or a system column, which every table has.
 func (r *resolver) report(tables []*Table, col ident) {
-	if col.quoted && col.name != strings.ToLower(col.name) {
+	if col.quoted && col.name != strings.ToLower(col.name) || systemColumns[col.name] {
 		return
 	}
 

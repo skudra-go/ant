@@ -802,8 +802,16 @@ func (p *parser) postfix(e *expr) {
 
 			p.accept("not")
 
+			// IS NFC NORMALIZED names a form, not a column.
+			if p.accept("nfc") || p.accept("nfd") || p.accept("nfkc") || p.accept("nfkd") {
+				p.expectKw("normalized")
+
+				continue
+			}
+
 			switch {
-			case p.accept("null"), p.accept("true"), p.accept("false"), p.accept("unknown"):
+			case p.accept("null"), p.accept("true"), p.accept("false"), p.accept("unknown"),
+				p.accept("normalized"):
 			case p.accept("distinct"):
 				p.expectKw("from")
 				p.exprIntoOperand(e)
@@ -1139,6 +1147,14 @@ func (p *parser) call(e *expr, name []ident) {
 			case p.punct(","):
 				p.next()
 
+				// normalize(text, NFC) names a form, not a column.
+				if fn == "normalize" && isForm(p.peek()) && p.at(1).kind == tPunct &&
+					p.at(1).text == ")" {
+					p.next()
+
+					break
+				}
+
 				continue
 			case p.accept("from"), p.accept("for"), p.accept("placing"):
 				continue
@@ -1185,6 +1201,12 @@ func (p *parser) call(e *expr, name []ident) {
 			p.name()
 		}
 	}
+}
+
+// isForm reports whether t is a Unicode normalization form, as normalize and
+// IS NORMALIZED take one.
+func isForm(t token) bool {
+	return isKw(t, "nfc") || isKw(t, "nfd") || isKw(t, "nfkc") || isKw(t, "nfkd")
 }
 
 // intervalFields reads the fields that may follow an interval, as in
