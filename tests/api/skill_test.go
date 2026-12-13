@@ -87,7 +87,7 @@ func TestSkillNamesExist(t *testing.T) {
 
 	var missing []string
 
-	for _, line := range strings.Split(string(text), "\n") {
+	for line := range strings.SplitSeq(string(text), "\n") {
 		for _, m := range qualified.FindAllStringSubmatch(line, -1) {
 			if known, ok := names[m[1]]; ok && !known[m[2]] {
 				missing = append(missing, m[1]+"."+m[2])

@@ -143,8 +143,7 @@ func TestChangingRelations(t *testing.T) {
 	t.Run("replace an element with one that has no foreign key", func(t *testing.T) {
 		fixture.RunTracked(t, func(t *testing.T, db *AppDB) {
 			session, alice := loaded(t, db)
-			decoded := Post{Title: "A2"}
-			decoded.ID = alice.Posts[0].ID
+			decoded := Post{ID: alice.Posts[0].ID, Title: "A2"}
 			alice.Posts[0] = decoded
 
 			require.NoError(t, session.SaveChanges(ctx()))

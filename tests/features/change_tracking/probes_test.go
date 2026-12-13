@@ -768,7 +768,7 @@ func TestProbeVersionlessUntrackedChildMoved(t *testing.T) {
 		require.NoError(t, err)
 
 		loadedGrp.Items = append(loadedGrp.Items, Item{
-			Base:  ant.Base{ID: item.ID},
+			ID:    item.ID,
 			Label: "loose",
 		})
 

@@ -24,7 +24,13 @@ type Note struct {
 // returned as it is (#308).
 func TestJSONKeysAreCamelCase(t *testing.T) {
 	at := time.Date(2026, 11, 26, 8, 0, 0, 0, time.UTC)
-	note := &Note{Base: ant.Base{ID: 1, CreatedAt: at, UpdatedAt: at}, Text: "hi"}
+	note := &Note{
+		ID:        1,
+		CreatedAt: at,
+		UpdatedAt: at,
+		Text:      "hi",
+	}
+
 	stamp := `"2026-11-26T08:00:00Z"`
 	noteJSON := `{"id":1,"createdAt":` + stamp + `,"updatedAt":` + stamp + `,"text":"hi"}`
 

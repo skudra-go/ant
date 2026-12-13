@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
@@ -130,8 +131,8 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 	return ctx, func(err error) {
 		outcome := Outcome{Duration: time.Since(start), Err: err}
 
-		for i := len(o.Interceptors) - 1; i >= 0; i-- {
-			o.Interceptors[i].After(ctx, s, outcome)
+		for _, interceptor := range slices.Backward(o.Interceptors) {
+			interceptor.After(ctx, s, outcome)
 		}
 	}, nil
 }

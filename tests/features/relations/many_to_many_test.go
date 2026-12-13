@@ -278,8 +278,8 @@ func TestManyToMany(t *testing.T) {
 		})
 
 		t.Run("a relation that is not many-to-many", func(t *testing.T) {
-			u := &fixture.User{Base: ant.Base{ID: 1}}
-			err := ant.Link(ctx, db, u, &Users.Posts, &fixture.Post{Base: ant.Base{ID: 1}})
+			u := &fixture.User{ID: 1}
+			err := ant.Link(ctx, db, u, &Users.Posts, &fixture.Post{ID: 1})
 			require.ErrorIs(t, err, ant.ErrNotManyToMany)
 		})
 	})

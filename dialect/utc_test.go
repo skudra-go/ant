@@ -172,7 +172,7 @@ func TestTimesBindInUTC(t *testing.T) {
 		{"**time.Time", &pointed, utc},
 		{"**sql.NullTime", &nullTime, utc},
 		{"a pointer to a nil *time.Time", &nilPointer, &nilPointer},
-		{"**qb.Secret", ptrTo(&qb.Secret{V: at}), &qb.Secret{V: utc}},
+		{"**qb.Secret", new(&qb.Secret{V: at}), &qb.Secret{V: utc}},
 		{"a pointer to a nil *int", &nilNumber, &nilNumber},
 		{"a pointer to an interface holding a time", &heldTime, utc},
 		{"a pointer to an interface holding sql.NullTime", &heldNull, utc},
@@ -320,8 +320,6 @@ func TestOddValuers(t *testing.T) {
 	}
 }
 
-func ptrTo[V any](v V) *V { return &v }
-
 var errRefused = errors.New("refused")
 
 // refused is built on sql.NullTime but fails, counting its calls.
@@ -354,15 +352,15 @@ func TestPointedValuersAreAskedOnce(t *testing.T) {
 		err  error
 	}{
 		{&text, "text", nil},
-		{ptrTo(&text), "text", nil},
+		{new(&text), "text", nil},
 		{&failing, nil, errRefused},
-		{ptrTo(&failing), nil, errRefused},
+		{new(&failing), nil, errRefused},
 		{&textHeld, "text", nil},
-		{ptrTo(&textHeld), "text", nil},
+		{new(&textHeld), "text", nil},
 		{&textPointerHeld, "text", nil},
 		{&failingHeld, nil, errRefused},
 		{&textChain, "text", nil},
-		{ptrTo(&textChain), "text", nil},
+		{new(&textChain), "text", nil},
 		{&failingChain, nil, errRefused},
 	}
 
@@ -444,7 +442,7 @@ func TestChangingValuerIsAskedOnce(t *testing.T) {
 
 		for how, bind := range binds {
 			calls := 0
-			c := &changing{Null: sql.Null[any]{V: at, Valid: true}, calls: &calls}
+			c := &changing{V: at, Valid: true, calls: &calls}
 
 			arg, err := bind(&c)
 			if err != nil {

@@ -46,7 +46,7 @@ func TestBase(t *testing.T) {
 
 		t.Run("a time you set is kept", func(t *testing.T) {
 			at := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
-			article := &Article{Base: ant.Base{CreatedAt: at}, Title: "Imported"}
+			article := &Article{CreatedAt: at, Title: "Imported"}
 			require.NoError(t, db.Articles.Insert(t.Context(), article))
 			require.True(t, at.Equal(article.CreatedAt))
 		})

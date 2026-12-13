@@ -100,8 +100,7 @@ type creating struct{ Source }
 func (c creating) List(ctx context.Context) ([]Migration, error) {
 	list, err := c.Source.List(ctx)
 
-	var missing *noFolderError
-	if errors.As(err, &missing) {
+	if _, ok := errors.AsType[*noFolderError](err); ok {
 		return nil, nil
 	}
 

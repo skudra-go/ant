@@ -1070,7 +1070,7 @@ func (d *DeletedAt) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	*d = DeletedAt{Null: sql.Null[time.Time]{V: at, Valid: true}}
+	*d = DeletedAt{V: at, Valid: true}
 
 	return nil
 }

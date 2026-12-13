@@ -64,7 +64,7 @@ func TestStates(t *testing.T) {
 			session := ant.Session(db)
 
 			disconnected := &User{
-				Base:  ant.Base{ID: user.ID},
+				ID:    user.ID,
 				Name:  "attached",
 				Email: user.Email,
 				Age:   20,

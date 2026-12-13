@@ -1129,8 +1129,8 @@ func generic(t types.Type) bool {
 			}
 		}
 	case *types.Union:
-		for i := range t.Len() {
-			if generic(t.Term(i).Type()) {
+		for term := range t.Terms() {
+			if generic(term.Type()) {
 				return true
 			}
 		}

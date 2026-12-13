@@ -123,7 +123,7 @@ func assertDeferredWarning(t *testing.T, text string) {
 
 	var warningLine string
 
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.Contains(line, "need distinct values for the unique column") {
 			warningLine = line
 		}
@@ -477,7 +477,7 @@ func TestNewUniqueTimeColumnOnRows(t *testing.T) {
 
 		var warningLine string
 
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			if strings.Contains(line, "need distinct values for the unique column seen") {
 				warningLine = line
 			}

@@ -742,8 +742,8 @@ func isDecimal(t reflect.Type) bool {
 		}
 	}
 
-	for i := range t.NumField() {
-		if f := t.Field(i); f.Anonymous && isDecimal(f.Type) {
+	for f := range t.Fields() {
+		if f.Anonymous && isDecimal(f.Type) {
 			return true
 		}
 	}

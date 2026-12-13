@@ -16,8 +16,7 @@ import (
 // FailedSQL returns the statement behind a query error, or "". Values are not in
 // it, only their placeholders, so it is safe for an internal log.
 func FailedSQL(err error) string {
-	var e *exec.Error
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*exec.Error](err); ok {
 		return e.SQL
 	}
 
@@ -159,8 +158,7 @@ func KindOf(err error) ErrorKind {
 		return KindInvalid
 	}
 
-	var invalid *ValidationError
-	if errors.As(err, &invalid) {
+	if _, ok := errors.AsType[*ValidationError](err); ok {
 		return KindInvalid
 	}
 
@@ -171,8 +169,7 @@ func KindOf(err error) ErrorKind {
 		return KindUnavailable
 	}
 
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return KindUnavailable
 	}
 

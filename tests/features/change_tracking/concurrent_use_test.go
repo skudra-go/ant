@@ -197,7 +197,7 @@ func TestConcurrentUse(t *testing.T) {
 					return err
 				}},
 				{"Load", func(ctx context.Context) error {
-					return db.Users.Load(ctx, &Users.Posts, &User{Base: ant.Base{ID: bob.ID}})
+					return db.Users.Load(ctx, &Users.Posts, &User{ID: bob.ID})
 				}},
 				{"LoadOne", func(ctx context.Context) error {
 					return db.Posts.LoadOne(ctx, &Posts.User, &Post{UserID: bob.ID})
@@ -221,7 +221,7 @@ func TestConcurrentUse(t *testing.T) {
 					return db.Users.DeleteByID(ctx, int64(999999))
 				}},
 				{"Reload", func(ctx context.Context) error {
-					return db.Users.Reload(ctx, &User{Base: ant.Base{ID: bob.ID}})
+					return db.Users.Reload(ctx, &User{ID: bob.ID})
 				}},
 				{"SaveChanges", db.SaveChanges},
 			}
@@ -1140,11 +1140,11 @@ func TestConcurrentUseWithTrackingOff(t *testing.T) {
 						db.Users.Insert(ctx, &User{Name: "Eve", Email: "eve@example.com"}),
 					)
 
-					require.NoError(t, db.Users.Reload(ctx, &User{Base: ant.Base{ID: bob.ID}}))
+					require.NoError(t, db.Users.Reload(ctx, &User{ID: bob.ID}))
 
 					require.NoError(
 						t,
-						db.Users.Load(ctx, &Users.Posts, &User{Base: ant.Base{ID: bob.ID}}),
+						db.Users.Load(ctx, &Users.Posts, &User{ID: bob.ID}),
 					)
 				},
 			)

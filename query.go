@@ -33,7 +33,7 @@ type Query[T any] struct {
 }
 
 func newQuery[T any](s *state) *Query[T] {
-	return &Query[T]{builder: builder{state: s, sources: []source{sourceOf[T]()}}}
+	return &Query[T]{state: s, sources: []source{sourceOf[T]()}}
 }
 
 // next returns a copy of q for a builder method to add to. See builder.cloned

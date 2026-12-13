@@ -143,7 +143,7 @@ func TestConformanceFindAddedAfterBulkDelete(t *testing.T) {
 		ctx := t.Context()
 		bob := fixture.SeedUsers(t, app, "added-bob", 25)[0]
 		added := &fixture.User{
-			Base:  ant.Base{ID: bob.ID + 1000},
+			ID:    bob.ID + 1000,
 			Name:  "added-new",
 			Email: "added-new@example.com",
 			Age:   1,

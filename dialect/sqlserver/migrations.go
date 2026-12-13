@@ -214,8 +214,8 @@ func typeName(t string) string {
 		{"national character varying(", "nvarchar("},
 		{"dec(", "decimal("},
 	} {
-		if strings.HasPrefix(t, alias[0]) {
-			t = alias[1] + strings.TrimPrefix(t, alias[0])
+		if rest, ok := strings.CutPrefix(t, alias[0]); ok {
+			t = alias[1] + rest
 		}
 	}
 
