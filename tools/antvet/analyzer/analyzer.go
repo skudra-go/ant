@@ -22,8 +22,14 @@ import (
 const antPath = "github.com/skudra-go/ant"
 
 // Analyzer reports field pointers that are not probes, probes of the wrong model,
-// Find keys of the wrong type, and changes that a SaveChanges on another context
-// does not save. A comment //antvet:ignore at the end of a
+// Find keys of the wrong type, changes that a SaveChanges on another context
+// does not save, and columns that a constant PostgreSQL SELECT given to ant.Raw
+// or ant.FromRaw names on a model's table but no model maps, as in
+// "column emial is not in customers (Customer); did you mean Customer.Email
+// (email)?". It stays silent on SQL it cannot resolve for sure: a statement
+// that is not a constant or not a SELECT it reads, a table no model maps, a
+// column of a subquery, function or CTE, and every query of a package that
+// sees ant.WithNaming (decision 221). A comment //antvet:ignore at the end of a
 // report's line, or on a line of its own above it, silences it, for code that is
 // wrong on purpose.
 var Analyzer = &analysis.Analyzer{
@@ -31,7 +37,7 @@ var Analyzer = &analysis.Analyzer{
 	Doc:       "check ant queries for what the compiler cannot see",
 	Requires:  []*analysis.Analyzer{inspect.Analyzer},
 	Run:       run,
-	FactTypes: []analysis.Fact{new(probeFact), new(keyFact)},
+	FactTypes: []analysis.Fact{new(probeFact), new(keyFact), new(tableFact), new(modelsFact)},
 }
 
 // keyFact records the primary key a model's Configure method sets, which
@@ -248,6 +254,7 @@ func run(pass *analysis.Pass) (any, error) {
 	)
 
 	checkSessions(pass, in)
+	checkRawSQL(pass, in)
 
 	return nil, nil
 }
@@ -494,15 +501,57 @@ func findKeys(pass *analysis.Pass) {
 // whatever the builder is handed to, could be either, so the key is unknown then,
 // and checkFind leaves it alone.
 func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
+	var (
+		paths []string
+		sure  = true
+	)
+
+	run := builderRuns(pass, fn)
+
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if field, ok := setsKey(pass, call); ok {
+				paths = append(paths, field)
+				sure = sure && run.direct[call]
+			}
+		}
+
+		return true
+	})
+
+	switch {
+	case len(paths) == 0 && !run.escaped:
+		return "", false
+	case len(paths) == 1 && sure && !run.escaped && !run.returns:
+		return paths[0], true
+	}
+
+	return "", true
+}
+
+// builderRun is what a Configure method's body says of the calls on its
+// builder: which run every time, whether the builder escapes, and whether the
+// body may return before its end.
+type builderRun struct {
+	direct  map[ast.Node]bool
+	escaped bool
+	returns bool
+}
+
+// builderRuns reads a Configure method's body. A call runs every time if it
+// heads a statement of the body, or sits in such a statement's chain, as
+// b.Key(&C.Code).NotGenerated() does. The builder escapes if it is used other
+// than as a receiver or an argument to ant, as alias := b or a helper of one's
+// own, which could configure the model unseen. A return or a goto in the body,
+// not in a closure, may skip what comes after it.
+func builderRuns(pass *analysis.Pass, fn *ast.FuncDecl) builderRun {
 	var builder types.Object
 
 	if params := fn.Type.Params.List; len(params) > 0 && len(params[0].Names) > 0 {
 		builder = pass.TypesInfo.Defs[params[0].Names[0]]
 	}
 
-	// A call runs every time if it heads a statement of the body, or sits in
-	// such a statement's chain, as b.Key(&C.Code).NotGenerated() does.
-	direct := map[ast.Node]bool{}
+	run := builderRun{direct: map[ast.Node]bool{}}
 
 	for _, stmt := range fn.Body.List {
 		expr, ok := stmt.(*ast.ExprStmt)
@@ -516,7 +565,7 @@ func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
 				break
 			}
 
-			direct[call] = true
+			run.direct[call] = true
 
 			selector, ok := ast.Unparen(indexed(call.Fun)).(*ast.SelectorExpr)
 			if !ok {
@@ -527,8 +576,6 @@ func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
 		}
 	}
 
-	// The builder may be used as a receiver, or handed to ant. Anything else,
-	// such as alias := b or a helper of one's own, could set the key unseen.
 	allowed := map[*ast.Ident]bool{}
 
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -554,52 +601,29 @@ func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
 		return true
 	})
 
-	var (
-		paths   []string
-		sure    = true
-		escaped bool
-		returns bool
-	)
-
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.CallExpr:
-			if field, ok := setsKey(pass, n); ok {
-				paths = append(paths, field)
-				sure = sure && direct[n]
-			}
-		case *ast.Ident:
-			if builder != nil && pass.TypesInfo.Uses[n] == builder && !allowed[n] {
-				escaped = true
-			}
+		if id, ok := n.(*ast.Ident); ok && builder != nil &&
+			pass.TypesInfo.Uses[id] == builder && !allowed[id] {
+			run.escaped = true
 		}
 
 		return true
 	})
 
-	// A return or a goto in the body, not in a closure, may come before the key
-	// is set, and skip it.
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false
 		case *ast.ReturnStmt:
-			returns = true
+			run.returns = true
 		case *ast.BranchStmt:
-			returns = returns || n.Tok == token.GOTO
+			run.returns = run.returns || n.Tok == token.GOTO
 		}
 
 		return true
 	})
 
-	switch {
-	case len(paths) == 0 && !escaped:
-		return "", false
-	case len(paths) == 1 && sure && !escaped && !returns:
-		return paths[0], true
-	}
-
-	return "", true
+	return run
 }
 
 // isAntFunc reports whether call is to a function or method of ant.
