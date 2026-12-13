@@ -167,6 +167,10 @@ func TestDecimalCompareRunsOnSQLite(t *testing.T) {
 		ids = append(ids, id)
 	}
 
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
 	if !reflect.DeepEqual(ids, []int{3}) {
 		t.Fatalf("got rows %v from %s, want [3]", ids, text)
 	}
