@@ -9,5 +9,14 @@ import (
 )
 
 func Test(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), analyzer.Analyzer, "models", "example", "dotted")
+	analysistest.Run(
+		t,
+		analysistest.TestData(),
+		analyzer.Analyzer,
+		"models",
+		"example",
+		"dotted",
+		"rawsql",
+		"renamed",
+	)
 }

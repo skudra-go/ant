@@ -155,6 +155,8 @@ func F[V any](field *V) FieldRef { return FieldRef{} }
 type ModelBuilder[T any] struct{}
 
 func (b *ModelBuilder[T]) Table(name string)               {}
+func (b *ModelBuilder[T]) View(name string)                {}
+func (b *ModelBuilder[T]) Schema(name string)              {}
 func (b *ModelBuilder[T]) Key[V any](field *V) *KeyBuilder { return nil }
 func (b *ModelBuilder[T]) CompositeKey(fields ...FieldRef) {}
 func (b *ModelBuilder[T]) NoKey()                          {}
@@ -175,3 +177,18 @@ func Begin[DB any](ctx context.Context, db *DB) (*DB, error)    { return db, nil
 func Attach[T any](ctx context.Context, h any, entity *T) error { return nil }
 func (q *Query[T]) First(ctx context.Context) (*T, error)       { return nil, nil }
 func (t *Table[T]) First(ctx context.Context) (*T, error)       { return nil, nil }
+
+type RawQuery[T any] struct{}
+
+func Raw[T any](h any, query string, args ...any) *RawQuery[T] { return nil }
+func FromRaw[T any](h any, text string, args ...any) *Query[T] { return nil }
+func (r *RawQuery[T]) All(ctx context.Context) ([]T, error)    { return nil, nil }
+
+type Naming struct {
+	Table  func(string) string
+	Column func(string) string
+}
+
+type Option func()
+
+func WithNaming(naming Naming) Option { return nil }
