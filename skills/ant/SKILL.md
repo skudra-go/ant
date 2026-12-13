@@ -588,4 +588,6 @@ without a database.
   catches wrong-model and non-probe pointers, wrong key types, changes saved
   through a context that did not load them, and columns of a raw PostgreSQL
   `SELECT` in `ant.Raw` that no model maps. Install it with
-  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`.
+  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`. A
+  project whose `.golangci.yml` enables `antvet` runs it with its `custom-gcl`
+  (`./custom-gcl run ./...`) instead.

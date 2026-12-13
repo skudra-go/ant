@@ -1,0 +1,8 @@
+# Builds a golangci-lint that holds antvet from this checkout. CI passes
+# --version with the golangci-lint it installs; keep this one in step with it.
+version: v2.15.0
+name: custom-gcl
+plugins:
+  - module: github.com/skudra-go/ant/tools/antvet
+    import: github.com/skudra-go/ant/tools/antvet/plugin
+    path: ../..

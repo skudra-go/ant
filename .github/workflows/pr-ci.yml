@@ -179,6 +179,60 @@ jobs:
           path: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
+  # antvet-plugin builds golangci-lint with antvet's module plugin, at the
+  # version the golangci job installs, runs it on the sample module in
+  # tools/antvet/plugin/testdata, and checks that it reports the lines marked
+  # with a want comment, and nothing else. Then it runs the antvet action from
+  # this checkout on the sample's package that has no reports. Not required:
+  # golangci-lint custom clones golangci-lint from GitHub, and a failed clone
+  # should not block a merge.
+  antvet-plugin:
+    needs: vet
+    if: ${{ !cancelled() && needs.vet.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: go
+        uses: ./.github/actions/setup-go
+        with:
+          key: antvet-plugin
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15
+          install-only: true
+          skip-cache: true
+      - name: golangci-lint with antvet
+        shell: bash
+        working-directory: tools/antvet/plugin/testdata
+        run: |
+          golangci-lint custom --version "v$(golangci-lint version --short)" --destination "$RUNNER_TEMP"
+
+          issues=$RUNNER_TEMP/issues.json
+          "$RUNNER_TEMP/custom-gcl" run --issues-exit-code=0 --output.json.path="$issues" ./...
+
+          want=$(grep -n '// want `' shop/shop.go | cut -d: -f1 | sort -n)
+          got=$(jq -r '.Issues[] | "\(.FromLinter) \(.Pos.Filename) \(.Pos.Line)"' "$issues" | sort -k3n)
+          expected=$(sed 's|^|antvet shop/shop.go |' <<<"$want")
+
+          if [ "$got" != "$expected" ]; then
+            echo "custom-gcl reported:"
+            echo "$got"
+            echo "and the want comments expect:"
+            echo "$expected"
+            exit 1
+          fi
+      - name: antvet action
+        uses: ./tools/antvet
+        with:
+          working-directory: tools/antvet/plugin/testdata
+          packages: ./models
+      # Only main saves its caches, which pull requests then start from.
+      - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.go.outputs.paths }}
+          key: ${{ steps.go.outputs.key }}
+
   # Runs on every build, between Dependabot's weekly runs: fails on a
   # vulnerability the code reaches, and lists outdated direct dependencies in
   # the run summary. Not required, so a new advisory does not block unrelated PRs.
