@@ -553,6 +553,8 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] `go vet` analyzer that flags non-probe field pointers: module `tools/antvet`
 - [x] Analyzer check for probes from the wrong model
 - [x] Analyzer check for mismatched `Find` key types
+- [x] Analyzer check of raw SQL: a column of a constant PostgreSQL `SELECT` in `ant.Raw` or `ant.FromRaw` that no model maps (#522)
+  - Not yet: `RawFile`, whether the columns fill `T`, other statements and dialects. Decision 221 says why.
 - [x] Fixtures in `anttest`: `anttest.Load(t, db, fs)`
 - [x] Factories in `anttest`: `anttest.Factory[T]`
 - [x] Factory states and overrides
