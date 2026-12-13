@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
@@ -335,6 +336,84 @@ func ILike[V any, P ~string](
 	pattern P,
 ) Cond {
 	return compare(field, qb.OpILike, string(pattern))
+}
+
+// likeEscape is the escape character of Contains, StartsWith and EndsWith. It
+// is written as an ESCAPE clause on every database, since the default differs:
+// a backslash on PostgreSQL and MySQL, none on SQLite and SQL Server. A
+// backslash is avoided for the same reason.
+const likeEscape = '!'
+
+// likeSpecial are the characters a LIKE pattern gives a meaning: the
+// wildcards, SQL Server's character classes, and the escape itself.
+const likeSpecial = "%_[!"
+
+// literalLike returns text as a LIKE pattern that matches only text itself.
+func literalLike(text string) string {
+	if !strings.ContainsAny(text, likeSpecial) {
+		return text
+	}
+
+	var b strings.Builder
+
+	b.Grow(len(text) + 4)
+
+	for _, r := range text {
+		if strings.ContainsRune(likeSpecial, r) {
+			b.WriteRune(likeEscape)
+		}
+
+		b.WriteRune(r)
+	}
+
+	return b.String()
+}
+
+// literal is a LIKE or ILIKE of a pattern built around text, which matches as
+// written.
+func literal[V any](field *V, op qb.Op, prefix, text, suffix string) Cond {
+	c := compare(field, op, prefix+literalLike(text)+suffix)
+	if compared, ok := c.node.(qb.Compare); ok {
+		compared.Escape = likeEscape
+		c.node = compared
+	}
+
+	return c
+}
+
+// Contains matches rows where field contains text as written: a %, _ or any
+// other character in text matches only itself, so text can come straight from
+// a search box. Like(field, "%"+text+"%") would read those as wildcards. The
+// field is a text column of any Go type, and a NULL one matches nothing.
+// Whether case matters is up to the column's collation, as with Like.
+func Contains[V any, S ~string](field *V, text S) Cond {
+	return literal(field, qb.OpLike, "%", string(text), "%")
+}
+
+// StartsWith matches rows where field starts with text, as written. See
+// Contains.
+func StartsWith[V any, S ~string](field *V, text S) Cond {
+	return literal(field, qb.OpLike, "", string(text), "%")
+}
+
+// EndsWith matches rows where field ends with text, as written. See Contains.
+func EndsWith[V any, S ~string](field *V, text S) Cond {
+	return literal(field, qb.OpLike, "%", string(text), "")
+}
+
+// IContains is Contains ignoring case, as ILike is Like.
+func IContains[V any, S ~string](field *V, text S) Cond {
+	return literal(field, qb.OpILike, "%", string(text), "%")
+}
+
+// IStartsWith is StartsWith ignoring case.
+func IStartsWith[V any, S ~string](field *V, text S) Cond {
+	return literal(field, qb.OpILike, "", string(text), "%")
+}
+
+// IEndsWith is EndsWith ignoring case.
+func IEndsWith[V any, S ~string](field *V, text S) Cond {
+	return literal(field, qb.OpILike, "%", string(text), "")
 }
 
 // AnyOf matches rows where at least one of fields equals v.

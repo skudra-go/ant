@@ -1869,6 +1869,16 @@ var operators = map[qb.Op]string{
 	qb.OpILike: " ILIKE ",
 }
 
+// escape writes a LIKE's ESCAPE clause. The character is ant's own, set by
+// the root's literal matches, never a caller's text.
+func (r *renderer) escape(c rune) {
+	if c == 0 {
+		return
+	}
+
+	r.write(" ESCAPE '" + string(c) + "'")
+}
+
 func (r *renderer) cond(c qb.Cond) {
 	switch c := c.(type) {
 	case qb.Compare:
@@ -1878,6 +1888,7 @@ func (r *renderer) cond(c qb.Cond) {
 			r.write(") LIKE LOWER(")
 			r.expr(c.Right)
 			r.write(")")
+			r.escape(c.Escape)
 
 			return
 		}
@@ -1894,6 +1905,8 @@ func (r *renderer) cond(c qb.Cond) {
 		} else {
 			r.expr(c.Right)
 		}
+
+		r.escape(c.Escape)
 	case qb.In:
 		r.in(c)
 	case qb.Between:
