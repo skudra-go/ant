@@ -114,8 +114,47 @@ func configureMixins(model *meta.Model) {
 // builderSetup is implemented by every ModelBuilder instantiation.
 type builderSetup interface {
 	start(*meta.Model)
+	embed(*meta.Model, string)
 	result() error
 	entity() reflect.Type
+}
+
+// configureBases runs the Configure of each struct t embeds, at any depth, on
+// model, the innermost first, so each can say once what every model that
+// embeds it shares, such as a key generator (#341). path is t's Go path in the
+// model, "" for the model itself.
+func configureBases(model *meta.Model, t reflect.Type, path string) error {
+	var errs []error
+
+	for sf := range t.Fields() {
+		if !sf.Anonymous || sf.Type.Kind() != reflect.Struct {
+			continue
+		}
+
+		at := sf.Name
+		if path != "" {
+			at = path + "." + sf.Name
+		}
+
+		errs = append(errs, configureBases(model, sf.Type, at))
+
+		method, ok := reflect.PointerTo(sf.Type).MethodByName("Configure")
+		if !ok {
+			continue
+		}
+
+		// A Configure the base itself promotes from deeper down ran above.
+		setup, ok := configurer(sf.Type, method.Type, true)
+		if !ok {
+			continue
+		}
+
+		setup.embed(model, at)
+		method.Func.Call([]reflect.Value{reflect.New(sf.Type), reflect.ValueOf(setup)})
+		errs = append(errs, setup.result())
+	}
+
+	return errors.Join(errs...)
 }
 
 // configureModel runs a model's Configure method once. It finds the method by
@@ -125,6 +164,10 @@ func configureModel(model *meta.Model) {
 		applyConventions(model)
 		configureMixins(model)
 
+		if err := configureBases(model, model.Type, ""); err != nil {
+			return err
+		}
+
 		method, ok := reflect.PointerTo(model.Type).MethodByName("Configure")
 		if !ok {
 			return nil
@@ -132,11 +175,9 @@ func configureModel(model *meta.Model) {
 
 		setup, ok := configurer(model.Type, method.Type, true)
 
-		// One the model gets from a struct it embeds is run as it always was.
+		// One the model gets from a struct it embeds ran with the bases.
 		if !ok && promoted(model.Type, method.Type) {
-			if setup, ok = configurer(model.Type, method.Type, false); !ok {
-				return nil
-			}
+			return nil
 		}
 
 		if !ok {
@@ -204,12 +245,24 @@ func promoted(model, method reflect.Type) bool {
 }
 
 // ModelBuilder collects configuration for model E. Errors surface from Open.
+//
+// A struct that models embed can have a Configure of its own, which runs on
+// every model that embeds it, before the model's, with its probe fields
+// standing for the model's: a base struct can carry its key generator, column
+// types and rules once.
 type ModelBuilder[E any] struct {
 	model *meta.Model
 	err   error
+	// at is the Go path of E in model when E is a struct model embeds, and
+	// its Configure runs for model; "" when E is the model.
+	at string
 }
 
 func (b *ModelBuilder[E]) start(model *meta.Model) { b.model = model }
+
+func (b *ModelBuilder[E]) embed(model *meta.Model, at string) {
+	b.model, b.at = model, at
+}
 
 func (b *ModelBuilder[E]) result() error { return b.err }
 
@@ -272,12 +325,34 @@ func (b *ModelBuilder[E]) keyField(ref FieldRef) *meta.Field {
 	}
 
 	if ref.model != b.model {
+		if f := b.embedded(ref); f != nil {
+			return f
+		}
+
 		b.fail(wrongField(ref.field, ref.model, b.model))
 
 		return nil
 	}
 
 	return ref.field
+}
+
+// embedded resolves a probe field of the struct E, when E's Configure runs for
+// a model that embeds it, to the model's own field at the same path.
+func (b *ModelBuilder[E]) embedded(ref FieldRef) *meta.Field {
+	if b.at == "" || ref.model.Type != reflect.TypeFor[E]() {
+		return nil
+	}
+
+	name := b.at + "." + ref.field.Name
+
+	for _, f := range b.model.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+
+	return nil
 }
 
 // Key sets the primary key. An integer key is database-generated unless

@@ -1,6 +1,7 @@
 package model_definition
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -59,12 +60,30 @@ type Gizmo struct {
 	Name string
 }
 
+// hidden is an unexported base, whose exported fields are promoted all the same.
+type hidden struct {
+	Code string
+}
+
+var hiddens = ant.Fields[hidden]()
+
+func (hidden) Configure(b *ant.ModelBuilder[hidden]) {
+	ant.GenerateKey(b, &hiddens.Code, func() string { return "c-" + uuid.NewString() })
+}
+
+// Sprocket embeds the unexported base.
+type Sprocket struct {
+	hidden
+	Name string
+}
+
 // BaseConfigureDB holds models whose key comes from an embedded base.
 type BaseConfigureDB struct {
 	ant.Context
-	Gadgets ant.Table[Gadget]
-	Widgets ant.Table[Widget]
-	Gizmos  ant.Table[Gizmo]
+	Gadgets   ant.Table[Gadget]
+	Widgets   ant.Table[Widget]
+	Gizmos    ant.Table[Gizmo]
+	Sprockets ant.Table[Sprocket]
 }
 
 // A base struct's Configure runs on every model that embeds it, with its probe
@@ -92,6 +111,10 @@ func TestConformanceBaseStructConfigure(t *testing.T) {
 		gizmo := &Gizmo{Name: "z"}
 		require.NoError(t, db.Gizmos.Insert(ctx, gizmo))
 		require.Len(t, gizmo.ID, 36)
+
+		sprocket := &Sprocket{Name: "s"}
+		require.NoError(t, db.Sprockets.Insert(ctx, sprocket))
+		require.True(t, strings.HasPrefix(sprocket.Code, "c-"), sprocket.Code)
 
 		found, err := db.Gizmos.Find(ctx, gizmo.ID)
 		require.NoError(t, err)
