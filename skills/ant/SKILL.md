@@ -123,7 +123,10 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
 ## Models
 
 - Table names are the struct name in snake case, plural: `OrderItem` is
-  `order_items`. Columns are snake case: `UserID` is `user_id`.
+  `order_items`. Columns are snake case: `UserID` is `user_id`, `MediaIDs` is
+  `media_ids`, `IPv4Address` is `ipv4_address`. A generic model drops the
+  packages of its type arguments: `Revision[models.Order]` is
+  `revision_orders`.
 - A field named `ID` is the primary key. A zero integer key means "generate one",
   and the database's key is copied back after an insert. A key of another type,
   such as `uuid.UUID` or `string`, is yours to fill: set it, generate it in
