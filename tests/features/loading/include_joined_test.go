@@ -61,7 +61,7 @@ func TestIncludeJoined(t *testing.T) {
 		t.Run("the join is in one statement", func(t *testing.T) {
 			text, _, err := db.Posts.IncludeJoined(&Posts.User).ToSQL()
 			require.NoError(t, err)
-			require.Contains(t, text, `LEFT JOIN "users" AS "ant_joined0"`)
+			require.Regexp(t, "LEFT JOIN [`\"\\[]users[`\"\\]] AS [`\"\\[]ant_joined0", text)
 		})
 
 		// A nil relation means not loaded, so where the join cannot be read
@@ -125,15 +125,10 @@ func TestIncludeJoinedTracked(t *testing.T) {
 
 		require.NoError(t, db.SaveChanges(ctx))
 
-		var age int
-		require.NoError(
-			t,
-			db.DB().
-				QueryRowContext(ctx, "SELECT age FROM users WHERE id = $1", alice.ID).
-				Scan(&age),
-		)
+		age, err := ant.Raw[int](db, "SELECT age FROM users WHERE id = ?", alice.ID).First(ctx)
+		require.NoError(t, err)
 
-		require.Equal(t, 50, age)
+		require.Equal(t, 50, *age)
 	})
 }
 

@@ -19,7 +19,8 @@ import (
 // DryRun runs real code in a transaction, shows every statement, and leaves
 // nothing behind.
 func TestDryRun(t *testing.T) {
-	fixture.RunTracked(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target, ant.WithTracking(true))
 		ctx := t.Context()
 		statements, err := ant.DryRun(ctx, db, func(tx *fixture.AppDB) error {
 			return tx.Users.Insert(ctx, &fixture.User{Name: "Temp", Email: "temp@example.com"})
@@ -28,10 +29,21 @@ func TestDryRun(t *testing.T) {
 
 		// A save inside a transaction goes in a savepoint, so that a failed one
 		// leaves the transaction usable.
-		require.Len(t, statements, 3)
-		require.Equal(t, "SAVEPOINT ant_sp_1", statements[0].SQL)
-		require.Contains(t, statements[1].SQL, `INSERT INTO "users"`)
-		require.Equal(t, "RELEASE SAVEPOINT ant_sp_1", statements[2].SQL)
+		// SQL Server has no RELEASE: its savepoint just ends with the transaction.
+		if target.Name == "sqlserver" {
+			require.Len(t, statements, 2)
+			require.Equal(t, "SAVE TRANSACTION ant_sp_1", statements[0].SQL)
+		} else {
+			require.Len(t, statements, 3)
+			require.Equal(t, "SAVEPOINT ant_sp_1", statements[0].SQL)
+			require.Equal(t, "RELEASE SAVEPOINT ant_sp_1", statements[2].SQL)
+		}
+
+		require.Contains(
+			t,
+			statements[1].SQL,
+			"INSERT INTO "+target.Dialect.Quote("users"),
+		)
 
 		count, err := db.Users.Count(ctx)
 		require.NoError(t, err)
@@ -161,7 +173,13 @@ func TestDetailedErrors(t *testing.T) {
 			alice, _, _ := fixture.Seed(t, db)
 			err := db.Users.Insert(ctx, &fixture.User{Name: "Dup", Email: alice.Email})
 			require.True(t, ant.IsUniqueViolation(err), "the driver's error is still there")
-			require.Contains(t, ant.FailedSQL(err), `INSERT INTO "users"`)
+
+			require.Contains(
+				t,
+				ant.FailedSQL(err),
+				"INSERT INTO "+target.Dialect.Quote("users"),
+			)
+
 			require.NotContains(t, err.Error(), "INSERT", "not in the message unless asked")
 		})
 

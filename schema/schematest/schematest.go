@@ -13,7 +13,8 @@
 // Run walks through the changes a model goes through, from creating tables to
 // changing a column's type, and for each one writes the migration with the
 // dialect's DDL, runs it as migrate up does, and checks that the rows kept
-// their values. With an Inspector, it also reads the database back and checks
+// their values. Then it takes a table with rows through sequences of changes
+// picked at random from fixed seeds, checking the same after each. With an Inspector, it also reads the database back and checks
 // that drift finds nothing: what the DDL made is what the models describe.
 // Then it checks the Runner's parts that up and status use: splitting a file,
 // the migration lock, quoting a value, and telling a missing table.
@@ -136,6 +137,8 @@ func Run(t *testing.T, d *schema.Dialect, db *sql.DB, options ...Option) {
 			t.Run(s.name, func(t *testing.T) { k.with(t).scenario(s) })
 		}
 	})
+
+	t.Run("random changes", func(t *testing.T) { k.with(t).walks() })
 
 	t.Run("runner", func(t *testing.T) { k.with(t).runner() })
 

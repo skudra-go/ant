@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"time"
 
@@ -848,9 +849,10 @@ func (t *txState) abort(ctx context.Context) {
 // conflict, up to n runs in all, waiting a little longer each time. f must be safe
 // to run again, so it should not change anything outside the database. The
 // rollback of a failed attempt forgets what it loaded or added, as every
-// rollback does, so the next attempt reads its rows afresh; what was tracked
-// before the transaction stays, with any change made to it, so f should load
-// what it changes. For this call
+// rollback does, so the next attempt reads its rows afresh. An entity tracked
+// before the transaction gets back the values it held when the failed attempt
+// began, so an edit f makes to it is made once, not once per attempt. For this
+// call
 // it replaces the policy of WithRetry, which the other options leave in force,
 // and f runs once for an n below 2.
 func Attempts(n int) TxOption { return func(o *txOptions) { o.attempts = max(n, 1) } }
@@ -909,6 +911,16 @@ func (c *Context) Tx[DB any](ctx context.Context, f func(tx *DB) error, options 
 	}
 
 	for attempt := 1; ; attempt++ {
+		// An entity tracked before the transaction keeps what f changes in it,
+		// so the values it holds are put back before a retry: kept, f run again
+		// added to them twice (#149). Only an attempt that can be retried needs
+		// them.
+		var held []heldEntity
+
+		if attempt < o.attempts {
+			held = hold(s.tracker)
+		}
+
 		// The rollback of a failed attempt forgets what it brought into the
 		// tracker, so f, run again, loads and adds afresh: kept, the next
 		// attempt would read the instances it changed, and insert what it
@@ -918,10 +930,40 @@ func (c *Context) Tx[DB any](ctx context.Context, f func(tx *DB) error, options 
 			return err
 		}
 
+		for _, h := range held {
+			h.value.Set(h.was)
+		}
+
 		if waited := backoff(ctx, attempt); waited != nil {
 			return errors.Join(err, waited)
 		}
 	}
+}
+
+// heldEntity is a tracked entity's value as an attempt found it.
+type heldEntity struct {
+	value, was reflect.Value
+}
+
+// hold copies the value of each entity tracker holds, to put back before a
+// retry. A copy is shallow: a slice or map the entity holds is shared, so an
+// append to a slice is taken back, and a change to an element in place is not.
+func hold(tracker *track.Tracker) []heldEntity {
+	if tracker == nil {
+		return nil
+	}
+
+	entries := tracker.Entries()
+	held := make([]heldEntity, 0, len(entries))
+
+	for _, e := range entries {
+		value := reflect.NewAt(e.Model.Type, e.Entity).Elem()
+		was := reflect.New(e.Model.Type).Elem()
+		was.Set(value)
+		held = append(held, heldEntity{value, was})
+	}
+
+	return held
 }
 
 // backoff waits a little longer each attempt, with jitter, so that two conflicting

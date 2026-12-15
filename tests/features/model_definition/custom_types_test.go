@@ -24,8 +24,19 @@ func (m Money) Value() (driver.Value, error) {
 }
 
 func (m *Money) Scan(src any) error {
-	text, ok := src.(string)
-	if !ok {
+	// The drivers give a decimal as text, bytes or a float.
+	var text string
+
+	switch v := src.(type) {
+	case string:
+		text = v
+	case []byte:
+		text = string(v)
+	case int64:
+		text = strconv.FormatInt(v, 10) + ".00"
+	case float64:
+		text = strconv.FormatFloat(v, 'f', 2, 64)
+	default:
 		return fmt.Errorf("money: unexpected %T", src)
 	}
 
@@ -57,6 +68,13 @@ type Invoice struct {
 	Total    Money  // a struct, but one that is a single column
 	Discount *Money // a pointer to it is nullable
 	Status   Status
+}
+
+// Configure gives the columns of a type ant cannot guess the type the
+// PostgreSQL DDL of the test gives them.
+func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) {
+	b.Column(&Invoices.Total).Type("numeric(10, 2)")
+	b.Column(&Invoices.Discount).Type("numeric(10, 2)")
 }
 
 type InvoiceDB struct {

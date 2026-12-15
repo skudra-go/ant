@@ -34,14 +34,14 @@ func TestDelete(t *testing.T) {
 		t.Run("a foreign key failure is the database's error", func(t *testing.T) {
 			_, err := ant.Raw[any](
 				db,
-				`CREATE TABLE notes (user_id BIGINT REFERENCES users (id))`,
+				`CREATE TABLE notes (user_id BIGINT, FOREIGN KEY (user_id) REFERENCES users (id))`,
 			).Exec(ctx)
 			require.NoError(t, err)
-			_, err = ant.Raw[any](db, `INSERT INTO notes VALUES ($1)`, bob.ID).Exec(ctx)
+			_, err = ant.Raw[any](db, `INSERT INTO notes VALUES (?)`, bob.ID).Exec(ctx)
 			require.NoError(t, err)
 
 			_, err = db.Users.Where(ant.Eq(&Users.ID, bob.ID)).Delete(ctx)
-			require.ErrorContains(t, err, "foreign key")
+			require.True(t, ant.IsForeignKeyViolation(err), "got %v", err)
 		})
 	})
 }

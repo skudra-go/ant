@@ -13,7 +13,8 @@ import (
 // A session is a cheap context with its own tracker, for one unit of work such
 // as one web request.
 func TestSessions(t *testing.T) {
-	fixture.RunTracked(t, func(t *testing.T, db *AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[AppDB](t, fixture.ManyWriters(t, target), ant.WithTracking(true))
 		alice, _, _ := fixture.Seed(t, db)
 		ctx := t.Context()
 

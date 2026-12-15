@@ -441,10 +441,10 @@ func eachField[V comparable](v V, fields []*V) []Cond {
 // The field is a time of any Go type, such as a time.Time, a *time.Time, an
 // sql.Null[time.Time] or ant.DeletedAt, and a NULL one matches nothing, here
 // and in Future and Today.
-func Past[V any](field *V) Cond { return Col(field).LtExpr(SQL[V]("CURRENT_TIMESTAMP")) }
+func Past[V any](field *V) Cond { return Col(field).LtExpr(Expr[V]{node: qb.Now{}}) }
 
 // Future matches rows where a time column is after the database's current time.
-func Future[V any](field *V) Cond { return Col(field).GtExpr(SQL[V]("CURRENT_TIMESTAMP")) }
+func Future[V any](field *V) Cond { return Col(field).GtExpr(Expr[V]{node: qb.Now{}}) }
 
 // Today matches rows where a time column falls on the database's current date.
 func Today[V any](field *V) Cond {

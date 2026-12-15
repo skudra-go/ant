@@ -225,10 +225,12 @@ func state(err error) string {
 		return "22007"
 	case 1366, 1367: // incorrect value for column or type
 		return "22P02"
-	case 1205: // lock wait timeout
+	case 1205, 3572: // lock wait timeout; MySQL's NOWAIT on a locked row (#437)
 		return "55P03"
 	case 1213:
 		return "40P01"
+	case 1792: // a write in a read-only transaction
+		return "25006"
 	case 1146:
 		return "42P01"
 	case 1020:

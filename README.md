@@ -231,7 +231,6 @@ PostgreSQL gets every feature first. [Databases](https://skudra.net/reference/da
 ## What's missing
 
 - Migrations off PostgreSQL lack what each database lacks: MySQL and MariaDB cannot run a migration that changes tables in a transaction, SQLite rebuilds a table for most column changes, and [Databases](https://skudra.net/reference/databases) lists the rest.
-- The full test suite runs on PostgreSQL only. The other databases run a smaller one, so expect more rough edges there.
 - ant is pre-1.0, so the API can still change. Each release lists its breaking changes.
 
 The [roadmap](docs/ROADMAP.md) lists what's planned, and why some items were skipped.

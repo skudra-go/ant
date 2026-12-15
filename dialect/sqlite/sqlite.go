@@ -38,6 +38,23 @@ var syntax = dialect.Syntax{
 	UntypedValues: true,
 	NoEnumTypes:   true,
 	UTCTimes:      true,
+	// The layout SQLite's date(), julianday() and strftime() read, and the one
+	// the driver writes with _time_format=sqlite. Without it the driver wrote
+	// Go's time.String, which they read as NULL (#216).
+	TimeLayout: timeLayout,
+	// CURRENT_TIMESTAMP has whole seconds, which as text sorts before a time
+	// stored in the same second with its fraction, so Past missed a row
+	// written a moment ago (#216).
+	Now: "strftime('%Y-%m-%d %H:%M:%f+00:00', 'now')",
+	// A NUMERIC column keeps a decimal as a REAL, which holds 15 significant
+	// digits for sure (#460).
+	DecimalDigits: 15,
+	// SQLite has no TRUNCATE; a DELETE with no WHERE empties the table as fast.
+	// A DELETE would cascade where TRUNCATE is refused, so the tables that
+	// refer to it are looked for first.
+	Truncate: "DELETE FROM ",
+	Referrers: `SELECT DISTINCT m.name FROM sqlite_schema AS m, pragma_foreign_key_list(m.name) AS f
+		WHERE m.type = 'table' AND lower(f."table") = lower(?1) AND m.name <> ?1 ORDER BY m.name`,
 	MaxParameters: 32766,
 	// A statement on the connection steps its own cursor, beside the open one.
 	RunsWhileStreaming: true,
@@ -45,6 +62,10 @@ var syntax = dialect.Syntax{
 	PlainValues:        true,
 	CastNumeric:        true,
 }
+
+// timeLayout is how ant writes a time on SQLite, in UTC: the layout SQLite's own
+// date functions read, the same as the driver's _time_format=sqlite.
+const timeLayout = "2006-01-02 15:04:05.999999999-07:00"
 
 func (impl) Name() string       { return "sqlite" }
 func (impl) DriverName() string { return "sqlite" }

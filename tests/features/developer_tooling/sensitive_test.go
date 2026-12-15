@@ -40,13 +40,11 @@ func TestSensitiveFields(t *testing.T) {
 
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
-		_, err := target.DB.ExecContext(ctx, ddl)
-		require.NoError(t, err)
 
 		var logs bytes.Buffer
 
 		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		db := fixture.Open[AccountDB](t, target, ant.WithLogger(logger, ant.LogValues()))
+		db := fixture.OpenWith[AccountDB](t, target, ddl, ant.WithLogger(logger, ant.LogValues()))
 
 		account := &Account{Name: "visible-name", Password: "hunter2"}
 		require.NoError(t, db.Accounts.Insert(ctx, account))
@@ -60,7 +58,7 @@ func TestSensitiveFields(t *testing.T) {
 			),
 		)
 
-		_, err = db.Accounts.Where(ant.Eq(&Accounts.ID, account.ID)).
+		_, err := db.Accounts.Where(ant.Eq(&Accounts.ID, account.ID)).
 			Update(ctx, ant.Set(&Accounts.Password, "hunter5"))
 		require.NoError(t, err)
 		found, err := db.Accounts.Where(ant.Eq(&Accounts.Password, "hunter5")).First(ctx)
@@ -113,13 +111,11 @@ func TestSensitiveValuesEverywhere(t *testing.T) {
 
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
-		_, err := target.DB.ExecContext(ctx, ddl)
-		require.NoError(t, err)
 
 		var logs bytes.Buffer
 
 		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		db := fixture.Open[AccountDB](t, target, ant.WithLogger(logger, ant.LogValues()))
+		db := fixture.OpenWith[AccountDB](t, target, ddl, ant.WithLogger(logger, ant.LogValues()))
 
 		a := &Account{Name: "a", Password: "secret-a"}
 		require.NoError(
@@ -140,7 +136,7 @@ func TestSensitiveValuesEverywhere(t *testing.T) {
 			},
 			"Func of the column": func(s string) error {
 				_, err := db.Accounts.Where(
-					ant.Func[int]("STRPOS", ant.Col(&Accounts.Password), s).Gt(0),
+					ant.Func[string]("COALESCE", ant.Col(&Accounts.Password), s).Eq("x"),
 				).All(ctx)
 
 				return err

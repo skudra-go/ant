@@ -115,8 +115,14 @@ func TestSaveChangesStatements(t *testing.T) {
 		rec.reset()
 		require.NoError(t, session.SaveChanges(ctx))
 		require.Len(t, rec.statements(), 1)
-		require.Contains(t, rec.statements()[0], `"age"`)
-		require.NotContains(t, rec.statements()[0], `"name"`, "only the changed column")
+		require.Contains(t, rec.statements()[0], db.Dialect().Quote("age"))
+
+		require.NotContains(
+			t,
+			rec.statements()[0],
+			db.Dialect().Quote("name"),
+			"only the changed column",
+		)
 	})
 }
 

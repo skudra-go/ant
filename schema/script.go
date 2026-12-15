@@ -40,7 +40,11 @@ func Backfill(d *Dialect, p *Plan) {
 			continue
 		}
 
-		add.Backfill = d.Types.Zero(d, add.Column.Type)
+		add.Backfill = add.Column.Fill
+
+		if add.Backfill == "" {
+			add.Backfill = d.Types.Zero(d, add.Column.Type)
+		}
 
 		values := p.values[add.Column.Type]
 		if len(values) == 0 {

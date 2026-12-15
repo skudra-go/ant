@@ -15,7 +15,9 @@ var Labels = ant.Fields[label]()
 
 // Expressions compute values in SQL, with their Go type checked.
 func TestExpressions(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
+
 		fixture.Seed(t, db)
 		ctx := t.Context()
 		bob := db.Users.Where(ant.Eq(&Users.Name, "Bob"))
@@ -49,8 +51,11 @@ func TestExpressions(t *testing.T) {
 		t.Run("SQL mixes columns and bound values", func(t *testing.T) {
 			require.Equal(
 				t,
-				"Bob/x",
-				text(t, ant.SQL[string]("? || ?", ant.Col(&Users.Name), "/x")),
+				"x",
+				text(
+					t,
+					ant.SQL[string]("COALESCE(NULLIF(?, ?), ?)", ant.Col(&Users.Name), "Bob", "x"),
+				),
 			)
 		})
 
@@ -58,12 +63,13 @@ func TestExpressions(t *testing.T) {
 			require.Equal(
 				t,
 				"'); DROP TABLE users; --",
-				text(t, ant.SQL[string]("?::text", "'); DROP TABLE users; --")),
+				text(t, ant.SQL[string]("?", "'); DROP TABLE users; --")),
 			)
 		})
 
 		t.Run("Collate", func(t *testing.T) {
-			got, err := db.Users.Order(ant.Collate(&Users.Name, "C").Desc()).First(ctx)
+			got, err := db.Users.Order(ant.Collate(&Users.Name, binaryCollation(target)).Desc()).
+				First(ctx)
 			require.NoError(t, err)
 			require.Equal(t, "Carol", got.Name)
 		})

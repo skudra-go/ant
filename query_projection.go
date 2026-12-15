@@ -260,7 +260,7 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 		}
 	}
 
-	if err := r.rows.Scan(r.dest...); err != nil {
+	if err := scan.Scan(r.rows, r.dest...); err != nil {
 		return nil, err
 	}
 
@@ -359,7 +359,7 @@ func (p *Projection[R]) open(ctx context.Context) (*sql.Rows, func() (R, error),
 
 	read, err := p.reader(rows)
 	if err != nil {
-		return nil, nil, joinCleanup(err, rows.Close())
+		return nil, nil, closeRows(rows, err)
 	}
 
 	return rows, read, nil
@@ -371,7 +371,7 @@ func (p *Projection[R]) All(ctx context.Context) (out []R, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	out = []R{}
 
@@ -384,7 +384,7 @@ func (p *Projection[R]) All(ctx context.Context) (out []R, err error) {
 		out = append(out, v)
 	}
 
-	return out, rows.Err()
+	return out, rowsErr(rows)
 }
 
 // First returns the first projected row, or ErrNotFound.
@@ -421,7 +421,10 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 
 			return
 		}
-		defer rows.Close()
+
+		var failed error
+
+		defer func() { _ = closeRows(rows, failed) }()
 
 		// As in Query.Each, the connection streams until the loop ends.
 		on := p.state.streamsOf(ctx)
@@ -432,6 +435,7 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 		for rows.Next() {
 			v, err := read()
 			if err != nil {
+				failed = err
 				yield(zero, err)
 
 				return
@@ -442,7 +446,7 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 			}
 		}
 
-		if err := rows.Err(); err != nil {
+		if err := rowsErr(rows); err != nil {
 			yield(zero, err)
 		}
 	}

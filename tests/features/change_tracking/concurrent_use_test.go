@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -376,6 +377,8 @@ func TestConcurrentUse(t *testing.T) {
 		// The rollback is reversed after a newer insert of the same entity: the
 		// newer write stands, so the next save does not insert the row twice.
 		t.Run("a late rollback leaves a newer write alone", func(t *testing.T) {
+			fixture.SuppliedKeys(t, target)
+
 			dan := &User{Name: "Dan", Email: "dan.late@example.com"}
 			require.NoError(t, ant.Add(ctx, db, dan))
 
@@ -423,6 +426,10 @@ func TestConcurrentUse(t *testing.T) {
 		// rollback waits for the newer write, and once that rolls back too, the
 		// entity is new again, so the next save inserts it once.
 		t.Run("two late rollbacks of one insert leave it pending", func(t *testing.T) {
+			fixture.SuppliedKeys(t, target)
+
+			fixture.TwoWriters(t, target)
+
 			eve := &User{Name: "Eve", Email: "eve.twice@example.com"}
 			require.NoError(t, ant.Add(ctx, db, eve))
 
@@ -555,6 +562,8 @@ func TestConcurrentUse(t *testing.T) {
 		// newer deletion to end, and once that one rolls back too, the row is
 		// back, and so is the removal the older transaction saved.
 		t.Run("two deletions that roll back, oldest first, keep the removal", func(t *testing.T) {
+			fixture.TwoWriters(t, target)
+
 			vic := &User{Name: "Vic", Email: "vic.late@example.com"}
 			require.NoError(t, db.Users.Insert(ctx, vic))
 
@@ -1163,29 +1172,44 @@ func TestConcurrentUseWithTrackingOff(t *testing.T) {
 		)
 
 		ops := []struct {
-			name string
-			op   func(ctx context.Context) error
+			name  string
+			op    func(ctx context.Context) error
+			needs []dialect.Feature
 		}{
-			{"Insert", func(ctx context.Context) error {
-				return db.Users.Insert(ctx, &User{Name: "Fay", Email: "fay@example.com"})
-			}},
-			{"Upsert", func(ctx context.Context) error {
-				_, err := db.Users.Upsert(
-					ctx,
-					&User{Name: "Gus", Email: "gus@example.com"},
-					ant.OnConflict(&Users.Email).DoNothing(),
-				)
+			{
+				"Insert",
+				func(ctx context.Context) error {
+					return db.Users.Insert(ctx, &User{Name: "Fay", Email: "fay@example.com"})
+				},
+				nil,
+			},
+			{
+				"Upsert",
+				func(ctx context.Context) error {
+					_, err := db.Users.Upsert(
+						ctx,
+						&User{Name: "Gus", Email: "gus@example.com"},
+						ant.OnConflict(&Users.Email).DoNothing(),
+					)
 
-				return err
-			}},
-			{"Reload", func(ctx context.Context) error { return db.Users.Reload(ctx, alice) }},
-			{"Load", func(ctx context.Context) error {
-				return db.Users.Load(ctx, &Users.Posts, alice)
-			}},
+					return err
+				},
+				[]dialect.Feature{dialect.OnConflict},
+			},
+			{"Reload", func(ctx context.Context) error { return db.Users.Reload(ctx, alice) }, nil},
+			{
+				"Load",
+				func(ctx context.Context) error {
+					return db.Users.Load(ctx, &Users.Posts, alice)
+				},
+				nil,
+			},
 		}
 
 		for i, tt := range ops {
 			t.Run("while another write runs: "+tt.name, func(t *testing.T) {
+				fixture.Lacks(t, target, tt.needs...)
+
 				held := func(ctx context.Context) error {
 					return db.Users.Insert(
 						ctx,
@@ -1206,6 +1230,7 @@ func TestConcurrentRequests(t *testing.T) {
 	const requests = 64
 
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		target = fixture.ManyWriters(t, target)
 		tracked := fixture.Open[AppDB](t, target, ant.WithTracking(true))
 		untracked := fixture.Open[AppDB](t, target)
 

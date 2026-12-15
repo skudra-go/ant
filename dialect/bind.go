@@ -28,7 +28,8 @@ import (
 // comments, and dollar quotes is left alone, as are operators like @>.
 //
 // On a database whose columns keep no zone, times among the bound values are put
-// in UTC, after lists are expanded, so each element is.
+// in UTC, after lists are expanded, so each element is, and each value is bound
+// as Render binds it.
 func Bind(d Dialect, query string, args []any) (string, []any, error) {
 	text, bound, err := bind(d, query, args)
 	if err != nil || len(bound) == 0 {
@@ -37,12 +38,10 @@ func Bind(d Dialect, query string, args []any) (string, []any, error) {
 
 	out := make([]any, len(bound))
 
-	for i, a := range bound {
-		out[i] = addressed(unnameSlice(a))
+	s := SyntaxOf(d)
 
-		if SyntaxOf(d).UTCTimes {
-			out[i] = utc(out[i])
-		}
+	for i, a := range bound {
+		out[i] = boundValue(s, a)
 	}
 
 	return text, out, nil

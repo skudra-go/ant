@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -47,14 +48,19 @@ type SiteDB struct {
 	Pages    ant.Table[Page]
 	Accounts ant.Table[Account]
 	Docs     ant.Table[Doc]
+}
+
+// PgSiteDB holds Draft, whose default is PostgreSQL's function, and Account.
+type PgSiteDB struct {
+	ant.Context
 	Drafts   ant.Table[Draft]
+	Accounts ant.Table[Account]
 }
 
 func TestStringAndUUIDKeys(t *testing.T) {
 	ddl := `CREATE TABLE pages (id TEXT PRIMARY KEY, title TEXT NOT NULL);
 	        CREATE TABLE accounts (id UUID PRIMARY KEY, owner TEXT NOT NULL);
-	        CREATE TABLE docs (id UUID PRIMARY KEY, title TEXT NOT NULL);
-	        CREATE TABLE drafts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title TEXT NOT NULL)`
+	        CREATE TABLE docs (id UUID PRIMARY KEY, title TEXT NOT NULL)`
 	fixture.RunWith(t, ddl, func(t *testing.T, db *SiteDB) {
 		ctx := t.Context()
 
@@ -84,21 +90,11 @@ func TestStringAndUUIDKeys(t *testing.T) {
 			require.NotEqual(t, uuid.Nil, doc.ID)
 		})
 
-		t.Run("a uuid.UUID key from a default", func(t *testing.T) {
-			draft := &Draft{Title: "a"}
-			require.NoError(t, db.Drafts.Insert(ctx, draft))
-			require.NotEqual(t, uuid.Nil, draft.ID, "read back")
-		})
-
 		t.Run("UUID key", func(t *testing.T) {
 			require.NoError(t, db.Accounts.Insert(ctx, &Account{ID: id, Owner: "Alice"}))
 			found, err := db.Accounts.Find(ctx, id)
 			require.NoError(t, err)
 			require.Equal(t, id, found.ID)
-		})
-
-		t.Run("an invalid UUID is the database's error", func(t *testing.T) {
-			require.Error(t, db.Accounts.Insert(ctx, &Account{ID: "not-a-uuid"}))
 		})
 
 		t.Run("a key of the wrong type", func(t *testing.T) {
@@ -107,4 +103,29 @@ func TestStringAndUUIDKeys(t *testing.T) {
 			require.ErrorIs(t, err, ant.ErrKeyType)
 		})
 	})
+}
+
+// A database default fills a uuid.UUID key, and a uuid column refuses text that
+// is not a UUID.
+func TestPostgresUUIDKeys(t *testing.T) {
+	fixture.Postgres(
+		t,
+		"gen_random_uuid() and a uuid column that checks its text; the others write char(36) (decision 196)",
+		func(t *testing.T, target testdb.Target) {
+			ddl := `CREATE TABLE drafts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title TEXT NOT NULL);
+			        CREATE TABLE accounts (id UUID PRIMARY KEY, owner TEXT NOT NULL)`
+			db := fixture.OpenWith[PgSiteDB](t, target, ddl)
+			ctx := t.Context()
+
+			t.Run("a uuid.UUID key from a default", func(t *testing.T) {
+				draft := &Draft{Title: "a"}
+				require.NoError(t, db.Drafts.Insert(ctx, draft))
+				require.NotEqual(t, uuid.Nil, draft.ID, "read back")
+			})
+
+			t.Run("an invalid UUID is the database's error", func(t *testing.T) {
+				require.Error(t, db.Accounts.Insert(ctx, &Account{ID: "not-a-uuid"}))
+			})
+		},
+	)
 }

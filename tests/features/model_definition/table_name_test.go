@@ -214,10 +214,17 @@ func TestDefaultNames(t *testing.T) {
 
 	// Raw maps columns to fields by these names, so a field such as UserIDs
 	// is filled rather than silently left empty.
-	fixture.RunWith(t, "SELECT 1", func(t *testing.T, db *NamesDB) {
+	ddl := `CREATE TABLE api_keys (id BIGSERIAL PRIMARY KEY, user_ids BYTEA NOT NULL,
+		ipv4_address TEXT NOT NULL, oauth_token TEXT NOT NULL)`
+	fixture.RunWith(t, ddl, func(t *testing.T, db *NamesDB) {
+		require.NoError(t, db.Keys.Insert(
+			t.Context(),
+			&APIKey{UserIDs: []byte("x"), IPv4Address: "10.0.0.1", OAuthToken: "t"},
+		))
+
 		key, err := ant.Raw[APIKey](
 			db,
-			`SELECT 1 AS id, 'x'::bytea AS user_ids, '10.0.0.1' AS ipv4_address, 't' AS oauth_token`,
+			`SELECT id, user_ids, ipv4_address, oauth_token FROM api_keys`,
 		).First(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, []byte("x"), key.UserIDs)

@@ -70,9 +70,16 @@ const articlesDDL = `
 // than starting it again at 1, which would let a copy from long ago match. A copy
 // that carries a version only updates the row it loaded.
 func TestUpsertKeepsVersions(t *testing.T) {
-	fixture.RunTrackedWith(t, articlesDDL, func(t *testing.T, db *ArticlesDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[ArticlesDB](t, target, articlesDDL, ant.WithTracking(true))
 		ctx := t.Context()
 		onSlug := ant.OnConflict(&Articles.Slug)
+
+		// SQL Server has no ON CONFLICT; its Merge subtest still runs.
+		needUpsert := func(t *testing.T) {
+			t.Helper()
+			fixture.Lacks(t, target, dialect.OnConflict)
+		}
 
 		// seed stores a doc and moves it to version 3, as two saves would.
 		seed := func(t *testing.T, slug string) *Article {
@@ -102,6 +109,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		}
 
 		t.Run("a new row starts at 1", func(t *testing.T) {
+			needUpsert(t)
+
 			doc := &Article{Slug: "new", Title: "t"}
 			wrote, err := db.Articles.Upsert(ctx, doc, onSlug)
 			require.NoError(t, err)
@@ -127,6 +136,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 
 		for _, tt := range conflicts {
 			t.Run("an update moves it on: "+tt.name, func(t *testing.T) {
+				needUpsert(t)
+
 				slug := "update-" + tt.name
 				seed(t, slug)
 
@@ -143,6 +154,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		}
 
 		t.Run("DoNothing leaves it alone", func(t *testing.T) {
+			needUpsert(t)
+
 			seed(t, "nothing")
 
 			doc := &Article{Slug: "nothing", Title: "ignored"}
@@ -156,6 +169,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		// The copy was loaded at version 1. Starting the version again at 1
 		// would make it match, and it would save over two newer writes.
 		t.Run("a copy from version 1 cannot save after an upsert", func(t *testing.T) {
+			needUpsert(t)
+
 			first := &Article{Slug: "stale", Title: "v1"}
 			require.NoError(t, db.Articles.Insert(ctx, first))
 
@@ -180,6 +195,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		})
 
 		t.Run("a copy with a version updates only that version", func(t *testing.T) {
+			needUpsert(t)
+
 			doc := seed(t, "copy")
 
 			mine := &Article{Slug: "copy", Title: "mine", Version: doc.Version}
@@ -227,6 +244,10 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		// Without RETURNING, the row count tells whether the version let the
 		// update through.
 		t.Run("a stale copy is refused without RETURNING too", func(t *testing.T) {
+			needUpsert(t)
+
+			fixture.Lacks(t, target, dialect.ConflictWhere)
+
 			seed(t, "counted")
 
 			plain, err := ant.Wrap[ArticlesDB](noReturning{db.Dialect()}, db.DB())
@@ -245,6 +266,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		})
 
 		t.Run("a copy from a later version is refused too", func(t *testing.T) {
+			needUpsert(t)
+
 			seed(t, "ahead")
 
 			_, err := db.Articles.Upsert(
@@ -257,6 +280,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		})
 
 		t.Run("ant keeps the version, so naming it is an error", func(t *testing.T) {
+			needUpsert(t)
+
 			seed(t, "named")
 
 			for _, conflict := range []*ant.Conflict{
@@ -274,6 +299,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		})
 
 		t.Run("InsertMany with a conflict moves each version on", func(t *testing.T) {
+			needUpsert(t)
+
 			seed(t, "many-1")
 			seed(t, "many-2")
 
@@ -287,7 +314,14 @@ func TestUpsertKeepsVersions(t *testing.T) {
 				ant.WithConflict(onSlug),
 			)
 			require.NoError(t, err)
-			require.EqualValues(t, 3, n)
+
+			// MySQL and MariaDB count a row an upsert changed as two, and a row it
+			// inserted as one (docs/databases.md, "Affected rows").
+			if target.Name == "mysql" || target.Name == "mariadb" {
+				require.EqualValues(t, 5, n)
+			} else {
+				require.EqualValues(t, 3, n)
+			}
 
 			require.EqualValues(t, 4, stored(t, "many-1").Version)
 			require.EqualValues(t, 4, stored(t, "many-2").Version)
@@ -304,7 +338,17 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		// A batch fills every parameter the database takes, so moving the
 		// version on must not take one more.
 		t.Run("a full batch has no parameter to spare", func(t *testing.T) {
-			rows := make([]*Tally, 65535/3)
+			needUpsert(t)
+
+			// The most parameters a statement takes: 32766 on SQLite, 65535 on
+			// PostgreSQL, MySQL and MariaDB (docs/databases.md, "Parameters").
+			limit := 65535
+
+			if target.Name == "sqlite" {
+				limit = 32766
+			}
+
+			rows := make([]*Tally, limit/3)
 
 			for i := range rows {
 				rows[i] = &Tally{Name: fmt.Sprint(i), Note: "n"}
@@ -329,14 +373,18 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		})
 
 		t.Run("Merge counts as a write", func(t *testing.T) {
-			version, err := ant.Raw[int](
-				db,
-				"SELECT current_setting('server_version_num')::int",
-			).First(ctx)
-			require.NoError(t, err)
+			fixture.Lacks(t, target, dialect.Merge)
 
-			if *version < 150000 {
-				t.Skip("MERGE needs PostgreSQL 15")
+			if target.Name == "postgres" {
+				version, err := ant.Raw[int](
+					db,
+					"SELECT current_setting('server_version_num')::int",
+				).First(ctx)
+				require.NoError(t, err)
+
+				if *version < 150000 {
+					t.Skip("MERGE needs PostgreSQL 15")
+				}
 			}
 
 			seed(t, "merged")
@@ -352,7 +400,7 @@ func TestUpsertKeepsVersions(t *testing.T) {
 			on := ant.EqCol(&Articles.Slug, &Proposals.Slug)
 			n, err := ant.Merge(&db.Articles, db.Proposals.Query(), on).
 				WhenMatched(ant.SetExpr(&Articles.Title, ant.Col(&Proposals.Title))).
-				WhenNotMatched(ant.Into(&Articles.Slug, &Proposals.Slug), ant.Into(&Articles.Title, &Proposals.Title)).
+				WhenNotMatched(ant.Into(&Articles.Slug, &Proposals.Slug), ant.Into(&Articles.Title, &Proposals.Title), ant.IntoExpr(&Articles.Views, ant.SQL[int]("0"))).
 				Exec(ctx)
 			require.NoError(t, err)
 			require.EqualValues(t, 2, n)

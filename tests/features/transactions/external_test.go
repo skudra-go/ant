@@ -72,7 +72,8 @@ func TestShareATransaction(t *testing.T) {
 
 // UseConn keeps everything on one connection, for a session setting or lock.
 func TestUseConn(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		ctx := t.Context()
 		conn, err := db.DB().Conn(ctx)
 		require.NoError(t, err)
@@ -82,15 +83,20 @@ func TestUseConn(t *testing.T) {
 		bound, err := ant.UseConn(db, conn)
 		require.NoError(t, err)
 
-		_, err = ant.Raw[any](bound, "SET application_name = 'ant-test'").Exec(ctx)
-		require.NoError(t, err)
-		name, err := ant.Raw[string](bound, "SHOW application_name").First(ctx)
+		session := sessionValue[target.Name]
+
+		for _, statement := range session.set {
+			_, err = ant.Raw[any](bound, statement).Exec(ctx)
+			require.NoError(t, err)
+		}
+
+		name, err := ant.Raw[string](bound, session.get).First(ctx)
 		require.NoError(t, err)
 		require.Equal(t, "ant-test", *name)
 
 		t.Run("transactions stay on it", func(t *testing.T) {
 			require.NoError(t, bound.Tx(ctx, func(tx *fixture.AppDB) error {
-				name, err := ant.Raw[string](tx, "SHOW application_name").First(ctx)
+				name, err := ant.Raw[string](tx, session.get).First(ctx)
 				require.NoError(t, err)
 				require.Equal(t, "ant-test", *name)
 
@@ -98,7 +104,46 @@ func TestUseConn(t *testing.T) {
 			}))
 		})
 
-		_, err = ant.Raw[any](bound, "RESET application_name").Exec(ctx)
-		require.NoError(t, err)
+		for _, statement := range session.reset {
+			_, err = ant.Raw[any](bound, statement).Exec(ctx)
+			require.NoError(t, err)
+		}
 	})
+}
+
+// sessionValue is, for each database, how to keep a value in the session: the
+// statements that set it, the query that reads it back, and what clears it.
+var sessionValue = map[string]sessionSetting{
+	"postgres": {
+		set:   []string{"SET application_name = 'ant-test'"},
+		get:   "SHOW application_name",
+		reset: []string{"RESET application_name"},
+	},
+	"mysql":   mysqlSession,
+	"mariadb": mysqlSession,
+	"sqlite": {
+		set: []string{
+			"CREATE TEMP TABLE ant_session (name TEXT)",
+			"INSERT INTO ant_session VALUES ('ant-test')",
+		},
+		get:   "SELECT name FROM ant_session",
+		reset: []string{"DROP TABLE ant_session"},
+	},
+	"sqlserver": {
+		set:   []string{"EXEC sp_set_session_context N'ant_name', N'ant-test'"},
+		get:   "SELECT CAST(SESSION_CONTEXT(N'ant_name') AS nvarchar(50))",
+		reset: []string{"EXEC sp_set_session_context N'ant_name', NULL"},
+	},
+}
+
+type sessionSetting struct {
+	set   []string
+	get   string
+	reset []string
+}
+
+var mysqlSession = sessionSetting{
+	set:   []string{"SET @ant_name = 'ant-test'"},
+	get:   "SELECT @ant_name",
+	reset: []string{"SET @ant_name = NULL"},
 }

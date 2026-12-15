@@ -33,7 +33,9 @@ var Devices = ant.Fields[Device]()
 
 func TestJSON(t *testing.T) {
 	ddl := `CREATE TABLE devices (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, prefs JSONB NOT NULL, extra JSONB)`
-	fixture.RunTrackedWith(t, ddl, func(t *testing.T, db *DevicesDB) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[DevicesDB](t, target, ddl, ant.WithTracking(true))
 		ctx := t.Context()
 		dark := Prefs{"dark", 12, []string{"a", "b"}}
 		phone := &Device{Name: "phone", Prefs: ant.JSON[Prefs]{V: dark}}
@@ -64,6 +66,8 @@ func TestJSON(t *testing.T) {
 		})
 
 		t.Run("JSONText reads inside the column", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			got, err := db.Devices.NoTracking().
 				Where(postgres.JSONText(&Devices.Prefs, "theme").Eq("dark")).
 				Single(ctx)
@@ -72,6 +76,8 @@ func TestJSON(t *testing.T) {
 		})
 
 		t.Run("JSONText with a deeper path", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			first, err := ant.Pluck(
 				ctx,
 				db.Devices.Where(ant.Eq(&Devices.Name, "phone")),
@@ -87,6 +93,8 @@ func TestJSON(t *testing.T) {
 		})
 
 		t.Run("JSONContains", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			n, err := db.Devices.Where(postgres.JSONContains(
 				&Devices.Prefs,
 				map[string]any{"theme": "light"},
@@ -97,12 +105,16 @@ func TestJSON(t *testing.T) {
 		})
 
 		t.Run("a value that cannot be JSON is an error", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			_, err := db.Devices.Where(postgres.JSONContains(&Devices.Prefs, make(chan int))).
 				All(ctx)
 			require.Error(t, err)
 		})
 
 		t.Run("JSONHasKey", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			n, err := db.Devices.Where(postgres.JSONHasKey(&Devices.Prefs, "size")).Count(ctx)
 			require.NoError(t, err)
 			require.EqualValues(t, 2, n)
@@ -112,6 +124,8 @@ func TestJSON(t *testing.T) {
 		})
 
 		t.Run("JSONLength", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			n, err := db.Devices.Where(postgres.JSONLength(&Devices.Extra).Gt(1)).Count(ctx)
 			require.NoError(t, err, "NULL has no length, so no row matches")
 			require.Zero(t, n)

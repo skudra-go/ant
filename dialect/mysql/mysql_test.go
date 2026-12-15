@@ -23,6 +23,8 @@ func TestState(t *testing.T) {
 		4025: "23514",
 		1213: "40P01",
 		1205: "55P03", // lock wait timeout
+		3572: "55P03", // NOWAIT on a locked row
+		1792: "25006", // a write in a read-only transaction
 		1146: "42P01",
 		1020: "40001",
 		// Data exceptions are the request's fault, so they carry the class 22
