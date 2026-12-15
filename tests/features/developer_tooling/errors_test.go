@@ -9,6 +9,37 @@ import (
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
+// notNullInsert names every NOT NULL column but one, so each database reports
+// that one: MariaDB checks the others' missing defaults first.
+const notNullInsert = `INSERT INTO users (created_at, updated_at, name, email, age)
+	VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, NULL, 'null@example.com', 1)`
+
+// Owner and Pet are two tables whose foreign key restricts: deleting an owner
+// that has a pet fails, where the fixture's posts cascade.
+type Owner struct {
+	ID   int64
+	Name string
+}
+
+type Pet struct {
+	ID      int64
+	OwnerID int64
+	Owner   *Owner
+}
+
+// PetsDB holds them.
+type PetsDB struct {
+	ant.Context
+	Owners ant.Table[Owner]
+	Pets   ant.Table[Pet]
+}
+
+// Owners is Owner's probe.
+var Owners = ant.Fields[Owner]()
+
+const petsDDL = `CREATE TABLE owners (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL);
+	CREATE TABLE pets (id BIGSERIAL PRIMARY KEY, owner_id BIGINT NOT NULL REFERENCES owners (id))`
+
 // The Is functions classify database errors without string matching.
 func TestErrorKinds(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
@@ -23,7 +54,7 @@ func TestErrorKinds(t *testing.T) {
 		foreign := db.Posts.Insert(ctx, &fixture.Post{UserID: -1, Title: "x"})
 		require.True(t, ant.IsForeignKeyViolation(foreign))
 
-		_, notNull := ant.Raw[any](db, `INSERT INTO users (name) VALUES (NULL)`).Exec(ctx)
+		_, notNull := ant.Raw[any](db, notNullInsert).Exec(ctx)
 		require.True(t, ant.IsNotNullViolation(notNull))
 
 		_, err := ant.Raw[any](db, `ALTER TABLE users ADD CHECK (age < 1000)`).Exec(ctx)
@@ -40,7 +71,8 @@ func TestErrorKinds(t *testing.T) {
 
 // KindOf places the errors a request can produce.
 func TestErrorKindOf(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		ctx := t.Context()
 		alice, bob, _ := fixture.Seed(t, db)
 
@@ -54,26 +86,23 @@ func TestErrorKindOf(t *testing.T) {
 			db.Posts.Insert(ctx, &fixture.Post{UserID: -1, Title: "x"}),
 		))
 		// A foreign key failure on a delete, through a table that holds on to
-		// the row: the fixture's posts cascade.
-		_, err := ant.Raw[any](db, `ALTER TABLE posts DROP CONSTRAINT posts_user_id_fkey`).Exec(ctx)
-		require.NoError(t, err)
+		// the row.
+		pets := fixture.OpenWith[PetsDB](t, target, petsDDL)
+		owner := &Owner{Name: "Ann"}
+		require.NoError(t, pets.Owners.Insert(ctx, owner))
+		require.NoError(t, pets.Pets.Insert(ctx, &Pet{OwnerID: owner.ID}))
 
-		_, err = ant.Raw[any](db,
-			`ALTER TABLE posts ADD FOREIGN KEY (user_id) REFERENCES users (id)`,
-		).Exec(ctx)
-		require.NoError(t, err)
-		require.NoError(t, db.Posts.Insert(ctx, &fixture.Post{UserID: alice.ID, Title: "x"}))
-		_, keyed := ant.Raw[any](db, `DELETE FROM users WHERE id = $1`, alice.ID).Exec(ctx)
+		_, keyed := pets.Owners.Where(ant.Eq(&Owners.ID, owner.ID)).Delete(ctx)
 		require.Equal(t, ant.KindConflict, ant.KindOf(keyed))
 
-		_, err = ant.Raw[any](db, `ALTER TABLE users ADD CHECK (age < 1000)`).Exec(ctx)
+		_, err := ant.Raw[any](db, `ALTER TABLE users ADD CHECK (age < 1000)`).Exec(ctx)
 		require.NoError(t, err)
 
 		_, check := db.Users.Where(ant.Eq(&Users.ID, alice.ID)).
 			Update(ctx, ant.Set(&Users.Age, 2000))
 		require.Equal(t, ant.KindInvalid, ant.KindOf(check))
 
-		_, notNull := ant.Raw[any](db, `INSERT INTO users (name) VALUES (NULL)`).Exec(ctx)
+		_, notNull := ant.Raw[any](db, notNullInsert).Exec(ctx)
 		require.Equal(t, ant.KindInvalid, ant.KindOf(notNull))
 
 		// No row matches, so nothing is deleted, and nothing has to.

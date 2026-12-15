@@ -50,7 +50,9 @@ func TestUpdateCaseIntoEnumColumn(t *testing.T) {
 		f := ant.Fields[Campaign]()
 
 		sendAt := int64(0)
-		sent := &Campaign{Status: "scheduled", SendAt: &sendAt}
+		// The first row starts as "running" so the update changes it: MySQL
+		// counts changed rows, not matched ones.
+		sent := &Campaign{Status: "running", SendAt: &sendAt}
 		require.NoError(t, db.Campaigns.Insert(ctx, sent))
 		require.NoError(t, db.Campaigns.Insert(ctx, &Campaign{Status: "scheduled"}))
 

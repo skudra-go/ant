@@ -76,8 +76,14 @@ func (l Labels) Value() (driver.Value, error) {
 }
 
 func (l *Labels) Scan(src any) error {
-	text, ok := src.(string)
-	if !ok {
+	var text string
+
+	switch v := src.(type) {
+	case string:
+		text = v
+	case []byte: // MySQL and MariaDB hand text over as bytes
+		text = string(v)
+	default:
 		return fmt.Errorf("labels: unexpected %T", src)
 	}
 
@@ -99,6 +105,12 @@ func (l *Labels) Scan(src any) error {
 type Box struct {
 	ID     int64
 	Labels Labels
+}
+
+// Configure stores the labels as text on every database: the Scan reads text, and
+// a map would otherwise be a JSON column.
+func (Box) Configure(b *ant.ModelBuilder[Box]) {
+	b.Column(&Boxes.Labels).Type("TEXT")
 }
 
 type BoxDB struct {

@@ -2,6 +2,7 @@ package ant
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -23,7 +24,9 @@ type Merger[T any] struct {
 // Merge combines source rows into T's table, deciding per row what to do, which
 // Upsert cannot: one statement can update, insert, and delete. Clauses run in the
 // order added, and the first that fits a row wins. PostgreSQL has it from version
-// 15.
+// 15. Matched clauses see only the rows T's queries see: its global filters, its
+// discriminator and its soft delete apply, so a soft-deleted or other kind's row
+// that matches is left as it is, and not inserted again either.
 //
 //	ant.Merge(&db.Stock, db.Staged.Query(), ant.EqCol(&Stock.SKU, &Staged.SKU)).
 //		WhenMatchedIf(ant.Eq(&Staged.Count, 0)).Delete().
@@ -117,6 +120,7 @@ func (m *Merger[T]) matched(c *Cond, set []Assignment) *Merger[T] {
 }
 
 // Delete turns the last clause, which must have no assignments, into a delete.
+// For a model with a DeletedAt field it is a soft delete, as Query.Delete is.
 func (m *Merger[T]) Delete() *Merger[T] {
 	n := m.add(qb.MergeAction{})
 	last := len(n.stmt.Actions) - 1
@@ -178,7 +182,9 @@ func (m *Merger[T]) Exec(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 
-	stmt.Actions, err = maintained(model, stmt.Actions, m.table.state.settings.timestamp())
+	now := m.table.state.settings.timestamp()
+
+	stmt.Actions, err = maintained(model, filteredMatches(model, stmt.Actions, now), now)
 	if err != nil {
 		return 0, err
 	}
@@ -192,6 +198,38 @@ func (m *Merger[T]) Exec(ctx context.Context) (int64, error) {
 	}
 
 	return n, err
+}
+
+// filteredMatches keeps the matched clauses to the rows the model's queries
+// see: each gets the model's filters, so a merge through a model that shares
+// its table leaves the other kinds' rows alone (#458), and one through a
+// soft-deleted model leaves deleted rows alone (#380). A delete of a model
+// with a DeletedAt field becomes a soft delete, as Query.Delete is: the merge
+// deleted such rows for good.
+func filteredMatches(model *meta.Model, actions []qb.MergeAction, now time.Time) []qb.MergeAction {
+	out := slices.Clone(actions)
+
+	for i, a := range out {
+		if !a.Matched {
+			continue
+		}
+
+		a.If = slices.Clip(a.If)
+
+		for _, f := range model.Filters {
+			a.If = append(a.If, qb.Lazy{Build: f.Build})
+		}
+
+		if soft := model.SoftDelete; soft != nil && a.Delete {
+			deleted := meta.DeletedAt{Null: sql.Null[time.Time]{V: now, Valid: true}}
+			a.Delete = false
+			a.Set = []qb.Assignment{{Column: soft.Column, Value: qb.Param{Value: deleted}}}
+		}
+
+		out[i] = a
+	}
+
+	return out
 }
 
 // maintained keeps what ant keeps on other writes. An update moves the version
@@ -236,6 +274,10 @@ func maintained(
 				return nil, err
 			}
 
+			if err := keyMapped(model, a.Columns); err != nil {
+				return nil, err
+			}
+
 			a.Columns, a.Values = slices.Clone(a.Columns), slices.Clone(a.Values)
 
 			for _, field := range maintainedInsert(model, a.Columns, now) {
@@ -248,6 +290,26 @@ func maintained(
 	}
 
 	return out, nil
+}
+
+// keyMapped refuses an insert of rows from a query that leaves out a key the
+// model makes in Go with GenerateKey: one statement inserts every row, so ant
+// cannot call the generator once per row. Left out, the insert failed on the
+// key, and SQLite stored a NULL key that no Find reaches (#447).
+func keyMapped(model *meta.Model, columns []string) error {
+	for _, f := range model.Keys {
+		if f.Generator != nil && !slices.Contains(columns, f.Column) {
+			return fmt.Errorf(
+				"ant: %[1]s.%[2]s is made in Go by GenerateKey, which an insert of rows from a query cannot "+
+					"call once per row: map it, as ant.IntoExpr(&%[1]ss.%[2]s, ...), with an expression "+
+					"that makes a key in the database",
+				model.Type.Name(),
+				f.Name,
+			)
+		}
+	}
+
+	return nil
 }
 
 // maintainedInsert supplies the automatic columns omitted by a bulk insert.

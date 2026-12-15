@@ -4,10 +4,10 @@ ALL_DATABASES := postgres,mysql,mariadb,sqlite,sqlserver
 # TESTS picks the packages the database targets run, as CI does to split them
 # into shards, such as TESTS=./tests/matrix. Left empty, test-pg and
 # test-integration run every package under tests, and the targets of the other
-# databases run DIALECT_TESTS: the feature examples run on PostgreSQL alone, so
-# elsewhere they would only compile and skip.
+# databases run DIALECT_TESTS, the packages that reach a database: through
+# internal/testdb, or the feature examples' fixture and probekit.
 TESTS ?=
-DIALECT_TESTS = $(shell go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./tests/... | awk '/internal\/testdb/ {print $$1}')
+DIALECT_TESTS = $(shell go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./tests/... | awk '/internal\/testdb|tests\/features\/(fixture|value_handling\/probekit)/ {print $$1}')
 
 # PARALLEL is how many tests of a package run at once. Each test has a database
 # of its own and mostly waits on it, so more than the CPUs pays.

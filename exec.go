@@ -3,7 +3,6 @@ package ant
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -153,14 +152,14 @@ func (s *state) checkColumns(rows *sql.Rows, model *meta.Model) error {
 
 	columns, err := rows.Columns()
 	if err != nil {
-		return err
+		return closeRows(rows, err)
 	}
 
 	for _, name := range columns {
 		if model.Column(name) == nil {
-			return errors.Join(
+			return closeRows(
+				rows,
 				fmt.Errorf("%w: %s on %s", ErrUnknownColumn, name, model.Type.Name()),
-				rows.Close(),
 			)
 		}
 	}
@@ -174,7 +173,7 @@ func (s *state) checkColumns(rows *sql.Rows, model *meta.Model) error {
 // holds. Read into an interface, a NUMERIC or BIGINT UNSIGNED column came as
 // text, which matched no integer key (#206).
 func collectKeys(rows *sql.Rows, fields ...*meta.Field) (out [][]any, err error) {
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	values := make([]reflect.Value, len(fields))
 	dests := make([]any, len(fields))
@@ -203,12 +202,12 @@ func collectKeys(rows *sql.Rows, fields ...*meta.Field) (out [][]any, err error)
 		out = append(out, keys)
 	}
 
-	return out, rows.Err()
+	return out, rowsErr(rows)
 }
 
 // collect reads all rows and closes them.
 func collect[T any](rows *sql.Rows) (out []T, err error) {
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -232,7 +231,7 @@ func collect[T any](rows *sql.Rows) (out []T, err error) {
 		out = append(out, v)
 	}
 
-	return out, rows.Err()
+	return out, rowsErr(rows)
 }
 
 // entityBlock is the most entities one block holds. A block lives as long as
@@ -244,7 +243,7 @@ const entityBlock = 1024
 // the statement can return, or 0 if it has no limit: the first block is no
 // larger, so that reading one row by its key does not allocate eight.
 func collectEntities[T any](rows *sql.Rows, limit int) (out []*T, err error) {
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -275,7 +274,7 @@ func collectEntities[T any](rows *sql.Rows, limit int) (out []*T, err error) {
 		out = append(out, v)
 	}
 
-	return out, rows.Err()
+	return out, rowsErr(rows)
 }
 
 // first reads one row and closes the rows, or returns ErrNotFound.
@@ -290,7 +289,7 @@ func first[T any](rows *sql.Rows) (*T, error) {
 
 // readInto scans one row into v and closes the rows, or returns ErrNotFound.
 func readInto[T any](rows *sql.Rows, v *T) (err error) {
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -298,7 +297,7 @@ func readInto[T any](rows *sql.Rows, v *T) (err error) {
 	}
 
 	if !rows.Next() {
-		if err := rows.Err(); err != nil {
+		if err := rowsErr(rows); err != nil {
 			return err
 		}
 
@@ -380,14 +379,41 @@ func (g guarded) QueryContext(ctx context.Context, query string, args ...any) (*
 	return g.Executor.QueryContext(ctx, query, args...)
 }
 
+// rowsErr is the error rows ended with, naming the statement they came from, as
+// FailedSQL and WithDetailedErrors expect of any statement's error.
+func rowsErr(rows *sql.Rows) error { return exec.Failed(rows, rows.Err()) }
+
+// closeRows closes rows that err ended reading, and reports the statement's
+// outcome to the interceptors waiting for it: err, or else the error the rows
+// ended with. It returns err joined with Close's error.
+func closeRows(rows *sql.Rows, err error) error {
+	outcome := err
+	if outcome == nil {
+		outcome = rows.Err()
+	}
+
+	closed := rows.Close()
+
+	if outcome == nil {
+		outcome = closed
+	}
+
+	exec.Settle(rows, outcome)
+
+	return joinCleanup(err, closed)
+}
+
 // stream yields rows until the consumer stops or an error occurs.
 func stream[T any](rows *sql.Rows, yield func(T, error) bool) {
-	defer rows.Close()
+	var failed error
+
+	defer func() { _ = closeRows(rows, failed) }()
 
 	var zero T
 
 	into, err := scan.For[T](rows)
 	if err != nil {
+		failed = err
 		yield(zero, err)
 
 		return
@@ -402,6 +428,7 @@ func stream[T any](rows *sql.Rows, yield func(T, error) bool) {
 		v = zero
 
 		if err := into(&v); err != nil {
+			failed = err
 			yield(zero, err)
 
 			return
@@ -412,7 +439,7 @@ func stream[T any](rows *sql.Rows, yield func(T, error) bool) {
 		}
 	}
 
-	if err := rows.Err(); err != nil {
+	if err := rowsErr(rows); err != nil {
 		yield(zero, err)
 	}
 }

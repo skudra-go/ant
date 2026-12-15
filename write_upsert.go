@@ -9,12 +9,14 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/scan"
 	"github.com/skudra-go/ant/internal/track"
 	"github.com/skudra-go/ant/qb"
 )
@@ -116,8 +118,10 @@ func (c *Conflict) DoNothing() *Conflict {
 }
 
 // DoUpdate overwrites only the named columns of the existing row. By default,
-// every column except the key and the constraint's own is overwritten, with the
-// entity's values, including a zero the insert leaves to a column's default.
+// every column except the key, the constraint's own and the soft delete's
+// DeletedAt is overwritten, with the entity's values, including a zero the
+// insert leaves to a column's default. So an upsert does not bring back a
+// soft-deleted row unless DoUpdate names DeletedAt.
 func (c *Conflict) DoUpdate(fields ...FieldRef) *Conflict {
 	n := *c
 	n.update = slices.Clone(c.update)
@@ -200,7 +204,11 @@ func (c *Conflict) clause(
 	names := c.update
 	if len(names) == 0 && len(c.set) == 0 {
 		for _, f := range model.Updatable() {
-			if slices.Contains(c.columns, f.Column) || f == model.Version || f == model.Updated {
+			// The soft delete stays as it is: written with the rest, the
+			// entity's zero DeletedAt brought a deleted row back (#380). Name it
+			// in DoUpdate to restore the row on purpose.
+			if slices.Contains(c.columns, f.Column) || f == model.Version || f == model.Updated ||
+				f == model.SoftDelete {
 				continue
 			}
 
@@ -630,7 +638,19 @@ func (t *Table[T]) upsertRows(
 		)
 	}
 
-	changed, err := t.state.runOn(ctx, to, stmt)
+	text, args, err := t.state.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	if err != nil {
+		return nil, err
+	}
+
+	t.state.wrote()
+
+	result, err := to.ExecContext(ctx, text, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	changed, err := result.RowsAffected()
 
 	switch {
 	case err != nil:
@@ -639,6 +659,21 @@ func (t *Table[T]) upsertRows(
 	// copy's version, turned the update down.
 	case changed == 0 && (len(stmt.Conflict.Set) == 0 || checked):
 		return nil, ErrNotFound
+	}
+
+	// A conflict on a generated key the entity left zero reads the row back by a
+	// key it does not have: an inserted row, which MySQL counts as one, has the
+	// key LastInsertId gives.
+	if key := model.Key(); changed == 1 && key != nil && key.FromDatabase() &&
+		key.Value(e).IsZero() && slices.Contains(stmt.Conflict.Columns, key.Column) {
+		id, err := result.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+
+		if err := assignKey(key, e, id); err != nil {
+			return nil, err
+		}
 	}
 
 	read := &qb.Select{Columns: storedColumns(model), From: qb.Source{Table: model.Table}}
@@ -671,7 +706,8 @@ type insertOptions struct {
 // InsertOption configures InsertMany and InsertFrom.
 type InsertOption func(*insertOptions)
 
-// BatchSize sets the most rows in one statement. The default is 1000.
+// BatchSize sets the most rows in one statement. The default is 1000, which is
+// also the most SQL Server takes in one.
 func BatchSize(n int) InsertOption { return func(o *insertOptions) { o.batch = n } }
 
 // WithConflict applies a Conflict to every row of InsertMany or InsertFrom.
@@ -705,6 +741,11 @@ func (t *Table[T]) InsertMany(
 
 	if o.batch < 1 {
 		return 0, fmt.Errorf("ant: batch size %d", o.batch)
+	}
+
+	// A batch is one VALUES list, which SQL Server takes up to 1000 rows of.
+	if most := dialect.SyntaxOf(t.state.dialect).MaxRows; most > 0 {
+		o.batch = min(o.batch, most)
 	}
 
 	if o.conflict != nil && o.conflict.err != nil {
@@ -966,7 +1007,7 @@ func (t *Table[T]) readBackGenerated(
 		return nil, err
 	}
 
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	dest := make([]any, len(fills))
 
@@ -977,14 +1018,14 @@ func (t *Table[T]) readBackGenerated(
 			dest[i] = f.Dest(unsafe.Pointer(row))
 		}
 
-		if err := rows.Scan(dest...); err != nil {
+		if err := scan.Scan(rows, dest...); err != nil {
 			return nil, err
 		}
 
 		stored = append(stored, row)
 	}
 
-	if err := rows.Err(); err != nil {
+	if err := rowsErr(rows); err != nil {
 		return nil, err
 	}
 
@@ -1042,7 +1083,7 @@ func (t *Table[T]) readBackByKey(
 		return nil, err
 	}
 
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	stored = make([]*T, len(batch))
 	dest := make([]any, 1+len(fills))
@@ -1057,7 +1098,7 @@ func (t *Table[T]) readBackByKey(
 			dest[1+i] = f.Dest(unsafe.Pointer(row))
 		}
 
-		if err := rows.Scan(dest...); err != nil {
+		if err := scan.Scan(rows, dest...); err != nil {
 			return nil, err
 		}
 
@@ -1068,7 +1109,7 @@ func (t *Table[T]) readBackByKey(
 		stored[at] = row
 	}
 
-	if err := rows.Err(); err != nil {
+	if err := rowsErr(rows); err != nil {
 		return nil, err
 	}
 
@@ -1297,7 +1338,9 @@ func (t *Table[T]) insertBatch(
 
 // InsertFrom inserts the rows of a projection, and returns how many. The
 // projection's mappings name the columns. Automatic timestamps, the initial
-// version, and the discriminator are filled when their mapping is omitted.
+// version, and the discriminator are filled when their mapping is omitted. A
+// key made in Go with GenerateKey must be mapped, since one statement inserts
+// every row; left out, InsertFrom returns an error and sends nothing.
 //
 //	db.Archive.InsertFrom(ctx, ant.Project[Archive](db.Posts.Where(old),
 //		ant.Into(&Archives.Title, &Posts.Title)))
@@ -1343,6 +1386,10 @@ func (t *Table[T]) InsertFrom(
 	}
 
 	if err := assignedTwice(model, "mappings", stmt.Columns); err != nil {
+		return 0, err
+	}
+
+	if err := keyMapped(model, stmt.Columns); err != nil {
 		return 0, err
 	}
 
@@ -1557,7 +1604,8 @@ func (t *Table[T]) UpdateMany(
 }
 
 // Truncate removes every row, faster than Delete, and cannot be used on a table
-// that others refer to unless they are empty too. It stops tracking nothing, so
+// that others refer to: the database refuses it, and on SQLite, which has no
+// TRUNCATE and runs a DELETE, ant does. It stops tracking nothing, so
 // call ClearTracked if the context holds these rows.
 func (t *Table[T]) Truncate(ctx context.Context) error {
 	model, err := t.model()
@@ -1571,7 +1619,34 @@ func (t *Table[T]) Truncate(ctx context.Context) error {
 		name = t.state.dialect.Quote(model.Table.Schema) + "." + name
 	}
 
-	_, err = t.state.exec.ExecContext(ctx, "TRUNCATE TABLE "+name)
+	syntax := dialect.SyntaxOf(t.state.dialect)
+
+	truncate := syntax.Truncate
+	if truncate == "" {
+		truncate = "TRUNCATE TABLE "
+	}
+
+	if syntax.Referrers != "" {
+		rows, err := t.state.exec.QueryContext(ctx, syntax.Referrers, model.Table.Name)
+		if err != nil {
+			return err
+		}
+
+		referrers, err := lastColumns(rows)
+		if err != nil {
+			return err
+		}
+
+		if len(referrers) > 0 {
+			return fmt.Errorf(
+				"ant: cannot truncate %s: %s refers to it; delete its rows instead",
+				model.Table.Name,
+				strings.Join(referrers, ", "),
+			)
+		}
+	}
+
+	_, err = t.state.exec.ExecContext(ctx, truncate+name)
 
 	return err
 }

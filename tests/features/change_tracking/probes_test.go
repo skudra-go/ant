@@ -41,6 +41,12 @@ type Emp struct {
 	Dept    *Dept
 }
 
+// Configure declares the unique key probeDDL makes, so the tables EnsureCreated
+// makes off PostgreSQL have it too.
+func (Emp) Configure(b *ant.ModelBuilder[Emp]) {
+	b.Index(&Emps.DeptID).And(&Emps.Name).Unique()
+}
+
 type Badge struct {
 	ID    int64
 	Name  string
@@ -85,7 +91,7 @@ type Gem struct {
 type Cat struct {
 	ID       int64
 	ParentID *int64
-	Name     string
+	Name     string `ant:"unique"`
 	Parent   *Cat
 	Children []Cat
 }
@@ -195,12 +201,24 @@ func probeWith(t *testing.T, ddl string, fn func(t *testing.T, db *ProbeDB, w *w
 	t.Helper()
 
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
-		_, err := target.DB.ExecContext(t.Context(), ddl)
-		require.NoError(t, err)
-
-		w := &wlog{}
-		fn(t, fixture.Open[ProbeDB](t, target, ant.WithTracking(true), ant.WithInterceptor(w)), w)
+		probeOn(t, target, ddl, fn)
 	})
+}
+
+func probeOn(
+	t *testing.T,
+	target fixture.Target,
+	ddl string,
+	fn func(t *testing.T, db *ProbeDB, w *wlog),
+) {
+	t.Helper()
+
+	w := &wlog{}
+	fn(
+		t,
+		fixture.OpenWith[ProbeDB](t, target, ddl, ant.WithTracking(true), ant.WithInterceptor(w)),
+		w,
+	)
 }
 
 var errProbeStop = errors.New("probe stop")
@@ -778,7 +796,14 @@ func TestProbeVersionlessUntrackedChildMoved(t *testing.T) {
 		require.NotNil(t, stored.GrpID)
 		assert.Equal(t, g.ID, *stored.GrpID)
 		assert.EqualValues(t, before.Ver+1, stored.Ver, "the stored version moved on")
-		assert.True(t, stored.UpdatedAt.After(before.UpdatedAt), "UpdatedAt is stamped")
+
+		assert.True(
+			t,
+			stored.UpdatedAt.After(before.UpdatedAt),
+			"UpdatedAt is stamped: %v then %v",
+			before.UpdatedAt,
+			stored.UpdatedAt,
+		)
 	})
 }
 
@@ -1819,25 +1844,35 @@ func TestProbeRemoveParentTrackedChildrenNoCascade(t *testing.T) {
 
 // Database cascade: the children vanish with the parent; the stale tracked
 // children neither break the save nor hide a later conflict.
+// The cascade is in this test's DDL only, as the models keep the default the
+// other probes need, so it runs where that DDL does.
 func TestProbeRemoveParentTrackedChildrenCascade(t *testing.T) {
-	probeWith(t, probeCascadeDDL, func(t *testing.T, db *ProbeDB, w *wlog) {
-		ctx := t.Context()
-		aSeed, _ := seedAB(t, db)
-		ses := ant.Session(db)
-		a, _ := loadAB(t, ses)
+	fixture.Postgres(
+		t,
+		"the cascade is written in PostgreSQL's DDL",
+		func(t *testing.T, target fixture.Target) {
+			probeOn(t, target, probeCascadeDDL, cascadeProbe)
+		},
+	)
+}
 
-		stale := &a.Emps[0]
-		require.NoError(t, ant.Remove(ctx, ses, a))
-		require.NoError(t, ses.SaveChanges(ctx))
-		assert.Empty(t, empsOf(t, db, aSeed.ID))
-		assert.EqualValues(t, 1, empCount(t, db))
-		idle(t, ses, w)
+func cascadeProbe(t *testing.T, db *ProbeDB, w *wlog) {
+	ctx := t.Context()
+	aSeed, _ := seedAB(t, db)
+	ses := ant.Session(db)
+	a, _ := loadAB(t, ses)
 
-		stale.Name = "zombie"
+	stale := &a.Emps[0]
+	require.NoError(t, ant.Remove(ctx, ses, a))
+	require.NoError(t, ses.SaveChanges(ctx))
+	assert.Empty(t, empsOf(t, db, aSeed.ID))
+	assert.EqualValues(t, 1, empCount(t, db))
+	idle(t, ses, w)
 
-		err := ses.SaveChanges(ctx)
-		assert.ErrorIs(t, err, ant.ErrConcurrency, "the row is gone")
-	})
+	stale.Name = "zombie"
+
+	err := ses.SaveChanges(ctx)
+	assert.ErrorIs(t, err, ant.ErrConcurrency, "the row is gone")
 }
 
 // Remove parent and each child separately, in the "wrong" order.
@@ -2612,8 +2647,7 @@ func TestProbeGraphInsertStampsVersions(t *testing.T) {
 // ================================================================ more relation edits
 
 // Inserts run before deletes, so that a child can move to a parent saved in the
-// same unit, and ant does not see a unique constraint the model does not
-// declare. Replacing children with new ones under the same unique values so
+// same unit, and ant does not order writes by a unique key. Replacing children with new ones under the same unique values so
 // fails, and changes nothing; saving the removal first works (#45).
 func TestProbeReplaceChildWithSameUniqueName(t *testing.T) {
 	probe(t, func(t *testing.T, db *ProbeDB, w *wlog) {

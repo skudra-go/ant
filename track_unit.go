@@ -14,6 +14,7 @@ import (
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/scan"
 	"github.com/skudra-go/ant/internal/track"
 	"github.com/skudra-go/ant/qb"
 )
@@ -1582,10 +1583,12 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	// Settled with the error the rows ended with, as a failed insert on
+	// MariaDB or SQL Server reports one while its rows are read (#423).
+	defer func() { _ = closeRows(rows, nil) }()
 
 	if !rows.Next() {
-		if err := rows.Err(); err != nil {
+		if err := rowsErr(rows); err != nil {
 			return err
 		}
 
@@ -1598,7 +1601,7 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 		dest[i] = f.Dest(n.entity)
 	}
 
-	if err := rows.Scan(dest...); err != nil {
+	if err := scan.Scan(rows, dest...); err != nil {
 		return err
 	}
 
@@ -1693,17 +1696,19 @@ func (u *unit) createThenRead(
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	// Settled with the error the rows ended with, as a failed insert on
+	// MariaDB or SQL Server reports one while its rows are read (#423).
+	defer func() { _ = closeRows(rows, nil) }()
 
 	if !rows.Next() {
-		if err := rows.Err(); err != nil {
+		if err := rowsErr(rows); err != nil {
 			return err
 		}
 
 		return errors.New("ant: inserted row was not found")
 	}
 
-	if err := rows.Scan(dest...); err != nil {
+	if err := scan.Scan(rows, dest...); err != nil {
 		return err
 	}
 
@@ -2023,10 +2028,12 @@ func (u *unit) writeBack(
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	// Settled with the error the rows ended with, as a failed insert on
+	// MariaDB or SQL Server reports one while its rows are read (#423).
+	defer func() { _ = closeRows(rows, nil) }()
 
 	if !rows.Next() {
-		if err := rows.Err(); err != nil {
+		if err := rowsErr(rows); err != nil {
 			return err
 		}
 
@@ -2042,7 +2049,7 @@ func (u *unit) writeBack(
 		dest[i] = f.Dest(n.entity)
 	}
 
-	if err := rows.Scan(dest...); err != nil {
+	if err := scan.Scan(rows, dest...); err != nil {
 		return err
 	}
 
@@ -2293,9 +2300,11 @@ func (u *unit) matchesOne(
 		return false, err
 	}
 
-	defer rows.Close()
+	// Settled with the error the rows ended with, as a failed insert on
+	// MariaDB or SQL Server reports one while its rows are read (#423).
+	defer func() { _ = closeRows(rows, nil) }()
 
-	return rows.Next(), rows.Err()
+	return rows.Next(), rowsErr(rows)
 }
 
 // commit brings the tracker up to date after a successful write. Rows that left

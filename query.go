@@ -933,7 +933,7 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 
 // lastColumns reads the last column of each row as text.
 func lastColumns(rows *sql.Rows) (out []string, err error) {
-	defer func() { err = joinCleanup(err, rows.Close()) }()
+	defer func() { err = closeRows(rows, err) }()
 
 	columns, err := rows.Columns()
 	if err != nil || len(columns) == 0 {
@@ -954,7 +954,7 @@ func lastColumns(rows *sql.Rows) (out []string, err error) {
 		out = append(out, string(*dest[len(dest)-1].(*sql.RawBytes)))
 	}
 
-	return out, rows.Err()
+	return out, rowsErr(rows)
 }
 
 // Find returns the entity with the given primary key, within this query's

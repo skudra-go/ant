@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/qb"
@@ -277,6 +278,14 @@ func (r *renderer) bind(v any) {
 func Arg(d Dialect, v any) any { return boundValue(SyntaxOf(d), v) }
 
 func boundValue(s *Syntax, v any) any {
+	if s.WideInt8 {
+		v = widenInt8(v)
+	}
+
+	if s.DecimalDigits > 0 && !plain(v) {
+		v = exactDecimal(v, s.DecimalDigits)
+	}
+
 	if plain(v) {
 		return v
 	}
@@ -285,6 +294,44 @@ func boundValue(s *Syntax, v any) any {
 
 	if s.UTCTimes {
 		v = utc(v)
+	}
+
+	if s.TimeLayout != "" {
+		v = timeText(v, s.TimeLayout)
+	}
+
+	return v
+}
+
+// timeText writes a time, which utc has put in UTC, as text in layout, and one
+// a secret holds as well, so that it stays hidden in logs.
+func timeText(v any, layout string) any {
+	switch t := v.(type) {
+	case time.Time:
+		return t.Format(layout)
+	case qb.Secret:
+		if at, ok := t.V.(time.Time); ok {
+			return qb.Secret{V: at.Format(layout)}
+		}
+	case *qb.Secret:
+		if at, ok := t.V.(time.Time); ok {
+			return &qb.Secret{V: at.Format(layout)}
+		}
+	}
+
+	return v
+}
+
+// widenInt8 binds an int8 as an int64. go-mssqldb sends an int8 as tinyint,
+// which is unsigned, so -5 was stored as 251 (#459).
+func widenInt8(v any) any {
+	switch n := v.(type) {
+	case int8:
+		return int64(n)
+	case *int8:
+		if n != nil {
+			return int64(*n)
+		}
 	}
 
 	return v
@@ -385,6 +432,12 @@ func (r *renderer) node(e qb.Expr) {
 		r.bind(e.Value)
 	case qb.Star:
 		r.write("*")
+	case qb.Now:
+		if r.s.Now != "" {
+			r.write(r.s.Now)
+		} else {
+			r.write("CURRENT_TIMESTAMP")
+		}
 	case qb.Default:
 		r.need(DefaultKeyword)
 		r.write("DEFAULT")
@@ -417,7 +470,26 @@ func (r *renderer) node(e qb.Expr) {
 	case qb.Collate:
 		r.expr(e.Value)
 		r.write(" COLLATE ")
-		r.quote(e.Collation)
+
+		if !r.s.BareCollation {
+			r.quote(e.Collation)
+
+			return
+		}
+
+		if !bareName(e.Collation) {
+			if r.err == nil {
+				r.err = fmt.Errorf(
+					"ant: collation %q is not a name %s takes",
+					e.Collation,
+					r.d.Name(),
+				)
+			}
+
+			return
+		}
+
+		r.write(e.Collation)
 	case qb.Cast:
 		if e.Enum && r.s.NoEnumTypes {
 			r.expr(e.Value)
@@ -2117,4 +2189,20 @@ func (r *renderer) rowIn(left qb.Row, c qb.In) {
 // Numbered returns a numbered placeholder, such as "$1" or "@p1".
 func Numbered(prefix string, n int) string {
 	return prefix + strconv.Itoa(n)
+}
+
+// bareName reports whether s is a name of letters, digits and underscores, which
+// is safe to write without quotes.
+func bareName(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+
+	return true
 }

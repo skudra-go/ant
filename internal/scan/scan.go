@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"slices"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
@@ -102,6 +103,11 @@ func reader[T any](rows *sql.Rows, zero func(*meta.Field) bool) (func(*T) error,
 		}
 	}
 
+	mixed, err := mixedEndian(rows, fields)
+	if err != nil {
+		return nil, err
+	}
+
 	dest := make([]any, len(columns))
 
 	var zeroed []*zeroNull
@@ -133,12 +139,16 @@ func reader[T any](rows *sql.Rows, zero func(*meta.Field) bool) (func(*T) error,
 			default:
 				dest[i] = f.Dest(unsafe.Pointer(dst))
 			}
+
+			if mixed != nil && mixed[i] {
+				dest[i] = &guidDest{dst: dest[i]}
+			}
 		}
 
 		// Scanned first and moved after, so a NULL or a value no time comes
 		// from is refused by database/sql, as it is for any other field.
 		if err := rows.Scan(dest...); err != nil {
-			return err
+			return nullInPlainField(rows, model, fields, err)
 		}
 
 		for _, f := range times {
@@ -171,4 +181,156 @@ func (z *zeroNull) Scan(src any) error {
 	}
 
 	return sql.ConvertAssign(driver.ScanContext{}, z.dst, src)
+}
+
+// mixedEndian reports, by column, which fields of a 16-byte array type, the
+// shape of uuid.UUID, read a SQL Server uniqueidentifier. Its driver gives one
+// as 16 bytes with the first three groups byte-reversed, and the UUID's Scan
+// copied them as they were, so every read key was another UUID (#373). It is
+// nil when no field has that shape, which skips asking for the column types.
+func mixedEndian(rows *sql.Rows, fields []*meta.Field) ([]bool, error) {
+	shaped := func(f *meta.Field) bool { return f != nil && guidShaped(f.Type) }
+
+	if !slices.ContainsFunc(fields, shaped) {
+		return nil, nil
+	}
+
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]bool, len(fields))
+
+	for i, c := range types {
+		out[i] = i < len(fields) && shaped(fields[i]) && c.DatabaseTypeName() == guidType
+	}
+
+	return out, nil
+}
+
+// guidType is the name SQL Server's driver gives a uniqueidentifier column.
+const guidType = "UNIQUEIDENTIFIER"
+
+// guidShaped reports whether t, under any pointers, is a 16-byte array, as
+// uuid.UUID is.
+func guidShaped(t reflect.Type) bool {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	return t != nil && t.Kind() == reflect.Array && t.Len() == 16 &&
+		t.Elem().Kind() == reflect.Uint8
+}
+
+// Scan is rows.Scan for a statement that scans into fields itself, such as an
+// insert's read back of what the database generated: a SQL Server
+// uniqueidentifier scanned into a 16-byte array is put in a UUID's byte order
+// first, as For does (#373).
+func Scan(rows *sql.Rows, dest ...any) error {
+	var types []*sql.ColumnType
+
+	for i, d := range dest {
+		if !guidShaped(reflect.TypeOf(d)) {
+			continue
+		}
+
+		if types == nil {
+			var err error
+
+			if types, err = rows.ColumnTypes(); err != nil {
+				return err
+			}
+		}
+
+		if i < len(types) && types[i].DatabaseTypeName() == guidType {
+			dest[i] = &guidDest{dst: d}
+		}
+	}
+
+	return rows.Scan(dest...)
+}
+
+// guidDest puts the bytes of a SQL Server uniqueidentifier in the order a UUID
+// is written, then scans them into dst.
+type guidDest struct {
+	dst any
+}
+
+// Scan implements sql.Scanner.
+func (g *guidDest) Scan(src any) error {
+	if b, ok := src.([]byte); ok && len(b) == 16 {
+		src = []byte{
+			b[3],
+			b[2],
+			b[1],
+			b[0],
+			b[5],
+			b[4],
+			b[7],
+			b[6],
+			b[8],
+			b[9],
+			b[10],
+			b[11],
+			b[12],
+			b[13],
+			b[14],
+			b[15],
+		}
+	}
+
+	if s, ok := g.dst.(sql.Scanner); ok {
+		return s.Scan(src)
+	}
+
+	return sql.ConvertAssign(driver.ScanContext{}, g.dst, src)
+}
+
+// nullInPlainField says which field a failed scan met NULL in, when the field's
+// type cannot hold one, and how to change it: database/sql's message names a
+// column index and a column, not the model or the field, or the fix (#405).
+// The row is read again into plain values to find the column, which database/sql
+// allows on the current row. Any other failure is returned as it is.
+func nullInPlainField(rows *sql.Rows, model *meta.Model, fields []*meta.Field, err error) error {
+	values := make([]any, len(fields))
+	dest := make([]any, len(fields))
+
+	for i := range values {
+		dest[i] = &values[i]
+	}
+
+	if rows.Scan(dest...) != nil {
+		return err
+	}
+
+	for i, f := range fields {
+		if f == nil || values[i] != nil || holdsNull(f.Type) {
+			continue
+		}
+
+		return fmt.Errorf(
+			"ant: %s.%s is NULL in the database, but its type %s cannot hold NULL: "+
+				"make it *%s, or sql.Null[%s]: %w",
+			model.Type.Name(),
+			f.Name,
+			f.Type,
+			f.Type,
+			f.Type,
+			err,
+		)
+	}
+
+	return err
+}
+
+// holdsNull reports whether a value of t can be given NULL: a pointer, a map, a
+// slice or an interface, or a type whose pointer scans itself.
+func holdsNull(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
+		return true
+	}
+
+	return reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }

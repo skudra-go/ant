@@ -147,6 +147,37 @@ type Syntax struct {
 	// UTCTimes binds times in UTC, for a database whose columns drop the zone, so
 	// that every stored time is on one clock.
 	UTCTimes bool
+	// Now, if set, is the current time as SQL, in the layout times are stored
+	// in, for a database whose CURRENT_TIMESTAMP compares wrongly with them.
+	// Empty is CURRENT_TIMESTAMP.
+	Now string
+	// TimeLayout, if set, binds a time as text in this layout, after UTCTimes
+	// has put it in UTC, for a database that stores a time as text and whose
+	// own date functions read only some layouts.
+	TimeLayout string
+	// DecimalDigits, if set, refuses to bind a decimal.Decimal with more
+	// significant digits than this, unless it is a whole number in int64's
+	// range, for a database that stores a decimal as a float and would round
+	// it with no error. The error is a *RangeError.
+	DecimalDigits int
+	// MaxRows, if set, is the most rows one VALUES list takes, which InsertMany
+	// keeps its batches to.
+	MaxRows int
+	// BareCollation writes a collation's name as it is, for a database that
+	// refuses a quoted one; a name of anything but letters, digits and
+	// underscores is then refused, since it would be SQL.
+	BareCollation bool
+	// Truncate, if set, is the statement that empties a table, written before
+	// its name, for a database with no TRUNCATE. Empty is TRUNCATE TABLE.
+	Truncate string
+	// Referrers, if set, is a query that takes a table's name as ?1 and returns
+	// the names of the other tables whose foreign keys refer to it. Truncate
+	// refuses such a table, as TRUNCATE does where it exists, rather than let
+	// Truncate's DELETE cascade into them.
+	Referrers string
+	// WideInt8 binds an int8 as an int64, for a driver that sends an int8 as an
+	// unsigned type and so stores a negative one as another number.
+	WideInt8 bool
 	// PlainValues says the driver writes and reads only what database/sql
 	// converts, where pgx converts slices, maps and structs itself. Open then
 	// refuses a field of a type database/sql can't pass or fill, naming it,

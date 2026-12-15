@@ -66,16 +66,15 @@ func TestManyToManyThroughAModel(t *testing.T) {
 		count := func(t *testing.T) int {
 			t.Helper()
 
-			var rows int
-
-			require.NoError(t, target.DB.QueryRowContext(
-				ctx,
-				`SELECT count(*) FROM grades WHERE student_id = $1 AND course_id = $2`,
+			rows, err := ant.Raw[int](
+				db,
+				`SELECT count(*) FROM grades WHERE student_id = ? AND course_id = ?`,
 				ann.ID,
 				math.ID,
-			).Scan(&rows))
+			).First(ctx)
+			require.NoError(t, err)
 
-			return rows
+			return *rows
 		}
 
 		t.Run("Link writes the pair and the columns the model needs", func(t *testing.T) {

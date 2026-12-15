@@ -30,7 +30,7 @@ func TestRawScalar(t *testing.T) {
 		})
 
 		t.Run("time.Time is a value, not a model", func(t *testing.T) {
-			now, err := ant.Raw[time.Time](db, `SELECT now()`).First(ctx)
+			now, err := ant.Raw[time.Time](db, `SELECT CURRENT_TIMESTAMP`).First(ctx)
 			require.NoError(t, err)
 			require.False(t, now.IsZero())
 		})

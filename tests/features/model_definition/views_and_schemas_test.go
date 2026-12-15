@@ -38,10 +38,15 @@ func (LogLine) Configure(b *ant.ModelBuilder[LogLine]) { b.NoKey() }
 
 type ViewsDB struct {
 	ant.Context
-	Users    ant.Table[fixture.User]
-	Active   ant.Table[ActiveUser]
+	Users  ant.Table[fixture.User]
+	Active ant.Table[ActiveUser]
+	Lines  ant.Table[LogLine]
+}
+
+// SchemasDB holds the model in a schema of its own, which SQLite has none of.
+type SchemasDB struct {
+	ant.Context
 	Invoices ant.Table[Invoice2]
-	Lines    ant.Table[LogLine]
 }
 
 var (
@@ -50,14 +55,21 @@ var (
 )
 
 func TestViewsAndSchemas(t *testing.T) {
-	ddl := `
-		CREATE VIEW active_users AS SELECT id, name FROM users WHERE age > 18;
-		CREATE SCHEMA IF NOT EXISTS billing;
-		DROP TABLE IF EXISTS billing.invoices2;
-		CREATE TABLE billing.invoices2 (id BIGSERIAL PRIMARY KEY, note TEXT NOT NULL);
-		CREATE TABLE log_lines (id BIGINT NOT NULL, text TEXT NOT NULL)`
-	fixture.RunTrackedWith(t, ddl, func(t *testing.T, db *ViewsDB) {
+	ddl := `CREATE TABLE log_lines (id BIGINT NOT NULL, text TEXT NOT NULL)`
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[ViewsDB](t, target, ddl, ant.WithTracking(true))
 		ctx := t.Context()
+
+		// EnsureCreated makes no view, so each database gets the same one.
+		for _, statement := range []string{
+			`DROP VIEW IF EXISTS active_users`,
+			`CREATE VIEW active_users AS SELECT id, name FROM users WHERE age > 18`,
+		} {
+			_, err := db.DB().ExecContext(ctx, statement)
+			require.NoError(t, err)
+		}
+
 		require.NoError(t, db.Users.Insert(ctx, &fixture.User{Name: "Ann", Email: "a", Age: 30}))
 
 		t.Run("a view reads like a table", func(t *testing.T) {
@@ -91,15 +103,31 @@ func TestViewsAndSchemas(t *testing.T) {
 		})
 
 		t.Run("a schema-qualified table", func(t *testing.T) {
+			if target.Name == "sqlite" {
+				t.Skip("sqlite has no schemas (docs/databases.md)")
+			}
+
+			schemas := fixture.OpenWith[SchemasDB](
+				t,
+				target,
+				`CREATE SCHEMA IF NOT EXISTS billing;
+				DROP TABLE IF EXISTS billing.invoices2;
+				CREATE TABLE billing.invoices2 (id BIGSERIAL PRIMARY KEY, note TEXT NOT NULL)`,
+				ant.WithTracking(true),
+			)
+
 			row := &Invoice2{Note: "x"}
-			require.NoError(t, db.Invoices.Insert(ctx, row))
-			got, err := db.Invoices.NoTracking().Where(ant.Eq(&Invoice2s.Note, "x")).Single(ctx)
+			require.NoError(t, schemas.Invoices.Insert(ctx, row))
+
+			got, err := schemas.Invoices.NoTracking().
+				Where(ant.Eq(&Invoice2s.Note, "x")).
+				Single(ctx)
 			require.NoError(t, err)
 			require.Equal(t, row.ID, got.ID)
 			row.Note = "y"
 
-			require.NoError(t, db.SaveChanges(ctx))
-			require.NoError(t, db.Invoices.Truncate(ctx))
+			require.NoError(t, schemas.SaveChanges(ctx))
+			require.NoError(t, schemas.Invoices.Truncate(ctx))
 		})
 
 		t.Run("NoKey allows repeated IDs", func(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -56,7 +57,10 @@ func TestJoinSub(t *testing.T) {
 // A lateral join runs once per row, so it can read the newest rows per parent,
 // which a plain join cannot.
 func TestJoinLateral(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		fixture.Lacks(t, target, dialect.LateralJoin)
+
+		db := fixture.Open[fixture.AppDB](t, target)
 		ctx := t.Context()
 		alice, bob, _ := fixture.Seed(t, db)
 
@@ -180,29 +184,44 @@ var Numbers = ant.Fields[Number]()
 
 // FromFunc reads a function that returns rows, and queries build on it.
 func TestFromFunc(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
-		numbers, err := ant.FromFunc[Number](
-			db,
-			"generate_series(?::bigint, ?::bigint) AS numbers(n)",
-			1,
-			5,
-		).
-			Where(ant.Gt(&Numbers.N, 3)).
-			OrderBy(&Numbers.N).
-			All(t.Context())
-		require.NoError(t, err)
-		require.Equal(t, []*Number{{4}, {5}}, numbers)
-	})
+	fixture.Postgres(
+		t,
+		"generate_series, a table function",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.Open[fixture.AppDB](t, target)
+
+			numbers, err := ant.FromFunc[Number](
+				db,
+				"generate_series(?::bigint, ?::bigint) AS numbers(n)",
+				1,
+				5,
+			).
+				Where(ant.Gt(&Numbers.N, 3)).
+				OrderBy(&Numbers.N).
+				All(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, []*Number{{4}, {5}}, numbers)
+		},
+	)
 }
 
 // Hint writes an optimizer hint at the head of a statement, where pg_hint_plan
 // reads it. To a database with no such extension, it is a comment.
 func TestHint(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		q := db.Users.Query().Hint("SeqScan(users)")
 		text, _, err := q.ToSQL()
 		require.NoError(t, err)
-		require.Contains(t, text, "/*+ SeqScan(users) */ SELECT")
+
+		// MySQL and MariaDB read a hint only just after SELECT (Syntax.HintInSelect).
+		want := "/*+ SeqScan(users) */ SELECT"
+
+		if target.Name == "mysql" || target.Name == "mariadb" {
+			want = "SELECT /*+ SeqScan(users) */"
+		}
+
+		require.Contains(t, text, want)
 		_, err = q.All(t.Context())
 		require.NoError(t, err)
 

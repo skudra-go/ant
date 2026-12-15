@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -27,14 +28,19 @@ var Events = ant.Fields[Event]()
 // application's.
 func TestDates(t *testing.T) {
 	ddl := `CREATE TABLE events (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, at TIMESTAMPTZ NOT NULL)`
-	fixture.RunWith(t, ddl, func(t *testing.T, db *CalendarDB) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[CalendarDB](t, target, ddl)
 		ctx := t.Context()
-		now, err := ant.Raw[time.Time](db, `SELECT now()`).First(ctx)
+		now, err := ant.Raw[time.Time](db, `SELECT CURRENT_TIMESTAMP`).First(ctx)
 		require.NoError(t, err)
 
 		require.NoError(t, db.Events.Insert(ctx,
 			&Event{Name: "past", At: now.Add(-48 * time.Hour)},
-			&Event{Name: "today", At: *now},
+			// A second before the clock: MySQL's and SQLite's CURRENT_TIMESTAMP has
+			// whole seconds, so a row at exactly "now" is not yet past
+			// (docs/databases.md, "Times").
+			&Event{Name: "today", At: now.Add(-time.Second)},
 			&Event{Name: "future", At: now.Add(48 * time.Hour)}))
 
 		names := func(c ant.Cond) []string {
@@ -46,9 +52,15 @@ func TestDates(t *testing.T) {
 
 		require.Equal(t, []string{"past", "today"}, names(ant.Past(&Events.At)))
 		require.Equal(t, []string{"future"}, names(ant.Future(&Events.At)))
-		require.Equal(t, []string{"today"}, names(ant.Today(&Events.At)))
+
+		t.Run("Today", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.DateCast)
+			require.Equal(t, []string{"today"}, names(ant.Today(&Events.At)))
+		})
 
 		t.Run("DatePart", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.DatePart)
+
 			year := float64(now.UTC().Year())
 			require.Contains(
 				t,

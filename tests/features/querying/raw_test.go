@@ -18,7 +18,7 @@ func TestRaw(t *testing.T) {
 		t.Run("into a model", func(t *testing.T) {
 			got, err := ant.Raw[fixture.User](
 				db,
-				`SELECT * FROM users WHERE age > $1 ORDER BY name`,
+				`SELECT * FROM users WHERE age > ? ORDER BY name`,
 				18,
 			).All(ctx)
 			require.NoError(t, err)
@@ -94,11 +94,11 @@ func TestRaw(t *testing.T) {
 
 		t.Run("invalid SQL is the database's error", func(t *testing.T) {
 			_, err := ant.Raw[fixture.User](db, `SELEC`).All(ctx)
-			require.ErrorContains(t, err, "syntax error")
+			require.ErrorContains(t, err, "SELEC", "every database names the token it stopped at")
 		})
 
 		t.Run("the wrong number of arguments is an error", func(t *testing.T) {
-			_, err := ant.Raw[fixture.User](db, `SELECT * FROM users WHERE age > $1`).All(ctx)
+			_, err := ant.Raw[fixture.User](db, `SELECT * FROM users WHERE age > ?`).All(ctx)
 			require.Error(t, err)
 		})
 

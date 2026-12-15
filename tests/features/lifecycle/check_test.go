@@ -297,6 +297,7 @@ type CheckReadErrRow struct {
 
 func (CheckReadErrRow) Configure(b *ant.ModelBuilder[CheckReadErrRow]) {
 	b.Table("check_read_err_rows")
+	b.Column(&CheckReadErrRows.Name).Nullable()
 	b.Validate(&CheckReadErrRows.Name, validate.Required[string]())
 }
 
@@ -323,11 +324,11 @@ func TestCheckReturnsReadErrorAlone(t *testing.T) {
 		ctx := t.Context()
 
 		_, err := db.DB().ExecContext(ctx,
-			`INSERT INTO check_read_err_rows (id, name) VALUES (1, '')`)
+			`INSERT INTO check_read_err_rows (name) VALUES ('')`)
 		require.NoError(t, err)
 
 		_, err = db.DB().ExecContext(ctx,
-			`INSERT INTO check_read_err_rows (id, name) VALUES (2, NULL)`)
+			`INSERT INTO check_read_err_rows (name) VALUES (NULL)`)
 		require.NoError(t, err)
 
 		err = db.CheckReadErrRows.Query().

@@ -15,7 +15,9 @@ import (
 type Statement = exec.Statement
 
 // Outcome is what happened to a statement. Duration ends when the database
-// answered, before rows are read.
+// answered, before rows are read. For a statement that returns rows, After runs
+// once they are read and closed, and Err holds an error that came while they
+// were read, as MariaDB and SQL Server report a failed insert that returns rows.
 type Outcome = exec.Outcome
 
 // Interceptor observes every statement a context runs, for logging, metrics,

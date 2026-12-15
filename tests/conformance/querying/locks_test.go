@@ -344,6 +344,11 @@ func TestConformanceLockWithJoinedInclude(t *testing.T) {
 			_, err = app.Posts.Where().ForUpdate().NoWait().All(ctx)
 			require.Error(t, err, "the post is locked")
 
+			// "Row is busy" is one code on every database, so a job queue can
+			// skip it: MySQL said 3572 and MariaDB 1205, with no SQLSTATE (#437).
+			require.Equal(t, "55P03", ant.SQLState(err), "%v", err)
+			require.Equal(t, ant.KindRetry, ant.KindOf(err))
+
 			return nil
 		}))
 	})

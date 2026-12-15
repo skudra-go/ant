@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -23,7 +24,8 @@ func many(n int, prefix string) []*fixture.User {
 
 // InsertMany writes many rows in few statements.
 func TestInsertMany(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		ctx := t.Context()
 
 		t.Run("keys match their rows", func(t *testing.T) {
@@ -52,6 +54,8 @@ func TestInsertMany(t *testing.T) {
 		})
 
 		t.Run("generated and supplied keys mix", func(t *testing.T) {
+			fixture.SuppliedKeys(t, target)
+
 			users := many(2, "d")
 			users[1].ID = 9_000_000
 			_, err := db.Users.InsertMany(ctx, users)
@@ -66,7 +70,7 @@ func TestInsertMany(t *testing.T) {
 			before, err := db.Users.Count(ctx)
 			require.NoError(t, err)
 			_, err = db.Users.InsertMany(ctx, users, ant.BatchSize(2))
-			require.ErrorContains(t, err, "duplicate key")
+			require.True(t, ant.IsUniqueViolation(err), "got %v", err)
 			require.Zero(t, users[0].ID)
 
 			after, err := db.Users.Count(ctx)
@@ -75,6 +79,8 @@ func TestInsertMany(t *testing.T) {
 		})
 
 		t.Run("WithConflict skips existing rows", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.OnConflict)
+
 			users := many(3, "a")
 			n, err := db.Users.InsertMany(
 				ctx,
@@ -86,6 +92,8 @@ func TestInsertMany(t *testing.T) {
 		})
 
 		t.Run("WithConflict can update them", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.OnConflict)
+
 			users := many(2, "a")
 			users[0].Age = 77
 
@@ -115,7 +123,7 @@ func TestInsertMany(t *testing.T) {
 
 type Copy struct {
 	ID    int64
-	Title string
+	Title string `ant:"unique"`
 	Tag   string
 }
 
@@ -162,7 +170,11 @@ func TestInsertFrom(t *testing.T) {
 // into a unique violation.
 func TestInsertFromWithConflict(t *testing.T) {
 	ddl := `CREATE TABLE copies (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL UNIQUE, tag TEXT NOT NULL)`
-	fixture.RunWith(t, ddl, func(t *testing.T, db *ArchiveDB) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		fixture.Lacks(t, target, dialect.OnConflict)
+
+		db := fixture.OpenWith[ArchiveDB](t, target, ddl)
 		ctx := t.Context()
 		owner := &fixture.User{Name: "o", Email: "o"}
 		require.NoError(t, db.Users.Insert(ctx, owner))
@@ -206,7 +218,7 @@ func TestInsertFromWithConflict(t *testing.T) {
 
 type StampedCopy struct {
 	ant.Base
-	Title   string
+	Title   string `ant:"unique"`
 	Kind    string
 	Version int `ant:"version"`
 }
@@ -225,14 +237,14 @@ type StampedCopiesDB struct {
 func TestInsertFromMaintainsUnmappedColumns(t *testing.T) {
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
-		_, err := target.DB.ExecContext(ctx, `CREATE TABLE stamped_copies (
+
+		ddl := `CREATE TABLE stamped_copies (
 			id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL, version INTEGER NOT NULL
-		)`)
-		require.NoError(t, err)
+		)`
 
 		clock := time.Date(2026, time.December, 1, 12, 15, 0, 0, time.UTC)
-		db := fixture.Open[StampedCopiesDB](t, target, ant.WithNow(func() time.Time {
+		db := fixture.OpenWith[StampedCopiesDB](t, target, ddl, ant.WithNow(func() time.Time {
 			return clock
 		}))
 
@@ -257,19 +269,23 @@ func TestInsertFromMaintainsUnmappedColumns(t *testing.T) {
 		require.Equal(t, 1, copied.Version)
 		require.Equal(t, "archive", copied.Kind)
 
-		clock = clock.Add(time.Minute)
+		t.Run("a conflict updates the columns it does not map", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.OnConflict)
 
-		_, err = db.StampedCopies.InsertFrom(
-			ctx,
-			projection,
-			ant.WithConflict(ant.OnConflict(&StampedCopies.Title)),
-		)
-		require.NoError(t, err)
+			clock = clock.Add(time.Minute)
 
-		copied, err = db.StampedCopies.Find(ctx, copied.ID)
-		require.NoError(t, err)
-		require.Equal(t, historical, copied.CreatedAt)
-		require.Equal(t, clock, copied.UpdatedAt)
-		require.Equal(t, 2, copied.Version)
+			_, err = db.StampedCopies.InsertFrom(
+				ctx,
+				projection,
+				ant.WithConflict(ant.OnConflict(&StampedCopies.Title)),
+			)
+			require.NoError(t, err)
+
+			copied, err = db.StampedCopies.Find(ctx, copied.ID)
+			require.NoError(t, err)
+			require.Equal(t, historical, copied.CreatedAt)
+			require.Equal(t, clock, copied.UpdatedAt)
+			require.Equal(t, 2, copied.Version)
+		})
 	})
 }
