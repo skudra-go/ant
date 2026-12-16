@@ -8,7 +8,30 @@ It is one analyzer, and it runs in three places:
 - [golangci-lint](#golangci-lint), as a module plugin, so its reports come with your other linters', and through golangci-lint [in the editor](#in-the-editor).
 - [A GitHub Action](#in-ci) that marks each report on the pull request.
 
+## Set it up
+
+With Go 1.24 or later, one step adds antvet to your module as a tool, and one runs it:
+
+```sh
+go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest
+go vet -vettool="$(go tool -n antvet)" ./...
+```
+
+In PowerShell, quote the whole flag:
+
+```powershell
+go vet "-vettool=$(go tool -n antvet)" ./...
+```
+
+The `tool` line in your `go.mod` pins the version, so everyone who builds the module runs the same antvet, and `go get -tool ...@<version>` upgrades it. Until antvet has a release tag, `@latest` is a pseudo-version of `main`.
+
+To see reports with your other linters', build [antvet into golangci-lint](#golangci-lint). To fail a pull request on them, use [the GitHub Action](#in-ci).
+
+When a field pointer comes from an ordinary variable and exactly one probe of its model is in sight, in the same package or in a package the file already imports, the report carries a fix that swaps the variable for the probe: `&u.Age` becomes `&Users.Age`. antvet adds no import, and offers no fix when no probe or several are in sight. `go vet` prints the fix, `golangci-lint run --fix` applies it, and editors that run golangci-lint offer it as a quick fix. A variable the fix leaves unused is yours to delete.
+
 ## go vet
+
+Without the tool directive, install the binary:
 
 ```sh
 go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest

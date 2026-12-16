@@ -1,3 +1,5 @@
+// want package:"models User=users Country=countries"
+
 // Package shop has one mistake of each kind that antvet reports, beside the
 // right way to write it.
 package shop

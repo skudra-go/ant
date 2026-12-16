@@ -1027,14 +1027,129 @@ func (c *checker) checkProbes(call *ast.CallExpr) {
 	label, args := c.fieldArgs(call)
 
 	for _, arg := range args {
-		if _, model, known := c.probeOf(arg); known && model == "" {
-			c.pass.Reportf(
-				arg.Pos(),
-				"%s needs a field of a probe from ant.Fields, not of an ordinary variable",
-				label,
-			)
+		root, model, known := c.probeOf(arg)
+		if !known || model != "" {
+			continue
+		}
+
+		diagnostic := analysis.Diagnostic{
+			Pos: arg.Pos(),
+			End: arg.End(),
+			Message: label +
+				" needs a field of a probe from ant.Fields, not of an ordinary variable",
+		}
+
+		if edit, ok := c.probeEdit(root); ok {
+			diagnostic.SuggestedFixes = []analysis.SuggestedFix{{
+				Message:   "use the probe " + string(edit.NewText),
+				TextEdits: []analysis.TextEdit{edit},
+			}}
+		}
+
+		c.pass.Report(diagnostic)
+	}
+}
+
+// probeEdit returns the edit that replaces root, the variable a field pointer
+// is taken from, with a probe, when it is certain which: root is a variable of a
+// model T, or a pointer to one, and exactly one package-level probe of T is
+// visible at it, in this package or exported by one the file imports. It
+// never adds an import.
+func (c *checker) probeEdit(root ast.Expr) (analysis.TextEdit, bool) {
+	pass := c.pass
+
+	id, ok := root.(*ast.Ident)
+	if !ok {
+		return analysis.TextEdit{}, false
+	}
+
+	if _, ok := pass.TypesInfo.Uses[id].(*types.Var); !ok {
+		return analysis.TextEdit{}, false
+	}
+
+	model := pass.TypesInfo.TypeOf(id)
+	if elem := pointee(model); elem != nil {
+		model = elem
+	}
+
+	if named, ok := types.Unalias(model).(*types.Named); !ok || !isStruct(named) {
+		return analysis.TextEdit{}, false
+	}
+
+	probeType := types.NewPointer(model)
+	scope := pass.Pkg.Scope().Innermost(id.Pos())
+
+	// visible reports whether name means object at id, and is not shadowed.
+	visible := func(name string, object types.Object) bool {
+		_, found := scope.LookupParent(name, id.Pos())
+
+		return found == object
+	}
+
+	var spelled []string
+
+	for object := range c.locals {
+		if object.Parent() == pass.Pkg.Scope() &&
+			types.Identical(object.Type(), probeType) &&
+			visible(object.Name(), object) {
+			spelled = append(spelled, object.Name())
 		}
 	}
+
+	for _, file := range pass.Files {
+		if id.Pos() < file.FileStart || id.Pos() >= file.FileEnd {
+			continue
+		}
+
+		for _, spec := range file.Imports {
+			imported := importedBy(pass, spec)
+			if imported == nil || !visible(imported.Name(), imported) {
+				continue
+			}
+
+			scope := imported.Imported().Scope()
+
+			for _, name := range scope.Names() {
+				object, ok := scope.Lookup(name).(*types.Var)
+				if ok &&
+					object.Exported() &&
+					types.Identical(object.Type(), probeType) &&
+					pass.ImportObjectFact(object, new(probeFact)) {
+					spelled = append(spelled, imported.Name()+"."+name)
+				}
+			}
+		}
+	}
+
+	if len(spelled) != 1 {
+		return analysis.TextEdit{}, false
+	}
+
+	return analysis.TextEdit{
+		Pos:     id.Pos(),
+		End:     id.End(),
+		NewText: []byte(spelled[0]),
+	}, true
+}
+
+// importedBy returns the package name an import declares, or nil for a dot or
+// blank import, which a probe is not written through.
+func importedBy(pass *analysis.Pass, spec *ast.ImportSpec) *types.PkgName {
+	var object types.Object
+
+	if spec.Name != nil {
+		if spec.Name.Name == "." || spec.Name.Name == "_" {
+			return nil
+		}
+
+		object = pass.TypesInfo.Defs[spec.Name]
+	} else {
+		object = pass.TypesInfo.Implicits[spec]
+	}
+
+	name, _ := object.(*types.PkgName)
+
+	return name
 }
 
 // fieldArgs returns how reports name call, and those of its arguments that are
