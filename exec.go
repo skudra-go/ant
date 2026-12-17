@@ -55,6 +55,10 @@ func (s *state) selectReader(ctx context.Context, locked bool) exec.Executor {
 // wrote records a write, for sticky reads.
 func (s *state) wrote() {
 	if s.settings.sticky > 0 {
+		if s.tx != nil {
+			s.tx.wrote.Store(true)
+		}
+
 		s.lastWrite.Store(time.Now().UnixNano())
 	}
 }

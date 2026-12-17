@@ -180,3 +180,112 @@ func TestStickyWrites(t *testing.T) {
 		})
 	})
 }
+
+// delayedWrite makes the last statement outlast the sticky window.
+type delayedWrite struct {
+	counter
+	delay time.Duration
+}
+
+func (d *delayedWrite) After(_ context.Context, stmt *ant.Statement, _ ant.Outcome) {
+	if !stmt.Replica {
+		time.Sleep(d.delay)
+	}
+}
+
+func TestStickyWritesCoverRawAndCommits(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+		replica, err := sql.Open(target.Dialect.DriverName(), target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { replica.Close() })
+
+		const window = 200 * time.Millisecond
+
+		seen := &counter{}
+		db := fixture.Open[AppDB](
+			t,
+			target,
+			ant.WithReplicas(replica),
+			ant.WithInterceptor(seen),
+			ant.WithStickyWrites(window),
+		)
+
+		check := func(t *testing.T, session *AppDB, want int) {
+			t.Helper()
+			seen.take()
+
+			_, err := session.Users.All(ctx)
+			require.NoError(t, err)
+
+			_, replicas := seen.take()
+			require.Equal(t, want, replicas)
+		}
+
+		t.Run("raw writes with and without rows", func(t *testing.T) {
+			session := ant.Session(db)
+			_, err := ant.Raw[int](session, "SELECT 1").All(ctx)
+			require.NoError(t, err)
+			check(t, session, 1)
+			_, err = ant.Raw[int](session, "UPDATE users SET age = 5").Exec(ctx)
+			require.NoError(t, err)
+			check(t, session, 0)
+			session = ant.Session(db)
+			_, err = ant.Raw[int](session, "UPDATE users SET age = 6 RETURNING age").All(ctx)
+			require.NoError(t, err)
+			check(t, session, 0)
+		})
+
+		t.Run("commit starts a fresh window", func(t *testing.T) {
+			session := ant.Session(db)
+			require.NoError(t, session.Tx(ctx, func(tx *AppDB) error {
+				if err := tx.Users.Insert(ctx, user("ann")); err != nil {
+					return err
+				}
+
+				time.Sleep(2 * window)
+
+				return nil
+			}))
+
+			check(t, session, 0)
+			time.Sleep(2 * window)
+			check(t, session, 1)
+		})
+
+		t.Run("truncate", func(t *testing.T) {
+			session := ant.Session(db)
+			require.NoError(t, session.Posts.Truncate(ctx))
+			check(t, session, 0)
+		})
+
+		t.Run("automatic commit after a slow save", func(t *testing.T) {
+			session := ant.Session(db, ant.WithInterceptor(&delayedWrite{delay: 2 * window}))
+			require.NoError(t, ant.Add(ctx, session, user("carl")))
+			require.NoError(t, ant.Add(ctx, session, user("dina")))
+			require.NoError(t, session.SaveChanges(ctx))
+			check(t, session, 0)
+		})
+
+		t.Run("manual commit", func(t *testing.T) {
+			session := ant.Session(db)
+			tx, err := ant.Begin(ctx, session)
+			require.NoError(t, err)
+			require.NoError(t, tx.Users.Insert(ctx, user("bob")))
+			time.Sleep(2 * window)
+			require.NoError(t, tx.Commit())
+			check(t, session, 0)
+		})
+
+		t.Run("read only transaction", func(t *testing.T) {
+			session := ant.Session(db)
+			require.NoError(t, session.Tx(ctx, func(tx *AppDB) error {
+				_, err := tx.Users.All(ctx)
+
+				return err
+			}))
+
+			check(t, session, 1)
+		})
+	})
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
@@ -16,8 +17,9 @@ import (
 
 // txState is an open transaction, shared by nested Tx calls.
 type txState struct {
-	tx   *sql.Tx
-	done bool
+	wrote atomic.Bool // a write in this transaction needs a fresh sticky window on commit
+	tx    *sql.Tx
+	done  bool
 	// lost is set when the database ended the transaction on its own, as a
 	// deadlock does on MySQL and SQL Server, which ant learns when returning to
 	// a savepoint fails. Statements on it are refused, since database/sql would
@@ -606,6 +608,9 @@ func (s *state) transactHooked(
 		return err
 	}
 
+	// This transaction was opened for a write, which may have taken
+	// longer than the sticky window.
+	s.wrote()
 	t.committed(ctx)
 
 	return nil
@@ -981,6 +986,10 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 		return err
 	}
 
+	if t.wrote.Load() {
+		s.wrote()
+	}
+
 	t.committed(ctx)
 
 	return nil
@@ -1146,6 +1155,10 @@ func (c *Context) Commit() error {
 		t.abort(context.Background())
 
 		return err
+	}
+
+	if t.wrote.Load() {
+		c.state.wrote()
 	}
 
 	t.committed(context.Background())
