@@ -328,8 +328,9 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 
 | # | Decision | Status | Tags |
 |---|---|---|---|
-| [46](046-interceptors.md) | Interceptors | active | `Interceptor` `WithLogger` `LogValues` `WithInterceptor` `executor` `otel` |
+| [46](046-interceptors.md) | Interceptors | amended by [226](226-transaction-controls-are-statements-to-interceptors.md) | `Interceptor` `WithLogger` `LogValues` `WithInterceptor` `executor` `otel` |
 | [97](097-spans-name-the-database-the-dialect-talks-to.md) | Spans name the database the dialect talks to | active | `otel` `db.system` `WithDialect` `WithSystem` `tracing` `Interceptor` |
+| [226](226-transaction-controls-are-statements-to-interceptors.md) | Transaction controls are statements to interceptors | active | `Interceptor` `transaction` `BEGIN` `COMMIT` `ROLLBACK` `metrics` `otel` |
 
 #### Security
 
@@ -388,10 +389,10 @@ Before changing a file, read the decisions about it.
 | `Makefile` | [77](077-layout-is-enforced-by-tools.md) [83](083-antvet-judges-only-what-it-can-see.md) [191](191-ci-runs-vet-before-the-rest.md) |
 | `ant.go` | [12](012-additions-to-the-dialect-contract.md) [21](021-configuration-runs-when-a-context-opens.md) [29](029-sessions.md) [40](040-soft-deletes-are-a-filter.md) [61](061-sessions-take-options.md) [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [125](125-open-refuses-a-model-it-would-misread.md) [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [176](176-ants-structs-have-camelcase-json-keys.md) [216](216-unix-milliseconds.md) |
 | `anttest/anttest.go` | [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) |
-| `contrib/otel` | [46](046-interceptors.md) [71](071-dependencies-stay-out-of-the-root-package.md) |
+| `contrib/otel` | [46](046-interceptors.md) [71](071-dependencies-stay-out-of-the-root-package.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `contrib/otel/error_redact_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
 | `contrib/otel/otel.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) |
-| `contrib/otel/otel_test.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) |
+| `contrib/otel/otel_test.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `dialect/appender_test.go` | [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) |
 | `dialect/bind.go` | [24](024-raw-sql-arguments.md) [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
 | `dialect/bind_test.go` | [24](024-raw-sql-arguments.md) |
@@ -455,7 +456,7 @@ Before changing a file, read the decisions about it.
 | `ids/ids_test.go` | [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) |
 | `internal/errs/errs.go` | [17](017-implemented-ahead-of-the-skeleton.md) [125](125-open-refuses-a-model-it-would-misread.md) [210](210-a-violation-names-its-constraint.md) |
 | `internal/exec/exec.go` | [69](069-errors-carry-their-sql.md) |
-| `internal/exec/observe.go` | [46](046-interceptors.md) |
+| `internal/exec/observe.go` | [46](046-interceptors.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `internal/jsontext/jsontext.go` | [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `internal/liveschema/liveschema.go` | [174](174-drift-checks-the-views-that-view-models-read.md) |
 | `internal/meta/interval.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
@@ -474,6 +475,8 @@ Before changing a file, read the decisions about it.
 | `internal/track/track_test.go` | [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [92](092-tracked-values-compare-as-stored.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) |
 | `lifecycle_hooks.go` | [47](047-hooks-run-inside-the-write.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md) [154](154-the-ctx-carries-the-transaction.md) [157](157-insert-validation-leaves-zero-default-fields-to-the-database.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) |
 | `metrics/metrics.go` | [176](176-ants-structs-have-camelcase-json-keys.md) |
+| `metrics/operation.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) |
+| `metrics/operation_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `migrate/cli.go` | [11](011-migration-model.md) [55](055-renames.md) [58](058-squashing-needs-no-coordination.md) [59](059-adopting-an-existing-database.md) [116](116-code-files-rerun-after-versioned-migrations.md) [117](117-the-migrate-program-takes-the-applications-options.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [129](129-status-check-fails-a-deploy-gate.md) [144](144-script-stops-before-a-go-migration.md) [172](172-an-enum-value-renames-in-place.md) [174](174-drift-checks-the-views-that-view-models-read.md) [184](184-the-migrate-commands-name-their-database.md) [194](194-migration-support-is-made-of-replaceable-parts.md) |
 | `migrate/config.go` | [11](011-migration-model.md) [60](060-one-program-two-jobs.md) [117](117-the-migrate-program-takes-the-applications-options.md) [177](177-drift-names-what-it-compared.md) [184](184-the-migrate-commands-name-their-database.md) |
 | `migrate/engine.go` | [50](050-three-layers-for-migrations.md) [56](056-failure.md) [58](058-squashing-needs-no-coordination.md) [115](115-a-file-outside-a-transaction-is-recorded-before-it-runs.md) [116](116-code-files-rerun-after-versioned-migrations.md) [126](126-a-migration-runs-as-it-says-or-not-at-all.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [162](162-a-failed-migration-names-its-statement.md) [197](197-sqlite-rebuilds-a-table-for-what-alter-cannot-change.md) [198](198-mysql-ddl-files-run-without-a-transaction.md) |
@@ -527,7 +530,7 @@ Before changing a file, read the decisions about it.
 | `schema/script_not_null_test.go` | [183](183-unique-not-null-column-defers-not-null-until-filled.md) |
 | `secure/secure.go` | [95](095-in-means-eq-and-other-value-rules.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `secure/secure_test.go` | [95](095-in-means-eq-and-other-value-rules.md) |
-| `skills/ant/SKILL.md` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) |
+| `skills/ant/SKILL.md` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `table.go` | [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [22](022-inserts-run-one-statement-per-row.md) [39](039-global-filters-are-lazy.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [145](145-helpers-take-a-field-of-any-type.md) [154](154-the-ctx-carries-the-transaction.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [187](187-reads-that-serve-a-write-use-the-primary.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md) |
 | `tests/api/api_test.go` | [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `tests/api/core_test.go` | [230](230-the-core-query-api-changes-only-by-addition.md) |
@@ -551,6 +554,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/developer_tooling/explain_test.go` | [164](164-explain-reads-each-databases-plan-statement.md) |
 | `tests/conformance/developer_tooling/not_found_test.go` | [224](224-not-found-names-the-model-and-key.md) |
 | `tests/conformance/developer_tooling/safe_error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
+| `tests/conformance/developer_tooling/transaction_interceptor_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tests/conformance/keys_and_identity/unsigned_keys_test.go` | [138](138-a-uint64-column-on-postgresql-is-numeric.md) |
 | `tests/conformance/keys_and_identity/zero_key_test.go` | [150](150-a-zero-key-nothing-fills-is-refused.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) |
 | `tests/conformance/lifecycle/hooks_test.go` | [154](154-the-ctx-carries-the-transaction.md) |
@@ -598,10 +602,10 @@ Before changing a file, read the decisions about it.
 | `tests/features/change_tracking/save_changes_test.go` | [31](031-failed-saves.md) [63](063-savechanges-batches-inserts.md) |
 | `tests/features/change_tracking/sessions_test.go` | [29](029-sessions.md) [61](061-sessions-take-options.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `tests/features/change_tracking/states_test.go` | [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) |
-| `tests/features/developer_tooling/diagnostics_test.go` | [69](069-errors-carry-their-sql.md) [70](070-dryrun-really-runs.md) [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) |
+| `tests/features/developer_tooling/diagnostics_test.go` | [69](069-errors-carry-their-sql.md) [70](070-dryrun-really-runs.md) [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tests/features/developer_tooling/error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) [231](231-probe-errors-name-the-call-and-the-fix.md) |
 | `tests/features/developer_tooling/errors_test.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
-| `tests/features/developer_tooling/interceptor_test.go` | [46](046-interceptors.md) |
+| `tests/features/developer_tooling/interceptor_test.go` | [46](046-interceptors.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tests/features/developer_tooling/logging_test.go` | [46](046-interceptors.md) |
 | `tests/features/developer_tooling/mysql_error_kind_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) |
 | `tests/features/developer_tooling/sensitive_test.go` | [68](068-sensitive-values-are-wrapped-when-bound.md) [146](146-ne-matches-null-as-go-does.md) |
@@ -716,7 +720,7 @@ Before changing a file, read the decisions about it.
 | `tests/matrix/matrix_test.go` | [38](038-bulk-writes.md) [49](049-postgresql-first.md) [74](074-dialects-state-their-differences.md) [75](075-generated-values-without-returning.md) [86](086-combinations-are-tested-against-an-oracle.md) |
 | `tests/matrix/sql_test.go` | [86](086-combinations-are-tested-against-an-oracle.md) |
 | `tests/matrix/testdata/sqlserver.sql` | [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) |
-| `tooling_diagnostics.go` | [70](070-dryrun-really-runs.md) [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) |
+| `tooling_diagnostics.go` | [70](070-dryrun-really-runs.md) [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tooling_intercept.go` | [46](046-interceptors.md) [206](206-driver-error-text-is-value-free-by-default.md) |
 | `tooling_intercept_internal_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
 | `tooling_sensitive.go` | [68](068-sensitive-values-are-wrapped-when-bound.md) |
@@ -741,7 +745,7 @@ Before changing a file, read the decisions about it.
 | `track_entry.go` | [28](028-identity-and-relation-slices.md) [30](030-tracking-follows-keys-not-addresses.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `track_graph.go` | [93](093-tracking-follows-what-a-save-wrote.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `track_unit.go` | [19](019-a-zero-generated-key-means-assign-one.md) [22](022-inserts-run-one-statement-per-row.md) [28](028-identity-and-relation-slices.md) [30](030-tracking-follows-keys-not-addresses.md) [31](031-failed-saves.md) [32](032-navigation-and-foreign-key-changes.md) [41](041-automatic-timestamps.md) [47](047-hooks-run-inside-the-write.md) [63](063-savechanges-batches-inserts.md) [75](075-generated-values-without-returning.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [111](111-a-replaced-entity-keeps-what-the-body-could-not-give.md) [112](112-a-locking-read-puts-the-row-into-the-tracked-instance.md) [120](120-the-root-does-not-track-and-a-session-does.md) [122](122-what-the-database-fills-is-read-back-by-key.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md) [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [140](140-an-update-that-changed-nothing-is-checked-against-the-row.md) [149](149-a-has-one-pointer-is-the-truth-about-its-row.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md) [156](156-scoped-relation-saves-apply-target-eq-values.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md) [208](208-writes-by-key-carry-the-models-filters.md) [216](216-unix-milliseconds.md) |
-| `tx.go` | [2](002-tx-is-a-generic-method-on-context.md) [31](031-failed-saves.md) [47](047-hooks-run-inside-the-write.md) [48](048-replicas.md) [61](061-sessions-take-options.md) [70](070-dryrun-really-runs.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [106](106-begin-inside-a-transaction-opens-a-savepoint.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) |
+| `tx.go` | [2](002-tx-is-a-generic-method-on-context.md) [31](031-failed-saves.md) [47](047-hooks-run-inside-the-write.md) [48](048-replicas.md) [61](061-sessions-take-options.md) [70](070-dryrun-really-runs.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [106](106-begin-inside-a-transaction-opens-a-savepoint.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `value_json.go` | [42](042-converters-are-scanner-and-valuer.md) [95](095-in-means-eq-and-other-value-rules.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `write_assign.go` | [89](089-one-column-one-value.md) [145](145-helpers-take-a-field-of-any-type.md) [200](200-an-enum-is-cast-only-where-it-is-a-type.md) |
 | `write_merge.go` | [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [193](193-insertfrom-fills-maintained-columns.md) |
@@ -771,6 +775,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Base`: [25](025-scanning.md) [176](176-ants-structs-have-camelcase-json-keys.md) [214](214-a-base-structs-configure-runs-on-every-model-that-embeds-it.md)
 - `baseline`: [58](058-squashing-needs-no-coordination.md) [59](059-adopting-an-existing-database.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [128](128-adopt-leaves-out-roles.md)
 - `Batch`: [22](022-inserts-run-one-statement-per-row.md) [71](071-dependencies-stay-out-of-the-root-package.md)
+- `BEGIN`: [126](126-a-migration-runs-as-it-says-or-not-at-all.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `Begin`: [106](106-begin-inside-a-transaction-opens-a-savepoint.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md)
 - `bigint`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md)
 - `breaking`: [176](176-ants-structs-have-camelcase-json-keys.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md)
@@ -783,6 +788,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ci`: [15](015-integration-failures-do-not-fail-ci-yet.md) [191](191-ci-runs-vet-before-the-rest.md)
 - `closure`: [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md)
 - `ColumnType`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [196](196-column-types-per-database.md)
+- `COMMIT`: [126](126-a-migration-runs-as-it-says-or-not-at-all.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `computed`: [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [148](148-a-query-with-computed-fields-stays-tracked.md)
 - `ConcurrencyError`: [80](080-every-write-moves-the-version-on.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [112](112-a-locking-read-puts-the-row-into-the-tracked-instance.md) [140](140-an-update-that-changed-nothing-is-checked-against-the-row.md)
 - `CONCURRENTLY`: [56](056-failure.md) [78](078-a-replaced-column-takes-its-dependents-along-and-they.md)
@@ -867,7 +873,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `INSERT SELECT`: [170](170-insertfrom-takes-a-conflict-clause.md) [193](193-insertfrom-fills-maintained-columns.md)
 - `InsertFrom`: [89](089-one-column-one-value.md) [170](170-insertfrom-takes-a-conflict-clause.md) [193](193-insertfrom-fills-maintained-columns.md) [200](200-an-enum-is-cast-only-where-it-is-a-type.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md)
 - `InsertMany`: [22](022-inserts-run-one-statement-per-row.md) [38](038-bulk-writes.md) [103](103-an-upserts-update-stamps-updatedat.md) [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) [186](186-insertmany-reads-back-what-the-database-fills.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) [208](208-writes-by-key-carry-the-models-filters.md)
-- `Interceptor`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md)
+- `Interceptor`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `interval`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
 - `InTx`: [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
 - `IsUniqueViolation`: [45](045-errors-are-classified-not-wrapped.md) [210](210-a-violation-names-its-constraint.md)
@@ -891,6 +897,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `MaxOf`: [145](145-helpers-take-a-field-of-any-type.md) [160](160-sqlite-time-aggregates-read-text.md)
 - `Merge`: [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [166](166-find-reads-the-row-after-a-bulk-delete.md)
 - `meta`: [87](087-an-embedded-field-must-be-a-struct-value.md) [185](185-an-unexported-embedded-struct-promotes-its-exported-fields.md)
+- `metrics`: [176](176-ants-structs-have-camelcase-json-keys.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `migrate`: [11](011-migration-model.md) [50](050-three-layers-for-migrations.md) [60](060-one-program-two-jobs.md) [113](113-a-missing-versions-folder-is-an-error.md) [184](184-the-migrate-commands-name-their-database.md)
 - `migrate-up`: [115](115-a-file-outside-a-transaction-is-recorded-before-it-runs.md) [116](116-code-files-rerun-after-versioned-migrations.md)
 - `migrations`: [49](049-postgresql-first.md) [58](058-squashing-needs-no-coordination.md) [82](082-a-rename-must-land-on-a-name-the-models-have.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [172](172-an-enum-value-renames-in-place.md) [173](173-drift-names-the-types-the-models-use-and-do-not-create.md) [174](174-drift-checks-the-views-that-view-models-read.md) [195](195-migrations-run-on-every-database.md)
@@ -923,7 +930,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `OrderBy`: [1](001-ant-ordered-replaces-cmp-ordered.md) [20](020-queries-are-immutable.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `Ordered`: [1](001-ant-ordered-replaces-cmp-ordered.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `orphan`: [30](030-tracking-follows-keys-not-addresses.md) [149](149-a-has-one-pointer-is-the-truth-about-its-row.md)
-- `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md)
+- `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `Page`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [176](176-ants-structs-have-camelcase-json-keys.md)
 - `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
 - `partitions`: [72](072-partitions-are-not-migrations.md) [130](130-partitioning-is-part-of-the-table.md) [161](161-a-month-is-read-from-its-bounds.md)
@@ -994,7 +1001,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `token`: [122](122-what-the-database-fills-is-read-back-by-key.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [140](140-an-update-that-changed-nothing-is-checked-against-the-row.md)
 - `tracker`: [29](029-sessions.md) [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
 - `tracking`: [6](006-return-shapes-and-tracking.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [148](148-a-query-with-computed-fields-stays-tracked.md) [166](166-find-reads-the-row-after-a-bulk-delete.md)
-- `transaction`: [22](022-inserts-run-one-statement-per-row.md) [47](047-hooks-run-inside-the-write.md) [56](056-failure.md)
+- `transaction`: [22](022-inserts-run-one-statement-per-row.md) [47](047-hooks-run-inside-the-write.md) [56](056-failure.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `transactions`: [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md)
 - `Tx`: [2](002-tx-is-a-generic-method-on-context.md) [106](106-begin-inside-a-transaction-opens-a-savepoint.md) [154](154-the-ctx-carries-the-transaction.md)
 - `Type`: [131](131-a-foreign-key-column-follows-its-target.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)

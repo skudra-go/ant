@@ -477,6 +477,10 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,
   `Exists` and the aggregates of a locked query run without the lock.
 - A transaction is one connection: use it from one goroutine at a time.
+- Interceptors see the whole top-level transaction: synthetic `BEGIN`, `COMMIT`
+  and `ROLLBACK` statements around its SQL, including a failed commit. Nested
+  transactions stay visible as their real savepoint statements. `UseTx` reports
+  only savepoints ant opens, not the outer transaction its caller owns.
 
 ## Errors
 

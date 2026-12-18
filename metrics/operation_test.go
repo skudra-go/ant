@@ -31,6 +31,8 @@ func TestOperation(t *testing.T) {
 		"(SELECT 1) UNION SELECT 2":   "select",
 		"delete from users":           "delete",
 		"MERGE INTO t USING s ON 1=1": "merge",
+		"BEGIN":                       "begin",
+		"COMMIT":                      "commit",
 		"SAVEPOINT sp1":               "savepoint",
 		"ROLLBACK TO SAVEPOINT sp1":   "rollback",
 		"RELEASE SAVEPOINT sp1":       "release",

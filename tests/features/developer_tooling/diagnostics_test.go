@@ -28,10 +28,12 @@ func TestDryRun(t *testing.T) {
 
 		// A save inside a transaction goes in a savepoint, so that a failed one
 		// leaves the transaction usable.
-		require.Len(t, statements, 3)
-		require.Equal(t, "SAVEPOINT ant_sp_1", statements[0].SQL)
-		require.Contains(t, statements[1].SQL, `INSERT INTO "users"`)
-		require.Equal(t, "RELEASE SAVEPOINT ant_sp_1", statements[2].SQL)
+		require.Len(t, statements, 5)
+		require.Equal(t, "BEGIN", statements[0].SQL)
+		require.Equal(t, "SAVEPOINT ant_sp_1", statements[1].SQL)
+		require.Contains(t, statements[2].SQL, `INSERT INTO "users"`)
+		require.Equal(t, "RELEASE SAVEPOINT ant_sp_1", statements[3].SQL)
+		require.Equal(t, "ROLLBACK", statements[4].SQL)
 
 		count, err := db.Users.Count(ctx)
 		require.NoError(t, err)
@@ -46,7 +48,10 @@ func TestDryRun(t *testing.T) {
 				return wrong
 			})
 			require.ErrorIs(t, err, wrong)
-			require.Len(t, statements, 1)
+			require.Len(t, statements, 3)
+			require.Equal(t, "BEGIN", statements[0].SQL)
+			require.Contains(t, statements[1].SQL, "SELECT")
+			require.Equal(t, "ROLLBACK", statements[2].SQL)
 		})
 	})
 }

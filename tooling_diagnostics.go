@@ -286,22 +286,37 @@ func DryRun[DB any](ctx context.Context, db *DB, fn func(tx *DB) error) ([]State
 		return nil, err
 	}
 
-	defer func() { _ = t.rollback() }()
+	settled := false
+
+	defer func() {
+		if !settled {
+			_ = t.rollback(ctx)
+		}
+	}()
 
 	tx, err := bindState[DB](s.child(t))
 	if err != nil {
-		return nil, err
+		settled = true
+		rollbackErr := t.rollback(ctx)
+
+		return recorded.statements, joinCleanup(err, rollbackErr)
 	}
 
 	if err := fn(tx); err != nil {
 		t.abort(ctx)
 
-		return recorded.statements, err
+		settled = true
+		rollbackErr := t.rollback(ctx)
+
+		return recorded.statements, joinCleanup(err, rollbackErr)
 	}
 
 	t.abort(ctx)
 
-	return recorded.statements, nil
+	settled = true
+	err = t.rollback(ctx)
+
+	return recorded.statements, err
 }
 
 // recording is the Interceptor behind DryRun.

@@ -1,0 +1,417 @@
+package developer_tooling
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/internal/testdb"
+	"github.com/skudra-go/ant/tests/conformance/fixture"
+)
+
+type transactionLog struct {
+	mu       sync.Mutex
+	commands []string
+	outcomes []ant.Outcome
+}
+
+type refuse struct {
+	sql string
+	err error
+}
+
+func (f refuse) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if s.SQL == f.sql {
+		return ctx, f.err
+	}
+
+	return ctx, nil
+}
+
+func (refuse) After(context.Context, *ant.Statement, ant.Outcome) {}
+
+type requestKey struct{}
+
+type requestLog struct {
+	mu       sync.Mutex
+	requests map[string]any
+}
+
+func (l *requestLog) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.requests[s.SQL] = ctx.Value(requestKey{})
+
+	return ctx, nil
+}
+
+func (*requestLog) After(context.Context, *ant.Statement, ant.Outcome) {}
+
+func (l *transactionLog) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.commands = append(l.commands, s.SQL)
+
+	return ctx, nil
+}
+
+func (l *transactionLog) After(_ context.Context, _ *ant.Statement, outcome ant.Outcome) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.outcomes = append(l.outcomes, outcome)
+}
+
+func (l *transactionLog) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.commands = nil
+	l.outcomes = nil
+}
+
+func (l *transactionLog) statements() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return slices.Clone(l.commands)
+}
+
+func (l *transactionLog) results() []ant.Outcome {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return slices.Clone(l.outcomes)
+}
+
+var errTransaction = errors.New("transaction failed")
+
+type retryableTransaction struct{}
+
+func (retryableTransaction) Error() string    { return "retry transaction" }
+func (retryableTransaction) SQLState() string { return "40001" }
+
+// Interceptors see the transaction boundary around the statements it decides
+// whether to keep, on every database (#401).
+func TestTransactionInterceptors(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		log := &transactionLog{}
+		db, err := ant.Open[fixture.AppDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithTracking(true),
+			ant.WithInterceptor(log),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		t.Run("Tx commit", func(t *testing.T) {
+			log.reset()
+			require.NoError(t, db.Tx(ctx, func(*fixture.AppDB) error { return nil }))
+			require.Equal(t, []string{"BEGIN", "COMMIT"}, log.statements())
+		})
+
+		t.Run("Tx rollback", func(t *testing.T) {
+			log.reset()
+
+			err := db.Tx(ctx, func(*fixture.AppDB) error { return errTransaction })
+			require.ErrorIs(t, err, errTransaction)
+			require.Equal(t, []string{"BEGIN", "ROLLBACK"}, log.statements())
+		})
+
+		t.Run("failed commit", func(t *testing.T) {
+			failed := errors.New("commit refused")
+			commitLog := &transactionLog{}
+			commitDB, err := ant.Open[fixture.AppDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithInterceptor(commitLog),
+				ant.WithInterceptor(refuse{"COMMIT", failed}),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { commitDB.Close() })
+
+			err = commitDB.Tx(ctx, func(*fixture.AppDB) error { return nil })
+			require.ErrorIs(t, err, failed)
+			require.Equal(t, []string{"BEGIN", "COMMIT"}, commitLog.statements())
+
+			outcomes := commitLog.results()
+			require.Len(t, outcomes, 2)
+			require.NoError(t, outcomes[0].Err)
+			require.ErrorIs(t, outcomes[1].Err, failed)
+			require.Zero(t, commitDB.DB().Stats().InUse)
+		})
+
+		t.Run("refused rollback", func(t *testing.T) {
+			refused := errors.New("rollback refused")
+			rollbackLog := &transactionLog{}
+			rollbackDB, err := ant.Open[fixture.AppDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithInterceptor(rollbackLog),
+				ant.WithInterceptor(refuse{"ROLLBACK", refused}),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { rollbackDB.Close() })
+
+			err = rollbackDB.Tx(ctx, func(*fixture.AppDB) error { return errTransaction })
+			require.ErrorIs(t, err, errTransaction)
+			require.ErrorIs(t, err, refused)
+			require.Equal(t, []string{"BEGIN", "ROLLBACK"}, rollbackLog.statements())
+			require.Zero(t, rollbackDB.DB().Stats().InUse)
+		})
+
+		t.Run("Tx panic", func(t *testing.T) {
+			log.reset()
+
+			require.PanicsWithValue(t, "stop", func() {
+				_ = db.Tx(ctx, func(*fixture.AppDB) error { panic("stop") })
+			})
+
+			require.Equal(t, []string{"BEGIN", "ROLLBACK"}, log.statements())
+		})
+
+		t.Run("Attempts", func(t *testing.T) {
+			log.reset()
+
+			runs := 0
+
+			require.NoError(t, db.Tx(
+				ctx,
+				func(*fixture.AppDB) error {
+					runs++
+					if runs == 1 {
+						return retryableTransaction{}
+					}
+
+					return nil
+				},
+				ant.Attempts(2),
+			))
+
+			require.Equal(t, 2, runs)
+
+			require.Equal(
+				t,
+				[]string{"BEGIN", "ROLLBACK", "BEGIN", "COMMIT"},
+				log.statements(),
+			)
+		})
+
+		t.Run("Begin commit", func(t *testing.T) {
+			log.reset()
+
+			tx, err := ant.Begin(ctx, db)
+			require.NoError(t, err)
+			require.NoError(t, tx.Commit())
+			require.Equal(t, []string{"BEGIN", "COMMIT"}, log.statements())
+		})
+
+		t.Run("Begin rollback", func(t *testing.T) {
+			log.reset()
+
+			tx, err := ant.Begin(ctx, db)
+			require.NoError(t, err)
+			require.NoError(t, tx.Rollback())
+			require.Equal(t, []string{"BEGIN", "ROLLBACK"}, log.statements())
+		})
+
+		t.Run("Begin passes its context to the boundary", func(t *testing.T) {
+			requests := &requestLog{requests: map[string]any{}}
+			requestDB, err := ant.Open[fixture.AppDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithInterceptor(requests),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { requestDB.Close() })
+
+			requestCtx := context.WithValue(ctx, requestKey{}, "req-1")
+
+			committed, err := ant.Begin(requestCtx, requestDB)
+			require.NoError(t, err)
+			require.NoError(t, committed.Commit())
+
+			rolledBack, err := ant.Begin(requestCtx, requestDB)
+			require.NoError(t, err)
+			require.NoError(t, rolledBack.Rollback())
+
+			require.Equal(
+				t,
+				map[string]any{
+					"BEGIN":    "req-1",
+					"COMMIT":   "req-1",
+					"ROLLBACK": "req-1",
+				},
+				requests.requests,
+			)
+		})
+
+		t.Run("nested Tx is only a savepoint", func(t *testing.T) {
+			log.reset()
+
+			require.NoError(t, db.Tx(ctx, func(tx *fixture.AppDB) error {
+				return tx.Tx(ctx, func(*fixture.AppDB) error { return nil })
+			}))
+
+			statements := log.statements()
+			require.Equal(t, "BEGIN", statements[0])
+			require.Equal(t, "COMMIT", statements[len(statements)-1])
+
+			if target.Name == "sqlserver" {
+				require.Equal(
+					t,
+					[]string{"BEGIN", "SAVE TRANSACTION ant_sp_1", "COMMIT"},
+					statements,
+				)
+			} else {
+				require.Len(t, statements, 4)
+				require.Contains(t, statements[1], "SAVEPOINT")
+				require.Contains(t, statements[2], "RELEASE")
+			}
+		})
+
+		t.Run("automatic transaction", func(t *testing.T) {
+			log.reset()
+			require.NoError(t, ant.Add(ctx, db, &fixture.User{Name: "one", Email: "one@x"}))
+			require.NoError(t, ant.Add(ctx, db, &fixture.User{Name: "two", Email: "two@x"}))
+			require.NoError(t, db.SaveChanges(ctx))
+
+			statements := log.statements()
+			require.NotEmpty(t, statements)
+			require.Equal(t, "BEGIN", statements[0])
+			require.Equal(t, "COMMIT", statements[len(statements)-1])
+		})
+
+		t.Run("UseTx owns no outer boundary", func(t *testing.T) {
+			raw, err := target.DB.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = raw.Rollback() })
+
+			external, err := ant.UseTx(db, raw)
+			require.NoError(t, err)
+			log.reset()
+			require.NoError(t, external.Tx(ctx, func(*fixture.AppDB) error { return nil }))
+
+			for _, statement := range log.statements() {
+				require.NotEqual(t, "BEGIN", statement)
+				require.NotEqual(t, "COMMIT", statement)
+				require.NotEqual(t, "ROLLBACK", statement)
+			}
+
+			require.NoError(t, raw.Rollback())
+		})
+
+		t.Run("Commit on UseTx owns no outer boundary", func(t *testing.T) {
+			raw, err := target.DB.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = raw.Rollback() })
+
+			external, err := ant.UseTx(db, raw)
+			require.NoError(t, err)
+			log.reset()
+
+			require.NoError(t, external.Commit())
+			require.Empty(t, log.statements())
+		})
+
+		t.Run("context cancellation rolls back once", func(t *testing.T) {
+			cancelCtx, cancel := context.WithCancel(ctx)
+			tx, err := ant.Begin(cancelCtx, db)
+			require.NoError(t, err)
+			log.reset()
+
+			cancel()
+			require.NoError(t, tx.Rollback())
+			require.Equal(t, []string{"ROLLBACK"}, log.statements())
+		})
+
+		t.Run("context cancellation before Commit rolls back once", func(t *testing.T) {
+			cancelCtx, cancel := context.WithCancel(ctx)
+			tx, err := ant.Begin(cancelCtx, db)
+			require.NoError(t, err)
+			log.reset()
+
+			cancel()
+			require.ErrorIs(t, tx.Commit(), context.Canceled)
+			require.Equal(t, []string{"ROLLBACK"}, log.statements())
+		})
+
+		t.Run("context cancellation inside Tx rolls back once", func(t *testing.T) {
+			for _, result := range []error{nil, errTransaction} {
+				cancelCtx, cancel := context.WithCancel(ctx)
+
+				log.reset()
+
+				err := db.Tx(cancelCtx, func(*fixture.AppDB) error {
+					cancel()
+
+					return result
+				})
+				require.Error(t, err)
+				require.Equal(t, []string{"BEGIN", "ROLLBACK"}, log.statements())
+			}
+		})
+	})
+}
+
+// A deferred constraint makes PostgreSQL report the violation from Commit,
+// not an earlier statement. The COMMIT outcome carries that driver error.
+func TestTransactionInterceptorSeesFailedCommit(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		_, err := target.DB.ExecContext(
+			ctx,
+			"ALTER TABLE users ADD CONSTRAINT users_age_deferred UNIQUE (age) DEFERRABLE INITIALLY DEFERRED",
+		)
+		require.NoError(t, err)
+
+		log := &transactionLog{}
+		db, err := ant.Open[fixture.AppDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithInterceptor(log),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		err = db.Tx(ctx, func(tx *fixture.AppDB) error {
+			if err := tx.Users.Insert(
+				ctx,
+				&fixture.User{Name: "one", Email: "one@x", Age: 1},
+			); err != nil {
+				return err
+			}
+
+			return tx.Users.Insert(
+				ctx,
+				&fixture.User{Name: "two", Email: "two@x", Age: 1},
+			)
+		})
+		require.Error(t, err)
+		require.True(t, ant.IsUniqueViolation(err))
+		require.Equal(t, "COMMIT", ant.FailedSQL(err))
+
+		statements := log.statements()
+		require.Equal(t, "BEGIN", statements[0])
+		require.Equal(t, "COMMIT", statements[len(statements)-1])
+
+		outcomes := log.results()
+		require.Len(t, outcomes, len(statements))
+		require.Error(t, outcomes[len(outcomes)-1].Err)
+		require.True(t, ant.IsUniqueViolation(outcomes[len(outcomes)-1].Err))
+	})
+}
