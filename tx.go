@@ -461,6 +461,20 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 
 	var tx *sql.Tx
 
+	begun := false
+
+	defer func() {
+		if begun {
+			return
+		}
+
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+
+		t.giveBack()
+	}()
+
 	err := exec.Observe(
 		ctx,
 		t.interceptors,
@@ -475,11 +489,10 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 		},
 	)
 	if err != nil {
-		t.giveBack()
-
 		return nil, err
 	}
 
+	begun = true
 	t.tx = tx
 	t.stopped = make(chan struct{})
 
@@ -518,7 +531,13 @@ func (t *txState) commit(ctx context.Context) error {
 
 	ran := false
 
-	err := exec.Observe(
+	defer func() {
+		if !ran {
+			_ = t.tx.Rollback()
+		}
+	}()
+
+	return exec.Observe(
 		context.WithoutCancel(ctx),
 		t.interceptors,
 		t.detailed,
@@ -529,11 +548,6 @@ func (t *txState) commit(ctx context.Context) error {
 			return t.tx.Commit()
 		},
 	)
-	if err != nil && !ran {
-		_ = t.tx.Rollback()
-	}
-
-	return err
 }
 
 // ended stops the rollback that waits for the context the transaction began
@@ -573,6 +587,12 @@ func (t *txState) rollback(ctx context.Context) error {
 func (t *txState) rollbackNow(ctx context.Context) error {
 	ran := false
 
+	defer func() {
+		if !ran {
+			_ = t.tx.Rollback()
+		}
+	}()
+
 	err := exec.Observe(
 		ctx,
 		t.interceptors,
@@ -584,9 +604,6 @@ func (t *txState) rollbackNow(ctx context.Context) error {
 			return t.tx.Rollback()
 		},
 	)
-	if err != nil && !ran {
-		_ = t.tx.Rollback()
-	}
 
 	if err != nil && !errors.Is(err, sql.ErrTxDone) {
 		return err

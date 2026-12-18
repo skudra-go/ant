@@ -593,7 +593,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/writing/upsert_discriminator_test.go` | [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) [208](208-writes-by-key-carry-the-models-filters.md) |
 | `tests/conformance/writing/upsert_partial_index_test.go` | [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) |
 | `tests/features/README.md` | [26](026-feature-examples-run-on-postgresql-only.md) |
-| `tests/features/change_tracking/concurrent_use_test.go` | [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
+| `tests/features/change_tracking/concurrent_use_test.go` | [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tests/features/change_tracking/graph_test.go` | [30](030-tracking-follows-keys-not-addresses.md) |
 | `tests/features/change_tracking/graph_tracking_test.go` | [32](032-navigation-and-foreign-key-changes.md) [93](093-tracking-follows-what-a-save-wrote.md) |
 | `tests/features/change_tracking/identity_test.go` | [6](006-return-shapes-and-tracking.md) [27](027-all-returns-t.md) [28](028-identity-and-relation-slices.md) |

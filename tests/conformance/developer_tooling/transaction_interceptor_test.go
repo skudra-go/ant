@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -34,6 +35,45 @@ func (f refuse) Before(ctx context.Context, s *ant.Statement) (context.Context, 
 }
 
 func (refuse) After(context.Context, *ant.Statement, ant.Outcome) {}
+
+type panicOn struct {
+	sql   string
+	after bool
+}
+
+func (p panicOn) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if s.SQL == p.sql && !p.after {
+		panic("interceptor panic")
+	}
+
+	return ctx, nil
+}
+
+func (p panicOn) After(_ context.Context, s *ant.Statement, _ ant.Outcome) {
+	if s.SQL == p.sql && p.after {
+		panic("interceptor panic")
+	}
+}
+
+// finishes runs fn and fails the test if it does not return in time.
+func finishes(t *testing.T, fn func()) {
+	t.Helper()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		defer func() { _ = recover() }()
+
+		fn()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transaction control hung")
+	}
+}
 
 type requestKey struct{}
 
@@ -169,6 +209,79 @@ func TestTransactionInterceptors(t *testing.T) {
 			require.ErrorIs(t, err, errTransaction)
 			require.ErrorIs(t, err, refused)
 			require.Equal(t, []string{"BEGIN", "ROLLBACK"}, rollbackLog.statements())
+			require.Zero(t, rollbackDB.DB().Stats().InUse)
+		})
+
+		t.Run("interceptor panic releases the connection", func(t *testing.T) {
+			cases := []struct {
+				name   string
+				panics panicOn
+				fail   bool
+			}{
+				{"before BEGIN", panicOn{sql: "BEGIN"}, false},
+				{"after BEGIN", panicOn{sql: "BEGIN", after: true}, false},
+				{"before COMMIT", panicOn{sql: "COMMIT"}, false},
+				{"after COMMIT", panicOn{sql: "COMMIT", after: true}, false},
+				{"before ROLLBACK", panicOn{sql: "ROLLBACK"}, true},
+				{"after ROLLBACK", panicOn{sql: "ROLLBACK", after: true}, true},
+			}
+
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					panicDB, err := ant.Open[fixture.AppDB](
+						ctx,
+						target.Dialect,
+						target.DSN,
+						ant.WithInterceptor(c.panics),
+					)
+					require.NoError(t, err)
+					t.Cleanup(func() { panicDB.Close() })
+
+					panicked := false
+
+					finishes(t, func() {
+						defer func() { panicked = recover() != nil }()
+
+						_ = panicDB.Tx(ctx, func(*fixture.AppDB) error {
+							if c.fail {
+								return errTransaction
+							}
+
+							return nil
+						})
+					})
+
+					require.True(t, panicked)
+					require.Zero(t, panicDB.DB().Stats().InUse)
+				})
+			}
+		})
+
+		t.Run("refused rollback after cancellation", func(t *testing.T) {
+			refused := errors.New("rollback refused")
+			rollbackLog := &transactionLog{}
+			rollbackDB, err := ant.Open[fixture.AppDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithInterceptor(rollbackLog),
+				ant.WithInterceptor(refuse{"ROLLBACK", refused}),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { rollbackDB.Close() })
+
+			cancelCtx, cancel := context.WithCancel(ctx)
+			tx, err := ant.Begin(cancelCtx, rollbackDB)
+			require.NoError(t, err)
+			rollbackLog.reset()
+
+			cancel()
+			require.NoError(t, tx.Rollback())
+			require.Equal(t, []string{"ROLLBACK"}, rollbackLog.statements())
+
+			outcomes := rollbackLog.results()
+			require.Len(t, outcomes, 1)
+			require.ErrorIs(t, outcomes[0].Err, refused)
 			require.Zero(t, rollbackDB.DB().Stats().InUse)
 		})
 
