@@ -538,7 +538,7 @@ func (t *txState) commit(ctx context.Context) error {
 	}()
 
 	return exec.Observe(
-		context.WithoutCancel(ctx),
+		ctx,
 		t.interceptors,
 		t.detailed,
 		"COMMIT",
