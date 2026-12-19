@@ -181,6 +181,83 @@ func TestSQLiteAdoptsAHandMadeDatabase(t *testing.T) {
 	})
 }
 
+type SQLiteCustomer struct {
+	ID int64
+}
+
+func (SQLiteCustomer) Configure(b *ant.ModelBuilder[SQLiteCustomer]) {
+	f := ant.Fields[SQLiteCustomer]()
+
+	b.Table("customers")
+	b.Key(&f.ID).NotGenerated()
+}
+
+type SQLiteCustomerDB struct {
+	ant.Context
+	Customers ant.Table[SQLiteCustomer]
+}
+
+func TestSQLiteDriftWithPragmaIndexListTable(t *testing.T) {
+	eachSQLite(t, func(t *testing.T, p *project) {
+		p.sql("CREATE TABLE customers (id INTEGER PRIMARY KEY)")
+		p.sql("CREATE TABLE pragma_index_list (note TEXT)")
+		p.config.Ignore = []string{"pragma_index_list"}
+
+		require.Contains(t, must[SQLiteCustomerDB](p, "drift"), "matches the models")
+	})
+}
+
+// Rebuilding a table cannot make its rowid take NULL, even if an older
+// snapshot marks the key as nullable.
+func TestSQLiteDriftWithOlderRowidSnapshot(t *testing.T) {
+	eachSQLite(t, func(t *testing.T, p *project) {
+		p.sql("CREATE TABLE customers (id INTEGER PRIMARY KEY)")
+
+		saved, err := ant.SchemaOf[SQLiteCustomerDB](p.target.Dialect)
+		require.NoError(t, err)
+
+		saved.Table(schema.Ref{Name: "customers"}).Column("id").Nullable = true
+		data, err := saved.Encode()
+		require.NoError(t, err)
+		p.write("versions/schema.snapshot.json", string(data))
+
+		require.Contains(t, must[SQLiteCustomerDB](p, "drift", "--sql"), "matches the snapshot")
+
+		t.Run("a broken view replaces the ignored table", func(t *testing.T) {
+			p.sql("DROP TABLE customers")
+			p.sql("CREATE VIEW customers AS SELECT id FROM gone")
+			p.config.Ignore = []string{"customers"}
+
+			out, err := run[SQLiteCustomerDB](p, "drift", "--sql")
+			require.NoError(t, err)
+			require.Contains(t, out, "matches the snapshot")
+		})
+	})
+}
+
+func TestSQLiteDriftPreservesNullablePrimaryKey(t *testing.T) {
+	eachSQLite(t, func(t *testing.T, p *project) {
+		p.sql("CREATE TABLE customers (id INTEGER PRIMARY KEY DESC)")
+		p.sql("INSERT INTO customers (id) VALUES (NULL)")
+		require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM customers WHERE id IS NULL"))
+
+		out, err := run[SQLiteCustomerDB](p, "drift")
+		require.ErrorIs(t, err, migrate.ErrDrift)
+		require.Contains(t, out, "change column customers.id: require a value")
+
+		// A saved nullable INTEGER key can describe an inline PRIMARY KEY DESC.
+		saved, err := ant.SchemaOf[SQLiteCustomerDB](p.target.Dialect)
+		require.NoError(t, err)
+
+		saved.Table(schema.Ref{Name: "customers"}).Column("id").Nullable = true
+		data, err := saved.Encode()
+		require.NoError(t, err)
+		p.write("versions/schema.snapshot.json", string(data))
+
+		require.Contains(t, must[SQLiteCustomerDB](p, "drift", "--sql"), "matches the snapshot")
+	})
+}
+
 // SQLite has no IF block, so it cannot write a script that runs each migration
 // only once: script says so, and migrate up is the way.
 func TestSQLiteHasNoIdempotentScript(t *testing.T) {

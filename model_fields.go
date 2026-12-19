@@ -1,7 +1,13 @@
 package ant
 
 import (
+	"errors"
 	"fmt"
+	"reflect"
+	"runtime"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
@@ -36,15 +42,24 @@ func fieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 
 	switch {
 	case !ok:
-		return nil, nil, ErrNotProbe
+		return nil, nil, notProbe[V]()
 	case ref.Field == nil:
 		// The model and relation are here even though the field is not, so the
-		// error names what it is: User.Posts, not just "a relation".
+		// error names what it is: User.Posts, not just "a relation". A slice is
+		// filtered with Has, a pointer to one row with HasOne.
+		has := "ant.HasOne"
+
+		if reflect.TypeFor[V]().Kind() == reflect.Slice {
+			has = "ant.Has"
+		}
+
 		return nil, nil, fmt.Errorf(
-			"%w: %s.%s",
+			"%w: %[2]s.%[3]s is a relation%[4]s; compare a column, or use %[5]s on %[2]s.%[3]s",
 			ErrNotColumn,
 			ref.Model.Type.Name(),
 			ref.Relation.Name,
+			callNeeds(calledName(), "a column"),
+			has,
 		)
 	}
 
@@ -57,37 +72,286 @@ func relation[V any](field *V) (*meta.Relation, error) {
 
 	switch {
 	case !ok:
-		return nil, ErrNotProbe
+		return nil, notProbe[V]()
 	case ref.Relation == nil:
 		// A column used as a relation names itself, as User.Name.
-		return nil, fmt.Errorf("%w: %s.%s", ErrNotRelation, ref.Model.Type.Name(), ref.Field.Name)
+		return nil, fmt.Errorf(
+			"%w: %s.%s is a column%s; pass a relation: a field that holds related rows",
+			ErrNotRelation,
+			ref.Model.Type.Name(),
+			ref.Field.Name,
+			callNeeds(calledName(), "a relation"),
+		)
 	}
 
 	return ref.Relation, nil
 }
 
+// callNeeds is ", and call needs what", or "" when the function called is not
+// known.
+func callNeeds(call, what string) string {
+	if call == "" {
+		return ""
+	}
+
+	return ", and " + call + " needs " + what
+}
+
+// notProbeError is ErrNotProbe for a pointer that is not a field of a probe. It
+// names the function that got it and the pointer's Go type, and says how to
+// make a probe. The first query the mistake reaches names its models in the
+// fix, through builder.fail, so the fix says ant.Fields[User]() for a query of
+// User rather than an example model. It names no field: which one was meant is
+// not known.
+type notProbeError struct {
+	call    string   // the function called, as ant.Gt, or ""
+	pointer string   // the pointer's Go type, as *int
+	models  []string // the models of the query it reached, or nil
+}
+
+func notProbe[V any]() error {
+	return &notProbeError{
+		call:    calledName(),
+		pointer: reflect.TypeFor[*V]().String(),
+	}
+}
+
+func (e *notProbeError) Error() string {
+	var b strings.Builder
+
+	b.WriteString(ErrNotProbe.Error())
+	b.WriteString(": ")
+
+	if e.call != "" {
+		b.WriteString(e.call)
+		b.WriteString(" ")
+	}
+
+	b.WriteString("got a ")
+	b.WriteString(e.pointer)
+	b.WriteString("; pass a field of a probe")
+
+	if len(e.models) > 0 {
+		b.WriteString(" from ")
+		b.WriteString(probesOf(e.models))
+	} else {
+		b.WriteString(", as &Users.Age with var Users = ant.Fields[User]()")
+	}
+
+	b.WriteString(", not a field of a local variable or a copy")
+
+	return b.String()
+}
+
+func (e *notProbeError) Unwrap() error { return ErrNotProbe }
+
+// joinType is the type errors.Join returns, the only error with several
+// wrapped errors whose text inQuery can rebuild.
+var joinType = reflect.TypeOf(errors.Join(ErrNotProbe))
+
+// inQuery returns err with models, the models of the query it reached, named
+// in the fix of each ErrNotProbe in it that names none yet, or nil when there
+// is none to name. An error that passes through a subquery and then its outer
+// query keeps the subquery's models. What it changes it copies, since a
+// condition can be shared by queries of different models.
+func inQuery(err error, models []string) error {
+	switch e := err.(type) {
+	case *notProbeError:
+		if e.models != nil || len(models) == 0 {
+			return nil
+		}
+
+		named := *e
+		named.models = models
+
+		return &named
+	case interface{ Unwrap() []error }:
+		if reflect.TypeOf(err) != joinType {
+			return nil
+		}
+
+		errs := e.Unwrap()
+		out := make([]error, len(errs))
+		changed := false
+
+		for i, inner := range errs {
+			out[i] = inner
+
+			if named := inQuery(inner, models); named != nil {
+				out[i] = named
+				changed = true
+			}
+		}
+
+		if !changed {
+			return nil
+		}
+
+		return errors.Join(out...)
+	}
+
+	return nil
+}
+
+// probesOf names the probes of models, as ant.Fields[User]() or
+// ant.Fields[Post]() or ant.Fields[User]().
+func probesOf(models []string) string {
+	if len(models) == 0 {
+		return "a probe of a model the query reads"
+	}
+
+	probes := make([]string, len(models))
+
+	for i, m := range models {
+		probes[i] = "ant.Fields[" + m + "]()"
+	}
+
+	last := len(probes) - 1
+	if last == 0 {
+		return probes[0]
+	}
+
+	return strings.Join(probes[:last], ", ") + " or " + probes[last]
+}
+
+// antPackage is this package's import path, which the names of its functions
+// in a stack start with.
+var antPackage = reflect.TypeFor[Cond]().PkgPath()
+
+// calledName returns the exported function of this package that the
+// application called, as ant.Gt or Query.OrderBy, for an error to name it, or
+// "" when there is none. It walks the stack outward from its caller while the
+// frames are in this package, so the name is that of the outermost exported
+// function below the application's own code: Table.Include, not the helpers
+// it calls. runtime.CallersFrames gives inlined calls their own frames.
+//
+// The name comes from the stack because a probe mistake is found deep in
+// helpers that some 25 functions share; passing the name down each of them
+// would put it on every call. A stack walk costs microseconds and allocates,
+// so only code that is building an error calls this.
+func calledName() string {
+	var pcs [64]uintptr
+
+	n := runtime.Callers(2, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	name := ""
+
+	for {
+		frame, more := frames.Next()
+
+		// A test in this package calls ant as an application does, so its
+		// frame ends the walk as one from outside would.
+		public, ours := publicName(frame.Function)
+		if !ours || strings.HasSuffix(frame.File, "_test.go") {
+			break
+		}
+
+		if public != "" {
+			name = public
+		}
+
+		if !more {
+			break
+		}
+	}
+
+	return name
+}
+
+// publicName turns the name of a function in a stack into the name the
+// application calls it by: github.com/skudra-go/ant.Gt[...] is ant.Gt, and
+// github.com/skudra-go/ant.(*Query[go.shape.struct { ID int64 }]).OrderBy is
+// Query.OrderBy. ours reports whether the function is in this package, not in
+// a subpackage or another module. name is "" for one the application cannot
+// call: an unexported function, a method of an unexported type, a closure
+// (F.func1) or the body of a range-over-func loop (F-range1).
+func publicName(function string) (name string, ours bool) {
+	rest, ok := strings.CutPrefix(function, antPackage+".")
+	if !ok {
+		return "", false
+	}
+
+	// A generic instantiation is in brackets, which nest and hold shape names
+	// with spaces, dots and parentheses of their own, as
+	// [go.shape.struct { F func() }], so it goes before anything else is read.
+	var plain strings.Builder
+
+	depth := 0
+
+	for _, r := range rest {
+		switch {
+		case r == '[':
+			depth++
+		case r == ']' && depth > 0:
+			depth--
+		case depth == 0 && r != '(' && r != ')' && r != '*':
+			plain.WriteRune(r)
+		}
+	}
+
+	rest = plain.String()
+
+	if strings.Contains(rest, "-") {
+		return "", true
+	}
+
+	parts := strings.Split(rest, ".")
+	if len(parts) > 2 {
+		return "", true
+	}
+
+	for _, part := range parts {
+		first, _ := utf8.DecodeRuneInString(part)
+		if !unicode.IsUpper(first) {
+			return "", true
+		}
+	}
+
+	if len(parts) == 1 {
+		return "ant." + rest, true
+	}
+
+	return rest, true
+}
+
 // wrongRelation is the error for a relation used with a model that does not own
-// it. It names the relation, as Post.User, and the model it was used with.
+// it. It names the relation, as Post.User, the model it was used with, and the
+// function that used it.
 func wrongRelation(r *meta.Relation, with *meta.Model) error {
 	return fmt.Errorf(
-		"%w: %s.%s is not a relation of %s",
+		"%w: %s.%s is not a relation of %s%s; use a relation of %s",
 		ErrWrongModel,
 		r.Owner.Type.Name(),
 		r.Name,
 		with.Type.Name(),
+		usedBy(calledName()),
+		probesOf([]string{with.Type.Name()}),
 	)
 }
 
 // wrongField is the error for a field used with a model it does not belong to.
-// It names the field, as Post.Rank, and the model it was used with.
+// It names the field, as Post.Rank, the model it was used with, and the
+// function that used it.
 func wrongField(f *meta.Field, owner, with *meta.Model) error {
 	return fmt.Errorf(
-		"%w: %s.%s is not a field of %s",
+		"%w: %s.%s is not a field of %s%s; use a field of %s",
 		ErrWrongModel,
 		owner.Type.Name(),
 		f.Name,
 		with.Type.Name(),
+		usedBy(calledName()),
+		probesOf([]string{with.Type.Name()}),
 	)
+}
+
+// usedBy is ", so call cannot use it", or "" when the function called is not
+// known.
+func usedBy(call string) string {
+	if call == "" {
+		return ""
+	}
+
+	return ", so " + call + " cannot use it"
 }
 
 // linkOf resolves a relation to R.

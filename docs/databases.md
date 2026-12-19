@@ -4,7 +4,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 
 | | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
 | --- | --- | --- | --- | --- | --- |
-| Tested on | 13 to 18 | 8.4 | 11.8 | modernc 1.61 | 2022 |
+| Tested on | 13 to 18 | 8.4 | 11.8 | modernc 1.64 | 2022 |
 | Dialect | `postgres.Dialect` | `mysql.Dialect` | `mysql.MariaDB` | `sqlite.Dialect` | `sqlserver.Dialect` |
 | Driver name | `pgx` | `mysql` | `mysql` | `sqlite` | `sqlserver` |
 | Queries, relations, tracking, transactions | Yes | Yes | Yes | Yes | Yes |

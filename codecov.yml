@@ -1,0 +1,44 @@
+# Codecov settings. CI uploads one profile per job (flags postgres and sqlite)
+# and one per nested module; Codecov merges them for the commit.
+ignore:
+  - tools/compare
+  - internal/testdb
+  - "**/testdata"
+  - "tests/**"
+  - "**/*_test.go"
+
+coverage:
+  status:
+    # Informational for now: they report but never fail a PR. Drop the line to
+    # make them required later.
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+comment:
+  layout: "condensed_header, diff, flags"
+  require_changes: true
+
+flag_management:
+  default_rules:
+    carryforward: true
+  individual_flags:
+    - name: postgres
+      carryforward: true
+    - name: sqlite
+      carryforward: true
+    - name: antvet
+      carryforward: true
+      paths:
+        - tools/antvet/
+    - name: antfmt
+      carryforward: true
+      paths:
+        - tools/antfmt/
+    - name: otel
+      carryforward: true
+      paths:
+        - contrib/otel/

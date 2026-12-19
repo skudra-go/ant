@@ -20,29 +20,37 @@ import (
 
 // node is one entity in a unit of work. Its entity pointer may be a private copy
 // of the snapshot, for a row whose memory no longer belongs to it.
+//
+// A save makes a node for every tracked entity, and most of them write nothing,
+// so what only some nodes fill is kept apart, in writing, and the flags come
+// last, packed into one word.
 type node struct {
-	model   *meta.Model
-	entity  unsafe.Pointer
-	entry   *track.Entry // nil if the entity is not tracked
-	insert  bool
-	remove  bool
-	forced  bool          // write every field, from MarkModified
-	links   []fkLink      // foreign keys to fill before writing
+	model  *meta.Model
+	entity unsafe.Pointer
+	entry  *track.Entry // nil if the entity is not tracked
+	// writing holds the links and relation values of a node that has any, nil
+	// until the unit gives it some. Read them through links, linked and
+	// scoped, and add to them through the unit's writing.
+	writing *nodeWrite
 	changed []*meta.Field // fields written by UPDATE
+	restore []prior       // values the unit replaced, put back if it fails
+
+	generated []*meta.Field // filled by the database in this unit
+	stamped   []*meta.Field // filled in Go in this unit
+
+	// written is what the row was given, taken before an After hook ran.
+	written track.Copy
+
+	insert bool
+	remove bool
+	forced bool // write every field, from MarkModified
 	// scratch says entity is a private copy of the entry's row, as orphan and
 	// vacate make, which the unit may write into as into the entity itself.
 	scratch bool
 	// first says the node's statement runs before every other: the row a
 	// has-one relation let go of gives its foreign key up before the row that
 	// replaces it takes the key, which a unique key on it needs.
-	first bool
-	// linked holds the foreign keys of an untracked row put into a loaded
-	// relation, written even if they hold the parent's key already, so a row
-	// that is gone, as one this context deleted, fails rather than vanishing.
-	linked []*meta.Field
-	// scoped holds target-side Eq values assigned to an existing untracked row,
-	// whose other fields must not be overwritten by the relation.
-	scoped []*meta.Field
+	first  bool
 	walked bool // its relations were followed, as InsertOnly's are not
 	// dropped says the unit let go of the node, as when its entry moved to
 	// another address, so it is no longer the node of its entity.
@@ -51,13 +59,46 @@ type node struct {
 	// wrote says the node's own statement ran. Outside a transaction it stays
 	// when a later statement of the unit fails.
 	wrote bool
+}
 
-	generated []*meta.Field // filled by the database in this unit
-	stamped   []*meta.Field // filled in Go in this unit
-	restore   []prior       // values the unit replaced, put back if it fails
+// nodeWrite is the part of a node that only a node with a link to fill or a
+// relation's values to write has.
+type nodeWrite struct {
+	links []fkLink // foreign keys to fill before writing
+	// linked holds the foreign keys of an untracked row put into a loaded
+	// relation, written even if they hold the parent's key already, so a row
+	// that is gone, as one this context deleted, fails rather than vanishing.
+	linked []*meta.Field
+	// scoped holds target-side Eq values assigned to an existing untracked row,
+	// whose other fields must not be overwritten by the relation.
+	scoped []*meta.Field
+}
 
-	// written is what the row was given, taken before an After hook ran.
-	written track.Copy
+// links returns the foreign keys to fill before writing n.
+func (n *node) links() []fkLink {
+	if n.writing == nil {
+		return nil
+	}
+
+	return n.writing.links
+}
+
+// linked returns the foreign keys n writes as a row put into a loaded relation.
+func (n *node) linked() []*meta.Field {
+	if n.writing == nil {
+		return nil
+	}
+
+	return n.writing.linked
+}
+
+// scoped returns the relation's Eq values assigned to n.
+func (n *node) scoped() []*meta.Field {
+	if n.writing == nil {
+		return nil
+	}
+
+	return n.writing.scoped
 }
 
 // prior is a value a unit replaced in an entity, such as the version it moved on.
@@ -136,6 +177,34 @@ type unit struct {
 	// held holds the rows the relations of tracked entities hold now, other
 	// than parents, made the first time a has-one relation lets go of one.
 	held map[rowID]bool
+	// spare and given are where writing takes the write parts of nodes from:
+	// blocks that double in size, made only once a node needs one. A block is
+	// never moved, so a part keeps its address for the unit's life.
+	spare []nodeWrite
+	given int
+}
+
+// writing returns n's write part, giving it one the first time.
+func (u *unit) writing(n *node) *nodeWrite {
+	if n.writing != nil {
+		return n.writing
+	}
+
+	if len(u.spare) == 0 {
+		u.spare = make([]nodeWrite, max(u.given, 4))
+	}
+
+	n.writing = &u.spare[0]
+	u.spare = u.spare[1:]
+	u.given++
+
+	return n.writing
+}
+
+// replacing keeps f's value in n's entity, to be put back if the unit fails,
+// before the unit replaces it.
+func (u *unit) replacing(n *node, f *meta.Field) {
+	n.restore = append(n.restore, prior{f, copyOf(f, n.entity)})
 }
 
 // pivotChange adds or removes one join table row.
@@ -700,8 +769,10 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 	case unmoved && !keyless(n, r, link, entity):
 	case r.Kind == meta.Many && r.Pivot == nil && !link.BelongsTo && other.entry == nil &&
 		!other.insert && u.tracksRelation(n, r):
-		other.links = append(other.links, fkLink{n, link.Foreign, link.Local})
-		other.linked = append(other.linked, link.Foreign)
+		w := u.writing(other)
+		w.links = append(w.links, fkLink{n, link.Foreign, link.Local})
+		w.linked = append(w.linked, link.Foreign)
+
 		u.morph(other, r)
 	case r.Pivot != nil:
 		u.pivots = append(u.pivots, pivotChange{
@@ -711,10 +782,14 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 			target: other,
 		})
 	case link.BelongsTo:
-		n.links = append(n.links, fkLink{other, link.Local, link.Foreign})
+		w := u.writing(n)
+		w.links = append(w.links, fkLink{other, link.Local, link.Foreign})
+
 		u.morph(n, r)
 	default:
-		other.links = append(other.links, fkLink{n, link.Foreign, link.Local})
+		w := u.writing(other)
+		w.links = append(w.links, fkLink{n, link.Foreign, link.Local})
+
 		u.morph(other, r)
 	}
 
@@ -784,8 +859,9 @@ func (u *unit) scope(n *node, r *meta.Relation) {
 			continue
 		}
 
-		if n.entry == nil && !n.insert && !slices.Contains(n.scoped, f) {
-			n.scoped = append(n.scoped, f)
+		if n.entry == nil && !n.insert && !slices.Contains(n.scoped(), f) {
+			w := u.writing(n)
+			w.scoped = append(w.scoped, f)
 		}
 	}
 }
@@ -922,7 +998,7 @@ func (u *unit) sorted() ([]*node, error) {
 	var visit func(*node) error
 
 	visit = func(n *node) error {
-		if len(n.links) == 0 && marks == nil {
+		if len(n.links()) == 0 && marks == nil {
 			out = append(out, n)
 
 			return nil
@@ -945,7 +1021,7 @@ func (u *unit) sorted() ([]*node, error) {
 
 		marks[n] = visiting
 
-		for _, l := range n.links {
+		for _, l := range n.links() {
 			if l.parent.insert {
 				if err := visit(l.parent); err != nil {
 					return err
@@ -1057,7 +1133,7 @@ func (u *unit) removals() []*node {
 func (n *node) assignForeignKeys() ([]*meta.Field, error) {
 	var changed []*meta.Field
 
-	for _, l := range n.links {
+	for _, l := range n.links() {
 		key, ok := l.source.Key(l.parent.entity)
 		if !ok {
 			continue
@@ -1084,13 +1160,13 @@ func (n *node) pending(assigned []*meta.Field) []*meta.Field {
 	case n.changed != nil:
 		return n.changed
 	case n.entry == nil:
-		for _, f := range n.linked {
+		for _, f := range n.linked() {
 			if !slices.Contains(assigned, f) {
 				assigned = append(assigned, f)
 			}
 		}
 
-		for _, f := range n.scoped {
+		for _, f := range n.scoped() {
 			if !slices.Contains(assigned, f) {
 				assigned = append(assigned, f)
 			}
@@ -1115,7 +1191,7 @@ func (u *unit) writes() int {
 	count := len(u.pivots)
 
 	for _, n := range u.order {
-		if n.insert || n.remove || n.forced || len(n.links) > 0 || len(n.scoped) > 0 ||
+		if n.insert || n.remove || n.forced || len(n.links()) > 0 || len(n.scoped()) > 0 ||
 			n.changed != nil ||
 			n.entry != nil && n.entity == n.entry.Entity && n.entry.Dirty() {
 			count++
@@ -1146,11 +1222,11 @@ func (u *unit) writesAnything() bool {
 			return true
 		}
 
-		if len(n.linked) > 0 || len(n.scoped) > 0 {
+		if len(n.linked()) > 0 || len(n.scoped()) > 0 {
 			return true
 		}
 
-		for _, l := range n.links {
+		for _, l := range n.links() {
 			key, ok := l.source.Key(l.parent.entity)
 			if current, set := l.field.Key(n.entity); ok && (!set || current != key) {
 				return true
@@ -1789,7 +1865,7 @@ func (u *unit) insertBatch(ctx context.Context, order []*node) []*node {
 			break
 		}
 
-		if slices.ContainsFunc(n.links, func(l fkLink) bool { return members[l.parent] }) {
+		if slices.ContainsFunc(n.links(), func(l fkLink) bool { return members[l.parent] }) {
 			break
 		}
 
@@ -1926,7 +2002,7 @@ func (u *unit) update(ctx context.Context, to exec.Executor, n *node) error {
 		set := slices.Contains(n.changed, updated)
 
 		if entity := n.entity; !set || updated.Value(entity).IsZero() {
-			n.restore = append(n.restore, prior{updated, copyOf(updated, entity)})
+			u.replacing(n, updated)
 			setTime(updated, entity, u.s.settings.timestamp())
 
 			if !set {
@@ -2038,7 +2114,7 @@ func (u *unit) writeBack(
 	dest := make([]any, len(back))
 
 	for i, f := range back {
-		n.restore = append(n.restore, prior{f, copyOf(f, n.entity)})
+		u.replacing(n, f)
 		dest[i] = f.Dest(n.entity)
 	}
 
@@ -2139,7 +2215,7 @@ func (u *unit) bumpVersion(n *node) {
 		return
 	}
 
-	n.restore = append(n.restore, prior{v, copyOf(v, n.entity)})
+	u.replacing(n, v)
 
 	value := v.Value(n.entity)
 

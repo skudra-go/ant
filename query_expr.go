@@ -308,10 +308,11 @@ func (s Sort) NullsLast() Sort {
 
 // Mapping sets one field of a projection, from Into or IntoExpr.
 type Mapping struct {
-	dst  *meta.Field
-	node qb.Expr
-	refs []*meta.Model
-	err  error
+	dst   *meta.Field
+	owner *meta.Model // dst's model, for the error when it is not the projected type
+	node  qb.Expr
+	refs  []*meta.Model
+	err   error
 }
 
 // Into maps a column to a field of the projected type. dst is a field of a
@@ -324,12 +325,17 @@ func IntoExpr[V any](dst *V, src Expr[V]) Mapping {
 		return Mapping{err: src.err}
 	}
 
-	f, _, err := fieldOf(dst)
+	f, owner, err := fieldOf(dst)
 	if err != nil {
 		return Mapping{err: err}
 	}
 
-	return Mapping{dst: f, node: src.node, refs: src.refs}
+	return Mapping{
+		dst:   f,
+		owner: owner,
+		node:  src.node,
+		refs:  src.refs,
+	}
 }
 
 // Number is a Go number type.

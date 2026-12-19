@@ -53,3 +53,32 @@ func TestFailedStatementErrorTextDoesNotLeakValues(t *testing.T) {
 		)
 	})
 }
+
+// A field pointer that is not from a probe compiles, so ant reports it when the
+// query runs. The error says which function got it, what it got, and what to
+// pass instead, in the query's model:
+//
+//	ant: pointer is not a field of a probe from ant.Fields: ant.Gt got a *int;
+//	pass a field of a probe from ant.Fields[User](), not a field of a local
+//	variable or a copy
+//
+// errors.Is(err, ant.ErrNotProbe) matches it, as it matches every probe
+// mistake's sentinel: ErrWrongModel, ErrNotColumn, ErrNotRelation, ErrKeyType.
+func TestNonProbeErrorSaysWhatToPass(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		var u fixture.User
+
+		//antvet:ignore a field of a local variable, on purpose: the example shows the error
+		_, err := db.Users.Where(ant.Gt(&u.Age, 18)).All(t.Context())
+
+		require.ErrorIs(t, err, ant.ErrNotProbe)
+
+		require.EqualError(
+			t,
+			err,
+			"ant: pointer is not a field of a probe from ant.Fields: ant.Gt got a *int; "+
+				"pass a field of a probe from ant.Fields[User](), "+
+				"not a field of a local variable or a copy",
+		)
+	})
+}
