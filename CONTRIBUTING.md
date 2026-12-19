@@ -82,7 +82,7 @@ A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub re
 
 1. Tag and push ant's `vX.Y.Z`.
 2. In a pull request, set the `github.com/skudra-go/ant` require of `contrib/otel/go.mod` to `vX.Y.Z` (the `replace` stays, for working in this repository), and run its tests.
-3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet` and `tools/antfmt` do not import ant, so they can be tagged at once.
+3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet` and `tools/antfmt` do not import ant, so they can be tagged at once. A `tools/antvet/vX.Y.Z` tag is also what users pin antvet's GitHub Action (`skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z`) and golangci-lint plugin to.
 
 ## Conduct and security
 

@@ -781,9 +781,13 @@ metrics: func (m *Metrics) Before(ctx context.Context, _ *ant.Statement) (contex
 metrics: func (m *Metrics) ServeHTTP(w http.ResponseWriter, _ *http.Request)
 metrics: func (m *Metrics) Snapshot() []Sample
 metrics: func (m *Metrics) WritePrometheus(w io.Writer)
+metrics: func ByTable() Option
 metrics: func New() *Metrics
+metrics: func NewWith(options ...Option) *Metrics
 metrics: func Operation(text string) string
+metrics: func WithPool(pool *sql.DB) Option
 metrics: type Metrics
+metrics: type Option
 metrics: type Sample
 migrate: const Absorbed
 migrate: const Changed

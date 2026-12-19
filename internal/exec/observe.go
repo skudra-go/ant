@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
@@ -15,16 +16,52 @@ type Statement struct {
 	SQL     string
 	Args    []any
 	Replica bool // read from a replica
+	// Table is the one table the statement reads or writes, from the model ant
+	// built it for. It is empty for raw SQL, transaction controls, and a
+	// statement that names several tables, such as a join.
+	Table string
 }
 
-// Outcome is what happened to a statement.
+type tableKey struct{}
+
+// WithTable returns ctx naming the table of the statement an Observed runs on
+// it next.
+func WithTable(ctx context.Context, table string) context.Context {
+	return context.WithValue(ctx, tableKey{}, table)
+}
+
+// takeTable returns the table WithTable put on ctx, and ctx without it, so a
+// statement run on the context an interceptor is given names its own table.
+func takeTable(ctx context.Context) (context.Context, string) {
+	table, _ := ctx.Value(tableKey{}).(string)
+	if table == "" {
+		return ctx, ""
+	}
+
+	return context.WithValue(ctx, tableKey{}, ""), table
+}
+
+// Outcome is what happened to a statement. For a query, Duration is measured
+// until the database answers, but the final After is held until the returned
+// rows are closed, so Err also carries an error the driver reports while rows
+// are read (a deferred RETURNING/OUTPUT error, a later row, or a scan failure).
 type Outcome struct {
 	Duration time.Duration
 	Err      error
 }
 
-// Interceptor observes statements. Before can replace the context, and stop the
+// Interceptor observes every statement a context runs, for logging, metrics,
+// and tracing. Before can replace the context, and stop the
 // statement by returning an error.
+//
+// Deliberate exception: schema introspection run by EnsureCreated (and the
+// live-schema inspection it uses) is not observed. It needs the concrete
+// *sql.Rows that schema.Querier returns and is bound to the transaction/
+// connection the DDL runs on, while the observing Executor returns the
+// exec.Rows seam; routing it through the observer would lose that binding and
+// its replica/guarded path. The DDL statements themselves still go through the
+// observing ExecContext. TestEnsureCreatedIntrospectionBypassesInterceptors
+// pins this boundary.
 type Interceptor interface {
 	Before(ctx context.Context, s *Statement) (context.Context, error)
 	After(ctx context.Context, s *Statement, o Outcome)
@@ -94,7 +131,7 @@ func (p *Plain) ExecContext(ctx context.Context, query string, args ...any) (sql
 }
 
 // QueryContext implements Executor.
-func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
 	rows, err := p.Executor.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, &Error{query, err, p.Detailed}
@@ -132,13 +169,13 @@ func Observe(
 	o := &Observed{Interceptors: interceptors, Detailed: detailed}
 	s := &Statement{SQL: text}
 
-	ctx, done, err := o.before(ctx, s)
+	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {
 		return err
 	}
 
 	err = run(ctx)
-	done(err)
+	emit(err, time.Since(start))
 
 	if err != nil {
 		return &Error{s.SQL, err, detailed}
@@ -147,7 +184,10 @@ func Observe(
 	return nil
 }
 
-func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, func(error), error) {
+func (o *Observed) before(
+	ctx context.Context,
+	s *Statement,
+) (context.Context, time.Time, func(error, time.Duration), error) {
 	for i, in := range o.Interceptors {
 		next, err := in.Before(ctx, s)
 		if err != nil {
@@ -155,7 +195,7 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 				earlier.After(ctx, s, Outcome{Err: err})
 			}
 
-			return ctx, nil, err
+			return ctx, time.Time{}, nil, err
 		}
 
 		ctx = next
@@ -163,26 +203,34 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 
 	start := time.Now()
 
-	return ctx, func(err error) {
-		outcome := Outcome{Duration: time.Since(start), Err: err}
+	emit := func(err error, duration time.Duration) {
+		outcome := Outcome{Duration: duration, Err: err}
 
 		for _, interceptor := range slices.Backward(o.Interceptors) {
 			interceptor.After(ctx, s, outcome)
 		}
-	}, nil
+	}
+
+	return ctx, start, emit, nil
 }
 
 // ExecContext implements Executor.
 func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+	ctx, table := takeTable(ctx)
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   table,
+	}
 
-	ctx, done, err := o.before(ctx, s)
+	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 
 	result, err := o.Executor.ExecContext(ctx, s.SQL, s.Args...)
-	done(err)
+	emit(err, time.Since(start))
 
 	if err != nil {
 		return nil, &Error{s.SQL, err, o.Detailed}
@@ -192,20 +240,96 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 }
 
 // QueryContext implements Executor.
-func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
+	ctx, table := takeTable(ctx)
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   table,
+	}
 
-	ctx, done, err := o.before(ctx, s)
+	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 
 	rows, err := o.Executor.QueryContext(ctx, s.SQL, s.Args...)
-	done(err)
+
+	// Duration ends when the database answers, as the metrics docs state; the
+	// error is only known once the rows are read, so the final After is held
+	// until the wrapped rows close (#423).
+	answered := time.Since(start)
 
 	if err != nil {
+		emit(err, answered)
+
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
-	return rows, nil
+	return &observedRows{
+		Rows:   rows,
+		finish: func(err error) { emit(err, answered) },
+	}, nil
+}
+
+// observedRows finalizes the interceptor outcome when the rows finish. A
+// driver can report an error while the rows are read (MariaDB/SQL Server
+// RETURNING/OUTPUT, a later PostgreSQL row, or a scan conversion failure) after
+// QueryContext returned nil; the immediate call could not see it (#423).
+type observedRows struct {
+	Rows
+	finish func(error)
+	once   sync.Once
+	err    error
+}
+
+func (r *observedRows) Next() bool {
+	ok := r.Rows.Next()
+	if !ok {
+		if err := r.Rows.Err(); err != nil {
+			r.err = err
+		}
+	}
+
+	return ok
+}
+
+func (r *observedRows) Scan(dest ...any) error {
+	err := r.Rows.Scan(dest...)
+	if err != nil {
+		r.err = err
+	}
+
+	return err
+}
+
+// Columns records a failure so a caller that closes after Columns fails still
+// finalizes After with that error.
+func (r *observedRows) Columns() ([]string, error) {
+	columns, err := r.Rows.Columns()
+	if err != nil {
+		r.err = err
+	}
+
+	return columns, err
+}
+
+func (r *observedRows) Close() error {
+	closeErr := r.Rows.Close()
+
+	r.once.Do(func() {
+		err := r.err
+		if err == nil {
+			err = r.Rows.Err()
+		}
+
+		if err == nil {
+			err = closeErr
+		}
+
+		r.finish(err)
+	})
+
+	return closeErr
 }

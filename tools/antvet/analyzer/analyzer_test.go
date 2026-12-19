@@ -41,3 +41,14 @@ func TestRawSQLOff(t *testing.T) {
 		"rawsqloff",
 	)
 }
+
+// TestSuggestedFixes checks the fix a report offers, when exactly one probe of
+// the model is visible, and that it offers none when it cannot be sure which.
+func TestSuggestedFixes(t *testing.T) {
+	analysistest.RunWithSuggestedFixes(
+		t,
+		analysistest.TestData(),
+		analyzer.Analyzer,
+		"fixes",
+	)
+}

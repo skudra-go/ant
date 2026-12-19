@@ -127,6 +127,10 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
   `media_ids`, `IPv4Address` is `ipv4_address`. A generic model drops the
   packages of its type arguments: `Revision[models.Order]` is
   `revision_orders`.
+  To prefix tables, pass `ant.WithNaming(ant.Naming{Table: func(_, defaultName string) string { return "tbl_" + defaultName }})`
+  to the first `ant.Open`. This maps `OrderItem` to `tbl_order_items`.
+  Both callbacks receive the Go name and its conventional database name.
+  For embedded fields, ant adds the embedded prefix after the column callback.
 - A field named `ID` is the primary key. A zero integer key means "generate one",
   and the database's key is copied back after an insert. A key of another type,
   such as `uuid.UUID` or `string`, is yours to fill: set it, generate it in
@@ -595,5 +599,10 @@ without a database.
 - If the project uses antvet, run it: `go vet -vettool=$(which antvet) ./...`. It
   catches wrong-model and non-probe pointers, wrong key types, changes saved
   through a context that did not load them, and columns of a raw PostgreSQL
-  `SELECT` in `ant.Raw` that no model maps. Install it with
-  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`.
+  `SELECT` in `ant.Raw` that no model maps. Add it to a module with
+  `go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`
+  and run `go vet -vettool="$(go tool -n antvet)" ./...` (Go 1.24+), or install
+  it with
+  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`. A
+  project whose `.golangci.yml` enables `antvet` runs it with its `custom-gcl`
+  (`./custom-gcl run ./...`) instead.

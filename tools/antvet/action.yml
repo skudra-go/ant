@@ -1,0 +1,86 @@
+name: antvet
+description: >
+  Run antvet, the analyzer for ant code, through go vet, and mark each report on
+  the line it is about. It builds the antvet of the ref the action is used at, so
+  skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z runs antvet vX.Y.Z. Set up Go
+  first, with actions/setup-go.
+author: skudra-go
+branding:
+  icon: check-circle
+  color: purple
+
+inputs:
+  packages:
+    description: The packages to check, as go vet takes them, separated by spaces.
+    default: ./...
+  working-directory:
+    description: The directory of the Go module to check.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    # The action's own files hold tools/antvet's source at the ref it was used at.
+    # GOFLAGS and GOWORK are the caller's, for their module, not antvet's.
+    - name: Build antvet
+      id: build
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GOFLAGS: ""
+        GOWORK: "off"
+      run: |
+        antvet="$RUNNER_TEMP/antvet$(go env GOEXE)"
+        go build -C "$ACTION_PATH" -o "$antvet" ./cmd/antvet
+        echo "path=$antvet" >> "$GITHUB_OUTPUT"
+
+    # go vet prints each report as file:line:col: message, with the file relative
+    # to the working directory. Each one becomes an error annotation, with the
+    # file relative to the repository, which is where GitHub looks for it.
+    - name: Run antvet
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ANTVET: ${{ steps.build.outputs.path }}
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        log="$RUNNER_TEMP/antvet.log"
+        read -ra packages <<<"$PACKAGES"
+
+        status=0
+        go vet -vettool="$ANTVET" "${packages[@]}" >"$log" 2>&1 || status=$?
+        cat "$log"
+
+        escape() {
+          local s=${1//'%'/%25}
+          s=${s//$'\r'/%0D}
+          s=${s//$'\n'/%0A}
+          if [ "$2" = property ]; then
+            s=${s//:/%3A}
+            s=${s//,/%2C}
+          fi
+          printf '%s' "$s"
+        }
+
+        workspace=${GITHUB_WORKSPACE%/}
+        reports=0
+
+        while IFS= read -r line; do
+          if [[ $line =~ ^(.+\.go):([0-9]+):([0-9]+):\ (.+)$ ]]; then
+            file=${BASH_REMATCH[1]}
+            if [[ $file != /* ]]; then
+              file="$PWD/$file"
+            fi
+            file=${file//\/.\//\/}
+            file=${file#"$workspace/"}
+
+            echo "::error file=$(escape "$file" property),line=${BASH_REMATCH[2]},col=${BASH_REMATCH[3]},title=antvet::$(escape "${BASH_REMATCH[4]}")"
+            reports=$((reports + 1))
+          fi
+        done <"$log"
+
+        if [ "$status" -ne 0 ]; then
+          echo "antvet: $reports report(s); go vet exited with $status" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        exit "$status"
