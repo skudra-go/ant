@@ -3,6 +3,7 @@ package developer_tooling
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -273,34 +274,91 @@ func TestTransactionInterceptors(t *testing.T) {
 		})
 
 		t.Run("panic after COMMIT keeps the commit", func(t *testing.T) {
-			commitLog := &transactionLog{}
-			panicDB, err := ant.Open[fixture.AppDB](
-				ctx,
-				target.Dialect,
-				target.DSN,
-				ant.WithTracking(true),
-				ant.WithInterceptor(commitLog),
-				ant.WithInterceptor(panicOn{sql: "COMMIT", after: true}),
-			)
+			commits := []struct {
+				name   string
+				commit func(db *fixture.AppDB, user *fixture.User)
+			}{
+				{"Tx", func(db *fixture.AppDB, user *fixture.User) {
+					_ = db.Tx(ctx, func(tx *fixture.AppDB) error {
+						return tx.Users.Insert(ctx, user)
+					})
+				}},
+				{"Begin", func(db *fixture.AppDB, user *fixture.User) {
+					tx, err := ant.Begin(ctx, db)
+					require.NoError(t, err)
+					require.NoError(t, tx.Users.Insert(ctx, user))
+					_ = tx.Commit()
+				}},
+			}
+
+			for i, c := range commits {
+				t.Run(c.name, func(t *testing.T) {
+					commitLog := &transactionLog{}
+					panicDB, err := ant.Open[fixture.AppDB](
+						ctx,
+						target.Dialect,
+						target.DSN,
+						ant.WithTracking(true),
+						ant.WithInterceptor(commitLog),
+						ant.WithInterceptor(panicOn{sql: "COMMIT", after: true}),
+					)
+					require.NoError(t, err)
+					t.Cleanup(func() { panicDB.Close() })
+
+					observed := 0
+
+					require.NoError(t, ant.Observe(panicDB, ant.Observer[fixture.User]{
+						Inserted: func(context.Context, *fixture.User) { observed++ },
+					}))
+
+					before := fixture.CountRows(t, target.DB, "users")
+
+					user := &fixture.User{
+						Name:  "kept",
+						Email: fmt.Sprintf("kept-after-commit-%d@x", i),
+					}
+
+					require.PanicsWithValue(t, "interceptor panic", func() {
+						c.commit(panicDB, user)
+					})
+
+					require.Equal(t, before+1, fixture.CountRows(t, target.DB, "users"))
+					require.NotContains(t, commitLog.statements(), "ROLLBACK")
+					require.Equal(t, 1, observed)
+
+					entry, err := ant.Entry(ctx, panicDB, user)
+					require.NoError(t, err)
+					require.Equal(t, ant.Unchanged, entry.State())
+					require.Zero(t, panicDB.DB().Stats().InUse)
+				})
+			}
+		})
+
+		t.Run("an observer that panics after COMMIT runs once", func(t *testing.T) {
+			observerDB, err := ant.Open[fixture.AppDB](ctx, target.Dialect, target.DSN)
 			require.NoError(t, err)
-			t.Cleanup(func() { panicDB.Close() })
+			t.Cleanup(func() { observerDB.Close() })
 
-			before := fixture.CountRows(t, target.DB, "users")
-			user := &fixture.User{Name: "kept", Email: "kept-after-commit@x"}
+			observed := 0
 
-			require.PanicsWithValue(t, "interceptor panic", func() {
-				_ = panicDB.Tx(ctx, func(tx *fixture.AppDB) error {
-					return tx.Users.Insert(ctx, user)
+			require.NoError(t, ant.Observe(observerDB, ant.Observer[fixture.User]{
+				Inserted: func(context.Context, *fixture.User) {
+					observed++
+
+					panic("observer panic")
+				},
+			}))
+
+			require.PanicsWithValue(t, "observer panic", func() {
+				_ = observerDB.Tx(ctx, func(tx *fixture.AppDB) error {
+					return tx.Users.Insert(
+						ctx,
+						&fixture.User{Name: "once", Email: "observer-once@x"},
+					)
 				})
 			})
 
-			require.Equal(t, before+1, fixture.CountRows(t, target.DB, "users"))
-			require.NotContains(t, commitLog.statements(), "ROLLBACK")
-
-			entry, err := ant.Entry(ctx, panicDB, user)
-			require.NoError(t, err)
-			require.Equal(t, ant.Unchanged, entry.State())
-			require.Zero(t, panicDB.DB().Stats().InUse)
+			require.Equal(t, 1, observed)
 		})
 
 		t.Run("context cancelled before COMMIT does not commit", func(t *testing.T) {
