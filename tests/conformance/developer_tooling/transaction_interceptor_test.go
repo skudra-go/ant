@@ -55,6 +55,21 @@ func (p panicOn) After(_ context.Context, s *ant.Statement, _ ant.Outcome) {
 	}
 }
 
+type cancelOn struct {
+	sql    string
+	cancel context.CancelFunc
+}
+
+func (c cancelOn) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if s.SQL == c.sql {
+		c.cancel()
+	}
+
+	return ctx, nil
+}
+
+func (cancelOn) After(context.Context, *ant.Statement, ant.Outcome) {}
+
 // finishes runs fn and fails the test if it does not return in time.
 func finishes(t *testing.T, fn func()) {
 	t.Helper()
@@ -255,6 +270,63 @@ func TestTransactionInterceptors(t *testing.T) {
 					require.Zero(t, panicDB.DB().Stats().InUse)
 				})
 			}
+		})
+
+		t.Run("panic after COMMIT keeps the commit", func(t *testing.T) {
+			commitLog := &transactionLog{}
+			panicDB, err := ant.Open[fixture.AppDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithTracking(true),
+				ant.WithInterceptor(commitLog),
+				ant.WithInterceptor(panicOn{sql: "COMMIT", after: true}),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { panicDB.Close() })
+
+			before := fixture.CountRows(t, target.DB, "users")
+			user := &fixture.User{Name: "kept", Email: "kept-after-commit@x"}
+
+			require.PanicsWithValue(t, "interceptor panic", func() {
+				_ = panicDB.Tx(ctx, func(tx *fixture.AppDB) error {
+					return tx.Users.Insert(ctx, user)
+				})
+			})
+
+			require.Equal(t, before+1, fixture.CountRows(t, target.DB, "users"))
+			require.NotContains(t, commitLog.statements(), "ROLLBACK")
+
+			entry, err := ant.Entry(ctx, panicDB, user)
+			require.NoError(t, err)
+			require.Equal(t, ant.Unchanged, entry.State())
+			require.Zero(t, panicDB.DB().Stats().InUse)
+		})
+
+		t.Run("context cancelled before COMMIT does not commit", func(t *testing.T) {
+			cancelCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			cancelDB, err := ant.Open[fixture.AppDB](
+				ctx,
+				target.Dialect,
+				target.DSN,
+				ant.WithInterceptor(cancelOn{"COMMIT", cancel}),
+			)
+			require.NoError(t, err)
+			t.Cleanup(func() { cancelDB.Close() })
+
+			before := fixture.CountRows(t, target.DB, "users")
+
+			err = cancelDB.Tx(cancelCtx, func(tx *fixture.AppDB) error {
+				return tx.Users.Insert(
+					cancelCtx,
+					&fixture.User{Name: "gone", Email: "cancelled-commit@x"},
+				)
+			})
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, before, fixture.CountRows(t, target.DB, "users"))
+			require.Zero(t, cancelDB.DB().Stats().InUse)
 		})
 
 		t.Run("refused rollback after cancellation", func(t *testing.T) {
