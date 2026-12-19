@@ -499,7 +499,12 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 	t.stop = context.AfterFunc(ctx, func() {
 		defer close(t.stopped)
 
-		_ = t.rollbackNow(context.WithoutCancel(ctx))
+		unclaimed := context.WithValue(
+			context.WithoutCancel(ctx),
+			claimed{s.tracker},
+			(*track.Claim)(nil),
+		)
+		_ = t.rollbackNow(unclaimed)
 
 		t.giveBack()
 	})
