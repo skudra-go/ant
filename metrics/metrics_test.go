@@ -2,12 +2,14 @@ package metrics
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skudra-go/ant"
+	_ "modernc.org/sqlite" // driver "sqlite"
 )
 
 func TestCounts(t *testing.T) {
@@ -68,6 +70,85 @@ func TestKind(t *testing.T) {
 	for sql, want := range cases {
 		if got := kind(sql); got != want {
 			t.Errorf("kind(%q) = %q, want %q", sql, got, want)
+		}
+	}
+}
+
+// ByTable splits each kind of statement by the table ant built it for, and
+// leaves the label off statements with no table (#433).
+func TestByTable(t *testing.T) {
+	m := New(ByTable())
+	ctx := context.Background()
+
+	m.After(ctx, &ant.Statement{SQL: "SELECT 1", Table: "users"}, ant.Outcome{})
+	m.After(ctx, &ant.Statement{SQL: "SELECT 1", Table: "posts"}, ant.Outcome{})
+	m.After(ctx, &ant.Statement{SQL: "SELECT 1"}, ant.Outcome{})
+
+	var b strings.Builder
+	m.WritePrometheus(&b)
+
+	for _, want := range []string{
+		`ant_statements_total{kind="SELECT",table="users"} 1`,
+		`ant_statements_total{kind="SELECT",table="posts"} 1`,
+		`ant_statements_total{kind="SELECT"} 1`,
+		`ant_statement_seconds_count{kind="SELECT",table="users"} 1`,
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %s in\n%s", want, b.String())
+		}
+	}
+
+	tables := map[string]bool{}
+
+	for _, sample := range m.Snapshot() {
+		tables[sample.Table] = true
+	}
+
+	if len(tables) != 3 || !tables["users"] || !tables["posts"] || !tables[""] {
+		t.Errorf("snapshot tables: %v", tables)
+	}
+}
+
+// Without ByTable the series stay one for each kind, as they were.
+func TestTableLabelIsOptIn(t *testing.T) {
+	m := New()
+	m.After(context.Background(), &ant.Statement{SQL: "SELECT 1", Table: "users"}, ant.Outcome{})
+
+	var b strings.Builder
+	m.WritePrometheus(&b)
+
+	if strings.Contains(b.String(), "table=") {
+		t.Errorf("table label without ByTable:\n%s", b.String())
+	}
+}
+
+// WithPool writes the connection pool's gauges and counters next to the
+// statements.
+func TestWithPool(t *testing.T) {
+	pool, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = pool.Close() })
+
+	if err := pool.Ping(); err != nil {
+		t.Fatal(err)
+	}
+
+	var b strings.Builder
+	New(WithPool(pool)).WritePrometheus(&b)
+
+	for _, want := range []string{
+		"# TYPE ant_pool_open_connections gauge\nant_pool_open_connections 1\n",
+		"# TYPE ant_pool_in_use_connections gauge\nant_pool_in_use_connections 0\n",
+		"# TYPE ant_pool_idle_connections gauge\nant_pool_idle_connections 1\n",
+		"# TYPE ant_pool_max_open_connections gauge\n",
+		"# TYPE ant_pool_wait_total counter\nant_pool_wait_total 0\n",
+		"# TYPE ant_pool_wait_seconds_total counter\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in\n%s", want, b.String())
 		}
 	}
 }
