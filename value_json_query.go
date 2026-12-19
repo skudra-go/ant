@@ -48,8 +48,8 @@ func jsonKeys(keys ...string) error {
 // JSONText reads the value at path inside a JSON document as text: a string as
 // it is, and a number or a bool as its JSON text. A missing key and a JSON null
 // are NULL. Each part of path is one object key, quoted as it is written, so a
-// key with a dot or a quote stays one key. A key with <, >, &, U+2028 or
-// U+2029, or one that starts with -, is refused with ErrJSONPath: databases
+// key with a dot or a quote stays one key. A key with <, >, &, U+2028, U+2029
+// or a control character, or one that starts with -, is refused with ErrJSONPath: databases
 // read it differently. For a document with a Go type, use a
 // probe instead, as ant.Eq(&Users.Meta.V.Address.City, "Riga"), which the
 // compiler checks; JSONText is for a map, or a key the type does not name.

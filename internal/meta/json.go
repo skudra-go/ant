@@ -38,12 +38,22 @@ type JSONPath struct {
 // JSONKey checks that key reads the same on every database. encoding/json
 // writes <, > and & as \u003c, \u003e and \u0026, and U+2028 and U+2029 as
 // escapes too, which SQL Server's paths and MariaDB's JSON_CONTAINS_PATH
-// compare with undecoded; and MariaDB reads no key that starts with -. Such a
+// compare with undecoded; a control character (below U+0020, or DEL) is an
+// error in a MySQL or SQL Server path and a miss on MariaDB; and MariaDB reads
+// no key that starts with -. Such a
 // key would match on some databases and not on others, so it is refused on all
 // (decision 217).
 func JSONKey(key string) error {
 	if strings.HasPrefix(key, "-") {
 		return fmt.Errorf("key %q starts with -, which MariaDB cannot read", key)
+	}
+
+	if i := strings.IndexFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7f }); i >= 0 {
+		return fmt.Errorf(
+			"key %q holds the control character %q, which MySQL and SQL Server reject in a path and MariaDB does not find",
+			key,
+			key[i],
+		)
 	}
 
 	if i := strings.IndexAny(key, "<>&\u2028\u2029"); i >= 0 {
