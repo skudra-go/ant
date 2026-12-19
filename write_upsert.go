@@ -1577,6 +1577,9 @@ func (t *Table[T]) Truncate(ctx context.Context) error {
 	}
 
 	_, err = t.state.exec.ExecContext(ctx, "TRUNCATE TABLE "+name)
+	if err == nil {
+		t.state.wrote()
+	}
 
 	return err
 }

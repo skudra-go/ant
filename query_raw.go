@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"strings"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
@@ -85,6 +86,24 @@ func (r *RawQuery[T]) prepare() (*state, string, []any, error) {
 	return s, text, args, err
 }
 
+// Raw SQL can write even when it returns rows (UPDATE ... RETURNING).
+// Only exempt a plain SELECT. For opaque statements such as writable
+// CTEs, prefer an extra primary read to returning stale data.
+func (s *state) rawExecuted(text string) {
+	if s.settings.sticky <= 0 {
+		return
+	}
+
+	text = strings.TrimSuffix(strings.TrimSpace(text), ";")
+
+	end := strings.IndexAny(text, " \t\r\n")
+	if end > 0 && strings.EqualFold(text[:end], "SELECT") && !strings.Contains(text, ";") {
+		return
+	}
+
+	s.wrote()
+}
+
 func (r *RawQuery[T]) rows(ctx context.Context) (*sql.Rows, error) {
 	s, text, args, err := r.prepare()
 	if err != nil {
@@ -104,6 +123,8 @@ func (r *RawQuery[T]) rows(ctx context.Context) (*sql.Rows, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	s.rawExecuted(text)
 
 	if t := reflect.TypeFor[T](); !meta.IsValue(t) {
 		if err := s.checkColumns(rows, meta.OfType(t)); err != nil {
@@ -161,6 +182,8 @@ func (r *RawQuery[T]) Exec(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+
+	s.rawExecuted(text)
 
 	return result.RowsAffected()
 }
