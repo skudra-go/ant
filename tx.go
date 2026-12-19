@@ -774,9 +774,10 @@ func (s *state) savepoint(ctx context.Context, body func() error) error {
 // a write, which ends it when its body returns, or by Begin, whose context ends
 // it with Commit or Rollback. mark, waiting, and tracked are where the
 // transaction's tracker changes, observers, and tracked entries stood when it
-// opened.
+// opened. ctx is the context Begin opened it with.
 type savepointState struct {
 	name    string
+	ctx     context.Context
 	mark    int
 	waiting int
 	tracked int
@@ -1157,6 +1158,8 @@ func beginSavepoint[DB any](ctx context.Context, c *Context) (*DB, error) {
 		return nil, err
 	}
 
+	sp.ctx = ctx
+
 	child := *c.state
 	child.begun = sp
 	child.exec = savepointExec{c.state.exec, sp}
@@ -1253,7 +1256,7 @@ func (c *Context) Commit() error {
 	}
 
 	if sp := c.state.begun; sp != nil {
-		return c.state.releaseSavepoint(context.Background(), sp)
+		return c.state.releaseSavepoint(context.WithoutCancel(sp.ctx), sp)
 	}
 
 	if t.lost != nil {
@@ -1284,7 +1287,7 @@ func (c *Context) Rollback() error {
 	}
 
 	if sp := c.state.begun; sp != nil {
-		return c.state.rollbackSavepoint(context.Background(), sp)
+		return c.state.rollbackSavepoint(sp.ctx, sp)
 	}
 
 	t.abort(context.Background())
