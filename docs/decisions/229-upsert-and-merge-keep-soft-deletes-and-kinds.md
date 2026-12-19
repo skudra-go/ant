@@ -1,5 +1,5 @@
 ---
-id: 226
+id: 229
 title: "Upsert and Merge keep soft deletes, and Merge keeps to its model's rows"
 area: writes
 status: active
@@ -11,7 +11,7 @@ code: [write_upsert.go, write_merge.go]
 tests: [tests/conformance/writing/upsert_test.go, tests/conformance/writing/merge_test.go]
 ---
 
-# 226. Upsert and Merge keep soft deletes, and Merge keeps to its model's rows
+# 229. Upsert and Merge keep soft deletes, and Merge keeps to its model's rows
 
 **In short:** An upsert's default update leaves `DeletedAt` out, so it no longer brings a soft-deleted row back. `Merge`'s matched clauses get the model's filters (discriminator, soft delete, global filters), and its `Delete` is a soft delete for a model with a `DeletedAt` field.
 
