@@ -65,6 +65,32 @@ func TestTableOf(t *testing.T) {
 			nil,
 		},
 		{"subquery source", &qb.Select{From: qb.Source{Sub: &qb.Select{}}}, nil},
+		{
+			"exists",
+			&qb.Select{Columns: []qb.Selected{{Value: qb.Exists{
+				Select: &qb.Select{From: qb.Source{Table: users}},
+			}}}},
+			users,
+		},
+		{
+			"exists over a derived table",
+			&qb.Select{Columns: []qb.Selected{{Value: qb.Exists{
+				Select: &qb.Select{From: qb.Source{Sub: &qb.Select{
+					From: qb.Source{Table: users},
+				}}},
+			}}}},
+			users,
+		},
+		{
+			"exists over a join",
+			&qb.Select{Columns: []qb.Selected{{Value: qb.Exists{
+				Select: &qb.Select{
+					From:  qb.Source{Table: users},
+					Joins: []qb.Join{{Source: posts}},
+				},
+			}}}},
+			nil,
+		},
 	}
 
 	for _, c := range cases {

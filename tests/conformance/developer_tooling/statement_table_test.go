@@ -98,6 +98,13 @@ func TestStatementTable(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"SELECT users"}, log.take())
 
+		// Exists wraps its query in SELECT EXISTS (...), which has no FROM of
+		// its own; it names the table the inner select reads (#570).
+		found, err := db.Users.Where(ant.Eq(&users.Name, "author")).Exists(ctx)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, []string{"SELECT users"}, log.take())
+
 		_, err = db.Users.Include(&users.Posts).All(ctx)
 		require.NoError(t, err)
 		require.Equal(t, []string{"SELECT users", "SELECT posts"}, log.take())

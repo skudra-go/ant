@@ -87,7 +87,8 @@ func (s *state) withTable(ctx context.Context, table *qb.TableRef) context.Conte
 
 // tableOf returns the one table stmt reads or writes, or nil when it names
 // several, through a join, a set operation or a common table expression, or
-// reads from a subquery.
+// reads from a subquery. A SELECT of one EXISTS, as Exists builds, names the
+// table its inner select reads (#570).
 func tableOf(stmt qb.Statement) *qb.TableRef {
 	switch st := stmt.(type) {
 	case *qb.Select:
@@ -95,7 +96,28 @@ func tableOf(stmt qb.Statement) *qb.TableRef {
 			return nil
 		}
 
-		return st.From.Table
+		if st.From.Table != nil {
+			return st.From.Table
+		}
+
+		if len(st.Columns) == 1 {
+			if exists, ok := st.Columns[0].Value.(qb.Exists); ok {
+				// Exists reads its rows from a derived table where Distinct
+				// or GroupBy decide the rows an Offset skips, so follow the
+				// subquery source to the table under it.
+				for inner := exists.Select; inner != nil; inner = inner.From.Sub {
+					if table := tableOf(inner); table != nil {
+						return table
+					}
+
+					if len(inner.With) > 0 || len(inner.Joins) > 0 || len(inner.Sets) > 0 {
+						return nil
+					}
+				}
+			}
+		}
+
+		return nil
 	case *qb.Insert:
 		return st.Table
 	case *qb.Update:
