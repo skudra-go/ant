@@ -559,6 +559,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Analyzer check for mismatched `Find` key types
 - [x] Analyzer check of raw SQL: a column of a constant PostgreSQL `SELECT` in `ant.Raw` or `ant.FromRaw` that no model maps (#522)
   - Not yet: `RawFile`, whether the columns fill `T`, other statements and dialects. Decision 221 says why.
+- [x] Analyzer in golangci-lint, the editor and CI: `tools/antvet/plugin`, `tools/antvet/action.yml`
 - [x] Fixtures in `anttest`: `anttest.Load(t, db, fs)`
 - [x] Factories in `anttest`: `anttest.Factory[T]`
 - [x] Factory states and overrides

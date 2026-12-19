@@ -1,0 +1,12 @@
+# Runs only antvet, which the custom-gcl that .custom-gcl.yml builds holds.
+version: "2"
+linters:
+  default: none
+  enable:
+    - antvet
+  settings:
+    custom:
+      antvet:
+        type: module
+        description: checks ant code for what the compiler cannot see
+        original-url: https://github.com/skudra-go/ant/tree/main/tools/antvet
