@@ -1648,13 +1648,15 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 		return err
 	}
 
+	observed := u.s.withTable(ctx, n.model.Table)
+
 	if len(returning) == 0 {
-		_, err := to.ExecContext(ctx, text, args...)
+		_, err := to.ExecContext(observed, text, args...)
 
 		return err
 	}
 
-	rows, err := to.QueryContext(ctx, text, args...)
+	rows, err := to.QueryContext(observed, text, args...)
 	if err != nil {
 		return err
 	}
@@ -1716,7 +1718,7 @@ func (u *unit) createThenRead(
 		return err
 	}
 
-	result, err := to.ExecContext(ctx, text, args...)
+	result, err := to.ExecContext(u.s.withTable(ctx, n.model.Table), text, args...)
 	if err != nil {
 		return err
 	}
@@ -1765,7 +1767,7 @@ func (u *unit) createThenRead(
 		return err
 	}
 
-	rows, err := to.QueryContext(ctx, text, args...)
+	rows, err := to.QueryContext(u.s.withTable(ctx, n.model.Table), text, args...)
 	if err != nil {
 		return err
 	}
@@ -1925,7 +1927,7 @@ func (u *unit) createMany(ctx context.Context, to exec.Executor, batch []*node) 
 		return err
 	}
 
-	rows, err := to.QueryContext(ctx, text, args...)
+	rows, err := to.QueryContext(u.s.withTable(ctx, tableOf(stmt)), text, args...)
 	if err != nil {
 		return err
 	}

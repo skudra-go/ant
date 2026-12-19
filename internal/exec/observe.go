@@ -15,6 +15,25 @@ type Statement struct {
 	SQL     string
 	Args    []any
 	Replica bool // read from a replica
+	// Table is the one table the statement reads or writes, from the model ant
+	// built it for. It is empty for raw SQL, transaction controls, and a
+	// statement that names several tables, such as a join.
+	Table string
+}
+
+type tableKey struct{}
+
+// WithTable returns ctx naming the table of the statement an Observed runs on
+// it next.
+func WithTable(ctx context.Context, table string) context.Context {
+	return context.WithValue(ctx, tableKey{}, table)
+}
+
+// tableOf returns the table WithTable put on ctx, or "".
+func tableOf(ctx context.Context) string {
+	table, _ := ctx.Value(tableKey{}).(string)
+
+	return table
 }
 
 // Outcome is what happened to a statement.
@@ -139,7 +158,12 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 
 // ExecContext implements Executor.
 func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   tableOf(ctx),
+	}
 
 	ctx, done, err := o.before(ctx, s)
 	if err != nil {
@@ -158,7 +182,12 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 
 // QueryContext implements Executor.
 func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   tableOf(ctx),
+	}
 
 	ctx, done, err := o.before(ctx, s)
 	if err != nil {

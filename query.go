@@ -554,7 +554,7 @@ func (q *Query[T]) fetchSQL(
 	args []any,
 ) ([]*T, error) {
 	return q.fetchWith(ctx, limit, func(ctx context.Context) (*sql.Rows, error) {
-		return q.state.querySQL(ctx, text, args)
+		return q.state.querySQL(q.state.withTable(ctx, q.model().Table), text, args)
 	})
 }
 
@@ -927,7 +927,11 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	rows, err := q.state.exec.QueryContext(ctx, syntax.ExplainCommand()+text, args...)
+	rows, err := q.state.exec.QueryContext(
+		q.state.withTable(ctx, tableOf(stmt)),
+		syntax.ExplainCommand()+text,
+		args...,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -1015,7 +1019,7 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 		)
 
 		if text, args, ok := q.cachedSQL(nil, nil, q.limit); ok {
-			rows, err = q.state.querySQL(ctx, text, args)
+			rows, err = q.state.querySQL(q.state.withTable(ctx, q.model().Table), text, args)
 		} else {
 			rows, err = q.query(ctx, q.statement(q.selection()))
 		}
