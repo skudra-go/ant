@@ -155,6 +155,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [203](203-wide-joins-filter-a-derived-table.md) | Wide joins filter a derived table | active | `global-filter` `join-on` `RightJoinOn` `FullJoinOn` `tenant` `derived-table` |
 | [211](211-literal-matches-escape-with-their-own-character.md) | Literal matches escape with their own character on every database | active | `Like` `ILike` `Contains` `StartsWith` `EndsWith` `ESCAPE` `search` |
 | [225](225-relation-subqueries-alias-by-depth.md) | A relation subquery names its table by depth | active | `relations` `Has` `HasOne` `subquery` `alias` `postgres` |
+| [230](230-the-core-query-api-changes-only-by-addition.md) | The core query API changes only by addition | active | `api` `compatibility` `stability` `deprecated` `semver` `api.txt` |
 
 #### Writes
 
@@ -364,6 +365,8 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [213](213-anttest-fails-a-test-on-diagnostics.md) | anttest fails a test on an N+1 read or a cartesian join | active | `anttest` `Isolate` `Diagnose` `Diagnostics` `N+1` `testing` |
 | [221](221-antvet-checks-raw-select-columns-against-the-models.md) | antvet checks the columns of a raw SELECT against the models | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` `PostgreSQL` `antvet-ignore` `WithNaming` `WithConvention` `rawsql-flag` |
 | [224](224-not-found-names-the-model-and-key.md) | Not found names the model and the key | active | `ErrNotFound` `NotFoundError` `errors` `Find` `First` `Single` `DeleteByID` `Reload` `Sensitive` |
+| [231](231-probe-errors-name-the-call-and-the-fix.md) | Probe errors name the call and the fix | active | `ErrNotProbe` `ErrWrongModel` `ErrNotColumn` `ErrNotRelation` `ErrKeyType` `probes` `errors` `runtime.Callers` |
+| [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) | Probe mistakes are caught by antvet, not the compiler | active | `ErrWrongModel` `ErrNotProbe` `antvet` `generics` `generic-methods` `closures` `golangci-lint` |
 
 #### Process and history
 
@@ -442,6 +445,7 @@ Before changing a file, read the decisions about it.
 | `dialect/syntax_test.go` | [74](074-dialects-state-their-differences.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) |
 | `dialect/utc_test.go` | [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) |
 | `docs/DECISIONS.md` | [8](008-step-1-file-count.md) |
+| `docs/api.txt` | [230](230-the-core-query-api-changes-only-by-addition.md) |
 | `errors.go` | [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [31](031-failed-saves.md) [65](065-scoped-relations-use-the-same-filter-path.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [224](224-not-found-names-the-model-and-key.md) |
 | `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) |
 | `example_test.go` | [100](100-probes-are-named-after-their-model-in-the-plural.md) |
@@ -482,6 +486,8 @@ Before changing a file, read the decisions about it.
 | `migrate/registry.go` | [56](056-failure.md) |
 | `migrate/source.go` | [11](011-migration-model.md) [60](060-one-program-two-jobs.md) [113](113-a-missing-versions-folder-is-an-error.md) |
 | `model_config.go` | [19](019-a-zero-generated-key-means-assign-one.md) [21](021-configuration-runs-when-a-context-opens.md) [41](041-automatic-timestamps.md) [51](051-modeling-added-for-migrations.md) [54](054-foreign-keys.md) [64](064-through-relations-are-read-only-pivots.md) [65](065-scoped-relations-use-the-same-filter-path.md) [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [145](145-helpers-take-a-field-of-any-type.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) [208](208-writes-by-key-carry-the-models-filters.md) [214](214-a-base-structs-configure-runs-on-every-model-that-embeds-it.md) |
+| `model_fields.go` | [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
+| `model_fields_internal_test.go` | [231](231-probe-errors-name-the-call-and-the-fix.md) |
 | `model_schema.go` | [21](021-configuration-runs-when-a-context-opens.md) [51](051-modeling-added-for-migrations.md) [54](054-foreign-keys.md) [66](066-several-models-can-share-a-table.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [117](117-the-migrate-program-takes-the-applications-options.md) [125](125-open-refuses-a-model-it-would-misread.md) [131](131-a-foreign-key-column-follows-its-target.md) [132](132-default-names-are-valid-and-distinct.md) [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [152](152-open-refuses-values-the-driver-cannot-take.md) [174](174-drift-checks-the-views-that-view-models-read.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md) [194](194-migration-support-is-made-of-replaceable-parts.md) [202](202-ensuredeleted-drops-children-first-and-wipe-runs-on-one-connection.md) |
 | `options.go` | [29](029-sessions.md) [48](048-replicas.md) [61](061-sessions-take-options.md) [69](069-errors-carry-their-sql.md) [120](120-the-root-does-not-track-and-a-session-does.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [194](194-migration-support-is-made-of-replaceable-parts.md) |
 | `options_conventions.go` | [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) |
@@ -489,8 +495,8 @@ Before changing a file, read the decisions about it.
 | `qb/qb.go` | [14](014-the-dialect-interface-exposes-an-internal-type.md) [39](039-global-filters-are-lazy.md) [62](062-the-statement-ast-is-public.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) [190](190-arithmetic-on-integers-stays-integer.md) [200](200-an-enum-is-cast-only-where-it-is-a-type.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) [211](211-literal-matches-escape-with-their-own-character.md) [225](225-relation-subqueries-alias-by-depth.md) |
 | `query.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [18](018-wrong-model-detection.md) [20](020-queries-are-immutable.md) [23](023-guarding-bulk-writes.md) [27](027-all-returns-t.md) [28](028-identity-and-relation-slices.md) [33](033-include-shape-functions.md) [36](036-derived-tables-keep-the-models-name.md) [37](037-references-to-outer-queries.md) [38](038-bulk-writes.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [81](081-a-set-operations-members-keep-their-own-paging.md) [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [102](102-updatemany-keeps-what-a-bulk-update-keeps.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [112](112-a-locking-read-puts-the-row-into-the-tracked-instance.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [145](145-helpers-take-a-field-of-any-type.md) [148](148-a-query-with-computed-fields-stays-tracked.md) [154](154-the-ctx-carries-the-transaction.md) [164](164-explain-reads-each-databases-plan-statement.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [224](224-not-found-names-the-model-and-key.md) |
 | `query_aggregate.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [145](145-helpers-take-a-field-of-any-type.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) |
-| `query_builder.go` | [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [20](020-queries-are-immutable.md) [34](034-self-joins.md) [37](037-references-to-outer-queries.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) [203](203-wide-joins-filter-a-derived-table.md) |
-| `query_cond.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [7](007-eq-with-a-nil-pointer.md) [23](023-guarding-bulk-writes.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [95](095-in-means-eq-and-other-value-rules.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) [211](211-literal-matches-escape-with-their-own-character.md) [225](225-relation-subqueries-alias-by-depth.md) |
+| `query_builder.go` | [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [20](020-queries-are-immutable.md) [34](034-self-joins.md) [37](037-references-to-outer-queries.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) [203](203-wide-joins-filter-a-derived-table.md) [231](231-probe-errors-name-the-call-and-the-fix.md) |
+| `query_cond.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [7](007-eq-with-a-nil-pointer.md) [23](023-guarding-bulk-writes.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [95](095-in-means-eq-and-other-value-rules.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) [211](211-literal-matches-escape-with-their-own-character.md) [225](225-relation-subqueries-alias-by-depth.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
 | `query_expr.go` | [35](035-typed-expressions.md) [43](043-database-specific-helpers.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [190](190-arithmetic-on-integers-stays-integer.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) [225](225-relation-subqueries-alias-by-depth.md) |
 | `query_expr_internal_test.go` | [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) |
 | `query_join.go` | [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md) [34](034-self-joins.md) [145](145-helpers-take-a-field-of-any-type.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) |
@@ -522,8 +528,9 @@ Before changing a file, read the decisions about it.
 | `secure/secure.go` | [95](095-in-means-eq-and-other-value-rules.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `secure/secure_test.go` | [95](095-in-means-eq-and-other-value-rules.md) |
 | `skills/ant/SKILL.md` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) |
-| `table.go` | [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [22](022-inserts-run-one-statement-per-row.md) [39](039-global-filters-are-lazy.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [145](145-helpers-take-a-field-of-any-type.md) [154](154-the-ctx-carries-the-transaction.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [187](187-reads-that-serve-a-write-use-the-primary.md) [224](224-not-found-names-the-model-and-key.md) |
+| `table.go` | [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [22](022-inserts-run-one-statement-per-row.md) [39](039-global-filters-are-lazy.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [145](145-helpers-take-a-field-of-any-type.md) [154](154-the-ctx-carries-the-transaction.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [187](187-reads-that-serve-a-write-use-the-primary.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md) |
 | `tests/api/api_test.go` | [71](071-dependencies-stay-out-of-the-root-package.md) |
+| `tests/api/core_test.go` | [230](230-the-core-query-api-changes-only-by-addition.md) |
 | `tests/api/skill_test.go` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) |
 | `tests/benchmarks/budget_test.go` | [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) |
 | `tests/benchmarks/fake_test.go` | [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) |
@@ -537,8 +544,9 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/change_tracking/has_one_test.go` | [149](149-a-has-one-pointer-is-the-truth-about-its-row.md) |
 | `tests/conformance/change_tracking/save_changes_test.go` | [30](030-tracking-follows-keys-not-addresses.md) |
 | `tests/conformance/change_tracking/with_test.go` | [148](148-a-query-with-computed-fields-stays-tracked.md) |
-| `tests/conformance/developer_tooling/builder_errors_test.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [100](100-probes-are-named-after-their-model-in-the-plural.md) |
+| `tests/conformance/developer_tooling/builder_errors_test.go` | [1](001-ant-ordered-replaces-cmp-ordered.md) [4](004-conditions-are-not-tied-to-a-model.md) [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [100](100-probes-are-named-after-their-model-in-the-plural.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
 | `tests/conformance/developer_tooling/constraint_test.go` | [210](210-a-violation-names-its-constraint.md) |
+| `tests/conformance/developer_tooling/error_hints_test.go` | [231](231-probe-errors-name-the-call-and-the-fix.md) |
 | `tests/conformance/developer_tooling/error_kind_test.go` | [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `tests/conformance/developer_tooling/explain_test.go` | [164](164-explain-reads-each-databases-plan-statement.md) |
 | `tests/conformance/developer_tooling/not_found_test.go` | [224](224-not-found-names-the-model-and-key.md) |
@@ -591,7 +599,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/change_tracking/sessions_test.go` | [29](029-sessions.md) [61](061-sessions-take-options.md) [120](120-the-root-does-not-track-and-a-session-does.md) |
 | `tests/features/change_tracking/states_test.go` | [93](093-tracking-follows-what-a-save-wrote.md) [96](096-a-forced-update-stamps-updatedat.md) |
 | `tests/features/developer_tooling/diagnostics_test.go` | [69](069-errors-carry-their-sql.md) [70](070-dryrun-really-runs.md) [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) |
-| `tests/features/developer_tooling/error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
+| `tests/features/developer_tooling/error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) [231](231-probe-errors-name-the-call-and-the-fix.md) |
 | `tests/features/developer_tooling/errors_test.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) |
 | `tests/features/developer_tooling/interceptor_test.go` | [46](046-interceptors.md) |
 | `tests/features/developer_tooling/logging_test.go` | [46](046-interceptors.md) |
@@ -717,8 +725,8 @@ Before changing a file, read the decisions about it.
 | `tools/antfmt/main.go` | [77](077-layout-is-enforced-by-tools.md) |
 | `tools/antvet` | [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `tools/antvet/analyzer` | [4](004-conditions-are-not-tied-to-a-model.md) |
-| `tools/antvet/analyzer/analyzer.go` | [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
-| `tools/antvet/analyzer/analyzer_test.go` | [4](004-conditions-are-not-tied-to-a-model.md) [83](083-antvet-judges-only-what-it-can-see.md) |
+| `tools/antvet/analyzer/analyzer.go` | [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
+| `tools/antvet/analyzer/analyzer_test.go` | [4](004-conditions-are-not-tied-to-a-model.md) [83](083-antvet-judges-only-what-it-can-see.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
 | `tools/antvet/analyzer/rawsql.go` | [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
 | `tools/antvet/analyzer/sessions.go` | [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) |
 | `tools/antvet/analyzer/testdata` | [83](083-antvet-judges-only-what-it-can-see.md) |
@@ -754,7 +762,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `AlterColumn`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [199](199-sql-server-defaults-dependents-and-identity.md)
 - `analyzer`: [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md)
-- `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
+- `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `arrays`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md)
 - `Attach`: [110](110-a-version-the-application-sets-is-the-one-checked.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md)
@@ -809,11 +817,12 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ErrConcurrency`: [31](031-failed-saves.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [208](208-writes-by-key-carry-the-models-filters.md)
 - `ErrCursor`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
 - `ErrNoColumnType`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [152](152-open-refuses-values-the-driver-cannot-take.md)
+- `ErrNotProbe`: [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `error`: [162](162-a-failed-migration-names-its-statement.md) [177](177-drift-names-what-it-compared.md)
-- `errors`: [143](143-paging-arguments-out-of-range-are-errpaging.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) [224](224-not-found-names-the-model-and-key.md)
+- `errors`: [143](143-paging-arguments-out-of-range-are-errpaging.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md)
 - `ErrTxDone`: [31](031-failed-saves.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
 - `ErrUnsupported`: [50](050-three-layers-for-migrations.md) [74](074-dialects-state-their-differences.md) [195](195-migrations-run-on-every-database.md)
-- `ErrWrongModel`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md)
+- `ErrWrongModel`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `ErrZeroKey`: [150](150-a-zero-key-nothing-fills-is-refused.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md)
 - `Explain`: [162](162-a-failed-migration-names-its-statement.md) [164](164-explain-reads-each-databases-plan-statement.md)
 - `Expr`: [35](035-typed-expressions.md) [146](146-ne-matches-null-as-go-does.md) [190](190-arithmetic-on-integers-stays-integer.md)
@@ -834,9 +843,11 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `generated-column`: [78](078-a-replaced-column-takes-its-dependents-along-and-they.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md)
 - `generated-key`: [19](019-a-zero-generated-key-means-assign-one.md) [22](022-inserts-run-one-statement-per-row.md) [90](090-merge-keeps-what-other-writes-keep.md)
 - `GenerateKey`: [150](150-a-zero-key-nothing-fills-is-refused.md) [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) [214](214-a-base-structs-configure-runs-on-every-model-that-embeds-it.md)
+- `generics`: [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `github-actions`: [15](015-integration-failures-do-not-fail-ci-yet.md) [191](191-ci-runs-vet-before-the-rest.md)
 - `global-filter`: [39](039-global-filters-are-lazy.md) [102](102-updatemany-keeps-what-a-bulk-update-keeps.md) [203](203-wide-joins-filter-a-derived-table.md) [208](208-writes-by-key-carry-the-models-filters.md)
 - `go-vet`: [4](004-conditions-are-not-tied-to-a-model.md) [83](083-antvet-judges-only-what-it-can-see.md)
+- `golangci-lint`: [191](191-ci-runs-vet-before-the-rest.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `Gt`: [1](001-ant-ordered-replaces-cmp-ordered.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `Guarded`: [198](198-mysql-ddl-files-run-without-a-transaction.md) [199](199-sql-server-defaults-dependents-and-identity.md)
 - `Has`: [65](065-scoped-relations-use-the-same-filter-path.md) [225](225-relation-subqueries-alias-by-depth.md)
@@ -923,7 +934,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `postgres`: [26](026-feature-examples-run-on-postgresql-only.md) [43](043-database-specific-helpers.md) [49](049-postgresql-first.md) [50](050-three-layers-for-migrations.md) [72](072-partitions-are-not-migrations.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [114](114-an-identity-columns-default-is-not-ants-to-change.md) [137](137-stored-tsvector-columns-have-a-separate-match-helper.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [161](161-a-month-is-read-from-its-bounds.md) [225](225-relation-subqueries-alias-by-depth.md)
 - `primary-key`: [19](019-a-zero-generated-key-means-assign-one.md) [150](150-a-zero-key-nothing-fills-is-refused.md)
 - `probe`: [100](100-probes-are-named-after-their-model-in-the-plural.md) [101](101-probes-are-pinned.md)
-- `probes`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [21](021-configuration-runs-when-a-context-opens.md) [34](034-self-joins.md) [37](037-references-to-outer-queries.md)
+- `probes`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [21](021-configuration-runs-when-a-context-opens.md) [34](034-self-joins.md) [37](037-references-to-outer-queries.md) [231](231-probe-errors-name-the-call-and-the-fix.md)
 - `Project`: [5](005-select-closures-run-client-side.md) [35](035-typed-expressions.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md)
 - `qb`: [14](014-the-dialect-interface-exposes-an-internal-type.md) [62](062-the-statement-ast-is-public.md)
 - `Raw`: [24](024-raw-sql-arguments.md) [27](027-all-returns-t.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
@@ -970,6 +981,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `sqlite`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [160](160-sqlite-time-aggregates-read-text.md) [164](164-explain-reads-each-databases-plan-statement.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [170](170-insertfrom-takes-a-conflict-clause.md) [195](195-migrations-run-on-every-database.md) [197](197-sqlite-rebuilds-a-table-for-what-alter-cannot-change.md) [201](201-diff-writes-no-file-when-there-is-nothing-to-run.md)
 - `sqlserver`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md) [195](195-migrations-run-on-every-database.md) [199](199-sql-server-defaults-dependents-and-identity.md)
 - `SQLState`: [45](045-errors-are-classified-not-wrapped.md) [206](206-driver-error-text-is-value-free-by-default.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md)
+- `stability`: [62](062-the-statement-ast-is-public.md) [230](230-the-core-query-api-changes-only-by-addition.md)
 - `status`: [129](129-status-check-fails-a-deploy-gate.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md)
 - `step-1`: [8](008-step-1-file-count.md) [9](009-owner-review-of-step-1.md)
 - `subquery`: [37](037-references-to-outer-queries.md) [38](038-bulk-writes.md) [83](083-antvet-judges-only-what-it-can-see.md) [165](165-sql-server-orders-only-where-it-counts.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [225](225-relation-subqueries-alias-by-depth.md)

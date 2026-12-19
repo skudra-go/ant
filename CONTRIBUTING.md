@@ -58,6 +58,8 @@ make deps                      # govulncheck, and a list of outdated dependencie
 
 make db-up DATABASES=postgres  # start PostgreSQL in Docker
 make test-pg                   # API tests and feature examples on PostgreSQL
+make cover                     # PostgreSQL and SQLite runs with coverage: coverage.txt and a per-package table
+make cover-modules             # coverage of the nested modules, each in its own coverage.txt
 make db-down                   # stop the databases and discard their data
 ```
 

@@ -28,6 +28,24 @@ type Projection[R any] struct {
 	reader  func(*sql.Rows) (func() (R, error), error)
 }
 
+// intoOther is the error for a mapping into a field that is not one of model,
+// the projected type. It names the field it got, as Post.Title.
+func intoOther(model *meta.Model, m Mapping) error {
+	got := "an empty Mapping"
+
+	if m.owner != nil && m.dst != nil {
+		got = m.owner.Type.Name() + "." + m.dst.Name
+	}
+
+	return fmt.Errorf(
+		"%w: Into needs a probe of %s, and ant.Project got %s; pass a field of %s as the first argument of ant.Into",
+		ErrWrongModel,
+		model.Type.Name(),
+		got,
+		probesOf([]string{model.Type.Name()}),
+	)
+}
+
 // Project selects only the mapped expressions, and scans them into R. Use it
 // instead of Select to avoid fetching whole rows:
 //
@@ -53,7 +71,7 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 		case m.err != nil:
 			p.fail(m.err)
 		case !model.Has(m.dst):
-			p.fail(fmt.Errorf("%w: Into needs a probe of %s", ErrWrongModel, model.Type.Name()))
+			p.fail(intoOther(model, m))
 		default:
 			p.refs = append(p.refs, m.refs...)
 			p.columns = append(p.columns, qb.Selected{Value: m.node, Alias: m.dst.Column})

@@ -68,7 +68,18 @@ type builder struct {
 	fromFiltered bool // has a condition that can exclude rows
 }
 
-func (b *builder) fail(err error) { b.err = errors.Join(b.err, err) }
+// fail records err for the terminal call. A pointer that is not a probe field
+// names the query's models in its fix here, the one place every condition,
+// ordering, assignment and relation of a query passes through.
+func (b *builder) fail(err error) {
+	if err != nil {
+		if named := inQuery(err, b.modelNames()); named != nil {
+			err = named
+		}
+	}
+
+	b.err = errors.Join(b.err, err)
+}
 
 // paging returns n for a Limit or an Offset, and fails the query when it is
 // negative. The databases disagree on a negative limit: most refuse it, and
@@ -168,7 +179,11 @@ func (b *builder) addSource(s source, kind qb.JoinKind) source {
 func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation, link meta.Link) {
 	owner, ok := b.sourceFor(r.Owner)
 	if !ok {
-		b.fail(b.wrongModel(r.Owner, r.Name))
+		b.fail(b.wrongModel(r.Owner, usage{
+			name:     r.Name,
+			clause:   calledName(),
+			relation: true,
+		}))
 
 		return
 	}
@@ -303,49 +318,75 @@ func (b *builder) outside() *meta.Model {
 	return nil
 }
 
-// wrongModel is the error for a reference to m, a model outside the query. It
-// names the field or the relation that was used, as Post.Rank, so a long chain
-// is not bisected to find it (#166), or the model alone when what is empty.
-func (b *builder) wrongModel(m *meta.Model, what string) error {
-	name := m.Type.Name()
-
-	if what != "" {
-		name += "." + what
-	}
-
-	return fmt.Errorf("%w: %s in a query of %s", ErrWrongModel, name, b.queryNames())
+// usage is how a query used a field or a relation of a model outside it, for
+// the error that says so.
+type usage struct {
+	name     string // the field or relation, as Rank, or ""
+	clause   string // what used it, as Where or Query.Include, or ""
+	relation bool
 }
 
-// fieldUsed returns the name of a field of m that a condition, an ordering or a
-// grouping of the query reads, or "" when none of them does: an assignment and
-// what a subquery reads from outside it are not looked into. It runs only once
-// the query has failed, so what a query carries stays the models it refers to.
-func (b *builder) fieldUsed(m *meta.Model) string {
+// wrongModel is the error for a reference to m, a model outside the query. It
+// names the field or the relation that was used, as Post.Rank, so a long chain
+// is not bisected to find it (#166), or the model alone when there is no name;
+// what used it, when known; and the fix, in the query's probes.
+func (b *builder) wrongModel(m *meta.Model, u usage) error {
+	model := m.Type.Name()
+	name := model
+
+	if u.name != "" {
+		name += "." + u.name
+	}
+
+	if u.clause != "" {
+		name = u.clause + " uses " + name
+	}
+
+	probes := probesOf(b.modelNames())
+	fix := "use a field of " + probes + ", or join " + model +
+		" (Join, JoinOn) to read its columns"
+
+	switch {
+	case u.relation:
+		fix = "use a relation of " + probes + "; " + u.name + " belongs to " + model
+	case u.clause == "Set":
+		fix = "set a field of " + probes
+	}
+
+	return fmt.Errorf("%w: %s in a query of %s; %s", ErrWrongModel, name, b.queryNames(), fix)
+}
+
+// fieldUsed returns the field of m that a condition, an ordering or a grouping
+// of the query reads, and which of them read it, or the zero usage when none of
+// them does: an assignment and what a subquery reads from outside it are not
+// looked into. It runs only once the query has failed, so what a query carries
+// stays the models it refers to.
+func (b *builder) fieldUsed(m *meta.Model) usage {
 	for _, c := range b.where {
 		if name := fieldRead(c, m); name != "" {
-			return name
+			return usage{name: name, clause: "Where"}
 		}
 	}
 
 	for _, o := range b.order {
 		if name := fieldRead(o.Value, m); name != "" {
-			return name
+			return usage{name: name, clause: "OrderBy"}
 		}
 	}
 
 	for _, g := range b.group {
 		if name := fieldRead(g, m); name != "" {
-			return name
+			return usage{name: name, clause: "GroupBy"}
 		}
 	}
 
 	for _, c := range b.having {
 		if name := fieldRead(c, m); name != "" {
-			return name
+			return usage{name: name, clause: "Having"}
 		}
 	}
 
-	return ""
+	return usage{}
 }
 
 // fieldRead returns the name of the first field of m that node reads, or "". A
@@ -371,9 +412,8 @@ func fieldRead(node any, m *meta.Model) string {
 	return name
 }
 
-// queryNames lists the models the query reads from, for an error that has to
-// say which model the offending field belonged to and which was expected.
-func (b *builder) queryNames() string {
+// modelNames returns the names of the models the query reads from.
+func (b *builder) modelNames() []string {
 	names := make([]string, 0, len(b.sources))
 
 	for _, s := range b.sources {
@@ -381,6 +421,14 @@ func (b *builder) queryNames() string {
 			names = append(names, s.model.Type.Name())
 		}
 	}
+
+	return names
+}
+
+// queryNames lists the models the query reads from, for an error that has to
+// say which model the offending field belonged to and which was expected.
+func (b *builder) queryNames() string {
+	names := b.modelNames()
 
 	if len(names) == 0 {
 		return "no model"
