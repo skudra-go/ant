@@ -56,6 +56,29 @@ go
 	require.Equal(t, "SELECT 3", got[6])
 }
 
+func TestGfiSplitGoLines(t *testing.T) {
+	d := migrations(t)
+
+	require.Equal(
+		t,
+		[]string{"SELECT 1", "SELECT 2"},
+		d.Runner.Split(d, "SELECT 1\nGO -- end of batch\nSELECT 2"),
+		"a comment after GO",
+	)
+
+	require.Equal(
+		t,
+		[]string{
+			"INSERT INTO t VALUES (1)",
+			"INSERT INTO t VALUES (1)",
+			"INSERT INTO t VALUES (1)",
+			"SELECT 1",
+		},
+		d.Runner.Split(d, "INSERT INTO t VALUES (1)\nGO 3\nSELECT 1"),
+		"GO 3 runs the batch three times (or Split refuses it)",
+	)
+}
+
 // typeName writes a type the one way SQL Server reports it, so that a model's
 // type and the database's compare.
 func TestTypeName(t *testing.T) {

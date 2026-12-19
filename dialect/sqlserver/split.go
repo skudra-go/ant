@@ -1,6 +1,7 @@
 package sqlserver
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/skudra-go/ant/schema"
@@ -164,24 +165,37 @@ func skipBlock(s string, i int) int {
 }
 
 // goLine reports whether the line that starts at i is GO, the batch separator
-// of SQL Server's tools, with an optional count, and returns where the next
-// line starts.
-func goLine(s string, i int) (int, bool) {
+// of SQL Server's tools, and returns where the next line starts and how many
+// times the batch runs. A trailing -- comment is allowed, and so is a repeat
+// count: GO runs the batch once, GO 3 runs it three times, GO 0 drops it.
+func goLine(s string, i int) (next int, count int, ok bool) {
 	end := strings.IndexByte(s[i:], '\n')
 	if end < 0 {
 		end = len(s) - i
 	}
 
 	fields := strings.Fields(s[i : i+end])
-	if len(fields) == 0 || len(fields) > 2 || !strings.EqualFold(fields[0], "GO") {
-		return 0, false
+	if len(fields) == 0 || !strings.EqualFold(fields[0], "GO") {
+		return 0, 0, false
 	}
 
-	if len(fields) == 2 && strings.Trim(fields[1], "0123456789") != "" {
-		return 0, false
+	count = 1
+
+	if len(fields) > 1 {
+		if strings.HasPrefix(fields[1], "--") {
+			// "GO -- comment": the rest of the line is a comment.
+		} else if n, err := strconv.Atoi(fields[1]); err == nil && n >= 0 {
+			if len(fields) > 2 && !strings.HasPrefix(fields[2], "--") {
+				return 0, 0, false
+			}
+
+			count = n
+		} else {
+			return 0, 0, false
+		}
 	}
 
-	return min(i+end+1, len(s)), true
+	return min(i+end+1, len(s)), count, true
 }
 
 // Split separates a script into statements at the semicolons outside strings,
@@ -214,8 +228,11 @@ func (parts) Split(d *schema.Dialect, script string) []string {
 		c := script[i]
 
 		if lineStart {
-			if next, ok := goLine(script, i); ok {
-				flush(i)
+			if next, count, ok := goLine(script, i); ok {
+				for j := 0; j < count; j++ {
+					flush(i)
+				}
+
 				i = next
 				start = i
 
