@@ -1,5 +1,6 @@
 ant: const Added
 ant: const Cascade
+ant: const DefaultRepeatLimit
 ant: const Deleted
 ant: const Detached
 ant: const KindCanceled
@@ -85,6 +86,8 @@ ant: func (e *ConcurrencyError) Error() string
 ant: func (e *ConcurrencyError) Unwrap() error
 ant: func (e *EntityEntry[T]) Changed() []string
 ant: func (e *EntityEntry[T]) State() State
+ant: func (e *NotFoundError) Error() string
+ant: func (e *NotFoundError) Unwrap() error
 ant: func (e *ValidationError) Error() string
 ant: func (e *ValidationError) Unwrap() error
 ant: func (e Expr[V]) Asc() Sort
@@ -394,6 +397,9 @@ ant: func Clone[T any](entity *T) *T
 ant: func Coalesce[V any](field *V, fallback V) Expr[V]
 ant: func Col[V any](field *V) Expr[V]
 ant: func Collate[V any](field *V, collation string) Expr[V]
+ant: func ConstraintColumns(err error) []string
+ant: func ConstraintName(err error) string
+ant: func Contains[V any, S ~string](field *V, text S) Cond
 ant: func Count() Expr[int64]
 ant: func CountDistinct[V any](field *V) Expr[int64]
 ant: func CountOf[V any](field *V) Expr[int64]
@@ -403,7 +409,9 @@ ant: func DatePart[V any](field *V, part string) Expr[float64]
 ant: func Dec[V, N any](field *V, n N) Assignment
 ant: func DenseRank() Expr[int64]
 ant: func Detach[T any](ctx context.Context, h Handle, entity *T) error
+ant: func Diagnose[DB any](db *DB, d Diagnostics) *DB
 ant: func DryRun[DB any](ctx context.Context, db *DB, fn func(tx *DB) error) ([]Statement, error)
+ant: func EndsWith[V any, S ~string](field *V, text S) Cond
 ant: func Entry[T any](ctx context.Context, h Handle, entity *T) (*EntityEntry[T], error)
 ant: func EqCol[V comparable](a, b *V) Cond
 ant: func Eq[V comparable](field *V, v V) Cond
@@ -423,7 +431,10 @@ ant: func Gte[V any](field *V, v V) Cond
 ant: func HasNone[R any](rel *[]R, conds ...Cond) Cond
 ant: func HasOne[R any](rel **R, conds ...Cond) Cond
 ant: func Has[R any](rel *[]R, conds ...Cond) Cond
+ant: func IContains[V any, S ~string](field *V, text S) Cond
+ant: func IEndsWith[V any, S ~string](field *V, text S) Cond
 ant: func ILike[V any, P ~string](field *V, pattern P) Cond
+ant: func IStartsWith[V any, S ~string](field *V, text S) Cond
 ant: func InSub[V any](field *V, sub Sub[V]) Cond
 ant: func InTuples(fields []FieldRef, tuples ...[]any) Cond
 ant: func InTx(ctx context.Context, h Handle) context.Context
@@ -507,6 +518,7 @@ ant: func SetExpr[V any](field *V, value Expr[V]) Assignment
 ant: func Set[V any](field *V, v V) Assignment
 ant: func SlowThreshold(d time.Duration) LogOption
 ant: func StartAt(n int64) SequenceOption
+ant: func StartsWith[V any, S ~string](field *V, text S) Cond
 ant: func SubExpr[V any](q Selectable, value Expr[V]) Sub[V]
 ant: func SubOf[V any](q Selectable, field *V) Sub[V]
 ant: func SumOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error)
@@ -595,6 +607,7 @@ ant: type MixinConfigurer
 ant: type ModelBuilder
 ant: type ModelConvention
 ant: type Naming
+ant: type NotFoundError
 ant: type Number
 ant: type Observer
 ant: type Option
@@ -615,6 +628,7 @@ ant: type Statement
 ant: type Sub
 ant: type Table
 ant: type TxOption
+ant: type UnixMilli
 ant: type UnixTime
 ant: type ValidationError
 ant: type Validator
@@ -669,11 +683,14 @@ anttest: func (f *Factory[T]) Create(t testing.TB, table *ant.Table[T], override
 anttest: func (f *Factory[T]) CreateMany(t testing.TB, table *ant.Table[T], n int, overrides ...func(*T)) []*T
 anttest: func (f *Factory[T]) With(overrides ...func(*T)) *Factory[T]
 anttest: func (r *Recycled[T]) Get(t testing.TB) *T
-anttest: func Isolate[DB any](t testing.TB, db *DB) *DB
+anttest: func Diagnostics(d ant.Diagnostics) Option
+anttest: func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB
 anttest: func Load[DB any](t testing.TB, db *DB, fsys fs.FS, files ...string)
 anttest: func NewFactory[T any](make func(n int) *T) *Factory[T]
+anttest: func NoDiagnostics() Option
 anttest: func Recycle[T any](f *Factory[T], table *ant.Table[T]) *Recycled[T]
 anttest: type Factory
+anttest: type Option
 anttest: type Recycled
 dialect: const ConflictWhere
 dialect: const DateCast
@@ -701,6 +718,7 @@ dialect: func (s *Syntax) ExplainCommand() string
 dialect: func (s *Syntax) Lacks(f Feature) bool
 dialect: func (s *Syntax) ParameterLimit() int
 dialect: func (s *Syntax) SavepointCommands() (save, rollback, release string)
+dialect: func (s *Syntax) TruncateCommand() string
 dialect: func AppendNumbered(dst []byte, prefix string, n int) []byte
 dialect: func AppendQuoteWith(dst []byte, ident, open, close string) []byte
 dialect: func Arg(d Dialect, v any) any
@@ -708,10 +726,12 @@ dialect: func Bind(d Dialect, query string, args []any) (string, []any, error)
 dialect: func Numbered(prefix string, n int) string
 dialect: func QuoteWith(ident, open, close string) string
 dialect: func RegisterErrors(state func(error) string)
+dialect: func RegisterViolations(read func(error) (Violation, bool))
 dialect: func Render(d Dialect, stmt qb.Statement) (string, []any, error)
 dialect: func StateOf(err error) string
 dialect: func Supports(d Dialect, f Feature) bool
 dialect: func SyntaxOf(d Dialect) *Syntax
+dialect: func ViolationOf(err error) (v Violation, ok bool)
 dialect: type Appender
 dialect: type BeginLocker
 dialect: type ChangedRowsOnly
@@ -721,6 +741,7 @@ dialect: type Feature
 dialect: type JSONStyle
 dialect: type Syntactic
 dialect: type Syntax
+dialect: type Violation
 dialect/postgres: func (Point) ColumnType(string) string
 dialect/postgres: func (Vector) ColumnType(string) string
 dialect/postgres: func (a *Array[V]) Scan(src any) error

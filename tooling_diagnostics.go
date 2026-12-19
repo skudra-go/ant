@@ -4,8 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/skudra-go/ant/internal/exec"
 )
 
 // Alert is a warning about how the database is being used.
@@ -16,16 +21,36 @@ type Alert struct {
 }
 
 // Diagnostics configures warnings about query patterns. They need a scope to count
-// in, usually one web request: pass a context from Watch to the calls in it.
+// in, usually one web request: pass a context from Watch to the calls in it, or
+// count everything a context runs with Diagnose. The zero value warns about N+1
+// reads past the default RepeatLimit and about cartesian joins, and sets no
+// Budget.
 type Diagnostics struct {
 	// Budget alerts when statements in a scope spend longer than this in total,
-	// which a slow-query log cannot see if each one is fast.
+	// which a slow-query log cannot see if each one is fast. Zero is no budget.
 	Budget time.Duration
-	// RepeatLimit alerts when one statement runs more than this many times in a
-	// scope, which is what an N+1 pattern looks like.
+	// RepeatLimit alerts when one read runs more than this many times in a
+	// scope, which is what an N+1 pattern looks like. Zero means
+	// DefaultRepeatLimit, and a negative value turns the warning off. Writes do
+	// not count: inserting rows one at a time in a loop is not N+1 (#356).
 	RepeatLimit int
 	// Alert receives warnings. The default logs them with slog.
 	Alert func(ctx context.Context, a Alert)
+}
+
+// DefaultRepeatLimit is the RepeatLimit of a Diagnostics that sets none.
+const DefaultRepeatLimit = 10
+
+// repeatLimit is the limit d warns past, or 0 for none.
+func (d Diagnostics) repeatLimit() int {
+	switch {
+	case d.RepeatLimit < 0:
+		return 0
+	case d.RepeatLimit == 0:
+		return DefaultRepeatLimit
+	}
+
+	return d.RepeatLimit
 }
 
 // WithDiagnostics turns on warnings. They cost a little per statement, and only
@@ -37,6 +62,41 @@ func WithDiagnostics(d Diagnostics) Option {
 		s.diagnostics = state
 		s.interceptors = append(s.interceptors, state)
 	}
+}
+
+// Diagnose returns a context on db's connections, and in db's transaction if it
+// has one, whose statements all count as one scope for d, as the statements of
+// one context from Watch do. It suits a test, where every statement of the test
+// is the scope: anttest.Isolate uses it to fail a test on an N+1 read. db's
+// own diagnostics, if it has any, keep counting as before.
+func Diagnose[DB any](db *DB, d Diagnostics) *DB {
+	h, ok := any(db).(Handle)
+	if !ok {
+		return db
+	}
+
+	parent := h.context().state
+	if parent == nil {
+		return db
+	}
+
+	s := *parent
+	scope := &diagnostics{config: d, scope: newWatch()}
+	s.settings.diagnostics = scope
+	s.settings.interceptors = append(slices.Clip(s.settings.interceptors), scope)
+	s.exec = rewrap(parent.exec, &s.settings, false)
+	s.replicas = make([]exec.Executor, 0, len(parent.replicas))
+
+	for _, replica := range parent.replicas {
+		s.replicas = append(s.replicas, rewrap(replica, &s.settings, true))
+	}
+
+	out, err := bindState[DB](&s)
+	if err != nil {
+		return db
+	}
+
+	return out
 }
 
 type watchKey struct{}
@@ -52,16 +112,19 @@ type watch struct {
 // Watch returns a context that counts statements for Diagnostics. Use one per
 // request, in middleware.
 func Watch(ctx context.Context) context.Context {
-	return context.WithValue(
-		ctx,
-		watchKey{},
-		&watch{counts: map[string]int{}, alerted: map[string]bool{}},
-	)
+	return context.WithValue(ctx, watchKey{}, newWatch())
 }
 
-// diagnostics is the Interceptor from WithDiagnostics.
+func newWatch() *watch {
+	return &watch{counts: map[string]int{}, alerted: map[string]bool{}}
+}
+
+// diagnostics is the Interceptor from WithDiagnostics and Diagnose.
 type diagnostics struct {
 	config Diagnostics
+	// scope counts every statement, for Diagnose. Without it, only statements
+	// with a context from Watch count.
+	scope *watch
 }
 
 func (d *diagnostics) alert(ctx context.Context, a Alert) {
@@ -81,18 +144,26 @@ func (d *diagnostics) Before(ctx context.Context, _ *Statement) (context.Context
 
 // After implements Interceptor.
 func (d *diagnostics) After(ctx context.Context, s *Statement, o Outcome) {
-	w, ok := ctx.Value(watchKey{}).(*watch)
-	if !ok {
-		return
+	w := d.scope
+	if w == nil {
+		var ok bool
+		if w, ok = ctx.Value(watchKey{}).(*watch); !ok {
+			return
+		}
 	}
+
+	limit := d.config.repeatLimit()
+	read := readsRows(s.SQL)
 
 	w.mu.Lock()
 	w.total += o.Duration
-	w.counts[s.SQL]++
-	over := d.config.Budget > 0 && w.total > d.config.Budget && !w.alerted["budget"]
 
-	repeated := d.config.RepeatLimit > 0 && w.counts[s.SQL] > d.config.RepeatLimit &&
-		!w.alerted[s.SQL]
+	if read {
+		w.counts[s.SQL]++
+	}
+
+	over := d.config.Budget > 0 && w.total > d.config.Budget && !w.alerted["budget"]
+	repeated := read && limit > 0 && w.counts[s.SQL] > limit && !w.alerted[s.SQL]
 
 	if over {
 		w.alerted["budget"] = true
@@ -127,11 +198,48 @@ func (d *diagnostics) After(ctx context.Context, s *Statement, o Outcome) {
 				Kind: "repeated",
 				Message: fmt.Sprintf(
 					"statement ran over %d times, which looks like N+1: consider Include",
-					d.config.RepeatLimit,
+					limit,
 				),
 				SQL: s.SQL,
 			},
 		)
+	}
+}
+
+// readsRows reports whether sql reads rows, by its first word after any
+// comments (-- and /* */) and hints: SELECT, or WITH, which ant writes only
+// before a SELECT. A raw statement is judged the same way, so a data-modifying WITH counts as a
+// read, which can only add a warning.
+func readsRows(sql string) bool {
+	for {
+		sql = strings.TrimLeft(sql, " \t\r\n(")
+
+		switch {
+		case strings.HasPrefix(sql, "--"):
+			end := strings.IndexByte(sql, '\n')
+			if end < 0 {
+				return false
+			}
+
+			sql = sql[end+1:]
+		case strings.HasPrefix(sql, "/*"):
+			end := strings.Index(sql, "*/")
+			if end < 0 {
+				return false
+			}
+
+			sql = sql[end+2:]
+		default:
+			word := sql
+
+			if i := strings.IndexFunc(sql, func(r rune) bool {
+				return !unicode.IsLetter(r)
+			}); i >= 0 {
+				word = sql[:i]
+			}
+
+			return strings.EqualFold(word, "SELECT") || strings.EqualFold(word, "WITH")
+		}
 	}
 }
 

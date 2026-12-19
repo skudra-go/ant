@@ -26,6 +26,12 @@ func Set[V any](field *V, v V) Assignment {
 		return Assignment{err: err}
 	}
 
+	// A bulk Update has no entity to run model rules on, so check the value
+	// against the declared integer width here as well (#473).
+	if verr := integerRangeError(model, f, reflect.ValueOf(v)); verr != nil {
+		return Assignment{err: verr}
+	}
+
 	return Assignment{node: qb.Assignment{Column: f.Column, Value: fieldParam(f, v)}, model: model}
 }
 

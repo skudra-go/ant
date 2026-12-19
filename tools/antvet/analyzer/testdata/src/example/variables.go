@@ -19,8 +19,9 @@ func builtUp(ctx context.Context, users *ant.Table[User], posts *ant.Table[Post]
 
 	q.All(ctx)
 
-	r := users.Where(ant.Gt(&P.UserID, 1)) // want `condition on Post in a query of User`
-	s := r.OrderBy(&P.ID)                  // want `OrderBy on a field of Post in a query of User`
+	r := users.Where(ant.Gt(&P.UserID, 1))         // want `condition on Post in a query of User`
+	users.Where(ant.Contains(&P.ID, "x")).All(ctx) // want `condition on Post in a query of User`
+	s := r.OrderBy(&P.ID)                          // want `OrderBy on a field of Post in a query of User`
 	(s).Where(ant.Gt(&U.Age, 1)).Count(ctx)
 
 	var t = posts.Where()

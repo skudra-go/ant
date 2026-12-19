@@ -2,12 +2,13 @@ package ant
 
 import (
 	"context"
-	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"reflect"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 )
 
@@ -39,6 +40,13 @@ func Raw[T any](h Handle, query string, args ...any) *RawQuery[T] {
 // RawFile is Raw with the statement read from a file in fsys, such as an
 // embed.FS. A file that cannot be read is an error at the terminal call.
 func RawFile[T any](h Handle, fsys fs.FS, name string, args ...any) *RawQuery[T] {
+	if nilFS(fsys) {
+		r := Raw[T](h, "", args...)
+		r.err = fmt.Errorf("ant: read raw query %s: no file system: %w", name, fs.ErrInvalid)
+
+		return r
+	}
+
 	text, err := fs.ReadFile(fsys, name)
 	r := Raw[T](h, string(text), args...)
 
@@ -47,6 +55,18 @@ func RawFile[T any](h Handle, fsys fs.FS, name string, args ...any) *RawQuery[T]
 	}
 
 	return r
+}
+
+// nilFS reports whether fsys is nil, or a nil pointer such as a *embed.FS
+// that was never set: reading from either panics.
+func nilFS(fsys fs.FS) bool {
+	if fsys == nil {
+		return true
+	}
+
+	v := reflect.ValueOf(fsys)
+
+	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
 // prepare returns the open context and the final statement text and arguments.
@@ -65,7 +85,7 @@ func (r *RawQuery[T]) prepare() (*state, string, []any, error) {
 	return s, text, args, err
 }
 
-func (r *RawQuery[T]) rows(ctx context.Context) (*sql.Rows, error) {
+func (r *RawQuery[T]) rows(ctx context.Context) (exec.Rows, error) {
 	s, text, args, err := r.prepare()
 	if err != nil {
 		return nil, err
@@ -112,7 +132,22 @@ func (r *RawQuery[T]) First(ctx context.Context) (*T, error) {
 		return nil, err
 	}
 
-	return first[T](rows)
+	found, err := first[T](rows)
+	if errors.Is(err, ErrNotFound) {
+		return nil, &NotFoundError{Model: typeName(reflect.TypeFor[T]())}
+	}
+
+	return found, err
+}
+
+// typeName is t's name without its package, or its full spelling for a type
+// with no name, such as []byte.
+func typeName(t reflect.Type) string {
+	if t.Name() != "" {
+		return t.Name()
+	}
+
+	return t.String()
 }
 
 // Exec runs the statement and returns the number of rows affected.

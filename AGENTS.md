@@ -32,6 +32,7 @@ Run these, in this order, before every commit you push. They are what CI runs, a
 ```sh
 make db-up DATABASES=postgres     # start PostgreSQL in Docker (all five without DATABASES)
 ANT_TEST_DATABASES=postgres go test ./schema ./migrate .    # packages outside ./tests that use a database
+make cover                        # coverage of the PostgreSQL and SQLite runs into coverage.txt, with a per-package table (CI uploads it to Codecov)
 ```
 
 - Default ports are in `docker-compose.yml`. On Windows hosts some may be reserved (`netsh interface ipv4 show excludedportrange protocol=tcp`); then run the server on another port and set `ANT_PG_DSN`, `ANT_MYSQL_DSN`, `ANT_MARIADB_DSN` or `ANT_MSSQL_DSN` (MySQL and MariaDB connect as `root`, with `parseTime=true`). SQLite needs nothing.

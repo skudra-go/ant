@@ -179,6 +179,9 @@ type Compare struct {
 	// the expression it was built on. A database that binds a decimal as text
 	// casts it where it meets an expression (Syntax.CastNumeric).
 	Decimal bool
+	// Escape is the escape character of a LIKE or ILIKE, written as an ESCAPE
+	// clause, or 0 for the database's default.
+	Escape rune
 }
 
 // In tests membership in a list, or in a subquery if Sub is set.
@@ -205,6 +208,8 @@ type IsNull struct {
 type Exists struct {
 	Select *Select
 	Negate bool
+	// Relation marks a subquery built for a relation condition, which correlates to the query around it, so a rename of that query's table must reach it.
+	Relation bool
 }
 
 // Lazy is a condition built at render time, when the call's context is known.
@@ -283,6 +288,7 @@ func Aliased(c Cond, table *TableRef, alias string) Cond {
 			Op:      c.Op,
 			Right:   expr(c.Right),
 			Decimal: c.Decimal,
+			Escape:  c.Escape,
 		}
 	case In:
 		return In{expr(c.Left), aliasedExprs(c.Values, table, alias), c.Sub, c.Negate}
@@ -319,6 +325,17 @@ func Aliased(c Cond, table *TableRef, alias string) Cond {
 		c.Doc = expr(c.Doc)
 
 		return c
+	case Exists:
+		if !c.Relation {
+			return c
+		}
+
+		out := c
+		copied := *c.Select
+		copied.Where = aliasedConds(c.Select.Where, table, alias)
+		out.Select = &copied
+
+		return out
 	}
 
 	return c

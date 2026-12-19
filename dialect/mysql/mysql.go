@@ -6,11 +6,13 @@ package mysql
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -151,7 +153,54 @@ func (d impl) Render(stmt qb.Statement) (string, []any, error) {
 	return dialect.Render(d, stmt)
 }
 
-func init() { dialect.RegisterErrors(state) }
+func init() {
+	dialect.RegisterErrors(state)
+	dialect.RegisterViolations(violation)
+}
+
+// violation reads the constraint a statement broke from the driver's message,
+// which is the only place MySQL and MariaDB give it. Each number has a fixed
+// phrase before the name. The value a duplicate quotes comes before "for key",
+// so the name is read after the last one.
+func violation(err error) (dialect.Violation, bool) {
+	var e *mysql.MySQLError
+	if !errors.As(err, &e) {
+		return dialect.Violation{}, false
+	}
+
+	msg := e.Message
+
+	switch e.Number {
+	case 1062:
+		const marker = " for key '"
+
+		i := strings.LastIndex(msg, marker)
+		if i < 0 {
+			return dialect.Violation{}, true
+		}
+
+		name := strings.TrimSuffix(msg[i+len(marker):], "'")
+
+		// MySQL 8.0.19 and later write table.key; MariaDB writes key.
+		if _, key, ok := strings.Cut(name, "."); ok {
+			name = key
+		}
+
+		return dialect.Violation{Name: name}, true
+	case 1216, 1217, 1451, 1452, 4025:
+		return dialect.Violation{Name: errs.Quoted(msg, "CONSTRAINT `", "`")}, true
+	case 3819:
+		return dialect.Violation{Name: errs.Quoted(msg, "constraint '", "'")}, true
+	case 1048:
+		if column := errs.Quoted(msg, "Column '", "'"); column != "" {
+			return dialect.Violation{Columns: []string{column}}, true
+		}
+
+		return dialect.Violation{}, true
+	}
+
+	return dialect.Violation{}, false
+}
 
 // state translates the driver's error numbers. Its SQLSTATE is too coarse: 23000
 // covers every constraint.

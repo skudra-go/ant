@@ -38,3 +38,38 @@ func TestLike(t *testing.T) {
 		}
 	})
 }
+
+// ant.Contains, StartsWith and EndsWith match a search term as written: a % or _
+// in it matches itself, so the term can come straight from a search box.
+func TestContains(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		ctx := t.Context()
+
+		for _, name := range []string{"100% Cotton", "100 Percent"} {
+			require.NoError(
+				t,
+				db.Users.Insert(ctx, &fixture.User{Name: name, Email: name + "@example.com"}),
+			)
+		}
+
+		term := "100%" // from a request
+
+		got, err := db.Users.Where(ant.Contains(&Users.Name, term)).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"100% Cotton"}, fixture.Names(got))
+
+		got, err = db.Users.Where(ant.Like(&Users.Name, "%"+term+"%")).All(ctx)
+		require.NoError(t, err)
+
+		require.ElementsMatch(
+			t,
+			[]string{"100 Percent", "100% Cotton"},
+			fixture.Names(got),
+			"Like reads % as any text",
+		)
+
+		got, err = db.Users.Where(ant.IStartsWith(&Users.Name, "100% c")).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"100% Cotton"}, fixture.Names(got))
+	})
+}

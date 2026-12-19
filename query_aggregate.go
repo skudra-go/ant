@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
 )
@@ -41,8 +42,10 @@ func scalar[V any](ctx context.Context, b *builder, value Expr[V]) (V, error) {
 }
 
 // readAggregate preserves NULL handling and normalizes the scanned value,
-// whose type is wrapped in sql.Null by the aggregate reader.
-func readAggregate[V any](rows *sql.Rows) (V, error) {
+// whose type is wrapped in sql.Null by the aggregate reader. It takes the
+// exec.Rows seam so an observing wrapper can report an error arriving while
+// the aggregate rows are read (#423); *sql.Rows satisfies the interface.
+func readAggregate[V any](rows exec.Rows) (V, error) {
 	out, err := first[sql.Null[V]](rows)
 	if err != nil {
 		var zero V

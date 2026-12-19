@@ -223,3 +223,88 @@ func TestConformanceTimeShapes(t *testing.T) {
 		})
 	})
 }
+
+// Event keeps its times as Unix milliseconds.
+type Event struct {
+	ID        int64
+	Name      string
+	CreatedAt ant.UnixMilli
+	UpdatedAt ant.UnixMilli
+}
+
+// EventDB holds Event.
+type EventDB struct {
+	ant.Context
+	Events ant.Table[Event]
+}
+
+var Events = ant.Fields[Event]()
+
+// UnixMilli stores a time as milliseconds since 1970 in an integer column, and
+// CreatedAt and UpdatedAt of that type are maintained like a time.Time: events
+// within one second keep their order, which UnixTime's seconds lose (#366).
+// What the struct holds after a write is what the column holds.
+func TestConformanceUnixMilli(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		db, err := ant.Open[EventDB](ctx, target.Dialect, target.DSN, ant.WithTracking(true))
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		first := &Event{Name: "a"}
+		require.NoError(t, db.Events.Insert(ctx, first))
+		require.False(t, first.CreatedAt.IsZero())
+
+		require.Equal(
+			t,
+			first.CreatedAt.Truncate(time.Millisecond),
+			first.CreatedAt.Time,
+			"held as stored",
+		)
+
+		stored, err := ant.Raw[int64](
+			db,
+			"SELECT created_at FROM events WHERE id = ?",
+			first.ID,
+		).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, first.CreatedAt.UnixMilli(), *stored)
+
+		time.Sleep(3 * time.Millisecond)
+
+		second := &Event{Name: "b"}
+		require.NoError(t, db.Events.Insert(ctx, second))
+
+		require.True(
+			t,
+			second.CreatedAt.After(first.CreatedAt.Time),
+			"milliseconds apart, in order",
+		)
+
+		found, err := db.Events.Find(ctx, first.ID)
+		require.NoError(t, err)
+		require.True(t, first.CreatedAt.Equal(found.CreatedAt.Time))
+		require.Equal(t, time.UTC, found.CreatedAt.Location())
+
+		time.Sleep(3 * time.Millisecond)
+
+		found.Name = "renamed"
+
+		require.NoError(t, db.SaveChanges(ctx))
+		require.True(t, found.UpdatedAt.After(found.CreatedAt.Time), "UpdatedAt moved on")
+
+		at := time.Date(2026, 1, 2, 3, 4, 5, 678_000_000, time.UTC)
+		imported := &Event{Name: "c", CreatedAt: ant.UnixMilli{Time: at}}
+		require.NoError(t, db.Events.Insert(ctx, imported))
+
+		back, err := db.Events.Find(ctx, imported.ID)
+		require.NoError(t, err)
+		require.True(t, at.Equal(back.CreatedAt.Time), "a time you set is kept to the millisecond")
+
+		older, err := db.Events.Where(ant.Lt(&Events.CreatedAt, second.CreatedAt)).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, older, "compares as an integer")
+	})
+}

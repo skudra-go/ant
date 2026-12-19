@@ -65,6 +65,9 @@ type condShape struct {
 	column string
 	op     qb.Op
 	kind   condKind
+	// escape is a LIKE's escape character: Like and Contains on one column
+	// are different statements.
+	escape rune
 }
 
 type orderShape struct {
@@ -236,7 +239,12 @@ func condShapeOf(c qb.Cond, table *qb.TableRef, values *boundValues) (condShape,
 			return condShape{}, false
 		}
 
-		return condShape{column: column, op: c.Op, kind: compareCond}, true
+		return condShape{
+			column: column,
+			op:     c.Op,
+			kind:   compareCond,
+			escape: c.Escape,
+		}, true
 	case qb.IsNull:
 		column, ok := rootColumn(c.Left, table)
 		if !ok {

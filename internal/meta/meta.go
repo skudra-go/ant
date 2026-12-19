@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/errs"
@@ -563,11 +564,11 @@ func (r *Relation) resolve() (Link, error) {
 		}
 
 		if p.Local == "" {
-			p.Local = ColumnName(r.Owner.Type.Name()) + "_id"
+			p.Local = ColumnName(ModelName(r.Owner.Type)) + "_id"
 		}
 
 		if p.Foreign == "" {
-			p.Foreign = ColumnName(target.Type.Name()) + "_id"
+			p.Foreign = ColumnName(ModelName(target.Type)) + "_id"
 		}
 
 		// Checked once the defaults are in: a join table with no name joined
@@ -655,7 +656,7 @@ func (r *Relation) resolve() (Link, error) {
 	}
 
 	for _, owner := range owners {
-		if fk := target.field(owner.Name() + "ID"); fk != nil {
+		if fk := target.field(ModelName(owner) + "ID"); fk != nil {
 			if err := r.shared(target, fk, false); err != nil {
 				return Link{}, err
 			}
@@ -687,7 +688,7 @@ func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 	backs := make([]string, 0, len(owners))
 
 	for _, o := range owners {
-		backs = append(backs, name+"."+o.Name()+"ID")
+		backs = append(backs, name+"."+ModelName(o)+"ID")
 	}
 
 	looked := strings.Join(backs, " or ")
@@ -713,7 +714,8 @@ func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 
 	return fmt.Errorf(
 		"%w: %s.%s: looked for %s, and for a %s relation back to %s; "+
-			"name the %s field that holds the key in %s's Configure, as b.HasMany(&...%s).ForeignKey(&...Key)",
+			"name the %s field that holds the key in %s's Configure, as b.HasMany(&...%s).ForeignKey(&...Key), "+
+			`or for a many-to-many relation, use b.ManyToMany(&...%s).Through("table")`,
 		errs.ErrNoForeignKey,
 		owner,
 		r.Name,
@@ -722,6 +724,7 @@ func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 		owner,
 		name,
 		owner,
+		r.Name,
 		r.Name,
 	)
 }
@@ -1117,6 +1120,41 @@ func (t *UnixTime) Scan(src any) error {
 	return nil
 }
 
+// UnixMilli is a time stored as milliseconds since 1970, for a schema that keeps
+// integers and needs order within a second. On CreatedAt and UpdatedAt, it is
+// maintained like a time.Time. The zero time is stored as 0, as with UnixTime.
+type UnixMilli struct {
+	time.Time
+}
+
+// ColumnType implements schema.Typed.
+func (UnixMilli) ColumnType(string) string { return "bigint" }
+
+// Value implements driver.Valuer.
+func (t UnixMilli) Value() (driver.Value, error) {
+	if t.IsZero() {
+		return int64(0), nil
+	}
+
+	return t.UnixMilli(), nil
+}
+
+// Scan implements sql.Scanner.
+func (t *UnixMilli) Scan(src any) error {
+	var millis sql.NullInt64
+	if err := millis.Scan(src); err != nil {
+		return err
+	}
+
+	t.Time = time.Time{}
+
+	if millis.Int64 != 0 {
+		t.Time = time.UnixMilli(millis.Int64).UTC()
+	}
+
+	return nil
+}
+
 func (m *Model) field(short string) *Field {
 	for _, f := range m.Fields {
 		if f.Short == short {
@@ -1491,9 +1529,9 @@ func (m *Model) Column(name string) *Field { return m.columns[name] }
 
 // Rename applies naming functions to a model not yet used, keeping names set
 // explicitly. Nil functions keep the conventions.
-func (m *Model) Rename(table, column func(string) string) {
+func (m *Model) Rename(table, column func(goName, defaultName string) string) {
 	if table != nil {
-		m.Table.Name = table(m.Type.Name())
+		m.Table.Name = table(m.Type.Name(), m.Table.Name)
 	}
 
 	if column == nil {
@@ -1504,7 +1542,8 @@ func (m *Model) Rename(table, column func(string) string) {
 
 	for _, f := range m.Fields {
 		if !f.Named {
-			f.Column = f.Prefix + column(f.Short)
+			defaultName := strings.TrimPrefix(f.Column, f.Prefix)
+			f.Column = f.Prefix + column(f.Short, defaultName)
 		}
 
 		m.columns[f.Column] = f
@@ -1753,7 +1792,7 @@ func ofType(t reflect.Type) *Model {
 func build(t reflect.Type) *Model {
 	m := &Model{
 		Type:    t,
-		Table:   &qb.TableRef{Name: TableName(t.Name())},
+		Table:   &qb.TableRef{Name: TableName(ModelName(t))},
 		columns: map[string]*Field{},
 	}
 	m.err = walk(m, t, 0, "", "", "")
@@ -1762,9 +1801,9 @@ func build(t reflect.Type) *Model {
 		m.columns[f.Column] = f
 
 		switch {
-		case (f.Type == timeType || f.Type == unixTimeType) && f.Short == "CreatedAt":
+		case stampType(f.Type) && f.Short == "CreatedAt":
 			m.Created = f
-		case (f.Type == timeType || f.Type == unixTimeType) && f.Short == "UpdatedAt":
+		case stampType(f.Type) && f.Short == "UpdatedAt":
 			m.Updated = f
 		case f.Type == deletedAtType:
 			m.SoftDelete = f
@@ -2027,6 +2066,7 @@ var (
 	timeType      = reflect.TypeFor[time.Time]()
 	deletedAtType = reflect.TypeFor[DeletedAt]()
 	unixTimeType  = reflect.TypeFor[UnixTime]()
+	unixMilliType = reflect.TypeFor[UnixMilli]()
 	scannerType   = reflect.TypeFor[sql.Scanner]()
 	valuerType    = reflect.TypeFor[driver.Valuer]()
 )
@@ -2266,20 +2306,18 @@ func unknownKey(key, field string) error {
 	return fmt.Errorf("unknown tag key %q; ant's tag keys are %s", key, tagKeys)
 }
 
-// ColumnName converts a Go field name to snake_case, keeping initialisms
-// together: UserID becomes user_id.
+// ColumnName converts a Go name to snake case. Words break where a lowercase
+// letter or digit meets an uppercase one (UserID is user_id), and where an
+// initialism meets the next word (HTTPCode is http_code). An initialism keeps
+// a plural s (IDs is ids, MediaIDs is media_ids) and a version letter before a
+// digit (IPv4Address is ipv4_address), as Go writes them; OAuth is one word.
 func ColumnName(name string) string {
 	var b strings.Builder
 
 	runes := []rune(name)
 	for i, r := range runes {
-		if i > 0 && unicode.IsUpper(r) {
-			prevLower := unicode.IsLower(runes[i-1])
-
-			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
-			if prevLower || nextLower {
-				b.WriteByte('_')
-			}
+		if i > 0 && wordStarts(runes, i) {
+			b.WriteByte('_')
 		}
 
 		b.WriteRune(unicode.ToLower(r))
@@ -2288,15 +2326,77 @@ func ColumnName(name string) string {
 	return b.String()
 }
 
+// wordStarts reports whether a new word starts at runes[i].
+func wordStarts(runes []rune, i int) bool {
+	r, prev := runes[i], runes[i-1]
+	if !unicode.IsUpper(r) {
+		return false
+	}
+
+	if oauth(runes, i-1) {
+		return false
+	}
+
+	if unicode.IsLower(prev) || unicode.IsDigit(prev) {
+		return true
+	}
+
+	// An uppercase letter after another ends an initialism only if a
+	// lowercase word starts with it: HTTPCode.
+	if i+1 >= len(runes) || !unicode.IsLower(runes[i+1]) {
+		return false
+	}
+
+	var after rune
+
+	if i+2 < len(runes) {
+		after = runes[i+2]
+	}
+
+	switch {
+	// IDs, URLsByName: a plural s that ends the initialism.
+	case runes[i+1] == 's' && !unicode.IsLower(after):
+		return false
+	// IPv4: a version letter before a digit.
+	case unicode.IsDigit(after):
+		return false
+	}
+
+	return true
+}
+
+// oauth reports whether runes holds the word OAuth at i, which the rules
+// above would split as o_auth.
+func oauth(runes []rune, i int) bool {
+	const word = "OAuth"
+
+	if i+len(word) > len(runes) || string(runes[i:i+len(word)]) != word {
+		return false
+	}
+
+	end := i + len(word)
+
+	return (i == 0 || !unicode.IsUpper(runes[i-1])) &&
+		(end == len(runes) || !unicode.IsLower(runes[end]))
+}
+
 // TableName converts a type name to its conventional table name.
 func TableName(name string) string {
 	return plural(ColumnName(name))
 }
 
+// plural is the plural of a snake case name. One that ends in an s after a
+// consonant is taken as plural already (json_tags, settings, news); one in ss,
+// us, is, as or os is singular (address, status, alias) (#207).
 func plural(s string) string {
 	switch {
-	case strings.HasSuffix(s, "s"),
-		strings.HasSuffix(s, "x"),
+	case strings.HasSuffix(s, "s"):
+		if len(s) < 2 || strings.ContainsRune("suiao", rune(s[len(s)-2])) {
+			return s + "es"
+		}
+
+		return s
+	case strings.HasSuffix(s, "x"),
 		strings.HasSuffix(s, "ch"),
 		strings.HasSuffix(s, "sh"):
 		return s + "es"
@@ -2305,4 +2405,82 @@ func plural(s string) string {
 	}
 
 	return s + "s"
+}
+
+// stampType reports whether a CreatedAt or UpdatedAt field of type t is
+// maintained: a time.Time, or one stored as a Unix integer.
+func stampType(t reflect.Type) bool {
+	return t == timeType || t == unixTimeType || t == unixMilliType
+}
+
+// ModelName is the name ant derives a model's table and key columns from: its
+// type name, with a generic model's type arguments written as words after it,
+// without their packages. Wrap[models.User] is WrapUser, and Pair[string, int]
+// is PairStringInt (#207).
+func ModelName(t reflect.Type) string {
+	name := t.Name()
+
+	open := strings.IndexByte(name, '[')
+	if open < 0 {
+		return name
+	}
+
+	var b strings.Builder
+
+	b.WriteString(name[:open])
+
+	for _, word := range typeWords(name[open:]) {
+		r, size := utf8.DecodeRuneInString(word)
+		b.WriteRune(unicode.ToUpper(r))
+		b.WriteString(word[size:])
+	}
+
+	return b.String()
+}
+
+// typeWords returns the type names in a list of type arguments as reflect
+// spells them, such as [example.com/app/models.User,map[string]int]: each
+// name that is not a package path, a path segment or a type keyword.
+func typeWords(args string) []string {
+	var words []string
+
+	isWord := func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+	for i := 0; i < len(args); {
+		r, size := utf8.DecodeRuneInString(args[i:])
+		if !isWord(r) {
+			i += size
+
+			continue
+		}
+
+		start := i
+
+		for i < len(args) {
+			r, size := utf8.DecodeRuneInString(args[i:])
+			if !isWord(r) {
+				break
+			}
+
+			i += size
+		}
+
+		word := args[start:i]
+
+		var next byte
+
+		if i < len(args) {
+			next = args[i]
+		}
+
+		switch {
+		// A package, a path segment, or part of a domain or module name.
+		case next == '.', next == '/', next == '-':
+		case word == "map", word == "chan", word == "func", word == "struct", word == "interface":
+		default:
+			words = append(words, word)
+		}
+	}
+
+	return words
 }

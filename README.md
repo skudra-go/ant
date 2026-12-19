@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  A typed ORM for Go. Plain structs, compiler-checked queries, no code generation.
+  Type-safe queries like ent and sqlc, with plain Go structs and no code generation.
 </p>
 
 <p align="center">
@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/skudra-go/ant/actions/workflows/pr-ci.yml"><img src="https://github.com/skudra-go/ant/actions/workflows/pr-ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://codecov.io/gh/skudra-go/ant"><img src="https://codecov.io/gh/skudra-go/ant/graph/badge.svg" alt="Coverage"></a>
   <a href="https://pkg.go.dev/github.com/skudra-go/ant"><img src="https://pkg.go.dev/badge/github.com/skudra-go/ant.svg" alt="Go Reference"></a>
   <img src="https://img.shields.io/badge/go-1.27%2B-00ADD8" alt="Go 1.27+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
@@ -26,7 +27,7 @@
 
 ---
 
-Columns are field pointers, not strings. Write `ant.Gt(&Users.Age, 18)` and the compiler checks both the column and the value. Rename a field and every query follows.
+ant gives Go compile-time checked columns without code generation. Columns are field pointers, not strings: write `ant.Gt(&Users.Age, 18)` and the compiler checks both the column and the value. Rename a field and every query follows.
 
 ```go
 type User struct {
@@ -228,18 +229,22 @@ Four of the [example projects](https://skudra.net/examples) are much bigger than
 
 PostgreSQL gets every feature first. [Databases](https://skudra.net/reference/databases) lists what each one lacks and how ant handles the differences.
 
+## Stability
+
+From v0.9.0, the core query API (`Open`, `Session`, `Fields`, `Table` and `Query` with their conditions, ordering, paging, `Include` and `SaveChanges`) changes only by addition in every 0.x and 1.x release; a break waits for v2. A core name that gets a successor keeps working, marked `// Deprecated:`, until then, and a test fails if any of the [93 core declarations](tests/api/testdata/core.txt) disappears. [Decision 227](docs/decisions/227-the-core-query-api-changes-only-by-addition.md) has the details and what is out of scope.
+
 ## What's missing
 
 - Migrations off PostgreSQL lack what each database lacks: MySQL and MariaDB cannot run a migration that changes tables in a transaction, SQLite rebuilds a table for most column changes, and [Databases](https://skudra.net/reference/databases) lists the rest.
 - The full test suite runs on PostgreSQL only. The other databases run a smaller one, so expect more rough edges there.
-- ant is pre-1.0, so the API can still change. Each release lists its breaking changes.
+- ant is pre-1.0. The core query API is frozen (see [Stability](#stability)); the rest can still change, and each release lists its breaking changes.
 
 The [roadmap](docs/ROADMAP.md) lists what's planned, and why some items were skipped.
 
 ## Learn more
 
 - [Documentation](https://skudra.net): guides, recipes and reference.
-- Guides: [migrating from GORM](https://skudra.net/guides/migrating-from-gorm), [ant vs GORM, ent, Bun and sqlc](https://skudra.net/guides/ant-vs-gorm-ent-sqlc), [type-safe SQL in Go](https://skudra.net/guides/type-safe-sql-in-go), [database migrations in Go](https://skudra.net/guides/migrations-in-go), [UUID primary keys](https://skudra.net/guides/uuid-primary-keys) and [using an existing database](https://skudra.net/guides/existing-database).
+- Guides: migrating from [GORM](https://skudra.net/guides/migrating-from-gorm), [ent](https://skudra.net/guides/migrating-from-ent), [sqlc](https://skudra.net/guides/migrating-from-sqlc), [Bun](https://skudra.net/guides/migrating-from-bun) and [sqlx](https://skudra.net/guides/migrating-from-sqlx), [ant vs GORM, ent, Bun and sqlc](https://skudra.net/guides/ant-vs-gorm-ent-sqlc), [type-safe SQL in Go](https://skudra.net/guides/type-safe-sql-in-go), [database migrations in Go](https://skudra.net/guides/migrations-in-go), [UUID primary keys](https://skudra.net/guides/uuid-primary-keys) and [using an existing database](https://skudra.net/guides/existing-database).
 - [Feature examples](tests/features/): a short test for every feature, edge cases included.
 - [Example projects](https://skudra.net/examples): from one file on SQLite to a port of a real application.
 - [Roadmap](docs/ROADMAP.md) and [design decisions](docs/decisions/README.md).

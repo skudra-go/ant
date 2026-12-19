@@ -1,0 +1,96 @@
+# The core API of ant, frozen by decision 230.
+# Lines are copied from docs/api.txt. The core test never rewrites this file.
+# Changing it is a reviewed decision for a major version.
+ant: func (c *Context) Close() error
+ant: func (c *Context) Commit() error
+ant: func (c *Context) Rollback() error
+ant: func (c *Context) SaveChanges(ctx context.Context) error
+ant: func (p *Page[T]) HasNext() bool
+ant: func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error)
+ant: func (q *Query[T]) All(ctx context.Context) ([]*T, error)
+ant: func (q *Query[T]) Count(ctx context.Context) (int64, error)
+ant: func (q *Query[T]) Delete(ctx context.Context) (int64, error)
+ant: func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error]
+ant: func (q *Query[T]) Exists(ctx context.Context) (bool, error)
+ant: func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error)
+ant: func (q *Query[T]) First(ctx context.Context) (*T, error)
+ant: func (q *Query[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T]
+ant: func (q *Query[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T]
+ant: func (q *Query[T]) Limit(n int) *Query[T]
+ant: func (q *Query[T]) NoTracking() *Query[T]
+ant: func (q *Query[T]) Offset(n int) *Query[T]
+ant: func (q *Query[T]) OrderByDesc[V any](field *V) *Query[T]
+ant: func (q *Query[T]) OrderBy[V any](field *V) *Query[T]
+ant: func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
+ant: func (q *Query[T]) Single(ctx context.Context) (*T, error)
+ant: func (q *Query[T]) ThenByDesc[V any](field *V) *Query[T]
+ant: func (q *Query[T]) ThenBy[V any](field *V) *Query[T]
+ant: func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error)
+ant: func (q *Query[T]) Where(c ...Cond) *Query[T]
+ant: func (t *Table[T]) All(ctx context.Context) ([]*T, error)
+ant: func (t *Table[T]) Count(ctx context.Context) (int64, error)
+ant: func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error
+ant: func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error]
+ant: func (t *Table[T]) Exists(ctx context.Context) (bool, error)
+ant: func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error)
+ant: func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error)
+ant: func (t *Table[T]) First(ctx context.Context) (*T, error)
+ant: func (t *Table[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T]
+ant: func (t *Table[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T]
+ant: func (t *Table[T]) Insert(ctx context.Context, entities ...*T) error
+ant: func (t *Table[T]) InsertMany(ctx context.Context, entities []*T, options ...InsertOption) (int64, error)
+ant: func (t *Table[T]) Limit(n int) *Query[T]
+ant: func (t *Table[T]) Load[R any](ctx context.Context, rel *[]R, entities ...*T) error
+ant: func (t *Table[T]) NoTracking() *Query[T]
+ant: func (t *Table[T]) Offset(n int) *Query[T]
+ant: func (t *Table[T]) OrderByDesc[V any](field *V) *Query[T]
+ant: func (t *Table[T]) OrderBy[V any](field *V) *Query[T]
+ant: func (t *Table[T]) Query() *Query[T]
+ant: func (t *Table[T]) Single(ctx context.Context) (*T, error)
+ant: func (t *Table[T]) UpdateMany(ctx context.Context, entities []*T, fields ...FieldRef) (int64, error)
+ant: func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error)
+ant: func (t *Table[T]) Where(c ...Cond) *Query[T]
+ant: func AllOf[V comparable](v V, fields ...*V) Cond
+ant: func And(conds ...Cond) Cond
+ant: func AnyOf[V comparable](v V, fields ...*V) Cond
+ant: func Begin[DB any](ctx context.Context, db *DB, options ...TxOption) (*DB, error)
+ant: func Between[V any](field *V, low, high V) Cond
+ant: func Contains[V any, S ~string](field *V, text S) Cond
+ant: func EndsWith[V any, S ~string](field *V, text S) Cond
+ant: func EqCol[V comparable](a, b *V) Cond
+ant: func Eq[V comparable](field *V, v V) Cond
+ant: func Fields[T any]() *T
+ant: func Gt[V any](field *V, v V) Cond
+ant: func Gte[V any](field *V, v V) Cond
+ant: func HasNone[R any](rel *[]R, conds ...Cond) Cond
+ant: func HasOne[R any](rel **R, conds ...Cond) Cond
+ant: func Has[R any](rel *[]R, conds ...Cond) Cond
+ant: func IContains[V any, S ~string](field *V, text S) Cond
+ant: func IEndsWith[V any, S ~string](field *V, text S) Cond
+ant: func ILike[V any, P ~string](field *V, pattern P) Cond
+ant: func IStartsWith[V any, S ~string](field *V, text S) Cond
+ant: func In[V comparable](field *V, values ...V) Cond
+ant: func IsNotNull[V any](field *V) Cond
+ant: func IsNull[V any](field *V) Cond
+ant: func Like[V any, P ~string](field *V, pattern P) Cond
+ant: func Lt[V any](field *V, v V) Cond
+ant: func Lte[V any](field *V, v V) Cond
+ant: func Ne[V comparable](field *V, v V) Cond
+ant: func NoneOf[V comparable](v V, fields ...*V) Cond
+ant: func Not(c Cond) Cond
+ant: func NotIn[V comparable](field *V, values ...V) Cond
+ant: func Open[DB any](ctx context.Context, d dialect.Dialect, dsn string, options ...Option) (*DB, error)
+ant: func Or(conds ...Cond) Cond
+ant: func Session[DB any](db *DB, options ...Option) *DB
+ant: func StartsWith[V any, S ~string](field *V, text S) Cond
+ant: func Wrap[DB any](d dialect.Dialect, pool *sql.DB, options ...Option) (*DB, error)
+ant: type Cond
+ant: type Context
+ant: type CursorPage
+ant: type Handle
+ant: type Option
+ant: type Page
+ant: type Query
+ant: type Sort
+ant: type Table
+ant: var ErrNotFound

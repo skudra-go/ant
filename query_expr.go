@@ -309,10 +309,11 @@ func (s Sort) NullsLast() Sort {
 
 // Mapping sets one field of a projection, from Into or IntoExpr.
 type Mapping struct {
-	dst  *meta.Field
-	node qb.Expr
-	refs []*meta.Model
-	err  error
+	dst   *meta.Field
+	owner *meta.Model // dst's model, for the error when it is not the projected type
+	node  qb.Expr
+	refs  []*meta.Model
+	err   error
 }
 
 // Into maps a column to a field of the projected type. dst is a field of a
@@ -325,12 +326,17 @@ func IntoExpr[V any](dst *V, src Expr[V]) Mapping {
 		return Mapping{err: src.err}
 	}
 
-	f, _, err := fieldOf(dst)
+	f, owner, err := fieldOf(dst)
 	if err != nil {
 		return Mapping{err: err}
 	}
 
-	return Mapping{dst: f, node: src.node, refs: src.refs}
+	return Mapping{
+		dst:   f,
+		owner: owner,
+		node:  src.node,
+		refs:  src.refs,
+	}
 }
 
 // Number is a Go number type.
@@ -351,7 +357,15 @@ func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(*meta.Field) qb.E
 		return Expr[O]{err: err}
 	}
 
-	stmt, refs, err := relatedSelect(r, link, conds)
+	depth := 1
+
+	for _, c := range conds {
+		if c.depth+1 > depth {
+			depth = c.depth + 1
+		}
+	}
+
+	stmt, refs, err := relatedSelect(r, link, conds, depth)
 	if err != nil {
 		return Expr[O]{err: err}
 	}
@@ -549,6 +563,7 @@ func Collate[V any](field *V, collation string) Expr[V] {
 
 // DatePart extracts part of a date column, such as "year" or "month". The field
 // is a time of any Go type, as with Past.
+// It returns ErrUnsupported on databases other than PostgreSQL.
 func DatePart[V any](field *V, part string) Expr[float64] {
 	e := SQL[float64]("DATE_PART(?, ?)", part, Col(field))
 	e.node = needing(e.node, dialect.DatePart)

@@ -132,3 +132,22 @@ func TestLoadARowOfDefaults(t *testing.T) {
 		require.Equal(t, "light", theme)
 	})
 }
+
+// A context from Isolate may outlive its test, as in a goroutine the test did
+// not wait for. Its warnings then go nowhere: failing a test that has ended
+// panics.
+func TestConformanceIsolateAfterTheTestEnds(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		base := fixture.OpenApp(t, target)
+
+		var app *fixture.AppDB
+
+		t.Run("test", func(t *testing.T) {
+			app = anttest.Isolate(t, base)
+		})
+
+		for range ant.DefaultRepeatLimit + 2 {
+			_, _ = app.Users.Find(t.Context(), int64(1))
+		}
+	})
+}

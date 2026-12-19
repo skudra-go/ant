@@ -260,9 +260,41 @@ jobs:
       - shell: bash
         run: |
           packages=$(go list ./... | grep -v /tests/features/value_handling/probes/ | tr '\n' ' ')
-          make test PACKAGES="$packages" TESTFLAGS="-v -race -failfast"
+          make test PACKAGES="$packages" TESTFLAGS="-v -race -failfast" COVER=1
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt
+          flags: postgres
+          fail_ci_if_error: false
       # PACKAGES leaves out the nested modules, so their tests run here.
-      - run: make test-modules TESTFLAGS="-v -race -failfast"
+      - run: make test-modules TESTFLAGS="-v -race -failfast" COVER=1
+      - name: Upload antvet coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: tools/antvet/coverage.txt
+          flags: antvet
+          fail_ci_if_error: false
+      - name: Upload antfmt coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: tools/antfmt/coverage.txt
+          flags: antfmt
+          fail_ci_if_error: false
+      - name: Upload otel coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: contrib/otel/coverage.txt
+          flags: otel
+          fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
@@ -387,7 +419,15 @@ jobs:
         uses: ./.github/actions/setup-go
         with:
           key: sqlite
-      - run: make test-sqlite TESTFLAGS=-failfast
+      - run: make test-sqlite TESTFLAGS=-failfast COVER=1
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt
+          flags: sqlite
+          fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6

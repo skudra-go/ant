@@ -293,7 +293,7 @@ func (r routed) ExecContext(ctx context.Context, query string, args ...any) (sql
 	return r.Executor.ExecContext(ctx, query, args...)
 }
 
-func (r routed) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+func (r routed) QueryContext(ctx context.Context, query string, args ...any) (exec.Rows, error) {
 	if b := boundOn(ctx, r.pool); b != nil {
 		return b.exec.QueryContext(ctx, query, args...)
 	}
@@ -734,7 +734,7 @@ func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql
 	return result, e.check(ctx, err)
 }
 
-func (e txExec) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+func (e txExec) QueryContext(ctx context.Context, query string, args ...any) (exec.Rows, error) {
 	if e.t.lost != nil {
 		return nil, e.t.lost
 	}
@@ -819,7 +819,7 @@ func (e savepointExec) QueryContext(
 	ctx context.Context,
 	query string,
 	args ...any,
-) (*sql.Rows, error) {
+) (exec.Rows, error) {
 	if e.sp.done {
 		return nil, ErrTxDone
 	}
@@ -1092,7 +1092,14 @@ func UseConn[DB any](db *DB, conn *sql.Conn) (*DB, error) {
 	s := *parent
 	s.conn = conn
 	s.streams = newStreams(s.dialect)
-	s.exec = exec.Wrap(s.streams.guard(conn), s.settings.interceptors, false, s.settings.detailed)
+
+	s.exec = exec.Wrap(
+		s.streams.guard(exec.Conn(conn)),
+		s.settings.interceptors,
+		false,
+		s.settings.detailed,
+	)
+
 	s.replicas = nil
 
 	return bindState[DB](&s)

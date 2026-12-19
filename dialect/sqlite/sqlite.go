@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/qb"
@@ -31,6 +32,7 @@ var syntax = dialect.Syntax{
 	},
 	Unlimited:     "-1",
 	Explain:       "EXPLAIN QUERY PLAN",
+	Truncate:      "DELETE FROM",
 	NoILike:       true,
 	NoRowIn:       true,
 	BareSets:      true,
@@ -155,7 +157,103 @@ func (d impl) Render(stmt qb.Statement) (string, []any, error) {
 	return dialect.Render(d, stmt)
 }
 
-func init() { dialect.RegisterErrors(state) }
+func init() {
+	dialect.RegisterErrors(state)
+	dialect.RegisterViolations(violation)
+}
+
+// violation reads the constraint a statement broke from SQLite's message.
+// SQLite names no unique or primary key constraint, only its columns, as
+// "UNIQUE constraint failed: users.org, users.handle", and says nothing about
+// a foreign key. A named CHECK is "CHECK constraint failed: name".
+func violation(err error) (dialect.Violation, bool) {
+	var e interface{ Code() int }
+	if !errors.As(err, &e) {
+		return dialect.Violation{}, false
+	}
+
+	msg := err.Error()
+
+	switch e.Code() {
+	case 1555, 2067: // primary key, unique
+		const marker = "UNIQUE constraint failed: "
+
+		// A unique index on an expression is reported by its name, as
+		// index 'users_lower_email', having no columns to list.
+		text := failedText(msg, marker)
+		if name, ok := strings.CutPrefix(text, "index '"); ok && strings.HasSuffix(name, "'") {
+			return dialect.Violation{Name: strings.TrimSuffix(name, "'")}, true
+		}
+
+		return dialect.Violation{Columns: failedColumns(msg, marker)}, true
+	case 1299:
+		return dialect.Violation{Columns: failedColumns(msg, "NOT NULL constraint failed: ")}, true
+	case 275:
+		name := failedText(msg, "CHECK constraint failed: ")
+
+		// A CHECK with no name is reported by its expression.
+		if !identifier(name) {
+			name = ""
+		}
+
+		return dialect.Violation{Name: name}, true
+	case 787:
+		return dialect.Violation{}, true
+	}
+
+	return dialect.Violation{}, false
+}
+
+// failedText is what follows marker in msg, up to the " (code)" the driver
+// appends.
+func failedText(msg, marker string) string {
+	_, after, ok := strings.Cut(msg, marker)
+	if !ok {
+		return ""
+	}
+
+	if i := strings.LastIndex(after, " ("); i >= 0 && strings.HasSuffix(after, ")") {
+		after = after[:i]
+	}
+
+	return after
+}
+
+// failedColumns reads a list of table.column after marker, without the table.
+func failedColumns(msg, marker string) []string {
+	text := failedText(msg, marker)
+	if text == "" {
+		return nil
+	}
+
+	var columns []string
+
+	for part := range strings.SplitSeq(text, ", ") {
+		_, column, ok := strings.Cut(part, ".")
+		if !ok {
+			column = part
+		}
+
+		columns = append(columns, column)
+	}
+
+	return columns
+}
+
+// identifier reports whether s is a plain SQL name.
+func identifier(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+
+	return true
+}
 
 // state translates SQLite's extended result codes, read through an interface so
 // that any driver exposing them works.

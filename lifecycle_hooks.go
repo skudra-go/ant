@@ -152,6 +152,10 @@ func checkRules(model *meta.Model, entity unsafe.Pointer, insert bool) error {
 		}
 	}
 
+	if err := checkIntegerRanges(model, entity); err != nil {
+		failures = append(failures, err)
+	}
+
 	return errors.Join(failures...)
 }
 
