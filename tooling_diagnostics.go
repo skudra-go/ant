@@ -274,17 +274,17 @@ func DryRun[DB any](ctx context.Context, db *DB, fn func(tx *DB) error) ([]State
 		return nil, ErrNotOpen
 	}
 
+	t, err := parent.begin(ctx, txOptions{attempts: 1})
+	if err != nil {
+		return nil, err
+	}
+
 	recorded := &recording{}
 	s := *parent
 	s.settings.interceptors = append(
 		append([]Interceptor(nil), s.settings.interceptors...),
 		recorded,
 	)
-
-	t, err := s.begin(ctx, txOptions{attempts: 1})
-	if err != nil {
-		return nil, err
-	}
 
 	settled := false
 
