@@ -765,6 +765,12 @@ func columnValue(t reflect.Type) (reflect.Type, bool) {
 	return t, nullable
 }
 
+// cascades reports whether a sets rows of a child table on the parent's change,
+// rather than refusing it or leaving the child alone.
+func cascades(a meta.Action) bool {
+	return a == Cascade || a == SetNull
+}
+
 func actionSQL(a meta.Action) string {
 	switch a {
 	case Cascade:
@@ -927,6 +933,18 @@ func (b *schemaBuilder) foreignKeys() error {
 		if key.onDelete == SetNull && !column.Nullable {
 			return fmt.Errorf(
 				"%w: %s.%s is set to NULL on delete, but cannot hold NULL: make the field a pointer",
+				ErrBadSchema,
+				t.Name,
+				column.Name,
+			)
+		}
+
+		// SQL Server refuses a cascading or NULL-setting key that can reach its own
+		// table, which a key from a table to itself always can (#465).
+		if b.d.Name == "sqlserver" && key.child == key.parent &&
+			(cascades(key.onDelete) || cascades(key.onUpdate)) {
+			return fmt.Errorf(
+				"%w: %s.%s refers to its own table with an ON DELETE or ON UPDATE action of CASCADE or SET NULL, which SQL Server refuses: use NoAction, and clear the children in code or with a trigger",
 				ErrBadSchema,
 				t.Name,
 				column.Name,

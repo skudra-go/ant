@@ -8,6 +8,7 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/postgres"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -296,6 +297,33 @@ func TestInvalidRelations(t *testing.T) {
 	_, err := ant.SchemaOf[BadSetNullDB](postgres.Dialect)
 	require.ErrorIs(t, err, ant.ErrBadSchema)
 	require.ErrorContains(t, err, "cannot hold NULL")
+}
+
+// SQL Server refuses a SET NULL or CASCADE key that can reach its own table, so
+// a self-referencing one is an error at generation there, not a migration the
+// server rejects (#465).
+type SQLCategory struct {
+	ID       int64
+	ParentID *int64
+	Parent   *SQLCategory
+}
+
+func (SQLCategory) Configure(b *ant.ModelBuilder[SQLCategory]) {
+	b.BelongsTo(&SQLCategories.Parent).ForeignKey(&SQLCategories.ParentID).OnDelete(ant.SetNull)
+}
+
+// SQLCategories is SQLCategory's probe.
+var SQLCategories = ant.Fields[SQLCategory]()
+
+type SQLCategoryDB struct {
+	ant.Context
+	Rows ant.Table[SQLCategory]
+}
+
+func TestSelfReferenceSQLServer(t *testing.T) {
+	_, err := ant.SchemaOf[SQLCategoryDB](sqlserver.Dialect)
+	require.ErrorIs(t, err, ant.ErrBadSchema)
+	require.ErrorContains(t, err, "NoAction")
 }
 
 // EnsureCreated builds tables straight from the structs, for tests and prototypes.
