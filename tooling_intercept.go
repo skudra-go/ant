@@ -26,7 +26,8 @@ type Outcome = exec.Outcome
 type Interceptor = exec.Interceptor
 
 // WithInterceptor adds an interceptor. Several run in order, and After runs in
-// reverse order.
+// reverse order. An interceptor must not commit or roll back the transaction
+// whose statement it sees.
 func WithInterceptor(i Interceptor) Option {
 	return func(s *settings) { s.interceptors = append(s.interceptors, i) }
 }

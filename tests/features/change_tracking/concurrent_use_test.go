@@ -28,8 +28,8 @@ type holder struct {
 }
 
 // Before implements ant.Interceptor.
-func (h *holder) Before(ctx context.Context, _ *ant.Statement) (context.Context, error) {
-	if ctx.Value(hold{}) == nil {
+func (h *holder) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if ctx.Value(hold{}) == nil || s.SQL == "BEGIN" || s.SQL == "COMMIT" || s.SQL == "ROLLBACK" {
 		return ctx, nil
 	}
 

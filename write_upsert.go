@@ -1280,7 +1280,7 @@ func (t *Table[T]) insertBatch(
 			return 0, err
 		}
 
-		result, err := to.ExecContext(ctx, text, args...)
+		result, err := to.ExecContext(t.state.withTable(ctx, stmt.Table), text, args...)
 		if err != nil {
 			return 0, err
 		}
@@ -1300,7 +1300,7 @@ func (t *Table[T]) insertBatch(
 		return 0, err
 	}
 
-	rows, err := to.QueryContext(ctx, text, args...)
+	rows, err := to.QueryContext(t.state.withTable(ctx, stmt.Table), text, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -1606,7 +1606,10 @@ func (t *Table[T]) Truncate(ctx context.Context) error {
 		name = t.state.dialect.Quote(model.Table.Schema) + "." + name
 	}
 
-	_, err = t.state.exec.ExecContext(ctx, dialect.SyntaxOf(t.state.dialect).TruncateCommand()+name)
+	_, err = t.state.exec.ExecContext(
+		t.state.withTable(ctx, model.Table),
+		dialect.SyntaxOf(t.state.dialect).TruncateCommand()+name,
+	)
 
 	return err
 }

@@ -10,6 +10,10 @@ var known = map[string]bool{
 	"update":    true,
 	"delete":    true,
 	"merge":     true,
+	"begin":     true,
+	"commit":    true,
+	"explain":   true,
+	"truncate":  true,
 	"savepoint": true,
 	"rollback":  true,
 	"release":   true,
@@ -17,9 +21,9 @@ var known = map[string]bool{
 }
 
 // Operation returns the lowercase operation a statement performs: select,
-// insert, update, delete, merge, savepoint, rollback, release or save. It reads
-// the statement's first word, after any whitespace, comments and opening
-// parentheses. A WITH statement is named after the statement its common table
+// insert, update, delete, merge, begin, commit, explain, truncate, savepoint,
+// rollback, release or save. It reads the statement's first word, after any
+// whitespace, comments and opening parentheses. A WITH statement is named after the statement its common table
 // expressions feed.
 //
 // Any other statement, and any statement Operation cannot read with certainty,

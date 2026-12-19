@@ -16,6 +16,29 @@ type Statement struct {
 	SQL     string
 	Args    []any
 	Replica bool // read from a replica
+	// Table is the one table the statement reads or writes, from the model ant
+	// built it for. It is empty for raw SQL, transaction controls, and a
+	// statement that names several tables, such as a join.
+	Table string
+}
+
+type tableKey struct{}
+
+// WithTable returns ctx naming the table of the statement an Observed runs on
+// it next.
+func WithTable(ctx context.Context, table string) context.Context {
+	return context.WithValue(ctx, tableKey{}, table)
+}
+
+// takeTable returns the table WithTable put on ctx, and ctx without it, so a
+// statement run on the context an interceptor is given names its own table.
+func takeTable(ctx context.Context) (context.Context, string) {
+	table, _ := ctx.Value(tableKey{}).(string)
+	if table == "" {
+		return ctx, ""
+	}
+
+	return context.WithValue(ctx, tableKey{}, ""), table
 }
 
 // Outcome is what happened to a statement. For a query, Duration is measured
@@ -126,6 +149,41 @@ func Wrap(e Executor, interceptors []Interceptor, replica, detailed bool) Execut
 	return &Observed{e, interceptors, replica, detailed}
 }
 
+// Observe reports a statement whose operation does not run through an
+// Executor, such as database/sql's transaction controls.
+func Observe(
+	ctx context.Context,
+	interceptors []Interceptor,
+	detailed bool,
+	text string,
+	run func(context.Context) error,
+) error {
+	if len(interceptors) == 0 {
+		if err := run(ctx); err != nil {
+			return &Error{text, err, detailed}
+		}
+
+		return nil
+	}
+
+	o := &Observed{Interceptors: interceptors, Detailed: detailed}
+	s := &Statement{SQL: text}
+
+	ctx, start, emit, err := o.before(ctx, s)
+	if err != nil {
+		return err
+	}
+
+	err = run(ctx)
+	emit(err, time.Since(start))
+
+	if err != nil {
+		return &Error{s.SQL, err, detailed}
+	}
+
+	return nil
+}
+
 func (o *Observed) before(
 	ctx context.Context,
 	s *Statement,
@@ -158,7 +216,13 @@ func (o *Observed) before(
 
 // ExecContext implements Executor.
 func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+	ctx, table := takeTable(ctx)
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   table,
+	}
 
 	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {
@@ -177,7 +241,13 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 
 // QueryContext implements Executor.
 func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+	ctx, table := takeTable(ctx)
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   table,
+	}
 
 	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {

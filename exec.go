@@ -68,7 +68,45 @@ func (s *state) query(ctx context.Context, stmt qb.Statement) (exec.Rows, error)
 		return nil, err
 	}
 
-	return s.reader(ctx, stmt).QueryContext(ctx, text, args...)
+	return s.reader(ctx, stmt).QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+}
+
+// withTable names table on ctx for the context's interceptors, which read it as
+// Statement.Table. With no interceptors, or no table, it returns ctx as it is.
+func (s *state) withTable(ctx context.Context, table *qb.TableRef) context.Context {
+	if len(s.settings.interceptors) == 0 || table == nil {
+		return ctx
+	}
+
+	if table.Schema == "" {
+		return exec.WithTable(ctx, table.Name)
+	}
+
+	return exec.WithTable(ctx, table.Schema+"."+table.Name)
+}
+
+// tableOf returns the one table stmt reads or writes, or nil when it names
+// several, through a join, a set operation or a common table expression, or
+// reads from a subquery.
+func tableOf(stmt qb.Statement) *qb.TableRef {
+	switch st := stmt.(type) {
+	case *qb.Select:
+		if len(st.With) > 0 || len(st.Joins) > 0 || len(st.Sets) > 0 {
+			return nil
+		}
+
+		return st.From.Table
+	case *qb.Insert:
+		return st.Table
+	case *qb.Update:
+		return st.Table
+	case *qb.Delete:
+		return st.Table
+	case *qb.Merge:
+		return st.Table
+	default:
+		return nil
+	}
 }
 
 // heldLock leaves the row lock off a SELECT in a transaction that holds the
@@ -103,7 +141,7 @@ func (s *state) queryOn(
 
 	s.wrote()
 
-	return to.QueryContext(ctx, text, args...)
+	return to.QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
 }
 
 // querySQL runs a SELECT with no row locks, already rendered.
@@ -125,7 +163,7 @@ func (s *state) runOn(ctx context.Context, to exec.Executor, stmt qb.Statement) 
 
 	s.wrote()
 
-	result, err := to.ExecContext(ctx, text, args...)
+	result, err := to.ExecContext(s.withTable(ctx, tableOf(stmt)), text, args...)
 	if err != nil {
 		return 0, err
 	}

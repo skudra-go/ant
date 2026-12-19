@@ -520,6 +520,10 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,
   `Exists` and the aggregates of a locked query run without the lock.
 - A transaction is one connection: use it from one goroutine at a time.
+- Interceptors see the whole top-level transaction: synthetic `BEGIN`, `COMMIT`
+  and `ROLLBACK` statements around its SQL, including a failed commit. Nested
+  transactions stay visible as their real savepoint statements. `UseTx` reports
+  only savepoints ant opens, not the outer transaction its caller owns.
 
 ## Errors
 
@@ -634,5 +638,10 @@ without a database.
 - If the project uses antvet, run it: `go vet -vettool=$(which antvet) ./...`. It
   catches wrong-model and non-probe pointers, wrong key types, changes saved
   through a context that did not load them, and columns of a raw PostgreSQL
-  `SELECT` in `ant.Raw` that no model maps. Install it with
-  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`.
+  `SELECT` in `ant.Raw` that no model maps. Add it to a module with
+  `go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`
+  and run `go vet -vettool="$(go tool -n antvet)" ./...` (Go 1.24+), or install
+  it with
+  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`. A
+  project whose `.golangci.yml` enables `antvet` runs it with its `custom-gcl`
+  (`./custom-gcl run ./...`) instead.
