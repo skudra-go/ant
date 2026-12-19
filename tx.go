@@ -46,10 +46,10 @@ type txState struct {
 	// connection back. waited means ended has dealt with that rollback.
 	stopped chan struct{}
 	waited  bool
-	// cancelRolledBack says the context's AfterFunc performed the rollback.
-	// ended waits for stopped before anything reads it.
-	cancelRolledBack bool
-	taken            *sql.Conn
+	// end is what the driver did with the transaction. The rollback for an
+	// ended context sets it too, so ended waits for stopped before reading it.
+	end   txEnd
+	taken *sql.Conn
 	// tracked lists the entries the transaction's operations began tracking,
 	// which a rollback forgets.
 	tracked []trackedRange
@@ -500,7 +500,6 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 		defer close(t.stopped)
 
 		_ = t.rollbackNow(context.WithoutCancel(ctx))
-		t.cancelRolledBack = true
 
 		t.giveBack()
 	})
@@ -529,13 +528,7 @@ func (t *txState) commit(ctx context.Context) error {
 		return joinCleanup(t.ctx.Err(), t.rollback(ctx))
 	}
 
-	ran := false
-
-	defer func() {
-		if !ran {
-			_ = t.tx.Rollback()
-		}
-	}()
+	defer t.rollbackIfOpen()
 
 	return exec.Observe(
 		ctx,
@@ -543,11 +536,41 @@ func (t *txState) commit(ctx context.Context) error {
 		t.detailed,
 		"COMMIT",
 		func(context.Context) error {
-			ran = true
+			if err := t.ctx.Err(); err != nil {
+				t.end = txRolledBack
 
-			return t.tx.Commit()
+				return joinCleanup(err, t.tx.Rollback())
+			}
+
+			err := t.tx.Commit()
+
+			t.end = txCommitted
+
+			if err != nil {
+				t.end = txRolledBack
+			}
+
+			return err
 		},
 	)
+}
+
+// txEnd is what the driver did with a transaction.
+type txEnd uint8
+
+const (
+	txOpen txEnd = iota
+	txCommitted
+	txRolledBack
+)
+
+// rollbackIfOpen rolls back a transaction the driver has not ended, as when an
+// interceptor panics before COMMIT or ROLLBACK runs.
+func (t *txState) rollbackIfOpen() {
+	if t.end == txOpen {
+		t.end = txRolledBack
+		_ = t.tx.Rollback()
+	}
 }
 
 // ended stops the rollback that waits for the context the transaction began
@@ -574,7 +597,9 @@ func (t *txState) ended() bool {
 func (t *txState) rollback(ctx context.Context) error {
 	defer t.giveBack()
 
-	if t.ended() && t.cancelRolledBack {
+	t.ended()
+
+	if t.end != txOpen {
 		return nil
 	}
 
@@ -585,13 +610,7 @@ func (t *txState) rollback(ctx context.Context) error {
 // connection. The watcher uses it itself, and rollback uses it after stopping
 // or waiting for the watcher.
 func (t *txState) rollbackNow(ctx context.Context) error {
-	ran := false
-
-	defer func() {
-		if !ran {
-			_ = t.tx.Rollback()
-		}
-	}()
+	defer t.rollbackIfOpen()
 
 	err := exec.Observe(
 		ctx,
@@ -599,7 +618,7 @@ func (t *txState) rollbackNow(ctx context.Context) error {
 		t.detailed,
 		"ROLLBACK",
 		func(context.Context) error {
-			ran = true
+			t.end = txRolledBack
 
 			return t.tx.Rollback()
 		},
@@ -1040,8 +1059,14 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			t.abort(ctx)
-			_ = t.rollback(ctx)
+			t.ended()
+
+			if t.end == txCommitted {
+				t.committed(ctx)
+			} else {
+				t.abort(ctx)
+				_ = t.rollback(ctx)
+			}
 
 			panic(recovered)
 		}
