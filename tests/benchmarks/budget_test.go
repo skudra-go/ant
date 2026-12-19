@@ -2,6 +2,7 @@ package benchmarks
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,44 @@ func perRow(run func(size int)) (row, fixed float64) {
 
 	return row, small - row*budgetSmall
 }
+
+// bytesPerRow returns how many bytes run allocates for each row past the first,
+// as perRow does for allocations, from the heap's running total over a few runs.
+func bytesPerRow(run func(size int)) float64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+
+	const runs = 10
+
+	measure := func(size int) float64 {
+		var before, after runtime.MemStats
+
+		run(size)
+		runtime.ReadMemStats(&before)
+
+		for range runs {
+			run(size)
+		}
+
+		runtime.ReadMemStats(&after)
+
+		return float64(after.TotalAlloc-before.TotalAlloc) / runs
+	}
+
+	small := measure(budgetSmall)
+
+	return (measure(budgetLarge) - small) / (budgetLarge - budgetSmall)
+}
+
+// saveBytesPerRow is what a save with nothing changed may allocate for each
+// tracked entity, on a 64-bit machine: its node (144 bytes), its place in the
+// unit's order (8), its entry in the unit's map of nodes (8 for the key and 8
+// for the value, half again for the map's slack: 24), its place in the copy of
+// the tracker's entries (8), in the two copies of the order that collect walks
+// while it may change (16) and in the sorted order (8). That is 208; 225 was
+// measured, as the map grows in steps, and the budget leaves 5 to spare. Before
+// the node kept apart what only nodes with links need, the node alone took 224
+// and a save took about 287 for each row.
+const saveBytesPerRow = 230
 
 func TestRowAllocationBudgets(t *testing.T) {
 	skipWhenInstrumented(t)
@@ -154,6 +193,17 @@ func TestRowAllocationBudgets(t *testing.T) {
 			require.LessOrEqual(t, fixed, c.fixed)
 		})
 	}
+
+	t.Run("save with nothing changed, bytes", func(t *testing.T) {
+		row := bytesPerRow(func(size int) {
+			if err := saved[size].SaveChanges(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+		t.Logf("%.0f bytes for each row, budget %d", row, saveBytesPerRow)
+
+		require.LessOrEqual(t, row, float64(saveBytesPerRow))
+	})
 }
 
 func TestQueryAllocationBudgets(t *testing.T) {
