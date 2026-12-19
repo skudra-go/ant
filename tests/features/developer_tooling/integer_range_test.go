@@ -154,7 +154,8 @@ const rangeWidthBareDDL = `CREATE TABLE IF NOT EXISTS range_width_bare (
 )`
 
 func TestIntegerOverflowUndeclaredColumnMapsToInvalid(t *testing.T) {
-	fixture.RunWith(t, rangeWidthBareDDL, func(t *testing.T, db *rangeWidthBareDB) {
+	fixture.Postgres(t, "pgx's own encode error for a table made outside ant", func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[rangeWidthBareDB](t, target, rangeWidthBareDDL)
 		ctx := t.Context()
 
 		err := db.Credits.Insert(ctx, &rangeWidthBare{ID: 1, Credit: 100000})
