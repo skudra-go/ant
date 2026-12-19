@@ -548,11 +548,13 @@ func (r *renderer) fragment(f qb.Fragment) {
 		r.maybe = true
 	}
 
+	esc := escapesFor(r.d)
+
 	// With arguments, each ? outside a quoted region takes one, and the counts
 	// must match: a ? left over would reach the database as a syntax error far
 	// from its cause, or take a value meant for a later one. With none, as for
 	// PostgreSQL's jsonb ? operator, every ? is written as it is.
-	if marks := fragmentMarks(f.SQL); len(f.Args) > 0 && marks != len(f.Args) {
+	if marks := fragmentMarks(f.SQL, esc); len(f.Args) > 0 && marks != len(f.Args) {
 		if r.err == nil {
 			r.err = fmt.Errorf(
 				"ant: SQL fragment %q has %d ? marks and %d arguments",
@@ -568,7 +570,7 @@ func (r *renderer) fragment(f qb.Fragment) {
 	args := f.Args
 
 	for i := 0; i < len(f.SQL); {
-		if end := skipQuoted(f.SQL, i); end > i {
+		if end := skipQuoted(f.SQL, i, esc); end > i {
 			r.write(f.SQL[i:end])
 			i = end
 
@@ -587,11 +589,11 @@ func (r *renderer) fragment(f qb.Fragment) {
 }
 
 // fragmentMarks counts the ? marks of raw SQL outside quoted regions.
-func fragmentMarks(text string) int {
+func fragmentMarks(text string, esc stringEscapes) int {
 	n := 0
 
 	for i := 0; i < len(text); {
-		if end := skipQuoted(text, i); end > i {
+		if end := skipQuoted(text, i, esc); end > i {
 			i = end
 
 			continue

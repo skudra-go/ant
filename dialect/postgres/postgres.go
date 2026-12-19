@@ -12,9 +12,10 @@ var Dialect dialect.Dialect = impl{}
 
 type impl struct{}
 
-// syntax is the standard one, but for a division of integers: the sum of a
-// bigint is a numeric, which / divides exactly.
-var syntax = dialect.Syntax{IntegerDiv: "div"}
+// syntax is the standard one except for two things: a division of integers,
+// where the sum of a bigint is a numeric that / divides exactly, and E'...'
+// strings, where a backslash escapes the next character.
+var syntax = dialect.Syntax{IntegerDiv: "div", EStringBackslashEscapes: true}
 
 func (impl) Syntax() *dialect.Syntax { return &syntax }
 

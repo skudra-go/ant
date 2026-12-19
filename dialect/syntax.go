@@ -195,6 +195,17 @@ type Syntax struct {
 	// an enum in a column type of its own, as MySQL's ENUM, or as a string with
 	// a check, so a value assigns to the column as it is.
 	NoEnumTypes bool
+	// BackslashEscapes says a backslash inside a quoted string escapes the next
+	// character, in both '...' and "...", as MySQL and MariaDB read strings
+	// under the default sql_mode. Under NO_BACKSLASH_ESCAPES a backslash is an
+	// ordinary character. The client cannot see sql_mode, so ant assumes the
+	// default and misreads a string that ends in a backslash there (#480).
+	BackslashEscapes bool
+	// EStringBackslashEscapes says a backslash inside an E'...' or e'...'
+	// string escapes the next character, as PostgreSQL reads them. A plain
+	// '...' keeps the standard reading, where a backslash is an ordinary
+	// character.
+	EStringBackslashEscapes bool
 	// BindInt8AsInt64 rewrites a Go int8 bound value (and a named type whose
 	// kind is int8) to int64 before the driver sees it. go-mssqldb encodes a
 	// one-byte int as an unsigned tinyint byte, so a negative value wraps

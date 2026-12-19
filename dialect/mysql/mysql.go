@@ -81,6 +81,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		Functions:        map[string]string{"RANDOM": "RAND"},
 		NoArrayParams:    true,
 		PlainValues:      true,
+		BackslashEscapes: true,
 	}
 }
 

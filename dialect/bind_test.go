@@ -7,10 +7,19 @@ import (
 	"testing"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/qb"
 )
+
+type syntaxDialect struct {
+	dialect.Dialect
+	syntax *dialect.Syntax
+}
+
+func (d syntaxDialect) Syntax() *dialect.Syntax { return d.syntax }
 
 func TestBind(t *testing.T) {
 	age, name := sql.Named("age", 18), sql.Named("name", "x")
@@ -260,3 +269,288 @@ func TestNamedSlicesBindAsPlainSlices(t *testing.T) {
 }
 
 type namedInts []int
+
+// String escapes follow the dialect: MySQL and MariaDB treat backslashes as
+// escapes in single- and double-quoted strings, PostgreSQL does so in E'...'
+// and e'...' strings, and SQLite and SQL Server use doubled quotes only (#480).
+func TestBindStringEscapes(t *testing.T) {
+	age := sql.Named("age", 30)
+
+	cases := []struct {
+		name  string
+		d     dialect.Dialect
+		in    string
+		args  []any
+		want  string
+		bound []any
+	}{
+		{
+			name:  "mysql named arg after backslash single quote",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE name <> 'it\'s' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> 'it\'s' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "mariadb named arg after backslash single quote",
+			d:     mysql.MariaDB,
+			in:    `SELECT * FROM users WHERE name <> 'it\'s' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> 'it\'s' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "mysql mark after backslash single quote",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE name <> 'it\'s' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE name <> 'it\'s' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "mysql list mark after backslash single quote",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE name <> 'it\'s' AND id IN (?)`,
+			args:  []any{[]int{1, 2}},
+			want:  `SELECT * FROM users WHERE name <> 'it\'s' AND id IN (?, ?)`,
+			bound: []any{1, 2},
+		},
+		{
+			name:  "mysql named arg after backslash double quote",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE name <> "it\"s" AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> "it\"s" AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "mariadb named arg after backslash double quote",
+			d:     mysql.MariaDB,
+			in:    `SELECT * FROM users WHERE name <> "it\"s" AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> "it\"s" AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "mysql list mark after backslash double quote",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE name <> "it\"s" AND id IN (?)`,
+			args:  []any{[]int{1, 2}},
+			want:  `SELECT * FROM users WHERE name <> "it\"s" AND id IN (?, ?)`,
+			bound: []any{1, 2},
+		},
+		{
+			name:  "mysql escaped backslash before closing quote",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE path = 'dir\\' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE path = 'dir\\' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "mysql doubled single quote still binds",
+			d:     mysql.Dialect,
+			in:    `SELECT * FROM users WHERE name <> 'it''s' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> 'it''s' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres E-string with mark",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE name <> E'O\'Brien' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE name <> E'O\'Brien' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres lowercase e-string with mark",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE name <> e'O\'Brien' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE name <> e'O\'Brien' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres E-string with named arg",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE name <> E'O\'Brien' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> E'O\'Brien' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres E-string escaped backslash before closing quote",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE path = E'dir\\' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE path = E'dir\\' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres plain doubled quote with mark",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE name <> 'it''s' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE name <> 'it''s' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres plain trailing backslash closes string",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE path = 'C:\' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE path = 'C:\' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres keyword ending in E before plain string",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE col LIKE'a\' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE col LIKE'a\' AND age = $1`,
+			bound: []any{30},
+		},
+		{
+			name:  "sqlite trailing backslash closes string",
+			d:     sqlite.Dialect,
+			in:    `SELECT * FROM users WHERE path = 'C:\' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE path = 'C:\' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "sqlserver trailing backslash closes string",
+			d:     sqlserver.Dialect,
+			in:    `SELECT * FROM users WHERE path = 'C:\' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE path = 'C:\' AND age = @p1`,
+			bound: []any{30},
+		},
+		{
+			name: "custom dialect with BackslashEscapes reads backslash quotes",
+			d: syntaxDialect{
+				Dialect: sqlite.Dialect,
+				syntax:  &dialect.Syntax{BackslashEscapes: true},
+			},
+			in:    `SELECT * FROM users WHERE name <> 'it\'s' AND age = @age`,
+			args:  []any{age},
+			want:  `SELECT * FROM users WHERE name <> 'it\'s' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name: "custom dialect with EStringBackslashEscapes reads E strings",
+			d: syntaxDialect{
+				Dialect: sqlite.Dialect,
+				syntax:  &dialect.Syntax{EStringBackslashEscapes: true},
+			},
+			in:    `SELECT * FROM users WHERE name <> E'O\'Brien' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE name <> E'O\'Brien' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres dollar-E is not an E string",
+			d:     postgres.Dialect,
+			in:    `SELECT * FROM users WHERE name <> $E'it\'s' AND age = ?`,
+			args:  []any{30},
+			want:  `SELECT * FROM users WHERE name <> $E'it\'s' AND age = ?`,
+			bound: []any{30},
+		},
+		{
+			name:  "postgres non-ASCII letter-E is not an E string",
+			d:     postgres.Dialect,
+			in:    "SELECT * FROM users WHERE name <> \xc3\xa9E'it\\'s' AND age = ?",
+			args:  []any{30},
+			want:  "SELECT * FROM users WHERE name <> \xc3\xa9E'it\\'s' AND age = ?",
+			bound: []any{30},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, bound, err := dialect.Bind(c.d, c.in, c.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got != c.want || !reflect.DeepEqual(bound, c.bound) {
+				t.Errorf("got %q %v, want %q %v", got, bound, c.want, c.bound)
+			}
+		})
+	}
+
+	// Negative controls: dialects without backslash escapes end the string at
+	// the next quote, so 'it\'s' leaves s' opening an unterminated string.
+	for _, d := range []dialect.Dialect{sqlite.Dialect, sqlserver.Dialect, postgres.Dialect} {
+		t.Run(d.Name()+" plain backslash does not escape quote", func(t *testing.T) {
+			_, _, err := dialect.Bind(
+				d,
+				`SELECT * FROM users WHERE name <> 'it\'s' AND age = @age`,
+				[]any{age},
+			)
+			if err == nil {
+				t.Error("want an error because @age sits inside the second quote")
+			}
+		})
+	}
+
+	t.Run("wrapped mysql without the syntax flag uses no escapes", func(t *testing.T) {
+		_, _, err := dialect.Bind(
+			syntaxDialect{Dialect: mysql.Dialect, syntax: &dialect.Syntax{}},
+			`SELECT * FROM users WHERE name <> 'it\'s' AND age = @age`,
+			[]any{age},
+		)
+		if err == nil {
+			t.Error("want an error because @age sits inside the second quote")
+		}
+	})
+
+	// Fragment rendering uses the same escape rule as Bind.
+	fragments := []struct {
+		name string
+		d    dialect.Dialect
+		sql  string
+		want string
+	}{
+		{
+			name: "mysql fragment single quote escape",
+			d:    mysql.Dialect,
+			sql:  `name <> 'it\'s' AND age = ?`,
+			want: `SELECT name <> 'it\'s' AND age = ?`,
+		},
+		{
+			name: "mariadb fragment double quote escape",
+			d:    mysql.MariaDB,
+			sql:  `name <> "it\"s" AND age = ?`,
+			want: `SELECT name <> "it\"s" AND age = ?`,
+		},
+		{
+			name: "postgres fragment E-string escape",
+			d:    postgres.Dialect,
+			sql:  `name <> E'O\'Brien' AND age = ?`,
+			want: `SELECT name <> E'O\'Brien' AND age = $1`,
+		},
+	}
+
+	for _, c := range fragments {
+		t.Run(c.name, func(t *testing.T) {
+			got, args, err := c.d.Render(&qb.Select{
+				Columns: []qb.Selected{{
+					Value: qb.Fragment{
+						SQL:  c.sql,
+						Args: []qb.Expr{qb.Param{Value: 30}},
+					},
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got != c.want || !reflect.DeepEqual(args, []any{30}) {
+				t.Errorf("got %q %v, want %q [30]", got, args, c.want)
+			}
+		})
+	}
+}
