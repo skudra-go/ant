@@ -2,6 +2,7 @@ package developer_tooling
 
 import (
 	"context"
+	"crypto/rand"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +168,10 @@ type Stamped struct {
 
 func (Stamped) Configure(b *ant.ModelBuilder[Stamped]) { b.Table("conf_stamped") }
 
+// billingSchema is unique to the test process, as each test's own schema is,
+// so runs that share a PostgreSQL database do not meet in it.
+var billingSchema = "conf_billing_" + strings.ToLower(rand.Text())
+
 // Billed lives in a schema of its own.
 type Billed struct {
 	ID   int64
@@ -174,7 +179,7 @@ type Billed struct {
 }
 
 func (Billed) Configure(b *ant.ModelBuilder[Billed]) {
-	b.Schema("conf_billing")
+	b.Schema(billingSchema)
 	b.Table("conf_billed")
 }
 
@@ -206,12 +211,13 @@ func TestStatementTableOfReadBack(t *testing.T) {
 		require.NoError(t, db.Stamped.Insert(ctx, row))
 		require.Equal(t, "new", row.Status)
 
-		statements := log.take()
-		require.Equal(t, "INSERT conf_stamped", statements[0])
+		want := []string{"INSERT conf_stamped"}
 
-		for _, read := range statements[1:] {
-			require.Equal(t, "SELECT conf_stamped", read)
+		if !target.Dialect.SupportsReturning() {
+			want = append(want, "SELECT conf_stamped")
 		}
+
+		require.Equal(t, want, log.take())
 	})
 }
 
@@ -223,10 +229,10 @@ func TestStatementTableInASchema(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = target.DB.ExecContext(
 				context.Background(),
-				"DROP TABLE conf_billing.conf_billed",
+				"DROP TABLE "+billingSchema+".conf_billed",
 			)
 
-			_, _ = target.DB.ExecContext(context.Background(), "DROP SCHEMA conf_billing")
+			_, _ = target.DB.ExecContext(context.Background(), "DROP SCHEMA "+billingSchema)
 		})
 
 		log := &tableLog{}
@@ -238,10 +244,10 @@ func TestStatementTableInASchema(t *testing.T) {
 		log.take()
 
 		require.NoError(t, db.Billed.Insert(ctx, &Billed{Note: "one"}))
-		require.Contains(t, log.take(), "INSERT conf_billing.conf_billed")
+		require.Contains(t, log.take(), "INSERT "+billingSchema+".conf_billed")
 
 		_, err = db.Billed.All(ctx)
 		require.NoError(t, err)
-		require.Equal(t, []string{"SELECT conf_billing.conf_billed"}, log.take())
+		require.Equal(t, []string{"SELECT " + billingSchema + ".conf_billed"}, log.take())
 	})
 }
