@@ -211,6 +211,16 @@ func maintained(
 	}
 
 	for i, a := range out {
+		// Guard the action, not ON: a match of another kind must not
+		// become an insert through WHEN NOT MATCHED.
+		if d := model.Discriminator; a.Matched && d != nil {
+			a.If = append(slices.Clone(a.If), qb.Compare{
+				Left:  model.Col(d),
+				Op:    qb.OpEq,
+				Right: qb.Param{Value: model.DiscriminatorValue},
+			})
+		}
+
 		switch {
 		case a.Matched && len(a.Set) > 0:
 			if err := managedColumns(model, nil, a.Set); err != nil {
