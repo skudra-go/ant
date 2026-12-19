@@ -314,11 +314,12 @@ func (t *txState) committed(ctx context.Context) {
 
 	settle(ctx, steps, track.Change.Keep)
 
-	for _, f := range t.pending {
+	pending := t.pending
+	t.pending = nil
+
+	for _, f := range pending {
 		f(ctx)
 	}
-
-	t.pending = nil
 }
 
 // settle runs each step's change, by tracker, in the order given. It writes to
@@ -523,10 +524,18 @@ func joinCleanup(err, cleanup error) error {
 	return errors.Join(err, cleanup)
 }
 
-// commit commits the transaction and gives back its connection. If the context
-// it began with has ended, it rolls back instead, as database/sql does. A
-// transaction from UseTx began elsewhere, and has neither.
+// commit commits the transaction, gives back its connection, and then keeps
+// its changes in the tracker and runs its observers, even when an interceptor
+// panics after the commit. If the context it began with has ended, it rolls
+// back instead, as database/sql does. A transaction from UseTx began
+// elsewhere, and has neither.
 func (t *txState) commit(ctx context.Context) error {
+	defer func() {
+		if t.end == txCommitted {
+			t.committed(ctx)
+		}
+	}()
+
 	defer t.giveBack()
 
 	if t.ended() {
@@ -715,8 +724,6 @@ func (s *state) transactHooked(
 
 		return err
 	}
-
-	t.committed(ctx)
 
 	return nil
 }
@@ -1064,14 +1071,8 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			t.ended()
-
-			if t.end == txCommitted {
-				t.committed(ctx)
-			} else {
-				t.abort(ctx)
-				_ = t.rollback(ctx)
-			}
+			t.abort(ctx)
+			_ = t.rollback(ctx)
 
 			panic(recovered)
 		}
@@ -1096,8 +1097,6 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 
 		return err
 	}
-
-	t.committed(ctx)
 
 	return nil
 }
@@ -1263,8 +1262,6 @@ func (c *Context) Commit() error {
 
 		return err
 	}
-
-	t.committed(context.Background())
 
 	return nil
 }
