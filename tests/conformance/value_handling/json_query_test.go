@@ -132,6 +132,7 @@ func openMembers(t *testing.T, target testdb.Target) (*MemberDB, *Member, *Membe
 					`we'ird "k"`: "quoted",
 					"a.b":        "dot",
 					`back\slash`: "slashed",
+					"nullstr":    "null",
 				},
 				Label: "ü",
 				Lead:  &Person{Name: "Ann", Boss: &Person{Name: "Bo"}},
@@ -634,9 +635,39 @@ func TestJSONConditions(t *testing.T) {
 			require.Empty(t, ids(t, ant.JSONHasKey(&Members.Meta, "missing")))
 		})
 
+		// A JSON null is NULL, a string "null" is not: MariaDB's NULLIF read both
+		// alike.
+		t.Run("a string null is not a JSON null", func(t *testing.T) {
+			require.Equal(
+				t,
+				[]int64{1},
+				ids(t, ant.JSONText(&Members.Meta.V.Extra, "nullstr").Eq("null")),
+			)
+
+			require.Equal(
+				t,
+				[]int64{2},
+				ids(t, ant.JSONText(&Members.Meta.V.Extra, "nullstr").IsNull()),
+				"a missing key is NULL",
+			)
+
+			require.Equal(
+				t,
+				[]int64{2},
+				ids(t, ant.JSONText(&Members.Meta, "nick").IsNull()),
+				"a JSON null is NULL",
+			)
+
+			require.Equal(
+				t,
+				[]int64{1},
+				ids(t, ant.JSONText(&Members.Meta, "nick").IsNotNull()),
+			)
+		})
+
 		// The keys a probe refuses are refused as strings too (#521, #523).
 		t.Run("keys read differently on each database", func(t *testing.T) {
-			for _, key := range []string{"a<b", "a>b", "a&b", "a\u2028b", "a\u2029b", "-", "-1"} {
+			for _, key := range []string{"a<b", "a>b", "a&b", "a\u2028b", "a\u2029b", "-", "-1", "a\tb", "a\nb", "a\x00b", "a\x7fb"} {
 				for name, cond := range map[string]ant.Cond{
 					"JSONHasKey": ant.JSONHasKey(&Members.Meta, key),
 					"JSONText":   ant.JSONText(&Members.Meta, "address", key).IsNull(),

@@ -179,14 +179,19 @@ func (r *renderer) mariaJSONValue(v qb.JSONValue) {
 	case qb.JSONDocument:
 		// JSON_VALUE reads only a scalar; JSON_EXTRACT writes a JSON null as
 		// the text null, and a string "null" with its quotes.
-		r.write("NULLIF(")
+		r.write("CASE WHEN JSON_TYPE(")
 		r.jsonCall("JSON_EXTRACT", v.Doc, v.Path, "")
-		r.write(", 'null')")
+		r.write(") <> 'NULL' THEN ")
+		r.jsonCall("JSON_EXTRACT", v.Doc, v.Path, "")
+		r.write(" END")
 	case qb.JSONScalarText:
-		// JSON_VALUE reads true as 1.
-		r.write("JSON_UNQUOTE(NULLIF(")
+		// JSON_VALUE reads true as 1. NULLIF(..., 'null') would also take a
+		// string "null" for a JSON null, so the type decides.
+		r.write("CASE WHEN JSON_TYPE(")
 		r.jsonCall("JSON_EXTRACT", v.Doc, v.Path, "")
-		r.write(", 'null'))")
+		r.write(") <> 'NULL' THEN JSON_UNQUOTE(")
+		r.jsonCall("JSON_EXTRACT", v.Doc, v.Path, "")
+		r.write(") END")
 	default:
 		r.jsonCall("JSON_VALUE", v.Doc, v.Path, "")
 	}
