@@ -65,6 +65,7 @@ func TestTableOf(t *testing.T) {
 			nil,
 		},
 		{"subquery source", &qb.Select{From: qb.Source{Sub: &qb.Select{}}}, nil},
+		{"statement of another kind", qb.Contextual{Statement: &qb.Insert{Table: users}}, nil},
 	}
 
 	for _, c := range cases {

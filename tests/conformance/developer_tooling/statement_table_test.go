@@ -156,3 +156,92 @@ func TestStatementTableDoesNotLeakToNestedStatements(t *testing.T) {
 		require.Equal(t, []string{"SELECT "}, log.take())
 	})
 }
+
+// Stamped has a column the database fills, which a database without RETURNING
+// reads back after the insert.
+type Stamped struct {
+	ID     int64
+	Name   string
+	Status string `ant:"default='new'"`
+}
+
+func (Stamped) Configure(b *ant.ModelBuilder[Stamped]) { b.Table("conf_stamped") }
+
+// Billed lives in a schema of its own.
+type Billed struct {
+	ID   int64
+	Note string
+}
+
+func (Billed) Configure(b *ant.ModelBuilder[Billed]) {
+	b.Schema("conf_billing")
+	b.Table("conf_billed")
+}
+
+type StampedDB struct {
+	ant.Context
+	Stamped ant.Table[Stamped]
+}
+
+type BilledDB struct {
+	ant.Context
+	Billed ant.Table[Billed]
+}
+
+// The read that brings back what the database filled, where there is no
+// RETURNING, names the table of the row it reads (#433).
+func TestStatementTableOfReadBack(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		log := &tableLog{}
+		db, err := ant.Open[StampedDB](ctx, target.Dialect, target.DSN, ant.WithInterceptor(log))
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		require.NoError(t, db.EnsureCreated(ctx))
+		log.take()
+
+		row := &Stamped{Name: "a"}
+
+		require.NoError(t, db.Stamped.Insert(ctx, row))
+		require.Equal(t, "new", row.Status)
+
+		statements := log.take()
+		require.Equal(t, "INSERT conf_stamped", statements[0])
+
+		for _, read := range statements[1:] {
+			require.Equal(t, "SELECT conf_stamped", read)
+		}
+	})
+}
+
+// A table in a schema is named with its schema, as schema.table (#433).
+func TestStatementTableInASchema(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres", "sqlserver"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		t.Cleanup(func() {
+			_, _ = target.DB.ExecContext(
+				context.Background(),
+				"DROP TABLE conf_billing.conf_billed",
+			)
+
+			_, _ = target.DB.ExecContext(context.Background(), "DROP SCHEMA conf_billing")
+		})
+
+		log := &tableLog{}
+		db, err := ant.Open[BilledDB](ctx, target.Dialect, target.DSN, ant.WithInterceptor(log))
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		require.NoError(t, db.EnsureCreated(ctx))
+		log.take()
+
+		require.NoError(t, db.Billed.Insert(ctx, &Billed{Note: "one"}))
+		require.Contains(t, log.take(), "INSERT conf_billing.conf_billed")
+
+		_, err = db.Billed.All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"SELECT conf_billing.conf_billed"}, log.take())
+	})
+}
