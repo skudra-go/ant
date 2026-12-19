@@ -30,6 +30,23 @@ func (l *tableLog) Before(ctx context.Context, s *ant.Statement) (context.Contex
 
 func (*tableLog) After(context.Context, *ant.Statement, ant.Outcome) {}
 
+// kept keeps the context Before is given for the first statement on users,
+// as an interceptor that starts work of its own on it might.
+type kept struct {
+	once sync.Once
+	ctx  context.Context
+}
+
+func (k *kept) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if s.Table == "users" {
+		k.once.Do(func() { k.ctx = ctx })
+	}
+
+	return ctx, nil
+}
+
+func (*kept) After(context.Context, *ant.Statement, ant.Outcome) {}
+
 func (l *tableLog) take() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -109,5 +126,33 @@ func TestStatementTable(t *testing.T) {
 		_, err = db.Users.Where(ant.Eq(&users.Name, "many")).Delete(ctx)
 		require.NoError(t, err)
 		require.Contains(t, log.take(), "DELETE users")
+	})
+}
+
+// A statement run on the context an interceptor was given names its own
+// table, not the one of the statement the interceptor observed.
+func TestStatementTableDoesNotLeakToNestedStatements(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		log := &tableLog{}
+		keep := &kept{}
+		db, err := ant.Open[fixture.AppDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithInterceptor(log),
+			ant.WithInterceptor(keep),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		_, err = db.Users.Where(ant.Eq(&fixture.Users.Name, "x")).All(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, keep.ctx)
+		log.take()
+
+		_, err = ant.Raw[fixture.User](db, "SELECT * FROM users").All(keep.ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"SELECT "}, log.take())
 	})
 }

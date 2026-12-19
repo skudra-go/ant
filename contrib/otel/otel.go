@@ -82,10 +82,21 @@ func WithDialect(d dialect.Dialect) Option {
 	}
 }
 
-// WithSystem sets db.system and db.system.name as given.
+// WithSystem sets db.system as given, and db.system.name to the same name,
+// or to its stable spelling for a legacy one: microsoft.sql_server for mssql.
 func WithSystem(system string) Option {
-	return func(t *Tracer) { t.system, t.systemName = system, system }
+	return func(t *Tracer) {
+		t.system, t.systemName = system, system
+
+		if stable, ok := stableNames[system]; ok {
+			t.systemName = stable
+		}
+	}
 }
+
+// stableNames maps the db.system values OpenTelemetry renamed to their
+// db.system.name spelling.
+var stableNames = map[string]string{"mssql": "microsoft.sql_server"}
 
 // WithNamespace sets db.namespace, the name of the database the context is
 // connected to, which spans otherwise leave out.

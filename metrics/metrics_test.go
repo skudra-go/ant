@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,7 @@ func TestKind(t *testing.T) {
 // ByTable splits each kind of statement by the table ant built it for, and
 // leaves the label off statements with no table (#433).
 func TestByTable(t *testing.T) {
-	m := New(ByTable())
+	m := NewWith(ByTable())
 	ctx := context.Background()
 
 	m.After(ctx, &ant.Statement{SQL: "SELECT 1", Table: "users"}, ant.Outcome{})
@@ -122,8 +123,27 @@ func TestTableLabelIsOptIn(t *testing.T) {
 	}
 }
 
+// A table name is escaped as Prometheus reads label values: a backslash, a
+// double quote and a newline, and nothing else.
+func TestTableLabelEscaping(t *testing.T) {
+	m := NewWith(ByTable())
+	m.After(
+		context.Background(),
+		&ant.Statement{SQL: "SELECT 1", Table: "odd\t\"name\"\n\\ab"},
+		ant.Outcome{},
+	)
+
+	var b strings.Builder
+	m.WritePrometheus(&b)
+
+	want := `ant_statements_total{kind="SELECT",table="odd` + "\t" + `\"name\"\n\\ab"} 1`
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("missing %s in\n%s", want, b.String())
+	}
+}
+
 // WithPool writes the connection pool's gauges and counters next to the
-// statements.
+// statements, with the values sql.DB.Stats gives.
 func TestWithPool(t *testing.T) {
 	pool, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -132,23 +152,60 @@ func TestWithPool(t *testing.T) {
 
 	t.Cleanup(func() { _ = pool.Close() })
 
-	if err := pool.Ping(); err != nil {
+	pool.SetMaxOpenConns(1)
+
+	held, err := pool.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waited := make(chan error, 1)
+
+	go func() {
+		conn, err := pool.Conn(context.Background())
+		if err == nil {
+			err = conn.Close()
+		}
+
+		waited <- err
+	}()
+
+	for pool.Stats().WaitCount == 0 {
+		time.Sleep(time.Millisecond)
+	}
+
+	time.Sleep(10 * time.Millisecond)
+
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-waited; err != nil {
 		t.Fatal(err)
 	}
 
 	var b strings.Builder
-	New(WithPool(pool)).WritePrometheus(&b)
+	NewWith(WithPool(pool)).WritePrometheus(&b)
 
 	for _, want := range []string{
 		"# TYPE ant_pool_open_connections gauge\nant_pool_open_connections 1\n",
 		"# TYPE ant_pool_in_use_connections gauge\nant_pool_in_use_connections 0\n",
 		"# TYPE ant_pool_idle_connections gauge\nant_pool_idle_connections 1\n",
-		"# TYPE ant_pool_max_open_connections gauge\n",
-		"# TYPE ant_pool_wait_total counter\nant_pool_wait_total 0\n",
-		"# TYPE ant_pool_wait_seconds_total counter\n",
+		"# TYPE ant_pool_max_open_connections gauge\nant_pool_max_open_connections 1\n",
+		"# TYPE ant_pool_wait_total counter\nant_pool_wait_total 1\n",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("missing %q in\n%s", want, b.String())
 		}
+	}
+
+	seconds := pool.Stats().WaitDuration.Seconds()
+	if seconds <= 0 {
+		t.Fatalf("the pool reports no wait: %v", seconds)
+	}
+
+	want := fmt.Sprintf("ant_pool_wait_seconds_total %g\n", seconds)
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("missing %q in\n%s", want, b.String())
 	}
 }

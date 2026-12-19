@@ -134,3 +134,28 @@ func TestSpanKeepsValuesOut(t *testing.T) {
 		}
 	}
 }
+
+// WithSystem("mssql"), the legacy name, still gives the stable
+// microsoft.sql_server in db.system.name.
+func TestWithSystemMapsTheLegacySQLServerName(t *testing.T) {
+	got := attributes(span(t, &ant.Statement{SQL: "SELECT 1"}, ant.Outcome{}, WithSystem("mssql")))
+
+	if got["db.system"] != "mssql" || got["db.system.name"] != "microsoft.sql_server" {
+		t.Errorf("db.system = %q, db.system.name = %q", got["db.system"], got["db.system.name"])
+	}
+}
+
+// EXPLAIN and TRUNCATE, which ant writes, name their operation.
+func TestExplainAndTruncateNameTheirOperation(t *testing.T) {
+	for sql, want := range map[string]string{
+		"EXPLAIN SELECT * FROM users":            "EXPLAIN",
+		"EXPLAIN QUERY PLAN SELECT * FROM users": "EXPLAIN",
+		`TRUNCATE TABLE "users"`:                 "TRUNCATE",
+	} {
+		got := attributes(span(t, &ant.Statement{SQL: sql, Table: "users"}, ant.Outcome{}))
+
+		if got["db.operation.name"] != want {
+			t.Errorf("%s: db.operation.name = %q, want %q", sql, got["db.operation.name"], want)
+		}
+	}
+}

@@ -5,7 +5,8 @@
 //	db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn, ant.WithInterceptor(m))
 //	http.Handle("/metrics", m)
 //
-// ByTable adds a table label, and WithPool the connection pool's statistics.
+// NewWith takes options: ByTable adds a table label, and WithPool the
+// connection pool's statistics.
 //
 // For OpenTelemetry, read Snapshot from a callback gauge, or see the tracing
 // interceptor in the guide.
@@ -61,11 +62,16 @@ func ByTable() Option { return func(m *Metrics) { m.byTable = true } }
 // WithPool also writes pool's statistics from sql.DB.Stats: open, in use, idle
 // and maximum connections, and how often and how long callers waited for one.
 //
-//	m := metrics.New(metrics.WithPool(db.DB()))
+//	m := metrics.NewWith(metrics.WithPool(db.DB()))
 func WithPool(pool *sql.DB) Option { return func(m *Metrics) { m.pool = pool } }
 
 // New returns empty metrics.
-func New(options ...Option) *Metrics {
+func New() *Metrics { return NewWith() }
+
+// NewWith returns empty metrics configured by options.
+//
+//	m := metrics.NewWith(metrics.ByTable(), metrics.WithPool(db.DB()))
+func NewWith(options ...Option) *Metrics {
 	m := &Metrics{counts: map[seriesKey]*series{}}
 
 	for _, o := range options {
@@ -194,11 +200,19 @@ func (m *Metrics) WritePrometheus(w io.Writer) {
 // labels returns the series' Prometheus labels, without the braces.
 func (k seriesKey) labels() string {
 	if k.table == "" {
-		return fmt.Sprintf("kind=%q", k.kind)
+		return `kind="` + labelEscaper.Replace(k.kind) + `"`
 	}
 
-	return fmt.Sprintf("kind=%q,table=%q", k.kind, k.table)
+	return `kind="` + labelEscaper.Replace(
+		k.kind,
+	) + `",table="` + labelEscaper.Replace(
+		k.table,
+	) + `"`
 }
+
+// labelEscaper escapes a label value as Prometheus' text format reads it: a
+// backslash, a double quote and a newline, and nothing else.
+var labelEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 
 // writePool writes a pool's statistics.
 func writePool(w io.Writer, stats sql.DBStats) {

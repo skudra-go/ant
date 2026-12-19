@@ -29,11 +29,15 @@ func WithTable(ctx context.Context, table string) context.Context {
 	return context.WithValue(ctx, tableKey{}, table)
 }
 
-// tableOf returns the table WithTable put on ctx, or "".
-func tableOf(ctx context.Context) string {
+// takeTable returns the table WithTable put on ctx, and ctx without it, so a
+// statement run on the context an interceptor is given names its own table.
+func takeTable(ctx context.Context) (context.Context, string) {
 	table, _ := ctx.Value(tableKey{}).(string)
+	if table == "" {
+		return ctx, ""
+	}
 
-	return table
+	return context.WithValue(ctx, tableKey{}, ""), table
 }
 
 // Outcome is what happened to a statement.
@@ -158,11 +162,12 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 
 // ExecContext implements Executor.
 func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	ctx, table := takeTable(ctx)
 	s := &Statement{
 		SQL:     query,
 		Args:    args,
 		Replica: o.Replica,
-		Table:   tableOf(ctx),
+		Table:   table,
 	}
 
 	ctx, done, err := o.before(ctx, s)
@@ -182,11 +187,12 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 
 // QueryContext implements Executor.
 func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	ctx, table := takeTable(ctx)
 	s := &Statement{
 		SQL:     query,
 		Args:    args,
 		Replica: o.Replica,
-		Table:   tableOf(ctx),
+		Table:   table,
 	}
 
 	ctx, done, err := o.before(ctx, s)

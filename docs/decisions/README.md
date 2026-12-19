@@ -330,7 +330,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 |---|---|---|---|
 | [46](046-interceptors.md) | Interceptors | active | `Interceptor` `WithLogger` `LogValues` `WithInterceptor` `executor` `otel` |
 | [97](097-spans-name-the-database-the-dialect-talks-to.md) | Spans name the database the dialect talks to | active | `otel` `db.system` `WithDialect` `WithSystem` `tracing` `Interceptor` |
-| [227](227-statements-name-their-table-for-spans-and-metrics.md) | Statements name their table for spans and metrics | active | `Statement` `Table` `otel` `metrics` `db.collection.name` `db.namespace` `db.system.name` `pool` |
+| [227](227-statements-name-their-table-for-spans-and-metrics.md) | Statements name their table for spans and metrics | active | `Statement` `Table` `EXPLAIN` `TRUNCATE` `otel` `metrics` `db.collection.name` `db.namespace` `db.system.name` `pool` |
 
 #### Security
 
@@ -478,6 +478,8 @@ Before changing a file, read the decisions about it.
 | `lifecycle_hooks.go` | [47](047-hooks-run-inside-the-write.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md) [154](154-the-ctx-carries-the-transaction.md) [157](157-insert-validation-leaves-zero-default-fields-to-the-database.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) |
 | `metrics/metrics.go` | [176](176-ants-structs-have-camelcase-json-keys.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `metrics/metrics_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
+| `metrics/operation.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
+| `metrics/operation_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `migrate/cli.go` | [11](011-migration-model.md) [55](055-renames.md) [58](058-squashing-needs-no-coordination.md) [59](059-adopting-an-existing-database.md) [116](116-code-files-rerun-after-versioned-migrations.md) [117](117-the-migrate-program-takes-the-applications-options.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [129](129-status-check-fails-a-deploy-gate.md) [144](144-script-stops-before-a-go-migration.md) [172](172-an-enum-value-renames-in-place.md) [174](174-drift-checks-the-views-that-view-models-read.md) [184](184-the-migrate-commands-name-their-database.md) [194](194-migration-support-is-made-of-replaceable-parts.md) |
 | `migrate/config.go` | [11](011-migration-model.md) [60](060-one-program-two-jobs.md) [117](117-the-migrate-program-takes-the-applications-options.md) [177](177-drift-names-what-it-compared.md) [184](184-the-migrate-commands-name-their-database.md) |
 | `migrate/engine.go` | [50](050-three-layers-for-migrations.md) [56](056-failure.md) [58](058-squashing-needs-no-coordination.md) [115](115-a-file-outside-a-transaction-is-recorded-before-it-runs.md) [116](116-code-files-rerun-after-versioned-migrations.md) [126](126-a-migration-runs-as-it-says-or-not-at-all.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [162](162-a-failed-migration-names-its-statement.md) [197](197-sqlite-rebuilds-a-table-for-what-alter-cannot-change.md) [198](198-mysql-ddl-files-run-without-a-transaction.md) |

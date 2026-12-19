@@ -782,7 +782,8 @@ metrics: func (m *Metrics) ServeHTTP(w http.ResponseWriter, _ *http.Request)
 metrics: func (m *Metrics) Snapshot() []Sample
 metrics: func (m *Metrics) WritePrometheus(w io.Writer)
 metrics: func ByTable() Option
-metrics: func New(options ...Option) *Metrics
+metrics: func New() *Metrics
+metrics: func NewWith(options ...Option) *Metrics
 metrics: func Operation(text string) string
 metrics: func WithPool(pool *sql.DB) Option
 metrics: type Metrics

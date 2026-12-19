@@ -18,6 +18,9 @@ func TestOperation(t *testing.T) {
 	cases := map[string]string{
 		// The first word, after whitespace, comments and parentheses.
 		"SELECT 1":                    "select",
+		"EXPLAIN SELECT 1":            "explain",
+		"EXPLAIN QUERY PLAN SELECT 1": "explain",
+		"TRUNCATE TABLE users":        "truncate",
 		"select\t1":                   "select",
 		"SELECT\n* FROM users":        "select",
 		"SELECT*FROM t":               "select",
@@ -40,7 +43,6 @@ func TestOperation(t *testing.T) {
 		"PRAGMA foreign_keys = ON":                     "query",
 		"PRAGMA select_x":                              "query",
 		"VACUUM update_log":                            "query",
-		"EXPLAIN SELECT 1":                             "query",
 		"GRANT SELECT ON t TO r":                       "query",
 		"CREATE TABLE t AS SELECT * FROM u":            "query",
 		"CREATE TRIGGER g AFTER INSERT ON t EXECUTE f": "query",
