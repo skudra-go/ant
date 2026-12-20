@@ -683,7 +683,17 @@ func (k *kit) lock() {
 
 	k.fatal(release(ctx), "release")
 
-	again, err := k.d.Runner.Lock(ctx, k.d, second, prefix+"lock")
+	// The wait can end while a query runs, and the driver may then have broken
+	// the connection: so it goes back to the pool, which drops a broken one, and
+	// the next migrator asks for its own.
+	_ = second.Close()
+
+	third, err := k.db.Conn(ctx)
+	k.fatal(err, "connect")
+
+	defer third.Close()
+
+	again, err := k.d.Runner.Lock(ctx, k.d, third, prefix+"lock")
 	k.fatal(err, "Lock after the release")
 	k.fatal(again(ctx), "release")
 }
