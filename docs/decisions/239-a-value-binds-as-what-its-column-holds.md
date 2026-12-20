@@ -23,6 +23,6 @@ tests: [tests/conformance/value_handling/stored_bytes_test.go, dialect/json_test
 
 ## Consequences
 
-- On SQL Server, a `json.RawMessage` in a column the model makes `varbinary` is refused by the server (error 257). Use a `[]byte` there.
+- A `json.RawMessage` in a column whose type the model names as binary, as `b.Column(&X.Payload).Type("varbinary(max)")`, binds as bytes. One in a binary column the model says nothing about, as in a table ant did not make, is refused by SQL Server (error 257), which no value suits both that column and the text one ant makes: name the type.
 - A `[]byte` in a column the model makes `nvarchar` is still stored as UTF-16. Use a string.
 - A `json.RawMessage` that ant wrote to SQL Server before holds the wrong characters.
