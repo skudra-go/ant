@@ -2126,10 +2126,11 @@ func isModel(t reflect.Type) bool {
 }
 
 // IsValue reports whether t holds a single column's value rather than a row:
-// anything that is not a struct, plus time.Time and types that convert
-// themselves, such as sql.Null[T].
+// anything that is not a struct, plus time.Time, types that convert
+// themselves such as sql.Null[T], and types ant reads itself, such as
+// netip.Addr, which database/sql does not scan into but ReaderFor does (#501).
 func IsValue(t reflect.Type) bool {
-	return t.Kind() != reflect.Struct || t == timeType ||
+	return t.Kind() != reflect.Struct || t == timeType || readers[t] != nil ||
 		t.Implements(valuerType) || reflect.PointerTo(t).Implements(scannerType)
 }
 

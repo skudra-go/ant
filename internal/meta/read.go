@@ -42,6 +42,9 @@ func (f *Field) DriverOnly() bool { return f.driverOnly }
 //     a PostgreSQL interval, as well as from a count of nanoseconds;
 //   - net.IP, *net.IP and sql.Null[net.IP], from the text of an inet or cidr, as
 //     well as from its bytes;
+//   - netip.Addr and netip.Prefix and their pointer and sql.Null forms, from
+//     the text a text column holds, as well as from the value itself, so every
+//     dialect reads them (#501);
 //   - a named byte slice, such as json.RawMessage, a pointer to one and
 //     sql.Null of one, from NULL, which leaves the slice nil as it does a
 //     []byte, and from text, as SQL Server gives an nvarchar column;
@@ -139,6 +142,30 @@ var readers = map[reflect.Type]func(unsafe.Pointer) any{
 	reflect.TypeFor[sql.Null[net.IP]](): func(p unsafe.Pointer) any {
 		return (*ipNullDest)(p)
 	},
+	reflect.TypeFor[netip.Addr](): func(p unsafe.Pointer) any {
+		return (*addrDest)(p)
+	},
+	reflect.TypeFor[*netip.Addr](): func(p unsafe.Pointer) any {
+		return (*addrPointerDest)(p)
+	},
+	reflect.TypeFor[sql.Null[netip.Addr]](): func(p unsafe.Pointer) any {
+		return (*addrNullDest)(p)
+	},
+	reflect.TypeFor[sql.Null[*netip.Addr]](): func(p unsafe.Pointer) any {
+		return (*addrNullPointerDest)(p)
+	},
+	reflect.TypeFor[netip.Prefix](): func(p unsafe.Pointer) any {
+		return (*prefixDest)(p)
+	},
+	reflect.TypeFor[*netip.Prefix](): func(p unsafe.Pointer) any {
+		return (*prefixPointerDest)(p)
+	},
+	reflect.TypeFor[sql.Null[netip.Prefix]](): func(p unsafe.Pointer) any {
+		return (*prefixNullDest)(p)
+	},
+	reflect.TypeFor[sql.Null[*netip.Prefix]](): func(p unsafe.Pointer) any {
+		return (*prefixNullPointerDest)(p)
+	},
 	reflect.TypeFor[float64](): func(p unsafe.Pointer) any {
 		return (*floatDest)(p)
 	},
@@ -154,6 +181,8 @@ var (
 	boolType     = reflect.TypeFor[bool]()
 	bytesType    = reflect.TypeFor[[]byte]()
 	rawBytesType = reflect.TypeFor[sql.RawBytes]()
+	addrType     = reflect.TypeFor[netip.Addr]()
+	prefixType   = reflect.TypeFor[netip.Prefix]()
 )
 
 // namedBytes reports whether t is a named byte slice that database/sql fills
@@ -524,6 +553,209 @@ func (d *ipNullDest) Scan(src any) error {
 	return nil
 }
 
+// addrDest reads a netip.Addr from the text a text column holds, as well as
+// from an address a driver hands back itself. NULL is the zero address, as
+// pgx writes it (#501).
+type addrDest netip.Addr
+
+// Scan implements sql.Scanner.
+func (d *addrDest) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*d = addrDest{}
+
+		return nil
+	case netip.Addr:
+		*d = addrDest(v)
+
+		return nil
+	}
+
+	text, ok := textOf(src)
+	if !ok {
+		return convert((*netip.Addr)(d), src)
+	}
+
+	if addr, err := netip.ParseAddr(strings.TrimSpace(text)); err == nil {
+		*d = addrDest(addr)
+
+		return nil
+	}
+
+	if raw, isBytes := src.([]byte); isBytes && (len(raw) == 4 || len(raw) == 16) {
+		if addr, ok := netip.AddrFromSlice(raw); ok {
+			*d = addrDest(addr)
+
+			return nil
+		}
+	}
+
+	return fmt.Errorf(
+		"ant: %q is not an address, so a netip.Addr cannot hold it: read it into a netip.Prefix",
+		text,
+	)
+}
+
+type addrPointerDest struct{ v *netip.Addr }
+
+// Scan implements sql.Scanner.
+func (d *addrPointerDest) Scan(src any) error {
+	if src == nil {
+		d.v = nil
+
+		return nil
+	}
+
+	v := new(netip.Addr)
+	if err := (*addrDest)(v).Scan(src); err != nil {
+		return err
+	}
+
+	d.v = v
+
+	return nil
+}
+
+type addrNullDest sql.Null[netip.Addr]
+
+// Scan implements sql.Scanner.
+func (d *addrNullDest) Scan(src any) error {
+	if src == nil {
+		*d = addrNullDest{}
+
+		return nil
+	}
+
+	var v netip.Addr
+	if err := (*addrDest)(&v).Scan(src); err != nil {
+		return err
+	}
+
+	*d = addrNullDest{V: v, Valid: true}
+
+	return nil
+}
+
+// addrNullPointerDest is the wrapper a related aggregate uses around a
+// *netip.Addr field.
+type addrNullPointerDest sql.Null[*netip.Addr]
+
+// Scan implements sql.Scanner.
+func (d *addrNullPointerDest) Scan(src any) error {
+	if src == nil {
+		*d = addrNullPointerDest{}
+
+		return nil
+	}
+
+	v := new(netip.Addr)
+	if err := (*addrDest)(v).Scan(src); err != nil {
+		return err
+	}
+
+	*d = addrNullPointerDest{V: v, Valid: true}
+
+	return nil
+}
+
+// prefixDest reads a netip.Prefix from the text a text column holds, as well
+// as from a prefix a driver hands back itself. NULL is the zero prefix, as
+// pgx writes it (#501).
+type prefixDest netip.Prefix
+
+// Scan implements sql.Scanner.
+func (d *prefixDest) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*d = prefixDest{}
+
+		return nil
+	case netip.Prefix:
+		*d = prefixDest(v)
+
+		return nil
+	}
+
+	text, ok := textOf(src)
+	if !ok {
+		return convert((*netip.Prefix)(d), src)
+	}
+
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(text))
+	if err != nil {
+		return fmt.Errorf(
+			"ant: %q is not a prefix, an address with its mask such as 10.0.0.0/8, so a netip.Prefix cannot hold it",
+			text,
+		)
+	}
+
+	*d = prefixDest(prefix)
+
+	return nil
+}
+
+type prefixPointerDest struct{ v *netip.Prefix }
+
+// Scan implements sql.Scanner.
+func (d *prefixPointerDest) Scan(src any) error {
+	if src == nil {
+		d.v = nil
+
+		return nil
+	}
+
+	v := new(netip.Prefix)
+	if err := (*prefixDest)(v).Scan(src); err != nil {
+		return err
+	}
+
+	d.v = v
+
+	return nil
+}
+
+type prefixNullDest sql.Null[netip.Prefix]
+
+// Scan implements sql.Scanner.
+func (d *prefixNullDest) Scan(src any) error {
+	if src == nil {
+		*d = prefixNullDest{}
+
+		return nil
+	}
+
+	var v netip.Prefix
+	if err := (*prefixDest)(&v).Scan(src); err != nil {
+		return err
+	}
+
+	*d = prefixNullDest{V: v, Valid: true}
+
+	return nil
+}
+
+// prefixNullPointerDest is the wrapper a related aggregate uses around a
+// *netip.Prefix field.
+type prefixNullPointerDest sql.Null[*netip.Prefix]
+
+// Scan implements sql.Scanner.
+func (d *prefixNullPointerDest) Scan(src any) error {
+	if src == nil {
+		*d = prefixNullPointerDest{}
+
+		return nil
+	}
+
+	v := new(netip.Prefix)
+	if err := (*prefixDest)(v).Scan(src); err != nil {
+		return err
+	}
+
+	*d = prefixNullPointerDest{V: v, Valid: true}
+
+	return nil
+}
+
 // bytesDest reads a named byte slice of type t at p: NULL as nil, text and
 // bytes as a copy, and anything else as database/sql would.
 type bytesDest struct {
@@ -724,8 +956,10 @@ func sqlWrites(t reflect.Type) bool {
 	case reflect.Slice:
 		return t.Elem().Kind() == reflect.Uint8
 	case reflect.Struct:
-		// database/sql takes time.Time itself, not a type defined on it.
-		return t == timeType
+		// database/sql takes time.Time itself, not a type defined on it. A
+		// netip value binds as its text where the dialect binds plain values
+		// (dialect.boundValue), and pgx writes it itself where it does not.
+		return t == timeType || t == addrType || t == prefixType
 	}
 
 	return false

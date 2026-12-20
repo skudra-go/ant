@@ -216,6 +216,8 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
 - Only pgx converts slices, maps and plain structs. On MySQL, MariaDB, SQLite and
   SQL Server, `Open` refuses such a field with `ant.ErrNoColumnType`, naming it:
   wrap it as `ant.JSON[T]`, or give the type a `driver.Valuer` and `sql.Scanner`.
+  `netip.Addr` and `netip.Prefix` are the exception ant converts itself: they bind
+  as text and read back as text on those databases, with the zero value as `NULL`.
 - Declare each table as a value, `Users ant.Table[User]`; `Open` refuses a
   `*ant.Table[User]` field.
 - Everything else is configured in typed Go, with a `Configure` method on the model:

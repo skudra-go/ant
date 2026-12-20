@@ -534,17 +534,28 @@ func isStruct(t types.Type) bool {
 }
 
 // isValueType reports whether t is one column's value, as internal/meta's
-// IsValue does: anything but a struct, time.Time, and types that convert
-// themselves.
+// IsValue does: anything but a struct, time.Time, a netip.Addr or
+// netip.Prefix, which ant reads itself, and types that convert themselves.
 func isValueType(t types.Type) bool {
 	if !isStruct(t) || converts(t) {
 		return true
 	}
 
 	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return false
+	}
 
-	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "time" &&
-		named.Obj().Name() == "Time"
+	switch named.Obj().Pkg().Path() {
+	case "time":
+		return named.Obj().Name() == "Time"
+	case "net/netip":
+		name := named.Obj().Name()
+
+		return name == "Addr" || name == "Prefix"
+	}
+
+	return false
 }
 
 // converts reports whether t is a driver.Valuer or *t an sql.Scanner, judged by

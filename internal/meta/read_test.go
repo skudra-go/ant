@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -359,6 +360,89 @@ func TestReadIP(t *testing.T) {
 	n, err = scan[sql.Null[net.IP]](t, nil)
 	require.NoError(t, err)
 	require.False(t, n.Valid)
+}
+
+// A netip.Addr and a netip.Prefix read from the text a text column holds,
+// and NULL is the zero value, as pgx writes it (#501).
+func TestReadNetip(t *testing.T) {
+	got, err := scan[netip.Addr](t, "2001:db8::1")
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParseAddr("2001:db8::1"), got)
+
+	got, err = scan[netip.Addr](t, []byte("10.0.0.1"))
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParseAddr("10.0.0.1"), got)
+
+	got, err = scan[netip.Addr](t, netip.MustParseAddr("::1"))
+	require.NoError(t, err)
+	require.Equal(t, netip.IPv6Loopback(), got)
+
+	got, err = scan[netip.Addr](t, nil)
+	require.NoError(t, err)
+	require.False(t, got.IsValid())
+
+	_, err = scan[netip.Addr](t, "10.0.0.1/24")
+	require.ErrorContains(t, err, "netip.Prefix")
+
+	_, err = scan[netip.Addr](t, "nonsense")
+	require.ErrorContains(t, err, "not an address")
+
+	p, err := scan[*netip.Addr](t, "192.168.0.1")
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParseAddr("192.168.0.1"), *p)
+
+	p, err = scan[*netip.Addr](t, nil)
+	require.NoError(t, err)
+	require.Nil(t, p)
+
+	n, err := scan[sql.Null[netip.Addr]](t, "10.0.0.1")
+	require.NoError(t, err)
+
+	require.Equal(
+		t,
+		sql.Null[netip.Addr]{V: netip.MustParseAddr("10.0.0.1"), Valid: true},
+		n,
+	)
+
+	n, err = scan[sql.Null[netip.Addr]](t, nil)
+	require.NoError(t, err)
+	require.False(t, n.Valid)
+
+	prefix, err := scan[netip.Prefix](t, "10.0.0.0/8")
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParsePrefix("10.0.0.0/8"), prefix)
+
+	prefix, err = scan[netip.Prefix](t, []byte("2001:db8::/32"))
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParsePrefix("2001:db8::/32"), prefix)
+
+	prefix, err = scan[netip.Prefix](t, nil)
+	require.NoError(t, err)
+	require.False(t, prefix.IsValid())
+
+	_, err = scan[netip.Prefix](t, "10.0.0.1")
+	require.ErrorContains(t, err, "not a prefix")
+
+	pp, err := scan[*netip.Prefix](t, "10.0.0.0/8")
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParsePrefix("10.0.0.0/8"), *pp)
+
+	pp, err = scan[*netip.Prefix](t, nil)
+	require.NoError(t, err)
+	require.Nil(t, pp)
+
+	pn, err := scan[sql.Null[netip.Prefix]](t, "10.0.0.0/8")
+	require.NoError(t, err)
+
+	require.Equal(
+		t,
+		sql.Null[netip.Prefix]{V: netip.MustParsePrefix("10.0.0.0/8"), Valid: true},
+		pn,
+	)
+
+	pn, err = scan[sql.Null[netip.Prefix]](t, nil)
+	require.NoError(t, err)
+	require.False(t, pn.Valid)
 }
 
 type blob []byte

@@ -115,6 +115,7 @@ Error helpers mean the same everywhere. `ant.IsUniqueViolation` works on all fiv
 
 - A `time.Duration`, `*time.Duration` or `sql.Null[time.Duration]` reads an integer as nanoseconds, and PostgreSQL's text for an `interval`, which pgx hands over, in each `IntervalStyle`. A year counts 365.25 days, a month left over 30 and a day 24 hours, as `EXTRACT(EPOCH FROM ...)` counts them. An infinite interval, or one past about 292 years, is an error. An interval keeps microseconds, so the nanoseconds below one are cut toward zero when pgx writes it.
 - A `net.IP`, `*net.IP` or `sql.Null[net.IP]` reads bytes as they are, and the text of an `inet` or `cidr` as an address. One with a netmask, such as `10.0.0.1/24`, is an error: read it into a `netip.Prefix`.
+- A `netip.Addr`, `netip.Prefix`, a pointer to one or an `sql.Null` of one binds as its text and reads back from it on MySQL, MariaDB, SQLite and SQL Server, where no driver converts it, as pgx does on PostgreSQL; the zero value is `NULL` on all five (decision 255).
 - A named byte slice, such as `json.RawMessage`, a pointer to one or an `sql.Null` of one, reads text as its bytes, and `NULL` as nil, as a `[]byte` does.
 - A `float64`, `*float64` or `sql.Null[float64]` reads an interval as its nanoseconds, so `Avg`, `AvgOf` and `AvgRelated` of a `time.Duration` give nanoseconds from an `interval` column, whose `AVG` is an interval, as they do from an integer one.
 - A map with string keys reads JSON with `json.Number` for the numbers in its interfaces, as `ant.JSON` does, so a large integer keeps its digits.
