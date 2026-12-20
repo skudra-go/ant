@@ -62,7 +62,7 @@ type builder struct {
 	ignored      []string   // global filters switched off
 	ignoreAll    bool
 	filtered     bool // has a condition that can exclude rows
-	unfiltered   bool // Unfiltered was called
+	allRows      bool // AllRows was called
 	err          error
 	fromKey      bool // selects the model's stored key, which finds the rows to write
 	fromFiltered bool // has a condition that can exclude rows

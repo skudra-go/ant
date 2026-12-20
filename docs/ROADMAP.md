@@ -237,7 +237,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Column-level projection API that prunes the `SELECT` list: `ant.Into`, `ant.IntoExpr`
 - [x] Omit columns: `q.Omit(&Users.Bio)`
 - [x] Distinct: `q.Distinct()`
-- [x] Aggregates: `q.Count(ctx)`, `ant.SumOf(ctx, q, &Posts.Views)`, `AvgOf`, `MinOf`, `MaxOf`
+- [x] Aggregates: `q.Count(ctx)`, `ant.SumOf(ctx, q, &Posts.Views)`, `AvgOf`, `MinOf`, `MaxOf`, and `CountOf` for the rows with a value
 - [x] Exists: `q.Exists(ctx)`, `q.DoesNotExist(ctx)`
 - [x] Single column values: `ant.Pluck(ctx, q, &Users.Name)`
 - [x] Group by: `q.GroupBy(&Posts.UserID)`, `ant.Then(g, &Posts.Kind)`, `q.GroupByExpr(e)`
@@ -298,7 +298,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Bulk update: `q.Update(ctx, ant.Set(&Posts.Published, true))`
 - [x] Bulk delete: `q.Delete(ctx)`
 - [x] Rows affected returned from bulk operations
-- [x] Block update and delete with no condition: `ant.ErrNoCondition`, overridden by `q.Unfiltered()`
+- [x] Block update and delete with no condition: `ant.ErrNoCondition`, overridden by `q.AllRows()`
 - [x] Delete by primary key: `db.Users.DeleteByID(ctx, id)`
 - [x] Refresh a loaded entity: `db.Users.Reload(ctx, u)`
 - [x] Graph insert: `db.Users.Insert(ctx, alice)` inserts `alice.Posts`
@@ -422,7 +422,8 @@ The work keeps to these. A change that breaks one needs a decision.
   - Skipped: This is how Eloquent presets values on a new model. In Go it is a constructor function.
 - [x] Model hooks: optional `BeforeInsert`, `AfterInsert`, `BeforeUpdate`, `AfterUpdate`, `BeforeDelete`, `AfterDelete`, `AfterLoad`
 - [x] Hook context and error cancellation
-- [x] Validation hook: optional `Validate(ctx) error`, run on every insert and update
+- [x] Validation hook: optional `Validate(ctx) error`, run on every insert and update of entities, `InsertMany` and `UpdateMany` included
+- [x] Skip validation and keep the hooks: `ant.WithoutValidation(ctx)`
 - [x] Hook after eager loading: optional `AfterInclude`
 - [x] Skip hooks: `ant.WithoutHooks(ctx)`
 - [x] Observers: `ant.Observe(db, ant.Observer[User]{...})`

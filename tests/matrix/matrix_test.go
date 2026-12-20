@@ -471,7 +471,7 @@ func combination(t *testing.T, db *MatrixDB, w *world, src source, c condition, 
 		return nil
 	})
 
-	// A write without a condition anywhere needs Unfiltered.
+	// A write without a condition anywhere needs AllRows.
 	guarded := (c.cond == nil || c.all) && !src.filtered
 
 	// SQL Server allows WITH only at the start of a statement, so a write on a

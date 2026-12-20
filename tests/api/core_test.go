@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -55,6 +56,63 @@ func TestCoreAPIUnchanged(t *testing.T) {
 		"these lines of the core API (tests/api/testdata/core.txt) are gone or changed.\n"+
 			"Decision 230: the core API changes only by addition until v2.\n"+
 			"Restore them, or keep the old name working with a // Deprecated: comment pointing to its successor.\n\n%s",
+		strings.Join(missing, "\n"),
+	)
+}
+
+// name matches an identifier of the root package, and passes over one of another
+// package, such as dialect.Dialect, and over the name a method is declared by.
+var name = regexp.MustCompile(`(^|[^.\w])([A-Z]\w*)`)
+
+// TestCoreAPIIsComplete fails when a core line uses a type of the root package
+// that core.txt does not hold: a program can't call a frozen method with a type
+// that may still be renamed (#561). It checks a struct's fields too, so a frozen
+// Page is one whose Items and Total stay.
+func TestCoreAPIIsComplete(t *testing.T) {
+	core := readCore(t)
+	types, fieldsOf := map[string]bool{}, map[string][]string{}
+
+	for _, line := range declarations(t, filepath.Join("..", ".."), ".") {
+		if typ, ok := strings.CutPrefix(line, "ant: type "); ok {
+			types[typ] = true
+		}
+
+		if field, ok := strings.CutPrefix(line, "ant: field "); ok {
+			owner, _, _ := strings.Cut(field, ".")
+			fieldsOf[owner] = append(fieldsOf[owner], line)
+		}
+	}
+
+	require.NotEmpty(t, types)
+
+	var missing []string
+
+	need := func(want, by string) {
+		if entry := want + "    (needed by " + by + ")"; !slices.Contains(core, want) {
+			missing = append(missing, entry)
+		}
+	}
+
+	for _, line := range core {
+		signature := strings.TrimPrefix(line, "ant: ")
+
+		for _, found := range name.FindAllStringSubmatch(signature, -1) {
+			if types[found[2]] {
+				need("ant: type "+found[2], line)
+			}
+		}
+
+		if typ, ok := strings.CutPrefix(line, "ant: type "); ok {
+			for _, field := range fieldsOf[typ] {
+				need(field, line)
+			}
+		}
+	}
+
+	require.Empty(
+		t,
+		missing,
+		"tests/api/testdata/core.txt freezes lines that use these, and not these themselves:\n\n%s",
 		strings.Join(missing, "\n"),
 	)
 }

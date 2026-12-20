@@ -72,6 +72,39 @@ func TestFieldRules(t *testing.T) {
 			require.NoError(t, db.SaveChanges(ctx))
 		})
 
+		t.Run("bulk writes are checked before they are sent", func(t *testing.T) {
+			ada := db.Signups.Where(ant.Eq(&Signups.Name, "Ada"))
+
+			_, err := ada.Update(ctx, ant.Set(&Signups.Age, 999))
+			require.ErrorContains(t, err, "Age")
+
+			rows := []*Signup{
+				{Name: "Bob", Email: "b@example.com"},
+				{Name: "", Email: "c@example.com"},
+			}
+			_, err = db.Signups.InsertMany(ctx, rows)
+			require.ErrorIs(t, err, validate.ErrRequired)
+			require.ErrorContains(t, err, "entity 2 of 2")
+
+			row, err := ada.NoTracking().First(ctx)
+			require.NoError(t, err)
+
+			row.Age = -1
+			_, err = db.Signups.UpdateMany(ctx, []*Signup{row}, ant.F(&Signups.Age))
+			require.ErrorContains(t, err, "Age")
+
+			n, err := db.Signups.Count(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n, "none of the rows went in")
+		})
+
+		t.Run("ant.WithoutValidation skips them, for a backfill", func(t *testing.T) {
+			n, err := db.Signups.Where(ant.Eq(&Signups.Name, "Ada")).
+				Update(ant.WithoutValidation(ctx), ant.Set(&Signups.Age, 200))
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+		})
+
 		t.Run("ant.WithoutHooks skips them, as seeding wants", func(t *testing.T) {
 			require.NoError(
 				t,
