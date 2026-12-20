@@ -3,6 +3,7 @@ package developer_tooling
 import (
 	"bytes"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,9 +85,19 @@ func TestLogging(t *testing.T) {
 				target,
 				ant.WithLogger(logger, ant.SlowThreshold(time.Nanosecond)),
 			)
-			_, err := db.Users.All(ctx)
-			require.NoError(t, err)
-			require.Contains(t, out.String(), "level=WARN")
+
+			// A statement can take less than one tick of the clock on Windows, and
+			// then no time at all, so run it until one takes some.
+			for range 10_000 {
+				_, err := db.Users.All(ctx)
+				require.NoError(t, err)
+
+				if strings.Contains(out.String(), "level=WARN") {
+					return
+				}
+			}
+
+			t.Fatal("no statement logged at warning")
 		})
 	})
 }

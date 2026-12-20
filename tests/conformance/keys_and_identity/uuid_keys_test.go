@@ -102,6 +102,7 @@ type GuidShelf struct {
 func (GuidShelf) Configure(b *ant.ModelBuilder[GuidShelf]) {
 	b.Table("guid_shelves")
 	ant.GenerateKey(b, &GuidShelves.ID, uuid.New)
+
 	b.ManyToMany(&GuidShelves.Genres).
 		Through("guid_shelf_genres").
 		PivotColumns("shelf_id", "genre_id")

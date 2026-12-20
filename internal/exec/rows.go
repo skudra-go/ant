@@ -22,7 +22,12 @@ type statementRows struct {
 }
 
 func (c *Config) named(rows Rows, query string) Rows {
-	return &statementRows{Rows: rows, sql: query, detailed: c.Detailed, swaps: c.SwapsGUIDs}
+	return &statementRows{
+		Rows:     rows,
+		sql:      query,
+		detailed: c.Detailed,
+		swaps:    c.SwapsGUIDs,
+	}
 }
 
 func (r *statementRows) Err() error {
@@ -101,10 +106,22 @@ type guidDest struct{ dst any }
 func (g guidDest) Scan(src any) error {
 	if b, ok := src.([]byte); ok && len(b) == 16 {
 		src = []byte{
-			b[3], b[2], b[1], b[0],
-			b[5], b[4],
-			b[7], b[6],
-			b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15],
+			b[3],
+			b[2],
+			b[1],
+			b[0],
+			b[5],
+			b[4],
+			b[7],
+			b[6],
+			b[8],
+			b[9],
+			b[10],
+			b[11],
+			b[12],
+			b[13],
+			b[14],
+			b[15],
 		}
 	}
 

@@ -355,6 +355,8 @@ func TestDecimalsBindOnlyWhenExact(t *testing.T) {
 			sql.Null[decimal.Decimal]{V: d, Valid: true},
 			&sql.Null[decimal.Decimal]{V: d, Valid: true},
 			sql.Null[*decimal.Decimal]{V: &d, Valid: true},
+			sql.Null[**decimal.Decimal]{V: new(&d), Valid: true},
+			sql.Null[any]{V: d, Valid: true},
 		} {
 			arg := dialect.Arg(Dialect, v)
 

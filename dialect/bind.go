@@ -459,8 +459,12 @@ func holdsTime(v reflect.Value, tr *trail) bool {
 }
 
 // pointsToTime reports whether t is a time or a pointer, however deep, to one.
-// A pointer type may point to itself, as type loop *loop does.
-func pointsToTime(t reflect.Type) bool {
+func pointsToTime(t reflect.Type) bool { return pointee(t) == timeType }
+
+// pointee returns the type at the end of a pointer type, however deep, and t
+// itself when it is none. A pointer type may point to itself, as type loop *loop
+// does, and has no end: it gives a pointer type.
+func pointee(t reflect.Type) reflect.Type {
 	var seen []reflect.Type
 
 	for t.Kind() == reflect.Pointer && !slices.Contains(seen, t) {
@@ -468,7 +472,7 @@ func pointsToTime(t reflect.Type) bool {
 		t = t.Elem()
 	}
 
-	return t == timeType
+	return t
 }
 
 func bindNamed(d Dialect, query string, named map[string]any) (string, []any, error) {

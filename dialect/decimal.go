@@ -29,13 +29,9 @@ const shopspring = "github.com/shopspring/decimal"
 // digits significant digits. SQLite stores such a value in a NUMERIC column
 // as an 8-byte float, and gave it back rounded, with no error (#460).
 func exactDecimal(v any, digits int) any {
-	rv := reflect.ValueOf(v)
-	if rv.Kind() == reflect.Pointer {
-		if rv.IsNil() {
-			return v
-		}
-
-		rv = rv.Elem()
+	rv := pointedAt(reflect.ValueOf(v))
+	if !rv.IsValid() {
+		return v
 	}
 
 	// An sql.Null passes its value on as it is, and a NULL one has none.
@@ -44,10 +40,9 @@ func exactDecimal(v any, digits int) any {
 			return v
 		}
 
-		rv = rv.FieldByName("V")
-
-		for rv.Kind() == reflect.Pointer && !rv.IsNil() {
-			rv = rv.Elem()
+		rv = pointedAt(rv.FieldByName("V"))
+		if !rv.IsValid() {
+			return v
 		}
 	}
 
@@ -83,6 +78,28 @@ func exactDecimal(v any, digits int) any {
 	}
 
 	return v
+}
+
+// pointedAt follows an interface and then pointers to the value at their end. It
+// returns the zero Value at a nil one, and for a pointer type with no end.
+func pointedAt(rv reflect.Value) reflect.Value {
+	if rv.Kind() == reflect.Interface {
+		rv = rv.Elem()
+	}
+
+	if !rv.IsValid() || pointee(rv.Type()).Kind() == reflect.Pointer {
+		return reflect.Value{}
+	}
+
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return reflect.Value{}
+		}
+
+		rv = rv.Elem()
+	}
+
+	return rv
 }
 
 // significant returns how many significant digits the decimal text has, or 0
