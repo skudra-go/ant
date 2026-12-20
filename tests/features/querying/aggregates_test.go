@@ -88,6 +88,12 @@ func TestAggregates(t *testing.T) {
 			require.Equal(t, "Carol", last)
 		})
 
+		t.Run("CountOf counts the rows with a value", func(t *testing.T) {
+			n, err := ant.CountOf(ctx, db.Users.Query(), &Users.Bio)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+		})
+
 		t.Run("Pluck reads one column", func(t *testing.T) {
 			names, err := ant.Pluck(ctx, db.Users.OrderBy(&Users.Name), &Users.Name)
 			require.NoError(t, err)

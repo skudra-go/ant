@@ -3,6 +3,7 @@ package dialect
 import (
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -28,7 +29,8 @@ import (
 // comments, and dollar quotes is left alone, as are operators like @>.
 //
 // On a database whose columns keep no zone, times among the bound values are put
-// in UTC, after lists are expanded, so each element is.
+// in UTC, after lists are expanded, so each element is, and each value is bound
+// as Render binds it.
 func Bind(d Dialect, query string, args []any) (string, []any, error) {
 	text, bound, err := bind(d, query, args)
 	if err != nil || len(bound) == 0 {
@@ -37,16 +39,10 @@ func Bind(d Dialect, query string, args []any) (string, []any, error) {
 
 	out := make([]any, len(bound))
 
+	s := SyntaxOf(d)
+
 	for i, a := range bound {
-		out[i] = addressed(unnameSlice(a))
-
-		if SyntaxOf(d).BindInt8AsInt64 {
-			out[i] = coerceInt8Kind(out[i])
-		}
-
-		if SyntaxOf(d).UTCTimes {
-			out[i] = utc(out[i])
-		}
+		out[i] = boundValue(s, a)
 	}
 
 	return text, out, nil
@@ -90,6 +86,105 @@ func coerceInt8Kind(v any) any {
 	}
 
 	return v
+}
+
+// typedBytes returns a value that holds bytes as SQL Server's column for its type
+// takes it: a string for a json.RawMessage, or another type of bytes whose
+// ColumnType is not binary, and a binary NULL for a NULL of binary. It looks
+// through pointers, an sql.Null and a secret, and returns any other value as it
+// is.
+func typedBytes(v any) any {
+	if secret, ok := v.(qb.Secret); ok {
+		return qb.Secret{V: typedBytes(secret.V)}
+	}
+
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return v
+	}
+
+	t := pointee(rv.Type())
+	null := t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[")
+
+	if null {
+		f, _ := t.FieldByName("V")
+		t = pointee(f.Type)
+	}
+
+	// A pointer type with no end holds nothing.
+	if t.Kind() == reflect.Pointer {
+		return v
+	}
+
+	in := columnOf(t)
+	if in == otherColumn {
+		return v
+	}
+
+	binary := in == binaryColumn
+
+	rv = pointedAt(rv)
+	if rv.IsValid() && null {
+		if rv.FieldByName("Valid").Bool() {
+			rv = pointedAt(rv.FieldByName("V"))
+		} else {
+			rv = reflect.Value{}
+		}
+	}
+
+	stored := rv.IsValid() && !(rv.Kind() == reflect.Slice && rv.IsNil())
+
+	switch {
+	case !stored && binary:
+		return []byte(nil)
+	case !stored || binary:
+		return v
+	case rv.Kind() != reflect.Slice || reflect.PointerTo(t).Implements(valuerType):
+		return v // it says itself what it stores
+	}
+
+	return string(rv.Bytes())
+}
+
+// byteColumn is what SQL Server stores a Go type in, as far as typedBytes asks.
+type byteColumn int
+
+const (
+	otherColumn  byteColumn = iota // a type that is not bytes
+	binaryColumn                   // varbinary
+	textColumn                     // text, for a type of bytes
+)
+
+var byteColumns sync.Map // reflect.Type -> byteColumn
+
+func columnOf(t reflect.Type) byteColumn {
+	if known, ok := byteColumns.Load(t); ok {
+		return known.(byteColumn)
+	}
+
+	in := otherColumn
+
+	switch {
+	case t == reflect.TypeFor[json.RawMessage]():
+		in = textColumn
+	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
+		in = binaryColumn
+	}
+
+	if typed, ok := reflect.New(t).Interface().(interface{ ColumnType(dialect string) string }); ok {
+		binary := strings.Contains(strings.ToLower(typed.ColumnType("sqlserver")), "binary")
+
+		switch {
+		case binary:
+			in = binaryColumn
+		case in == binaryColumn:
+			in = textColumn
+		}
+	}
+
+	byteColumns.Store(t, in)
+
+	return in
 }
 
 // addressed passes v by pointer when only its pointer converts itself, as a
@@ -464,8 +559,12 @@ func holdsTime(v reflect.Value, tr *trail) bool {
 }
 
 // pointsToTime reports whether t is a time or a pointer, however deep, to one.
-// A pointer type may point to itself, as type loop *loop does.
-func pointsToTime(t reflect.Type) bool {
+func pointsToTime(t reflect.Type) bool { return pointee(t) == timeType }
+
+// pointee returns the type at the end of a pointer type, however deep, and t
+// itself when it is none. A pointer type may point to itself, as type loop *loop
+// does, and has no end: it gives a pointer type.
+func pointee(t reflect.Type) reflect.Type {
 	var seen []reflect.Type
 
 	for t.Kind() == reflect.Pointer && !slices.Contains(seen, t) {
@@ -473,7 +572,7 @@ func pointsToTime(t reflect.Type) bool {
 		t = t.Elem()
 	}
 
-	return t == timeType
+	return t
 }
 
 func bindNamed(d Dialect, query string, named map[string]any) (string, []any, error) {

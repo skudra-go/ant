@@ -561,6 +561,7 @@ func columns(i *schema.Index) []string {
 // hold NULL; a bool's default is 1 or 0; a unique index on plain columns is a
 // unique constraint; the B-tree and hash methods, which InnoDB both builds as a
 // B-tree, are the default; and MariaDB's generated columns can hold NULL.
+// Expressions are read back from the server, which spells them its own way.
 func (p parts) Canonical(
 	ctx context.Context,
 	d *schema.Dialect,
@@ -572,6 +573,7 @@ func (p parts) Canonical(
 	for _, t := range out.Tables {
 		for _, c := range t.Columns {
 			c.Type = typeName(c.Type)
+			c.Default = timestampDefault(c.Type, c.Default)
 
 			if c.Identity {
 				c.Nullable = false
@@ -626,6 +628,10 @@ func (p parts) Canonical(
 		}
 
 		t.Indexes = indexes
+
+		if err := p.spelled(ctx, d, conn, t); err != nil {
+			return nil, err
+		}
 	}
 
 	out.Sort()

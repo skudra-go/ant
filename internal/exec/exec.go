@@ -16,6 +16,7 @@ type Rows interface {
 	Close() error
 	Err() error
 	Columns() ([]string, error)
+	ColumnTypes() ([]*sql.ColumnType, error)
 }
 
 // Executor is the part of *sql.DB, *sql.Tx, and *sql.Conn that ant uses to

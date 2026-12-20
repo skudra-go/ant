@@ -18,8 +18,7 @@ type Moment struct {
 	Maybe     *time.Time
 	NullAt    sql.Null[time.Time]
 	Legacy    sql.NullTime
-	Ats       []time.Time
-	Stamped   time.Time `ant:"default"` // filled by the database, read back on insert
+	Stamped   time.Time `ant:"default=(CURRENT_TIMESTAMP)"` // filled by the database, read back on insert
 	DeletedAt ant.DeletedAt
 }
 
@@ -38,7 +37,6 @@ const momentsDDL = `CREATE TABLE moments (
 	maybe TIMESTAMPTZ,
 	null_at TIMESTAMPTZ,
 	legacy TIMESTAMPTZ,
-	ats TIMESTAMPTZ[] NOT NULL,
 	stamped TIMESTAMPTZ NOT NULL DEFAULT now(),
 	deleted_at TIMESTAMPTZ)`
 
@@ -62,7 +60,6 @@ func TestTimesReadBackInUTC(t *testing.T) {
 			Maybe:  &at,
 			NullAt: sql.Null[time.Time]{V: at, Valid: true},
 			Legacy: sql.NullTime{Time: at, Valid: true},
-			Ats:    []time.Time{at, at.Add(time.Hour)},
 		}
 		require.NoError(t, db.Moments.Insert(ctx, row))
 		inUTC(t, "a time the insert read back", row.Stamped)
@@ -73,12 +70,6 @@ func TestTimesReadBackInUTC(t *testing.T) {
 		inUTC(t, "a pointer's time", *back.Maybe)
 		inUTC(t, "an sql.Null's time", back.NullAt.V)
 		inUTC(t, "an sql.NullTime's time", back.Legacy.Time)
-		require.Equal(t, row.Ats, back.Ats)
-
-		for _, one := range back.Ats {
-			inUTC(t, "each time of a slice", one)
-		}
-
 		inUTC(t, "a time set by the database", back.Stamped)
 
 		require.NoError(t, db.Moments.DeleteByID(ctx, row.ID))
@@ -113,12 +104,54 @@ func TestTimesReadBackInUTC(t *testing.T) {
 	})
 }
 
+// Span holds an array of times, which only PostgreSQL has a column for.
+type Span struct {
+	ID  int64
+	Ats []time.Time
+}
+
+// SpansDB holds it.
+type SpansDB struct {
+	ant.Context
+	Spans ant.Table[Span]
+}
+
+// A slice of times comes back in UTC too.
+func TestTimeSliceReadsBackInUTC(t *testing.T) {
+	fixture.Postgres(
+		t,
+		"a TIMESTAMPTZ[] column; the other databases take no slice of times (docs/databases.md, Values the drivers cannot take)",
+		func(t *testing.T, target fixture.Target) {
+			at := time.Date(2026, 11, 14, 23, 29, 49, 978013000, time.UTC)
+
+			db := fixture.OpenWith[SpansDB](
+				t,
+				target,
+				`CREATE TABLE spans (id BIGSERIAL PRIMARY KEY, ats TIMESTAMPTZ[] NOT NULL)`,
+			)
+
+			ctx := t.Context()
+
+			row := &Span{Ats: []time.Time{at, at.Add(time.Hour)}}
+			require.NoError(t, db.Spans.Insert(ctx, row))
+
+			back, err := db.Spans.NoTracking().Find(ctx, row.ID)
+			require.NoError(t, err)
+			require.Equal(t, row.Ats, back.Ats)
+
+			for _, one := range back.Ats {
+				require.Equal(t, time.UTC, one.Location(), "each time of a slice is held in UTC")
+			}
+		},
+	)
+}
+
 func TestNullableTimeAggregatesReadBackInUTC(t *testing.T) {
 	at := time.Date(2026, 11, 14, 23, 29, 49, 978013000, time.UTC)
 
 	fixture.RunWith(t, momentsDDL, func(t *testing.T, db *MomentsDB) {
 		ctx := t.Context()
-		row := &Moment{At: at, Maybe: &at, Ats: []time.Time{at}}
+		row := &Moment{At: at, Maybe: &at}
 		require.NoError(t, db.Moments.Insert(ctx, row))
 
 		latest, err := ant.MaxOf(ctx, db.Moments.Query(), &Moments.Maybe)
@@ -171,6 +204,13 @@ type Stamp struct {
 	ID int64
 	At time.Time
 }
+
+// Configure lets the table hold the NULL the test writes, which the field's
+// type cannot read.
+func (Stamp) Configure(b *ant.ModelBuilder[Stamp]) { b.Column(&StampFields.At).Nullable() }
+
+// StampFields is Stamp's probe.
+var StampFields = ant.Fields[Stamp]()
 
 // StampsDB holds it.
 type StampsDB struct {

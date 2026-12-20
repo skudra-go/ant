@@ -324,7 +324,8 @@ func (parts) Statements(d *schema.Dialect, change schema.Change) ([]string, erro
 		return nil, unsupported(
 			"partitions, so table " + c.Table.String() + " cannot be partitioned",
 		)
-	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.DropEnum:
+	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.RebuildEnum,
+		schema.DropEnum:
 		return nil, unsupported("enum types: an enum is text with a CHECK")
 	case schema.CreateSequence, schema.AlterSequence, schema.DropSequence:
 		return nil, unsupported("sequences")
@@ -664,6 +665,8 @@ func rebuild(d *schema.Dialect, r schema.RebuildTable) ([]string, error) {
 		)
 	}
 
+	out = append(out, keepsGuard(r.From, made.Name)...)
+
 	out = append(
 		out,
 		"DROP TABLE "+oldName,
@@ -684,6 +687,44 @@ func rebuild(d *schema.Dialect, r schema.RebuildTable) ([]string, error) {
 	}
 
 	return append(pre, out...), nil
+}
+
+// guardTable holds, for a moment, what a rebuild would lose. Its check fails
+// on any row, so the migration stops, and rolls back, before the old table is
+// dropped.
+const guardTable = "ant_rebuild_guard"
+
+// keepsGuard returns the statements that stop a rebuild of from, whose new
+// table is made, if the old table has what the models do not describe and the
+// new one would not get: a trigger, an index the models do not have, or STRICT
+// or WITHOUT ROWID that the new table's CREATE does not repeat. The migration
+// file is written without a database, so it cannot make them again; dropped
+// silently, they were gone, and drift did not see it (#470). To pass, the file
+// drops them before the rebuild and makes them again after it, and adds the
+// option to the CREATE TABLE above.
+func keepsGuard(from *schema.Table, made string) []string {
+	known := []string{literal(guardTable)}
+
+	for _, i := range from.Indexes {
+		known = append(known, literal(i.Name))
+	}
+
+	table, rebuilt := literal(from.Name), literal(made)
+
+	return []string{
+		"CREATE TEMP TABLE IF NOT EXISTS " + guardTable + " (lost text CONSTRAINT " +
+			`"the rebuilt table would lose a trigger, an index the models do not have, or STRICT or WITHOUT ROWID: ` +
+			`drop them before the rebuild and make them again after it, or add the option to its CREATE TABLE" ` +
+			"CHECK (lost IS NULL))",
+		"INSERT INTO temp." + guardTable + " (lost) " +
+			"SELECT type || ' ' || name FROM sqlite_master WHERE tbl_name = " + table +
+			" AND type IN ('trigger', 'index') AND sql IS NOT NULL AND name NOT IN (" + strings.Join(known, ", ") + ")" +
+			" UNION ALL SELECT 'table options' FROM pragma_table_list AS was, pragma_table_list AS now" +
+			" WHERE was.schema = 'main' AND was.name = " + table +
+			" AND now.schema = 'main' AND now.name = " + rebuilt +
+			" AND (was.strict <> now.strict OR was.wr <> now.wr)",
+		"DROP TABLE temp." + guardTable,
+	}
 }
 
 // deferredAddColumns returns every DeferNotNull AddColumn among the changes a

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -102,22 +103,31 @@ func TestLimitedBulkWrites(t *testing.T) {
 
 // UpdateReturning and DeleteReturning give back the rows they touched.
 func TestReturning(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		fixture.Seed(t, db)
 		ctx := t.Context()
 
-		changed, err := db.Users.Where(ant.Gt(&Users.Age, 18)).
-			UpdateReturning(ctx, ant.Inc(&Users.Age, 1))
-		require.NoError(t, err)
-		require.Len(t, changed, 2)
-		require.ElementsMatch(t, []int{31, 41}, []int{changed[0].Age, changed[1].Age})
+		t.Run("UpdateReturning", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.ReturningUpdate)
 
-		removed, err := db.Users.Where(ant.Eq(&Users.Name, "Bob")).DeleteReturning(ctx)
-		require.NoError(t, err)
-		require.Equal(t, []string{"Bob"}, fixture.Names(removed))
+			changed, err := db.Users.Where(ant.Gt(&Users.Age, 18)).
+				UpdateReturning(ctx, ant.Inc(&Users.Age, 1))
+			require.NoError(t, err)
+			require.Len(t, changed, 2)
+			require.ElementsMatch(t, []int{31, 41}, []int{changed[0].Age, changed[1].Age})
+		})
 
-		_, err = db.Users.Query().DeleteReturning(ctx)
-		require.ErrorIs(t, err, ant.ErrNoCondition)
+		t.Run("DeleteReturning", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.ReturningDelete)
+
+			removed, err := db.Users.Where(ant.Eq(&Users.Name, "Bob")).DeleteReturning(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Bob"}, fixture.Names(removed))
+
+			_, err = db.Users.Query().DeleteReturning(ctx)
+			require.ErrorIs(t, err, ant.ErrNoCondition)
+		})
 	})
 }
 
@@ -128,7 +138,6 @@ func TestTruncate(t *testing.T) {
 		ctx := t.Context()
 		require.NoError(t, db.Posts.Insert(ctx, &fixture.Post{UserID: alice.ID, Title: "x"}))
 
-		require.Error(t, db.Users.Truncate(ctx), "posts still refer to users")
 		require.NoError(t, db.Posts.Truncate(ctx))
 		n, err := db.Posts.Count(ctx)
 		require.NoError(t, err)

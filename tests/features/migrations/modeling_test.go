@@ -144,9 +144,14 @@ func TestEnumsSequencesAndComments(t *testing.T) {
 			require.Contains(t, must[Ticket2DB](p, "drift"), "No drift")
 		})
 
-		t.Run("removing a value needs a person, and diff says so", func(t *testing.T) {
-			out := must[Ticket3DB](p, "diff", "remove_closed", "--dry-run")
-			require.Contains(t, out, "PostgreSQL cannot remove value closed")
+		t.Run("removing a value makes the type again", func(t *testing.T) {
+			out := must[Ticket3DB](p, "diff", "remove_closed")
+			require.Contains(t, out, "rebuild enum ticket_status without closed")
+			require.Contains(t, out, "fails if a row still holds closed in tickets.status")
+
+			must[Ticket3DB](p, "up")
+			require.Contains(t, must[Ticket3DB](p, "drift"), "No drift")
+			require.Equal(t, "open", scalar[string](p, "SELECT status::text FROM tickets"))
 		})
 	})
 }

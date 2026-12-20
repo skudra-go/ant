@@ -80,6 +80,11 @@ func (t *tool) plan(ctx context.Context, renames []string) (*schema.Plan, *schem
 
 // compose names a new migration.
 func (t *tool) compose(c *catalog, name, text string) (Migration, error) {
+	return t.composeAt(c, name, text, time.Now())
+}
+
+// composeAt is compose for a file written at a given time, which a name may say.
+func (t *tool) composeAt(c *catalog, name, text string, now time.Time) (Migration, error) {
 	cleaned := slug(name)
 	if cleaned == "" {
 		return Migration{}, fmt.Errorf(
@@ -88,7 +93,7 @@ func (t *tool) compose(c *catalog, name, text string) (Migration, error) {
 		)
 	}
 
-	file := t.config.Name(Next{Version: nextVersion(c.versioned), Name: cleaned, Time: time.Now()})
+	file := t.config.Name(Next{Version: nextVersion(c.versioned), Name: cleaned, Time: now})
 
 	version, label, ok := t.config.Parse(file)
 	if !ok {
@@ -147,54 +152,164 @@ func (t *tool) diff(ctx context.Context, name string, renames []string, empty, d
 		return err
 	}
 
-	text, err := t.config.Render(plan, t.d)
-	if err != nil {
-		return err
-	}
-
-	m, err := t.compose(c, name, text)
+	files, err := t.files(c, name, plan)
 	if err != nil {
 		return err
 	}
 
 	if dry {
-		fmt.Fprint(t.config.Out, text)
+		for i, f := range files {
+			if len(files) > 1 {
+				fmt.Fprintf(t.config.Out, "-- File %d of %d: %s\n", i+1, len(files), f.File)
+			}
+
+			fmt.Fprint(t.config.Out, f.SQL)
+
+			if i < len(files)-1 {
+				fmt.Fprintln(t.config.Out)
+			}
+		}
 
 		return nil
 	}
 
-	target.Latest = m.ID()
+	target.Latest = files[len(files)-1].ID()
 
 	data, err := target.Encode()
 	if err != nil {
 		return err
 	}
 
-	if err := store.Save(ctx, m); err != nil {
-		return err
+	for _, f := range files {
+		if err := store.Save(ctx, f.Migration); err != nil {
+			return err
+		}
 	}
 
 	if err := store.SaveSnapshot(ctx, data); err != nil {
 		return err
 	}
 
-	t.say("Wrote %s", t.location(m))
+	for _, f := range files {
+		t.say("Wrote %s", t.location(f.Migration))
 
-	for _, change := range plan.Changes {
-		t.say("  %s", change)
+		for _, change := range f.plan.Changes {
+			t.say("  %s", change)
+		}
 	}
 
-	for _, warning := range plan.Warnings() {
-		t.say("Warning: %s", warning)
+	for _, f := range files {
+		for _, change := range f.plan.Changes {
+			if warning := t.d.Warning(change); warning != "" {
+				t.say("Warning: %s", warning)
+			}
+		}
+
+		for _, hint := range f.plan.Hints {
+			t.say("Possible rename: %s. The file says how to keep the data.", hint)
+		}
 	}
 
-	for _, hint := range plan.Hints {
-		t.say("Possible rename: %s. The file says how to keep the data.", hint)
+	if len(files) > 1 {
+		t.say(
+			"Some of these cannot run in one transaction with the rest, so they have files of their own.",
+		)
+
+		t.say("Review them, then apply them with: up")
+
+		return nil
 	}
 
 	t.say("Review it, then apply it with: up")
 
 	return nil
+}
+
+// planned is a migration to write, and the changes it makes.
+type planned struct {
+	Migration
+
+	plan *schema.Plan
+}
+
+// files writes a plan as the migrations it needs: one, unless some of its
+// changes refuse the transaction the others need.
+func (t *tool) files(c *catalog, name string, plan *schema.Plan) ([]planned, error) {
+	parts, err := plan.Split(t.d)
+	if err != nil {
+		return nil, err
+	}
+
+	out, err := t.render(c, name, parts)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := 1; i < len(out); i++ {
+		// Config.Name gave the files no order of their own, as one that names
+		// them by the day does, so they stay together.
+		if compareVersions(out[i].Version, out[i-1].Version) <= 0 {
+			return t.render(c, name, []*schema.Plan{plan})
+		}
+	}
+
+	return out, nil
+}
+
+// render writes each part of a plan as a migration, one after the other.
+func (t *tool) render(c *catalog, name string, parts []*schema.Plan) ([]planned, error) {
+	now := time.Now()
+
+	var out []planned
+
+	for i, part := range parts {
+		text, err := t.config.Render(part, t.d)
+		if err != nil {
+			return nil, err
+		}
+
+		// A name by time needs a time of its own for each file.
+		m, err := t.composeAt(
+			c,
+			partName(name, parts, i),
+			text,
+			now.Add(time.Duration(i)*time.Second),
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, planned{Migration: m, plan: part})
+
+		next := *c
+		next.versioned = append(slices.Clone(c.versioned), m)
+		c = &next
+	}
+
+	return out, nil
+}
+
+// partName names file i of the parts of a plan: the main one has the name
+// given, and the others say what they are for.
+func partName(name string, parts []*schema.Plan, i int) string {
+	switch {
+	case len(parts) == 1:
+		return name
+	case parts[i].Online():
+		return name + "_indexes"
+	case i == 0 && addsValue(parts[i]):
+		return name + "_values"
+	}
+
+	return name
+}
+
+func addsValue(p *schema.Plan) bool {
+	return slices.ContainsFunc(p.Changes, func(c schema.Change) bool {
+		_, ok := c.(schema.AddEnumValue)
+
+		return ok
+	})
 }
 
 // nothingToRun moves the snapshot alone, and reports true, for a plan whose
@@ -400,6 +515,7 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 	}
 
 	body, roles := withoutRoles(t.d, withoutMetaCommands(string(data)))
+	body, drops := withoutDrops(t.d, body)
 	text := fmt.Sprintf(
 		"-- The schema as it was when this project adopted ant, from %s.\n\n%s",
 		schema.Comment(filepath.Base(file)),
@@ -443,6 +559,15 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 		)
 	}
 
+	if drops > 0 {
+		t.say(
+			"Left out %d statements that drop tables, views or databases (DROP TABLE, DROP VIEW, DROP DATABASE): "+
+				"running them on a database that already has the schema would empty its tables. "+
+				"mysqldump and mariadb-dump write them unless given --skip-add-drop-table; pg_dump needs no flag.",
+			drops,
+		)
+	}
+
 	t.say(
 		"New databases run that file. On each database that already has this schema, run: baseline %s",
 		m.Version,
@@ -458,44 +583,159 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 // statement of the script goes, so one inside a function's body stays. It
 // returns how many it removed.
 func withoutRoles(d *schema.Dialect, text string) (string, int) {
-	names := func(statement string) bool {
+	return withoutStatements(d, text, func(statement string) bool {
 		upper := strings.ToUpper(statement)
 
 		return strings.HasPrefix(upper, "ALTER ") && strings.Contains(upper, " OWNER TO ") ||
 			strings.HasPrefix(upper, "GRANT ") ||
 			strings.HasPrefix(upper, "REVOKE ") ||
 			strings.HasPrefix(upper, "ALTER DEFAULT PRIVILEGES ")
-	}
+	})
+}
 
-	roles := map[string]bool{}
+// withoutDrops removes the statements that drop tables, views or databases. A
+// baseline runs on databases that already have the schema, so a DROP would empty
+// their tables: mysqldump and mariadb-dump write one before each table unless
+// told not to. A DROP the script repeats stays: those dumps make a placeholder
+// for each view first, and drop that one to make the view. It returns how many
+// it removed.
+func withoutDrops(d *schema.Dialect, text string) (string, int) {
+	seen := map[string]bool{}
 
-	for _, statement := range d.Runner.Split(d, text) {
-		// Split keeps the comments before a statement with it.
-		lines := strings.Split(statement, "\n")
-		last := strings.TrimSpace(lines[len(lines)-1])
+	return withoutStatements(d, text, func(statement string) bool {
+		upper := strings.ToUpper(statement)
 
-		if names(last) {
-			roles[last] = true
+		if !strings.HasPrefix(upper, "DROP TABLE ") &&
+			!strings.HasPrefix(upper, "DROP VIEW ") &&
+			!strings.HasPrefix(upper, "DROP DATABASE ") {
+			return false
 		}
-	}
 
+		repeated := seen[statement]
+		seen[statement] = true
+
+		return !repeated
+	})
+}
+
+// withoutStatements removes the lines of a script that are whole statements
+// match accepts. Only a line that is a whole statement of the script goes, so one
+// inside a function's body stays. It returns how many it removed.
+func withoutStatements(d *schema.Dialect, text string, match func(string) bool) (string, int) {
 	var (
-		b       strings.Builder
-		removed int
+		cuts [][2]int
+		pos  int
 	)
 
-	for line := range strings.Lines(text) {
-		statement, whole := strings.CutSuffix(strings.TrimSpace(line), ";")
-		if whole && roles[statement] {
-			removed++
+	for _, statement := range d.Runner.Split(d, text) {
+		// Split returns each statement as it is in the script, so it is found
+		// from where the last one ended; only whitespace lies between them.
+		i := strings.Index(text[pos:], statement)
+		if i < 0 {
+			continue
+		}
+
+		at := pos + i
+		pos = at + len(statement)
+
+		// Split keeps the comments before a statement with it. They are not
+		// part of what the statement says, and stay in the script.
+		lines := strings.Split(statement, "\n")
+		first := 0
+		offset := 0
+
+		for first < len(lines)-1 && isCommentOrBlank(lines[first]) {
+			offset += len(lines[first]) + 1
+			first++
+		}
+
+		said := unwrapped(strings.Join(lines[first:], "\n"))
+		if !match(strings.Join(strings.Fields(said), " ")) {
+			continue
+		}
+
+		from := at + offset
+		for from > 0 && (text[from-1] == ' ' || text[from-1] == '\t') {
+			from--
+		}
+
+		to := skipBlanks(text, pos, false)
+		if to < len(text) && text[to] == ';' {
+			to++
+		}
+
+		to = skipBlanks(text, to, true)
+		if to < len(text) && text[to] == '\n' {
+			to++
+		}
+
+		cuts = append(cuts, [2]int{from, to})
+	}
+
+	var b strings.Builder
+
+	prev := 0
+
+	for _, cut := range cuts {
+		b.WriteString(text[prev:cut[0]])
+
+		prev = cut[1]
+	}
+
+	b.WriteString(text[prev:])
+
+	return b.String(), len(cuts)
+}
+
+// unwrapped returns what a statement says past the comments before it, and
+// out of MySQL's version comment, whose text the server runs, such as
+// /*!50001 DROP VIEW v*/. Split leaves out the ones no server runs but
+// /*!999999, with which mariadb-dump starts its first statement.
+func unwrapped(statement string) string {
+	for {
+		statement = strings.TrimSpace(statement)
+
+		if line, after, more := strings.Cut(statement, "\n"); more && isCommentOrBlank(line) {
+			statement = after
 
 			continue
 		}
 
-		b.WriteString(line)
+		inside, commented := strings.CutPrefix(statement, "/*")
+		if !commented {
+			return statement
+		}
+
+		comment, rest, closed := strings.Cut(inside, "*/")
+		if !closed {
+			return statement
+		}
+
+		version, runs := strings.CutPrefix(strings.TrimPrefix(comment, "M"), "!")
+		if runs && !strings.HasPrefix(version, "999999") {
+			return strings.TrimSpace(strings.TrimLeft(version, "0123456789") + rest)
+		}
+
+		statement = rest
+	}
+}
+
+// isCommentOrBlank reports whether a line of a script says nothing: it is blank,
+// or only a comment.
+func isCommentOrBlank(line string) bool {
+	line = strings.TrimSpace(line)
+
+	return line == "" || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "#")
+}
+
+// skipBlanks returns the index after the spaces and tabs from i, and after the
+// carriage returns too when cr is set.
+func skipBlanks(text string, i int, cr bool) int {
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t' || cr && text[i] == '\r') {
+		i++
 	}
 
-	return b.String(), removed
+	return i
 }
 
 // withoutMetaCommands removes psql commands, such as the \\restrict lines recent

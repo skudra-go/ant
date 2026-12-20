@@ -140,11 +140,17 @@ type Column struct {
 	Generated string `json:"generated,omitempty"` // SQL expression, stored
 	Collation string `json:"collation,omitempty"`
 	Comment   string `json:"comment,omitempty"`
+	// Fill, if set, is the literal a new NOT NULL column gets in existing rows
+	// in place of what Types.Zero gives for its type. Models set it where the Go
+	// type can't read that zero, as JSON can't read '' (#471). It is not stored
+	// in snapshots, and not compared.
+	Fill string `json:"-"`
 }
 
 func (c *Column) sameAs(o *Column) bool {
 	a, b := *c, *o
 	a.Comment, b.Comment = "", ""
+	a.Fill, b.Fill = "", ""
 
 	return a == b
 }

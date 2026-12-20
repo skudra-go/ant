@@ -10,7 +10,7 @@ import (
 )
 
 // A bulk write with no condition is refused, because a missing filter would
-// otherwise change the whole table. Unfiltered says it is on purpose.
+// otherwise change the whole table. AllRows says it is on purpose.
 func TestNoConditionGuard(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
 		fixture.Seed(t, db)
@@ -93,12 +93,12 @@ func TestNoConditionGuard(t *testing.T) {
 			require.EqualValues(t, 2, n)
 		})
 
-		t.Run("Unfiltered allows it", func(t *testing.T) {
-			n, err := db.Users.Unfiltered().Update(ctx, ant.Set(&Users.Age, 50))
+		t.Run("AllRows allows it", func(t *testing.T) {
+			n, err := db.Users.AllRows().Update(ctx, ant.Set(&Users.Age, 50))
 			require.NoError(t, err)
 			require.EqualValues(t, 3, n)
 
-			n, err = db.Users.Unfiltered().Delete(ctx)
+			n, err = db.Users.AllRows().Delete(ctx)
 			require.NoError(t, err)
 			require.EqualValues(t, 3, n)
 		})

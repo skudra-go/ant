@@ -11,9 +11,19 @@ import (
 
 // ant.Like matches a pattern: % is any text, and _ is one character.
 func TestLike(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
+
 		fixture.Seed(t, db)
 		ctx := t.Context()
+
+		// Like follows the column's collation, which is case sensitive only on
+		// PostgreSQL by default (docs/databases.md, "Text comparison").
+		lowerAlice := []string{"Alice"}
+
+		if target.Name == "postgres" {
+			lowerAlice = []string{}
+		}
 
 		cases := []struct {
 			name, pattern string
@@ -24,7 +34,7 @@ func TestLike(t *testing.T) {
 			{"contains", "%o%", []string{"Bob", "Carol"}},
 			{"one character", "B_b", []string{"Bob"}},
 			{"no wildcard is an exact match", "Bob", []string{"Bob"}},
-			{"case matters on PostgreSQL", "alice", []string{}},
+			{"case follows the collation", "alice", lowerAlice},
 		}
 
 		for _, c := range cases {

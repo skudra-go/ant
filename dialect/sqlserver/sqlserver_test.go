@@ -3,6 +3,7 @@ package sqlserver
 import (
 	"errors"
 	"fmt"
+	"github.com/skudra-go/ant/qb"
 	"strings"
 	"testing"
 )
@@ -100,6 +101,9 @@ func TestState(t *testing.T) {
 		2628: "22001",
 		8152: "22001",
 		220:  "22003",
+		232:  "22003",
+		517:  "22008",
+		8169: "22018",
 		8115: "22003",
 		241:  "22007",
 		8134: "22012",
@@ -141,5 +145,33 @@ func TestStateCheckConstraint(t *testing.T) {
 
 	if got := state(foreign); got != "23503" {
 		t.Errorf("a foreign key failure: state %q, want %q", got, "23503")
+	}
+}
+
+// COLLATE takes a bare name on SQL Server, where a quoted one is a syntax error,
+// and a name that is not a plain word is refused rather than written as SQL.
+func TestCollationIsBare(t *testing.T) {
+	name := qb.Column{Name: "name"}
+
+	sql, _, err := Dialect.Render(&qb.Select{
+		Columns: []qb.Selected{{Value: qb.Collate{Value: name, Collation: "Latin1_General_BIN"}}},
+		From:    qb.Source{Name: "users"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(sql, "[name] COLLATE Latin1_General_BIN") {
+		t.Fatalf("got %s", sql)
+	}
+
+	for _, bad := range []string{"", "Latin1 General", "x]; DROP TABLE users; --"} {
+		_, _, err := Dialect.Render(&qb.Select{
+			Columns: []qb.Selected{{Value: qb.Collate{Value: name, Collation: bad}}},
+			From:    qb.Source{Name: "users"},
+		})
+		if err == nil {
+			t.Fatalf("collation %q was written", bad)
+		}
 	}
 }

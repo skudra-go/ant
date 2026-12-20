@@ -164,6 +164,11 @@ type phases struct {
 	schemas, types, renames, dropKeys, dropRest, dropTables, objectRenames []Change
 	dropExpressions, dropGenerated, dropColumns, createTables, addColumns  []Change
 	alterColumns, addGenerated, addRest, addKeys, comments, dropTypes      []Change
+	// rebuildEnums go once the columns and tables that leave are gone, and
+	// before anything new uses the types.
+	rebuildEnums []RebuildEnum
+	// recast holds the columns of the enums rebuilt, by table.
+	recast map[Ref]columns
 
 	// enums are the names of the old schema's enum types.
 	enums []string
@@ -176,6 +181,12 @@ type phases struct {
 }
 
 func (p *phases) plan(old, to *Schema) []Change {
+	enums := make([]Change, len(p.rebuildEnums))
+
+	for i, c := range p.rebuildEnums {
+		enums[i] = c
+	}
+
 	return slices.Concat(
 		p.schemas,
 		p.types,
@@ -187,6 +198,7 @@ func (p *phases) plan(old, to *Schema) []Change {
 		p.dropExpressions,
 		p.dropGenerated,
 		p.dropColumns,
+		enums,
 		p.createTables,
 		p.addColumns,
 		p.alterColumns,
@@ -237,6 +249,20 @@ func (p *phases) compareTypes(old, to *Schema) {
 			continue
 		}
 
+		kept := func(values, in []string) []string {
+			return slices.DeleteFunc(slices.Clone(values), func(v string) bool {
+				return !slices.Contains(in, v)
+			})
+		}
+
+		// A type made again has every value, in order, so it needs none added.
+		if was := kept(existing.Values, e.Values); len(was) < len(existing.Values) ||
+			!slices.Equal(was, kept(e.Values, existing.Values)) {
+			p.rebuildEnums = append(p.rebuildEnums, RebuildEnum{Enum: e, Was: existing.Values})
+
+			continue
+		}
+
 		for i, value := range e.Values {
 			if slices.Contains(existing.Values, value) {
 				continue
@@ -259,22 +285,6 @@ func (p *phases) compareTypes(old, to *Schema) {
 				Before: before,
 				Used:   usesValue(to, value),
 			})
-		}
-
-		for _, value := range existing.Values {
-			if !slices.Contains(e.Values, value) {
-				p.types = append(p.types, RemoveEnumValue{Enum: e.Name, Value: value})
-			}
-		}
-
-		kept := func(values, in []string) []string {
-			return slices.DeleteFunc(slices.Clone(values), func(v string) bool {
-				return !slices.Contains(in, v)
-			})
-		}
-
-		if !slices.Equal(kept(existing.Values, e.Values), kept(e.Values, existing.Values)) {
-			p.types = append(p.types, ReorderEnum{Enum: e.Name, Values: e.Values})
 		}
 	}
 
@@ -335,7 +345,9 @@ func Diff(from, to *Schema, renames ...string) (*Plan, error) {
 
 	p.compareTypes(old, to)
 
-	gone, retyped := rebuilt(old, to)
+	p.recastColumns(old, to)
+	gone, retyped := rebuilt(old, to, p.recast)
+	p.moveEnums(old, to, gone)
 
 	for _, t := range to.Tables {
 		o := old.Table(t.Ref())
@@ -374,7 +386,7 @@ func Diff(from, to *Schema, renames ...string) (*Plan, error) {
 	for _, e := range to.Enums {
 		values[e.Name] = e.Values
 
-		if existing := old.Enum(e.Name); existing != nil {
+		if existing := old.Enum(e.Name); existing != nil && !p.rebuilds(e.Name) {
 			values[e.Name] = slices.DeleteFunc(slices.Clone(e.Values), func(v string) bool {
 				return !slices.Contains(existing.Values, v)
 			})
@@ -681,12 +693,65 @@ func (p *phases) createTable(t *Table) {
 	}
 }
 
+// rebuilds reports whether the plan makes an enum's type again.
+func (p *phases) rebuilds(enum string) bool {
+	return slices.ContainsFunc(p.rebuildEnums, func(c RebuildEnum) bool {
+		return c.Enum.Name == enum
+	})
+}
+
+// enumOf returns the name of the type that a column's type is, or is an array
+// of.
+func enumOf(columnType string) string { return unquote(strings.TrimSuffix(columnType, "[]")) }
+
+// recastColumns finds the columns of the enums the plan makes again, among those
+// it keeps.
+func (p *phases) recastColumns(old, to *Schema) {
+	p.recast = map[Ref]columns{}
+
+	for _, t := range to.Tables {
+		o := old.Table(t.Ref())
+		if o == nil {
+			continue
+		}
+
+		for _, c := range o.Columns {
+			if t.Column(c.Name) != nil && p.rebuilds(enumOf(c.Type)) {
+				p.recast[t.Ref()] = append(p.recast[t.Ref()], c.Name)
+			}
+		}
+	}
+}
+
+// moveEnums gives each enum the plan makes again the columns to move over: those
+// the plan keeps, and does not drop to add again.
+func (p *phases) moveEnums(old, to *Schema, gone map[Ref]columns) {
+	for i, enum := range p.rebuildEnums {
+		for _, t := range to.Tables {
+			for _, name := range p.recast[t.Ref()] {
+				from := old.Table(t.Ref()).Column(name)
+				if enumOf(from.Type) != enum.Enum.Name || slices.Contains(gone[t.Ref()], name) {
+					continue
+				}
+
+				enum.Columns = append(
+					enum.Columns,
+					EnumUse{Table: t.Ref(), From: from, To: t.Column(name)},
+				)
+			}
+		}
+
+		p.rebuildEnums[i] = enum
+	}
+}
+
 // rebuilt returns the columns that the plan drops and adds again, by table, and
 // those it gives another type. A column is rebuilt when it becomes generated or
 // gets a new expression, which PostgreSQL before 17 cannot do in place, and when
 // it stays generated but reads a column the plan drops or gives another type,
-// which PostgreSQL will not do under it.
-func rebuilt(old, to *Schema) (gone, retyped map[Ref]columns) {
+// which PostgreSQL will not do under it. recast holds the columns whose enum is
+// made again, which is another type to PostgreSQL though it has the same name.
+func rebuilt(old, to *Schema, recast map[Ref]columns) (gone, retyped map[Ref]columns) {
 	gone, retyped = map[Ref]columns{}, map[Ref]columns{}
 
 	for _, t := range to.Tables {
@@ -703,7 +768,7 @@ func rebuilt(old, to *Schema) (gone, retyped map[Ref]columns) {
 			switch {
 			case next == nil:
 				changing = append(changing, c.Name)
-			case next.Type != c.Type:
+			case next.Type != c.Type, slices.Contains(recast[t.Ref()], c.Name):
 				changing = append(changing, c.Name)
 				retyped[t.Ref()] = append(retyped[t.Ref()], c.Name)
 			}
@@ -785,6 +850,14 @@ func (s columns) usedBy(i *Index) bool {
 	}
 
 	return s.anyOf(i.Include) || s.mentioned(i.Where)
+}
+
+// mentionedBy reports whether an index names one of the columns in an expression
+// or its predicate.
+func (s columns) mentionedBy(i *Index) bool {
+	return s.mentioned(i.Where) || slices.ContainsFunc(i.Parts, func(part IndexPart) bool {
+		return s.mentioned(part.Expr)
+	})
 }
 
 // mentions reports whether expr has name as a whole identifier. Unquoted names
@@ -970,6 +1043,9 @@ func (p *phases) alterTable(o, t *Table, gone map[Ref]columns) {
 	ref := t.Ref()
 
 	here := gone[ref]
+	// A check or a predicate compares a column with values of its enum's type,
+	// which stay of the old type when the column moves to the new one.
+	recast := p.recast[ref]
 
 	if o.Comment != t.Comment {
 		p.comments = append(p.comments, SetTableComment{Table: ref, Comment: t.Comment})
@@ -1104,7 +1180,7 @@ func (p *phases) alterTable(o, t *Table, gone map[Ref]columns) {
 		t.Checks,
 		func(c *Check) string { return c.Name },
 		(*Check).sameAs,
-		func(c *Check) bool { return here.mentioned(c.Expr) },
+		func(c *Check) bool { return here.mentioned(c.Expr) || recast.mentioned(c.Expr) },
 		func(c *Check) {
 			p.dropRest = append(p.dropRest, DropConstraint{Table: ref, Name: c.Name})
 		},
@@ -1122,7 +1198,7 @@ func (p *phases) alterTable(o, t *Table, gone map[Ref]columns) {
 		t.Indexes,
 		func(i *Index) string { return i.Name },
 		(*Index).sameAs,
-		here.usedBy,
+		func(i *Index) bool { return here.usedBy(i) || recast.mentionedBy(i) },
 		func(i *Index) {
 			if key, ok := i.key(); ok {
 				p.dropsUnique(ref, key)

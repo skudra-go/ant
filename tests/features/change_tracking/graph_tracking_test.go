@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -151,6 +152,8 @@ func TestComparer(t *testing.T) {
 
 // New rows of one model share one INSERT, so saving a thousand costs one round
 // trip per two hundred, and generated keys still land on the right structs.
+// MySQL has no RETURNING, so a generated key comes from LastInsertId and rows
+// go in one at a time there (docs/databases.md, "Generated keys").
 func TestInsertsAreBatched(t *testing.T) {
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
@@ -163,7 +166,12 @@ func TestInsertsAreBatched(t *testing.T) {
 		}
 
 		require.NoError(t, db.Users.Insert(ctx, user))
-		require.Equal(t, 4, rec.inserts(), "one user, and three batches of posts")
+
+		if dialect.Supports(target.Dialect, dialect.ReturningInsert) {
+			require.Equal(t, 4, rec.inserts(), "one user, and three batches of posts")
+		} else {
+			require.Equal(t, 451, rec.inserts(), "one user, and each post on its own")
+		}
 
 		rows, err := db.Posts.NoTracking().OrderBy(&Posts.ID).All(ctx)
 		require.NoError(t, err)

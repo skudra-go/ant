@@ -37,6 +37,8 @@ func Set[V any](field *V, v V) Assignment {
 
 // fieldParam binds a value of a column, hidden from logs if it is sensitive.
 func fieldParam(f *meta.Field, v any) qb.Param {
+	v = f.Bound(v)
+
 	if f.Sensitive {
 		return qb.Param{Value: qb.Secret{V: v}}
 	}

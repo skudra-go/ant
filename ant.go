@@ -83,6 +83,7 @@ type state struct {
 	observed  *observers
 	self      any
 	tx        *txState        // nil outside a transaction
+	owner     bool            // Close closes the pool: the context is from Open or Wrap
 	streams   *streams        // the Each loops on a transaction's or UseConn's connection
 	begun     *savepointState // the savepoint of a context from Begin inside a transaction
 	lastWrite *atomic.Int64   // when this session last wrote, for sticky reads
@@ -233,15 +234,18 @@ func wrap[DB any](
 		option(&s.settings)
 	}
 
+	syntax := dialect.SyntaxOf(d)
+	s.settings.lateErrors, s.settings.swapsGUIDs = syntax.LateErrors, syntax.SwapsGUIDs
+
 	s.settings.events.attach(s.tracker)
 
 	// A ctx bound to a transaction on the pool runs the statements there (#146).
-	s.exec = exec.Wrap(routed{pool, to}, s.settings.interceptors, false, s.settings.detailed)
+	s.exec = exec.Wrap(routed{pool, to}, s.settings.running(false))
 
 	for _, replica := range s.settings.replicas {
 		s.replicas = append(
 			s.replicas,
-			exec.Wrap(exec.DB(replica), s.settings.interceptors, true, s.settings.detailed),
+			exec.Wrap(exec.DB(replica), s.settings.running(true)),
 		)
 	}
 
@@ -249,13 +253,21 @@ func wrap[DB any](
 		return nil, err
 	}
 
-	return bindState[DB](s)
+	db, err := bindState[DB](s)
+	if err != nil {
+		return nil, err
+	}
+
+	s.owner = true
+
+	return db, nil
 }
 
-// bindState makes a new DB around s.
+// bindState makes a new DB around s. It owns no pool: wrap says so of the one
+// context that does, and the rest start as copies of its state.
 func bindState[DB any](s *state) (*DB, error) {
 	db := new(DB)
-	s.self = db
+	s.self, s.owner = db, false
 
 	any(db).(Handle).context().state = s
 
@@ -273,7 +285,8 @@ func bindState[DB any](s *state) (*DB, error) {
 //
 // A session takes its other settings from db, and options change them for the
 // session. Interceptors, a logger and replicas it is given add to db's, for every
-// statement the session runs, in a transaction or not.
+// statement the session runs, in a transaction or not. On a context from Diagnose,
+// which anttest.Isolate returns, each session is a scope of its own.
 func Session[DB any](db *DB, options ...Option) *DB {
 	h := any(db).(Handle)
 
@@ -293,6 +306,7 @@ func Session[DB any](db *DB, options ...Option) *DB {
 	// its other sessions: clipped, an append makes a list of the session's own.
 	s.settings.interceptors = slices.Clip(s.settings.interceptors)
 	s.settings.replicas = slices.Clip(s.settings.replicas)
+	s.settings.freshScopes()
 
 	for _, option := range options {
 		option(&s.settings)
@@ -311,7 +325,7 @@ func Session[DB any](db *DB, options ...Option) *DB {
 	for _, pool := range s.settings.replicas[len(parent.settings.replicas):] {
 		s.replicas = append(
 			s.replicas,
-			exec.Wrap(exec.DB(pool), s.settings.interceptors, true, s.settings.detailed),
+			exec.Wrap(exec.DB(pool), s.settings.running(true)),
 		)
 	}
 
@@ -333,9 +347,9 @@ func rewrap(e exec.Executor, settings *settings, replica bool) exec.Executor {
 	case savepointExec:
 		return savepointExec{rewrap(e.Executor, settings, replica), e.sp}
 	case *exec.Plain:
-		return exec.Wrap(e.Executor, settings.interceptors, replica, settings.detailed)
+		return exec.Wrap(e.Executor, settings.running(replica))
 	case *exec.Observed:
-		return exec.Wrap(e.Executor, settings.interceptors, replica, settings.detailed)
+		return exec.Wrap(e.Executor, settings.running(replica))
 	}
 
 	return e
@@ -345,10 +359,15 @@ func bindTables(db any, s *state) error {
 	return eachTable(db, func(table any) error { return table.(tableBinder).bind(s) })
 }
 
-// Close closes the underlying connection pool, for every context that shares
-// it.
+// Close closes the connection pool, and those of its replicas, when the context
+// came from Open or Wrap. On a context made from another, by Session, Begin, Tx,
+// UseTx, UseConn or Diagnose, it does nothing and returns nil: the pool is the
+// first context's, and every other request is using it. So a deferred Close of a
+// session is harmless, and it does not end a transaction, which Commit and
+// Rollback do. Replicas given to a session by its own options are for the caller
+// to close.
 func (c *Context) Close() error {
-	if c.state == nil {
+	if c.state == nil || !c.state.owner {
 		return nil
 	}
 

@@ -478,7 +478,8 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 		return nil, unsupported(
 			"partitions that ant makes, so table " + c.Table.String() + " cannot be partitioned",
 		)
-	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.DropEnum:
+	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.RebuildEnum,
+		schema.DropEnum:
 		return nil, unsupported("enum types: an enum is nvarchar with a CHECK")
 	}
 
@@ -640,15 +641,42 @@ func (p parts) alterColumn(d *schema.Dialect, c schema.AlterColumn) ([]string, e
 		}
 
 		if !c.To.Nullable {
+			out = append(out, fillNull(d, c)...)
 			out = append(out, "ALTER TABLE "+table+" ALTER COLUMN "+definition(d, c.To))
 		}
 
 		return out, nil
+	case rewritten(c) && c.Fill != "":
+		var out []string
+
+		// The default is of the new type, so the column takes that first.
+		if c.From.Type != c.To.Type {
+			open := *c.To
+			open.Nullable = true
+			out = append(out, "ALTER TABLE "+table+" ALTER COLUMN "+definition(d, &open))
+		}
+
+		out = append(out, fillNull(d, c)...)
+
+		return append(out, "ALTER TABLE "+table+" ALTER COLUMN "+definition(d, c.To)), nil
 	case rewritten(c):
 		return []string{"ALTER TABLE " + table + " ALTER COLUMN " + definition(d, c.To)}, nil
 	}
 
 	return nil, nil // a default alone, which Prepare made changes of its own
+}
+
+// fillNull returns the statement that gives rows that hold NULL the column's
+// default, or none if the change fills nothing.
+func fillNull(d *schema.Dialect, c schema.AlterColumn) []string {
+	if c.Fill == "" {
+		return nil
+	}
+
+	filled := *c.To
+	filled.Default = c.Fill
+
+	return []string{d.FillNull(c.Table, c.To.Name, defaultValue(&filled))}
 }
 
 // definition writes what ALTER COLUMN takes: the type, the collation and the

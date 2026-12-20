@@ -171,3 +171,106 @@ func TestMySQLHasNoIdempotentScript(t *testing.T) {
 		require.ErrorContains(t, err, "run migrate up")
 	})
 }
+
+// Membership is a link between a user and a group, at three points in time: with
+// a number of its own for a key, with the pair for a key, and with the pair but
+// still carrying the number as a plain column.
+
+type MembershipV1 struct {
+	ID      int64
+	UserID  int64
+	GroupID int64
+}
+
+func (MembershipV1) Configure(b *ant.ModelBuilder[MembershipV1]) { b.Table("memberships") }
+
+type MembershipV1DB struct {
+	ant.Context
+	Memberships ant.Table[MembershipV1]
+}
+
+type MembershipV2 struct {
+	UserID  int64
+	GroupID int64
+}
+
+func (MembershipV2) Configure(b *ant.ModelBuilder[MembershipV2]) {
+	b.Table("memberships")
+	b.CompositeKey(ant.F(&MembershipV2s.UserID), ant.F(&MembershipV2s.GroupID))
+}
+
+type MembershipV2DB struct {
+	ant.Context
+	Memberships ant.Table[MembershipV2]
+}
+
+var MembershipV2s = ant.Fields[MembershipV2]()
+
+type MembershipV3 struct {
+	ID      int64
+	UserID  int64
+	GroupID int64
+}
+
+func (MembershipV3) Configure(b *ant.ModelBuilder[MembershipV3]) {
+	b.Table("memberships")
+	b.CompositeKey(ant.F(&MembershipV3s.UserID), ant.F(&MembershipV3s.GroupID))
+}
+
+type MembershipV3DB struct {
+	ant.Context
+	Memberships ant.Table[MembershipV3]
+}
+
+var MembershipV3s = ant.Fields[MembershipV3]()
+
+// MySQL refuses an AUTO_INCREMENT column with no key on it, for even a moment, so
+// a migration that replaced its key failed at DROP PRIMARY KEY (#463).
+func TestReplacingANumberedKey(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		must[MembershipV1DB](p, "diff", "start")
+		must[MembershipV1DB](p, "up")
+		p.sql("INSERT INTO memberships (user_id, group_id) VALUES (1, 10), (2, 20)")
+
+		t.Run("with a pair, and the number goes", func(t *testing.T) {
+			must[MembershipV2DB](p, "diff", "pair")
+			must[MembershipV2DB](p, "up")
+			require.ElementsMatch(t, []string{"user_id", "group_id"}, p.columns("memberships"))
+			require.Contains(t, must[MembershipV2DB](p, "drift"), "No drift")
+		})
+
+		t.Run("back with a new number for each row", func(t *testing.T) {
+			must[MembershipV1DB](p, "diff", "number")
+			must[MembershipV1DB](p, "up")
+			require.Contains(t, must[MembershipV1DB](p, "drift"), "No drift")
+
+			m := &MembershipV1{UserID: 3, GroupID: 30}
+			require.NoError(t, open[MembershipV1DB](p).Memberships.Insert(t.Context(), m))
+			require.EqualValues(t, 3, m.ID)
+		})
+	})
+}
+
+// SQL Server cannot take IDENTITY from a column, so it is not among these.
+func TestKeepingANumberThatIsNoLongerTheKey(t *testing.T) {
+	eachOf(t, []string{"postgres", "mysql", "mariadb", "sqlite"}, func(t *testing.T, p *project) {
+		must[MembershipV1DB](p, "diff", "start")
+		must[MembershipV1DB](p, "up")
+		p.sql("INSERT INTO memberships (user_id, group_id) VALUES (1, 10), (2, 20)")
+
+		must[MembershipV3DB](p, "diff", "pair")
+		must[MembershipV3DB](p, "up")
+		require.Contains(t, must[MembershipV3DB](p, "drift"), "No drift")
+		require.Equal(t, 2, scalar[int](p, "SELECT max(id) FROM memberships"))
+
+		t.Run("and making it the key again numbers new rows", func(t *testing.T) {
+			must[MembershipV1DB](p, "diff", "number")
+			must[MembershipV1DB](p, "up")
+			require.Contains(t, must[MembershipV1DB](p, "drift"), "No drift")
+
+			m := &MembershipV1{UserID: 3, GroupID: 30}
+			require.NoError(t, open[MembershipV1DB](p).Memberships.Insert(t.Context(), m))
+			require.EqualValues(t, 3, m.ID)
+		})
+	})
+}

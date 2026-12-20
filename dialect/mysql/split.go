@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/skudra-go/ant/schema"
@@ -169,7 +170,11 @@ func skipBlock(s string, i int) int {
 // Split separates a script into statements at the semicolons outside quotes,
 // comments, and the BEGIN ... END body of a stored routine, trigger or event.
 // A DELIMITER line is the mysql client's, not the server's, and is not read.
-func (parts) Split(d *schema.Dialect, script string) []string {
+//
+// What is only comments is no statement, as the server answers one with error
+// 1065. A version comment such as /*!50001 CREATE VIEW ...*/, which mysqldump
+// writes, is one where the server runs it.
+func (p parts) Split(d *schema.Dialect, script string) []string {
 	var out []string
 
 	start := 0
@@ -178,7 +183,7 @@ func (parts) Split(d *schema.Dialect, script string) []string {
 
 	flush := func(end int) {
 		statement := strings.TrimSpace(script[start:end])
-		if len(tokens(statement, true)) > 0 {
+		if len(tokens(p.executed(statement), true)) > 0 {
 			out = append(out, statement)
 		}
 
@@ -248,6 +253,76 @@ func (parts) Split(d *schema.Dialect, script string) []string {
 	return out
 }
 
+// executed returns a statement as the server reads it: with the text of each
+// version comment it runs in place, and the others gone.
+func (p parts) executed(statement string) string {
+	if !strings.Contains(statement, "/*") {
+		return statement
+	}
+
+	var b strings.Builder
+
+	for i := 0; i < len(statement); {
+		start := i
+
+		switch c := statement[i]; {
+		case c == '\'' || c == '"':
+			i = skipQuoted(statement, i, c, true)
+		case c == '`':
+			i = skipQuoted(statement, i, c, false)
+		case isComment(statement, i):
+			i = skipLine(statement, i)
+		case strings.HasPrefix(statement[i:], "/*"):
+			i = skipBlock(statement, i)
+
+			b.WriteString(" " + p.version(statement[start:i]) + " ")
+
+			continue
+		default:
+			i++
+		}
+
+		b.WriteString(statement[start:i])
+	}
+
+	return b.String()
+}
+
+// version returns the SQL in a version comment that the server runs, and "" for
+// any other comment. The number is the oldest version that runs it. MariaDB's
+// start at 100000, and it skips 50700 to 99999, which are MySQL's alone, and
+// runs /*M! ones, which MySQL does not. 999999 is the one mariadb-dump starts
+// with, for the client to read and no server to run.
+func (p parts) version(comment string) string {
+	inside := strings.TrimSuffix(strings.TrimPrefix(comment, "/*"), "*/")
+
+	inside, only := strings.CutPrefix(inside, "M!")
+	if !only {
+		var runs bool
+		if inside, runs = strings.CutPrefix(inside, "!"); !runs {
+			return ""
+		}
+	}
+
+	digits := 0
+	for digits < len(inside) && digits < 6 && inside[digits] >= '0' && inside[digits] <= '9' {
+		digits++
+	}
+
+	number, _ := strconv.Atoi(inside[:digits])
+
+	switch {
+	case number == 999999, only && !p.maria:
+		return ""
+	case !p.maria && number >= 99999:
+		return ""
+	case p.maria && !only && number >= 50700 && number <= 99999:
+		return ""
+	}
+
+	return inside[digits:]
+}
+
 // nextWord returns the word after i, in upper case, past white space.
 func nextWord(s string, i int) string {
 	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
@@ -283,8 +358,8 @@ var implicit = map[string]bool{
 // ImplicitCommit reports a statement that commits the transaction it runs in:
 // one that changes a table, a routine or a user. CREATE TEMPORARY TABLE and
 // DROP TEMPORARY TABLE do not.
-func (parts) ImplicitCommit(d *schema.Dialect, statement string) bool {
-	list := tokens(statement, true)
+func (p parts) ImplicitCommit(d *schema.Dialect, statement string) bool {
+	list := tokens(p.executed(statement), true)
 	if len(list) == 0 || !implicit[list[0].upper()] {
 		return false
 	}

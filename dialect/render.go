@@ -3,7 +3,6 @@ package dialect
 import (
 	"bytes"
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"maps"
 	"math"
@@ -12,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/skudra-go/ant/internal/errs"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -110,6 +111,10 @@ type renderer struct {
 	lazies    []built
 	replay    []built
 	recording bool
+
+	// applying holds the keys of the Lazy conditions being written, which those
+	// inside them may not start again.
+	applying []any
 
 	// grouped holds, while the select list, GROUP BY, HAVING and ORDER BY of a
 	// SELECT grouped by an expression are written, what makes each copy of that
@@ -281,14 +286,45 @@ func boundValue(s *Syntax, v any) any {
 		v = coerceInt8Kind(v)
 	}
 
+	if s.DecimalDigits > 0 && !plain(v) {
+		v = exactDecimal(v, s.DecimalDigits)
+	}
+
 	if plain(v) {
 		return v
+	}
+
+	if s.TypedBytes {
+		v = typedBytes(v)
 	}
 
 	v = addressed(unnameSlice(v))
 
 	if s.UTCTimes {
 		v = utc(v)
+	}
+
+	if s.TimeLayout != "" {
+		v = timeText(v, s.TimeLayout)
+	}
+
+	return v
+}
+
+// timeText writes a time, which utc has put in UTC, as text in layout, and one
+// a secret holds as well, so that it stays hidden in logs.
+func timeText(v any, layout string) any {
+	switch t := v.(type) {
+	case time.Time:
+		return t.Format(layout)
+	case qb.Secret:
+		if at, ok := t.V.(time.Time); ok {
+			return qb.Secret{V: at.Format(layout)}
+		}
+	case *qb.Secret:
+		if at, ok := t.V.(time.Time); ok {
+			return &qb.Secret{V: at.Format(layout)}
+		}
 	}
 
 	return v
@@ -389,6 +425,12 @@ func (r *renderer) node(e qb.Expr) {
 		r.bind(e.Value)
 	case qb.Star:
 		r.write("*")
+	case qb.Now:
+		if r.s.Now != "" {
+			r.write(r.s.Now)
+		} else {
+			r.write("CURRENT_TIMESTAMP")
+		}
 	case qb.Default:
 		r.need(DefaultKeyword)
 		r.write("DEFAULT")
@@ -421,7 +463,26 @@ func (r *renderer) node(e qb.Expr) {
 	case qb.Collate:
 		r.expr(e.Value)
 		r.write(" COLLATE ")
-		r.quote(e.Collation)
+
+		if !r.s.BareCollation {
+			r.quote(e.Collation)
+
+			return
+		}
+
+		if !bareName(e.Collation) {
+			if r.err == nil {
+				r.err = fmt.Errorf(
+					"ant: collation %q is not a name %s takes",
+					e.Collation,
+					r.d.Name(),
+				)
+			}
+
+			return
+		}
+
+		r.write(e.Collation)
 	case qb.Cast:
 		if e.Enum && r.s.NoEnumTypes {
 			r.expr(e.Value)
@@ -1892,7 +1953,11 @@ func (r *renderer) escape(c rune) {
 func (r *renderer) cond(c qb.Cond) {
 	switch c := c.(type) {
 	case qb.Compare:
-		if bind := r.jsonOperand(c.Left); bind != nil {
+		// LIKE reads a JSON column as text, and its pattern is no document.
+		_, column := c.Left.(qb.Column)
+		like := c.Op == qb.OpLike || c.Op == qb.OpILike
+
+		if bind := r.jsonOperand(c.Left); bind != nil && !(column && like) {
 			c.Right = bind(c.Right)
 		}
 
@@ -1964,6 +2029,18 @@ func (r *renderer) cond(c qb.Cond) {
 		r.fragment(c)
 		r.write(")")
 	case qb.Lazy:
+		if c.Key != nil {
+			if slices.Contains(r.applying, c.Key) {
+				r.write("1 = 1")
+
+				return
+			}
+
+			r.applying = append(r.applying, c.Key)
+
+			defer func() { r.applying = r.applying[:len(r.applying)-1] }()
+		}
+
 		built, err := r.build(c)
 
 		switch {
@@ -2084,11 +2161,9 @@ func arrayOf(values []qb.Expr) (any, bool) {
 			return nil, false
 		}
 
-		if valuer, ok := v.(driver.Valuer); ok {
-			var err error
-			if v, err = valuer.Value(); err != nil {
-				return nil, false
-			}
+		v, err := valuer.Of(v)
+		if err != nil {
+			return nil, false
 		}
 
 		rv := reflect.ValueOf(v)
@@ -2149,4 +2224,20 @@ func (r *renderer) rowIn(left qb.Row, c qb.In) {
 // Numbered returns a numbered placeholder, such as "$1" or "@p1".
 func Numbered(prefix string, n int) string {
 	return prefix + strconv.Itoa(n)
+}
+
+// bareName reports whether s is a name of letters, digits and underscores, which
+// is safe to write without quotes.
+func bareName(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+
+	return true
 }

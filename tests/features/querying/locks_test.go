@@ -7,17 +7,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
 // Locks hold rows until the transaction ends.
 func TestLocks(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		alice, bob, _ := fixture.Seed(t, db)
 		ctx := t.Context()
 		q := db.Users.OrderBy(&Users.Name)
 
 		t.Run("NoWait fails at once on a locked row", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks)
+
 			tx, err := ant.Begin(ctx, db)
 			require.NoError(t, err)
 
@@ -27,10 +31,12 @@ func TestLocks(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = q.Where(ant.Eq(&Users.ID, alice.ID)).ForUpdate().NoWait().All(ctx)
-			require.ErrorContains(t, err, "could not obtain lock")
+			requireLockUnavailable(t, err)
 		})
 
 		t.Run("SkipLocked leaves locked rows out", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks)
+
 			tx, err := ant.Begin(ctx, db)
 			require.NoError(t, err)
 
@@ -48,6 +54,13 @@ func TestLocks(t *testing.T) {
 		// as it stands under the lock into it, so the change below starts from
 		// what another worker saved, not from the earlier read.
 		t.Run("a locking read sees the row under the lock", func(t *testing.T) {
+			// SQLite refuses row locks except in a writable transaction from a context
+			// opened with _txlock=immediate, as this one is (docs/databases.md,
+			// "Row locks").
+			if target.Name != "sqlite" {
+				fixture.Lacks(t, target, dialect.RowLocks)
+			}
+
 			worker := ant.Session(db, ant.WithTracking(true))
 			earlier, err := worker.Users.Find(ctx, bob.ID)
 			require.NoError(t, err)
@@ -74,6 +87,8 @@ func TestLocks(t *testing.T) {
 		})
 
 		t.Run("ForShare allows other readers", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks, dialect.ShareLocks)
+
 			tx, err := ant.Begin(ctx, db)
 			require.NoError(t, err)
 
@@ -90,6 +105,8 @@ func TestLocks(t *testing.T) {
 
 		// A queue shows how many jobs wait with the query it claims them with.
 		t.Run("counts and aggregates leave the lock out", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks)
+
 			require.NoError(t, db.Tx(ctx, func(tx *fixture.AppDB) error {
 				waiting := tx.Users.OrderBy(&Users.Name).ForUpdate().SkipLocked()
 
@@ -107,13 +124,15 @@ func TestLocks(t *testing.T) {
 				require.Len(t, page.Items, 2, "which are locked")
 
 				_, err = q.Where(ant.Eq(&Users.ID, page.Items[0].ID)).ForUpdate().NoWait().All(ctx)
-				require.ErrorContains(t, err, "could not obtain lock")
+				requireLockUnavailable(t, err)
 
 				return nil
 			}))
 		})
 
 		t.Run("with IncludeJoined, the lock is on the query's own rows", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks)
+
 			require.NoError(t, db.Posts.Insert(ctx, &fixture.Post{UserID: alice.ID, Title: "p"}))
 
 			require.NoError(t, db.Tx(ctx, func(tx *fixture.AppDB) error {
@@ -122,9 +141,18 @@ func TestLocks(t *testing.T) {
 				require.Equal(t, "Alice", posts[0].User.Name)
 
 				_, err = db.Posts.Where().ForUpdate().NoWait().All(ctx)
-				require.ErrorContains(t, err, "could not obtain lock")
+				requireLockUnavailable(t, err)
 
 				_, err = q.Where(ant.Eq(&Users.ID, alice.ID)).ForUpdate().NoWait().All(ctx)
+
+				// MariaDB has no FOR UPDATE OF, so it locks the related rows as well
+				// (docs/databases.md, "Row locks").
+				if target.Name == "mariadb" {
+					requireLockUnavailable(t, err)
+
+					return nil
+				}
+
 				require.NoError(t, err, "the user is not locked")
 
 				return nil
@@ -133,6 +161,8 @@ func TestLocks(t *testing.T) {
 
 		// Each worker claims a row nobody else holds, so no job runs twice.
 		t.Run("a job queue", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks)
+
 			const workers = 3
 
 			var (

@@ -70,15 +70,23 @@ func (q *Query[T]) When(ok bool, f func(*Query[T]) *Query[T]) *Query[T] {
 	return f(q)
 }
 
-// Unfiltered allows Update and Delete to affect every row. Without it, they
-// return ErrNoCondition unless a condition can exclude rows, which an empty
-// ant.And or ant.NotIn cannot.
-func (q *Query[T]) Unfiltered() *Query[T] {
+// AllRows allows Update and Delete to affect every row the query sees. Without
+// it, they return ErrNoCondition unless a condition can exclude rows, which an
+// empty ant.And or ant.NotIn cannot. It lifts that guard only: the model's
+// filters, such as a tenant's or the soft delete's, still apply, and
+// IgnoreFilters is what lifts those.
+func (q *Query[T]) AllRows() *Query[T] {
 	n := q.next()
-	n.unfiltered = true
+	n.allRows = true
 
 	return n
 }
+
+// Unfiltered is AllRows, under a name that read as if it lifted the model's
+// filters, which it never did.
+//
+// Deprecated: Use AllRows, or IgnoreFilters to lift the model's filters.
+func (q *Query[T]) Unfiltered() *Query[T] { return q.AllRows() }
 
 // OrderBy orders results by field, ascending, replacing any earlier ordering.
 // The field is of any type the database orders, such as a number, text, a
@@ -249,7 +257,9 @@ func (q *Query[T]) OnlyDeleted() *Query[T] {
 }
 
 // IgnoreFilters switches off the named global filters for this query, or all of
-// them with no names. Related queries from Include keep theirs.
+// them with no names. The soft delete is one of them, so with no names deleted
+// rows come back too: name the filters to lift, as IgnoreFilters("tenant"), to
+// keep it. Related queries from Include keep theirs.
 func (q *Query[T]) IgnoreFilters(names ...string) *Query[T] {
 	n := q.next()
 	n.ignored = append(n.ignored, names...)
@@ -881,7 +891,7 @@ func (q *Query[T]) ToSQLContext(ctx context.Context) (string, []any, error) {
 // UpdateSQL returns the statement Update would run, for sending it some other
 // way, such as in a pipelined batch.
 func (q *Query[T]) UpdateSQL(ctx context.Context, set ...Assignment) (string, []any, error) {
-	stmt, n, err := q.update(set)
+	stmt, n, err := q.update(ctx, set)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1128,7 +1138,7 @@ func (q *Query[T]) keyIndex() int {
 }
 
 // update returns the statement for Update.
-func (q *Query[T]) update(a []Assignment) (*qb.Update, *Query[T], error) {
+func (q *Query[T]) update(ctx context.Context, a []Assignment) (*qb.Update, *Query[T], error) {
 	n := q.next()
 
 	if len(a) == 0 {
@@ -1184,6 +1194,10 @@ func (q *Query[T]) update(a []Assignment) (*qb.Update, *Query[T], error) {
 		return nil, nil, err
 	}
 
+	if err := validateSet(ctx, model, set); err != nil {
+		return nil, nil, err
+	}
+
 	set = stamps(model, set, n.state.settings.timestamp())
 
 	return &qb.Update{Table: model.Table, Set: set, Where: where}, n, nil
@@ -1193,9 +1207,11 @@ func (q *Query[T]) update(a []Assignment) (*qb.Update, *Query[T], error) {
 // rows changed. Zero values are written like any other value. With Limit or
 // Offset, it changes only the rows the query selects. MySQL and MariaDB count
 // only the rows whose values changed, so there a matched row that already held
-// them counts zero: don't read zero as "not found".
+// them counts zero: don't read zero as "not found". A value given with Set is
+// checked against the field's rules first (see ModelBuilder.Validate), but the
+// model's Validate method needs an entity and does not run.
 func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
-	stmt, n, err := q.update(a)
+	stmt, n, err := q.update(ctx, a)
 	if err != nil {
 		return 0, err
 	}
@@ -1205,7 +1221,7 @@ func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
 
 // UpdateReturning is Update, returning the changed rows. They are not tracked.
 func (q *Query[T]) UpdateReturning(ctx context.Context, a ...Assignment) ([]*T, error) {
-	stmt, n, err := q.update(a)
+	stmt, n, err := q.update(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -1400,7 +1416,7 @@ func (q *Query[T]) readRows(ctx context.Context, stmt qb.Statement) ([]*T, error
 func (b *builder) writable() error {
 	err := b.ready()
 
-	if !b.narrowed() && !b.unfiltered {
+	if !b.narrowed() && !b.allRows {
 		err = errors.Join(err, ErrNoCondition)
 	}
 

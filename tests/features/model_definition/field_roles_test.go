@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -13,11 +14,18 @@ import (
 type Account struct {
 	ID       int64
 	Email    string
-	Password string `ant:"writeonly"`         // written, never read
-	Slug     string `ant:"readonly"`          // filled by the database
-	Status   string `ant:"default"`           // the column default when empty
-	Created  string `ant:"immutable"`         // written once
-	Fee      int    `ant:"default,immutable"` // tags combine
+	Password string `ant:"writeonly"`           // written, never read
+	Slug     string `ant:"readonly"`            // filled by the database
+	Status   string `ant:"default='new'"`       // the column default when empty
+	Created  string `ant:"immutable"`           // written once
+	Fee      int    `ant:"default=5,immutable"` // tags combine
+}
+
+// Configure says what the PostgreSQL DDL of the test says, so that every
+// database makes the same table.
+func (Account) Configure(b *ant.ModelBuilder[Account]) {
+	b.Column(&Accounts.Password).Nullable()
+	b.Column(&Accounts.Slug).Generated("lower(email)")
 }
 
 type AccountDB struct {
@@ -43,7 +51,9 @@ func TestFieldRoles(t *testing.T) {
 		status TEXT NOT NULL DEFAULT 'new',
 		created TEXT NOT NULL,
 		fee INT NOT NULL DEFAULT 5)`
-	fixture.RunTrackedWith(t, ddl, func(t *testing.T, db *AccountDB) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[AccountDB](t, target, ddl, ant.WithTracking(true))
 		ctx := t.Context()
 		account := &Account{Email: "A@X", Password: "secret", Created: "now"}
 		require.NoError(t, db.Accounts.Insert(ctx, account))
@@ -71,6 +81,8 @@ func TestFieldRoles(t *testing.T) {
 		})
 
 		t.Run("InsertMany keeps a value and uses the default otherwise", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.DefaultKeyword)
+
 			set, unset := &Account{
 				Email:   "c",
 				Status:  "set",
@@ -94,7 +106,7 @@ func TestFieldRoles(t *testing.T) {
 
 			hash, err := ant.Raw[string](
 				db,
-				`SELECT password FROM accounts WHERE id = $1`,
+				`SELECT password FROM accounts WHERE id = ?`,
 				account.ID,
 			).First(ctx)
 			require.NoError(t, err)
@@ -146,6 +158,8 @@ func TestFieldRoles(t *testing.T) {
 		})
 
 		t.Run("an upsert leaves immutable fields out of its update", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.OnConflict)
+
 			_, err := db.Accounts.Upsert(
 				ctx,
 				&Account{ID: account.ID, Email: "A@X", Created: "upserted"},

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/ids"
 	"github.com/skudra-go/ant/secure"
@@ -51,85 +52,90 @@ func TestProbeBadStrings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			probekit.KnownHere(t)
 
-			fixture.RunWith(t, ddl, func(t *testing.T, db *probekit.PrDB[string]) {
-				ctx := t.Context()
-				f := ant.Fields[probekit.PrRow[string]]()
+			fixture.Postgres(
+				t,
+				"only PostgreSQL refuses a NUL byte and invalid UTF-8 in text",
+				func(t *testing.T, target fixture.Target) {
+					db := fixture.OpenWith[probekit.PrDB[string]](t, target, ddl)
+					ctx := t.Context()
+					f := ant.Fields[probekit.PrRow[string]]()
 
-				count := func() int64 {
-					n, err := db.Rows.Count(ctx)
-					require.NoError(t, err)
+					count := func() int64 {
+						n, err := db.Rows.Count(ctx)
+						require.NoError(t, err)
 
-					return n
-				}
-
-				// Insert of a batch: nothing is written, and no key is left behind.
-				a, b, c := &probekit.PrRow[string]{
-					V: "ok",
-				}, &probekit.PrRow[string]{
-					V: value,
-				}, &probekit.PrRow[string]{
-					V: "ok2",
-				}
-
-				if err := db.Rows.Insert(ctx, a, b, c); err == nil {
-					t.Errorf("Insert accepted %q", value)
-				}
-
-				if n := count(); n != 0 {
-					t.Errorf("a failed multi-row Insert left %d rows", n)
-				}
-
-				if a.ID != 0 || c.ID != 0 {
-					t.Errorf(
-						"failed Insert left keys on rolled-back entities: a=%d c=%d",
-						a.ID,
-						c.ID,
-					)
-				}
-
-				// InsertMany: the same.
-				rows := []*probekit.PrRow[string]{{V: "1"}, {V: "2"}, {V: value}, {V: "4"}}
-				if _, err := db.Rows.InsertMany(ctx, rows, ant.BatchSize(2)); err == nil {
-					t.Errorf("InsertMany accepted %q", value)
-				}
-
-				if n := count(); n != 0 {
-					t.Errorf("a failed InsertMany left %d rows", n)
-				}
-
-				for i, r := range rows {
-					if r.ID != 0 {
-						t.Errorf("failed InsertMany left key %d on row %d", r.ID, i)
+						return n
 					}
-				}
 
-				// Update and Upsert.
-				ok := &probekit.PrRow[string]{V: "fine"}
-				require.NoError(t, db.Rows.Insert(ctx, ok))
+					// Insert of a batch: nothing is written, and no key is left behind.
+					a, b, c := &probekit.PrRow[string]{
+						V: "ok",
+					}, &probekit.PrRow[string]{
+						V: value,
+					}, &probekit.PrRow[string]{
+						V: "ok2",
+					}
 
-				if _, err := db.Rows.Where(ant.Eq(&f.ID, ok.ID)).
-					Update(ctx, ant.Set(&f.V, value)); err == nil {
-					t.Errorf("Update accepted %q", value)
-				}
+					if err := db.Rows.Insert(ctx, a, b, c); err == nil {
+						t.Errorf("Insert accepted %q", value)
+					}
 
-				if _, err := db.Rows.Upsert(
-					ctx,
-					&probekit.PrRow[string]{ID: ok.ID, V: value},
-					ant.OnConflict(&f.ID),
-				); err == nil {
-					t.Errorf("Upsert accepted %q", value)
-				}
+					if n := count(); n != 0 {
+						t.Errorf("a failed multi-row Insert left %d rows", n)
+					}
 
-				got, err := db.Rows.NoTracking().Find(ctx, ok.ID)
-				require.NoError(t, err)
-				require.Equal(t, "fine", got.V)
+					if a.ID != 0 || c.ID != 0 {
+						t.Errorf(
+							"failed Insert left keys on rolled-back entities: a=%d c=%d",
+							a.ID,
+							c.ID,
+						)
+					}
 
-				// A condition with such a value is an error, or matches nothing: never a row.
-				n, err := db.Rows.Where(ant.Eq(&f.V, value)).Count(ctx)
-				if err == nil && n != 0 {
-					t.Errorf("Eq(%q) matched %d rows", value, n)
-				}
-			})
+					// InsertMany: the same.
+					rows := []*probekit.PrRow[string]{{V: "1"}, {V: "2"}, {V: value}, {V: "4"}}
+					if _, err := db.Rows.InsertMany(ctx, rows, ant.BatchSize(2)); err == nil {
+						t.Errorf("InsertMany accepted %q", value)
+					}
+
+					if n := count(); n != 0 {
+						t.Errorf("a failed InsertMany left %d rows", n)
+					}
+
+					for i, r := range rows {
+						if r.ID != 0 {
+							t.Errorf("failed InsertMany left key %d on row %d", r.ID, i)
+						}
+					}
+
+					// Update and Upsert.
+					ok := &probekit.PrRow[string]{V: "fine"}
+					require.NoError(t, db.Rows.Insert(ctx, ok))
+
+					if _, err := db.Rows.Where(ant.Eq(&f.ID, ok.ID)).
+						Update(ctx, ant.Set(&f.V, value)); err == nil {
+						t.Errorf("Update accepted %q", value)
+					}
+
+					if _, err := db.Rows.Upsert(
+						ctx,
+						&probekit.PrRow[string]{ID: ok.ID, V: value},
+						ant.OnConflict(&f.ID),
+					); err == nil {
+						t.Errorf("Upsert accepted %q", value)
+					}
+
+					got, err := db.Rows.NoTracking().Find(ctx, ok.ID)
+					require.NoError(t, err)
+					require.Equal(t, "fine", got.V)
+
+					// A condition with such a value is an error, or matches nothing: never a row.
+					n, err := db.Rows.Where(ant.Eq(&f.V, value)).Count(ctx)
+					if err == nil && n != 0 {
+						t.Errorf("Eq(%q) matched %d rows", value, n)
+					}
+				},
+			)
 		})
 	}
 }
@@ -187,6 +193,13 @@ func TestProbeBigBatches(t *testing.T) {
 		t.Run("In with a huge list", func(t *testing.T) {
 			probekit.KnownHere(t)
 
+			probekit.SkipUnless(
+				t,
+				db,
+				"only PostgreSQL takes a long In list as one array; the others' drivers refuse more than their parameter limit",
+				"postgres",
+			)
+
 			vals := make([]int64, 70_000)
 			for i := range vals {
 				vals[i] = int64(i)
@@ -243,221 +256,226 @@ const prCustomerDDL = `CREATE TABLE pr_customers (
 func TestProbeEmbeddedPrefixes(t *testing.T) {
 	probekit.KnownHere(t)
 
-	fixture.RunTrackedWith(t, prCustomerDDL, func(t *testing.T, db *prCustomerDB) {
-		ctx := t.Context()
-		f := ant.Fields[prCustomer]()
-		zip := "12345"
-		seen := time.Date(2024, 3, 4, 5, 6, 7, 8000, time.FixedZone("z", 7200))
+	fixture.Postgres(
+		t,
+		"PrTags is a Valuer with no declared column type",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[prCustomerDB](t, target, prCustomerDDL, ant.WithTracking(true))
+			ctx := t.Context()
+			f := ant.Fields[prCustomer]()
+			zip := "12345"
+			seen := time.Date(2024, 3, 4, 5, 6, 7, 8000, time.FixedZone("z", 7200))
 
-		a := &prCustomer{
-			Name: "a",
-			Billing: prAddress{
-				Street: "b st",
-				City:   "X",
-				Zip:    &zip,
-				Geo:    sql.Null[float64]{V: 1.5, Valid: true},
-				Seen:   seen,
-				Tags:   probekit.PrTags{"t1"},
-			},
-			Shipping: prAddress{Street: "s st", City: "Y", Seen: seen},
-		}
-
-		b := &prCustomer{
-			Name:    "b",
-			Billing: prAddress{Street: "b2", City: "Y", Seen: seen},
-			Shipping: prAddress{
-				Street: "s2",
-				City:   "X",
-				Zip:    &zip,
-				Seen:   seen,
-				Tags:   probekit.PrTags{},
-			},
-		}
-		require.NoError(t, db.Customers.Insert(ctx, a, b))
-
-		check := func(t *testing.T, want, got *prCustomer) {
-			t.Helper()
-
-			if want.Name != got.Name ||
-				want.Billing.Street != got.Billing.Street || want.Billing.City != got.Billing.City ||
-				want.Shipping.Street != got.Shipping.Street || want.Shipping.City != got.Shipping.City {
-				t.Errorf(
-					"columns mixed up: want %+v / %+v, got %+v / %+v",
-					want.Billing,
-					want.Shipping,
-					got.Billing,
-					got.Shipping,
-				)
-			}
-
-			if (want.Billing.Zip == nil) != (got.Billing.Zip == nil) ||
-				(want.Shipping.Zip == nil) != (got.Shipping.Zip == nil) {
-				t.Errorf(
-					"zip nil-ness: want %v/%v got %v/%v",
-					want.Billing.Zip,
-					want.Shipping.Zip,
-					got.Billing.Zip,
-					got.Shipping.Zip,
-				)
-			}
-
-			if want.Billing.Geo != got.Billing.Geo || want.Shipping.Geo != got.Shipping.Geo {
-				t.Errorf(
-					"geo: want %v/%v got %v/%v",
-					want.Billing.Geo,
-					want.Shipping.Geo,
-					got.Billing.Geo,
-					got.Shipping.Geo,
-				)
-			}
-
-			if !want.Billing.Seen.Equal(got.Billing.Seen) ||
-				!want.Shipping.Seen.Equal(got.Shipping.Seen) {
-				t.Errorf(
-					"seen: want %v/%v got %v/%v",
-					want.Billing.Seen,
-					want.Shipping.Seen,
-					got.Billing.Seen,
-					got.Shipping.Seen,
-				)
-			}
-
-			if !reflect.DeepEqual(want.Billing.Tags, got.Billing.Tags) ||
-				!reflect.DeepEqual(want.Shipping.Tags, got.Shipping.Tags) {
-				t.Errorf(
-					"tags: want %#v/%#v got %#v/%#v",
-					want.Billing.Tags,
-					want.Shipping.Tags,
-					got.Billing.Tags,
-					got.Shipping.Tags,
-				)
-			}
-		}
-
-		got, err := db.Customers.NoTracking().Find(ctx, a.ID)
-		require.NoError(t, err)
-		check(t, a, got)
-
-		got, err = db.Customers.NoTracking().Find(ctx, b.ID)
-		require.NoError(t, err)
-		check(t, b, got)
-
-		count := func(c ...ant.Cond) int64 {
-			n, err := db.Customers.Where(c...).Count(ctx)
-			require.NoError(t, err)
-
-			return n
-		}
-
-		for name, tc := range map[string]struct {
-			cond ant.Cond
-			want int64
-		}{
-			"Billing.City=X":     {ant.Eq(&f.Billing.City, "X"), 1},
-			"Shipping.City=X":    {ant.Eq(&f.Shipping.City, "X"), 1},
-			"City in both":       {ant.In(&f.Billing.City, "X", "Y"), 2},
-			"Billing.Zip null":   {ant.IsNull(&f.Billing.Zip), 1},
-			"Shipping.Zip null":  {ant.IsNull(&f.Shipping.Zip), 1},
-			"Billing.Zip=&zip":   {ant.Eq(&f.Billing.Zip, &zip), 1},
-			"Shipping.Zip=&zip":  {ant.Eq(&f.Shipping.Zip, &zip), 1},
-			"Billing.Geo valid":  {ant.Eq(&f.Billing.Geo, sql.Null[float64]{V: 1.5, Valid: true}), 1},
-			"Shipping.Geo null":  {ant.Eq(&f.Shipping.Geo, sql.Null[float64]{}), 2},
-			"Billing.Seen":       {ant.Eq(&f.Billing.Seen, seen.UTC()), 2},
-			"Billing.Seen in":    {ant.In(&f.Billing.Seen, seen), 2},
-			"Billing.Seen gt":    {ant.Gt(&f.Billing.Seen, seen.Add(-time.Second)), 2},
-			"Billing.Seen gt no": {ant.Gt(&f.Billing.Seen, seen.Add(time.Second)), 0},
-		} {
-			if n := count(tc.cond); n != tc.want {
-				t.Errorf("%s: %d rows, want %d", name, n, tc.want)
-			}
-		}
-
-		// Bulk update of one prefix leaves the other alone.
-		n, err := db.Customers.Where(ant.Eq(&f.ID, a.ID)).
-			Update(ctx, ant.Set(&f.Billing.City, "Z"), ant.Set(&f.Shipping.Zip, &zip), ant.Set(&f.Billing.Zip, nil))
-		require.NoError(t, err)
-		require.EqualValues(t, 1, n)
-
-		got, err = db.Customers.NoTracking().Find(ctx, a.ID)
-		require.NoError(t, err)
-		require.Equal(t, "Z", got.Billing.City)
-		require.Equal(t, "Y", got.Shipping.City)
-		require.Nil(t, got.Billing.Zip)
-		require.NotNil(t, got.Shipping.Zip)
-
-		// Change tracking sees a change in one nested field only.
-		require.NoError(t, db.ClearTracked(ctx))
-		tracked, err := db.Customers.Find(ctx, b.ID)
-		require.NoError(t, err)
-		require.False(t, fixture.HasChanges(t, db))
-
-		tracked.Shipping.Tags = append(tracked.Shipping.Tags, "added")
-		tracked.Billing.Zip = &zip
-
-		require.True(t, fixture.HasChanges(t, db))
-		require.NoError(t, db.SaveChanges(ctx))
-
-		got, err = db.Customers.NoTracking().Find(ctx, b.ID)
-		require.NoError(t, err)
-		require.Equal(t, probekit.PrTags{"added"}, got.Shipping.Tags)
-		require.Equal(t, &zip, got.Billing.Zip)
-		require.Equal(t, "Y", got.Billing.City)
-
-		// Upsert by the unique name.
-		up := &prCustomer{
-			Name:    "a",
-			Billing: prAddress{Street: "up", City: "U", Seen: seen},
-			Shipping: prAddress{
-				Street: "up2",
-				City:   "V",
-				Zip:    &zip,
-				Seen:   seen,
-			},
-		}
-		want := *up
-		ok, err := db.Customers.Upsert(ctx, up, ant.OnConflict(&f.Name))
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.Equal(t, a.ID, up.ID, "Upsert returns the stored key")
-		check(t, &want, up)
-
-		got, err = db.Customers.NoTracking().Find(ctx, a.ID)
-		require.NoError(t, err)
-		check(t, &want, got)
-
-		// InsertMany.
-		many := []*prCustomer{
-			{
-				Name:    "m1",
-				Billing: prAddress{Street: "1", City: "1", Seen: seen},
-				Shipping: prAddress{
-					Street: "1",
-					City:   "1",
-					Seen:   seen,
-					Zip:    &zip,
-				},
-			},
-			{
-				Name: "m2",
+			a := &prCustomer{
+				Name: "a",
 				Billing: prAddress{
-					Street: "2",
-					City:   "2",
-					Seen:   seen,
+					Street: "b st",
+					City:   "X",
 					Zip:    &zip,
-					Tags:   probekit.PrTags{"x"},
+					Geo:    sql.Null[float64]{V: 1.5, Valid: true},
+					Seen:   seen,
+					Tags:   probekit.PrTags{"t1"},
 				},
-				Shipping: prAddress{Street: "2", City: "2", Seen: seen},
-			},
-		}
-		_, err = db.Customers.InsertMany(ctx, many)
-		require.NoError(t, err)
+				Shipping: prAddress{Street: "s st", City: "Y", Seen: seen},
+			}
 
-		for _, m := range many {
-			got, err = db.Customers.NoTracking().Find(ctx, m.ID)
+			b := &prCustomer{
+				Name:    "b",
+				Billing: prAddress{Street: "b2", City: "Y", Seen: seen},
+				Shipping: prAddress{
+					Street: "s2",
+					City:   "X",
+					Zip:    &zip,
+					Seen:   seen,
+					Tags:   probekit.PrTags{},
+				},
+			}
+			require.NoError(t, db.Customers.Insert(ctx, a, b))
+
+			check := func(t *testing.T, want, got *prCustomer) {
+				t.Helper()
+
+				if want.Name != got.Name ||
+					want.Billing.Street != got.Billing.Street || want.Billing.City != got.Billing.City ||
+					want.Shipping.Street != got.Shipping.Street || want.Shipping.City != got.Shipping.City {
+					t.Errorf(
+						"columns mixed up: want %+v / %+v, got %+v / %+v",
+						want.Billing,
+						want.Shipping,
+						got.Billing,
+						got.Shipping,
+					)
+				}
+
+				if (want.Billing.Zip == nil) != (got.Billing.Zip == nil) ||
+					(want.Shipping.Zip == nil) != (got.Shipping.Zip == nil) {
+					t.Errorf(
+						"zip nil-ness: want %v/%v got %v/%v",
+						want.Billing.Zip,
+						want.Shipping.Zip,
+						got.Billing.Zip,
+						got.Shipping.Zip,
+					)
+				}
+
+				if want.Billing.Geo != got.Billing.Geo || want.Shipping.Geo != got.Shipping.Geo {
+					t.Errorf(
+						"geo: want %v/%v got %v/%v",
+						want.Billing.Geo,
+						want.Shipping.Geo,
+						got.Billing.Geo,
+						got.Shipping.Geo,
+					)
+				}
+
+				if !want.Billing.Seen.Equal(got.Billing.Seen) ||
+					!want.Shipping.Seen.Equal(got.Shipping.Seen) {
+					t.Errorf(
+						"seen: want %v/%v got %v/%v",
+						want.Billing.Seen,
+						want.Shipping.Seen,
+						got.Billing.Seen,
+						got.Shipping.Seen,
+					)
+				}
+
+				if !reflect.DeepEqual(want.Billing.Tags, got.Billing.Tags) ||
+					!reflect.DeepEqual(want.Shipping.Tags, got.Shipping.Tags) {
+					t.Errorf(
+						"tags: want %#v/%#v got %#v/%#v",
+						want.Billing.Tags,
+						want.Shipping.Tags,
+						got.Billing.Tags,
+						got.Shipping.Tags,
+					)
+				}
+			}
+
+			got, err := db.Customers.NoTracking().Find(ctx, a.ID)
 			require.NoError(t, err)
-			check(t, m, got)
-		}
-	})
+			check(t, a, got)
+
+			got, err = db.Customers.NoTracking().Find(ctx, b.ID)
+			require.NoError(t, err)
+			check(t, b, got)
+
+			count := func(c ...ant.Cond) int64 {
+				n, err := db.Customers.Where(c...).Count(ctx)
+				require.NoError(t, err)
+
+				return n
+			}
+
+			for name, tc := range map[string]struct {
+				cond ant.Cond
+				want int64
+			}{
+				"Billing.City=X":     {ant.Eq(&f.Billing.City, "X"), 1},
+				"Shipping.City=X":    {ant.Eq(&f.Shipping.City, "X"), 1},
+				"City in both":       {ant.In(&f.Billing.City, "X", "Y"), 2},
+				"Billing.Zip null":   {ant.IsNull(&f.Billing.Zip), 1},
+				"Shipping.Zip null":  {ant.IsNull(&f.Shipping.Zip), 1},
+				"Billing.Zip=&zip":   {ant.Eq(&f.Billing.Zip, &zip), 1},
+				"Shipping.Zip=&zip":  {ant.Eq(&f.Shipping.Zip, &zip), 1},
+				"Billing.Geo valid":  {ant.Eq(&f.Billing.Geo, sql.Null[float64]{V: 1.5, Valid: true}), 1},
+				"Shipping.Geo null":  {ant.Eq(&f.Shipping.Geo, sql.Null[float64]{}), 2},
+				"Billing.Seen":       {ant.Eq(&f.Billing.Seen, seen.UTC()), 2},
+				"Billing.Seen in":    {ant.In(&f.Billing.Seen, seen), 2},
+				"Billing.Seen gt":    {ant.Gt(&f.Billing.Seen, seen.Add(-time.Second)), 2},
+				"Billing.Seen gt no": {ant.Gt(&f.Billing.Seen, seen.Add(time.Second)), 0},
+			} {
+				if n := count(tc.cond); n != tc.want {
+					t.Errorf("%s: %d rows, want %d", name, n, tc.want)
+				}
+			}
+
+			// Bulk update of one prefix leaves the other alone.
+			n, err := db.Customers.Where(ant.Eq(&f.ID, a.ID)).
+				Update(ctx, ant.Set(&f.Billing.City, "Z"), ant.Set(&f.Shipping.Zip, &zip), ant.Set(&f.Billing.Zip, nil))
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+
+			got, err = db.Customers.NoTracking().Find(ctx, a.ID)
+			require.NoError(t, err)
+			require.Equal(t, "Z", got.Billing.City)
+			require.Equal(t, "Y", got.Shipping.City)
+			require.Nil(t, got.Billing.Zip)
+			require.NotNil(t, got.Shipping.Zip)
+
+			// Change tracking sees a change in one nested field only.
+			require.NoError(t, db.ClearTracked(ctx))
+			tracked, err := db.Customers.Find(ctx, b.ID)
+			require.NoError(t, err)
+			require.False(t, fixture.HasChanges(t, db))
+
+			tracked.Shipping.Tags = append(tracked.Shipping.Tags, "added")
+			tracked.Billing.Zip = &zip
+
+			require.True(t, fixture.HasChanges(t, db))
+			require.NoError(t, db.SaveChanges(ctx))
+
+			got, err = db.Customers.NoTracking().Find(ctx, b.ID)
+			require.NoError(t, err)
+			require.Equal(t, probekit.PrTags{"added"}, got.Shipping.Tags)
+			require.Equal(t, &zip, got.Billing.Zip)
+			require.Equal(t, "Y", got.Billing.City)
+
+			// Upsert by the unique name.
+			up := &prCustomer{
+				Name:    "a",
+				Billing: prAddress{Street: "up", City: "U", Seen: seen},
+				Shipping: prAddress{
+					Street: "up2",
+					City:   "V",
+					Zip:    &zip,
+					Seen:   seen,
+				},
+			}
+			want := *up
+			ok, err := db.Customers.Upsert(ctx, up, ant.OnConflict(&f.Name))
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, a.ID, up.ID, "Upsert returns the stored key")
+			check(t, &want, up)
+
+			got, err = db.Customers.NoTracking().Find(ctx, a.ID)
+			require.NoError(t, err)
+			check(t, &want, got)
+
+			// InsertMany.
+			many := []*prCustomer{
+				{
+					Name:    "m1",
+					Billing: prAddress{Street: "1", City: "1", Seen: seen},
+					Shipping: prAddress{
+						Street: "1",
+						City:   "1",
+						Seen:   seen,
+						Zip:    &zip,
+					},
+				},
+				{
+					Name: "m2",
+					Billing: prAddress{
+						Street: "2",
+						City:   "2",
+						Seen:   seen,
+						Zip:    &zip,
+						Tags:   probekit.PrTags{"x"},
+					},
+					Shipping: prAddress{Street: "2", City: "2", Seen: seen},
+				},
+			}
+			_, err = db.Customers.InsertMany(ctx, many)
+			require.NoError(t, err)
+
+			for _, m := range many {
+				got, err = db.Customers.NoTracking().Find(ctx, m.ID)
+				require.NoError(t, err)
+				check(t, m, got)
+			}
+		},
+	)
 }
 
 // An embedded pointer to a struct: either a clear error or support, never a panic.
@@ -585,6 +603,8 @@ func TestProbeKeys(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, 3, n)
 
+			probekit.Lacks(t, db, dialect.OnConflict)
+
 			// Upsert by name with no key: the stored key comes back.
 			up := &prUUIDKey{Name: "a", Pad: new("padded")}
 			ok, err := db.UUIDs.Upsert(ctx, up, ant.OnConflict(&k.Name))
@@ -628,6 +648,8 @@ func TestProbeKeys(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, 1, n)
 
+			probekit.Lacks(t, db, dialect.OnConflict)
+
 			up := &prGoogleKey{Name: "a"}
 			ok, err := db.Googles.Upsert(ctx, up, ant.OnConflict(&k.Name))
 			require.NoError(t, err)
@@ -643,6 +665,25 @@ func TestProbeKeys(t *testing.T) {
 
 		t.Run("uint64 key above int64", func(t *testing.T) {
 			probekit.KnownHere(t)
+
+			probekit.SkipOn(
+				t,
+				db,
+				"the driver refuses a uint64 with the high bit set",
+				"sqlite",
+				"sqlserver",
+			)
+			// The table EnsureCreated makes off PostgreSQL has the generated key's
+			// signed bigint.
+			probekit.SkipOn(
+				t,
+				db,
+				"a generated key is a signed bigint",
+				"mysql",
+				"mariadb",
+			)
+
+			probekit.Lacks(t, db, dialect.OnConflict)
 
 			big := &prBigKey{ID: math.MaxUint64, Name: "max"}
 			require.NoError(t, db.Bigs.Insert(ctx, big))
@@ -705,7 +746,12 @@ func TestProbeExtremeKeys(t *testing.T) {
 	ddl := `CREATE TABLE ` + probekit.PrTable[string](
 		"row",
 	) + ` (id BIGINT PRIMARY KEY, v TEXT NOT NULL)`
-	fixture.RunTrackedWith(t, ddl, func(t *testing.T, db *probekit.PrDB[string]) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		// Off PostgreSQL the table comes from the model, whose key is generated.
+		fixture.SuppliedKeys(t, target)
+
+		db := fixture.OpenWith[probekit.PrDB[string]](t, target, ddl, ant.WithTracking(true))
 		ctx := t.Context()
 
 		for _, id := range []int64{math.MinInt64, -1, 1, math.MaxInt64} {
@@ -734,11 +780,11 @@ func TestProbeExtremeKeys(t *testing.T) {
 
 type prDefaulted struct {
 	ID     int64
-	Name   string
+	Name   string    `ant:"unique"`
 	Active bool      `ant:"default=true"`
 	Score  int       `ant:"default=7"`
 	Label  *string   `ant:"default='dflt'"`
-	Seen   time.Time `ant:"default=now()"`
+	Seen   time.Time `ant:"default=CURRENT_TIMESTAMP"`
 }
 
 type prDefaultedDB struct {
@@ -756,7 +802,16 @@ const prDefaultedDDL = `CREATE TABLE pr_defaulteds (
 func TestProbeDefaults(t *testing.T) {
 	probekit.KnownHere(t)
 
-	fixture.RunTrackedWith(t, prDefaultedDDL, func(t *testing.T, db *prDefaultedDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		fixture.Lacks(t, target, dialect.DefaultKeyword)
+
+		if target.Name == "mysql" || target.Name == "mariadb" {
+			t.Skip(
+				"a datetime(6) column takes only CURRENT_TIMESTAMP(6) as a default, which the other databases refuse (docs/databases.md)",
+			)
+		}
+
+		db := fixture.OpenWith[prDefaultedDB](t, target, prDefaultedDDL, ant.WithTracking(true))
 		ctx := t.Context()
 		f := ant.Fields[prDefaulted]()
 		empty := ""
@@ -790,13 +845,15 @@ func TestProbeDefaults(t *testing.T) {
 			t.Errorf("InsertMany explicit fields: %+v", got)
 		}
 
-		up := &prDefaulted{Name: "up"}
-		ok, err := db.Rows.Upsert(ctx, up, ant.OnConflict(&f.Name))
-		require.NoError(t, err)
-		require.True(t, ok)
+		if dialect.Supports(db.Dialect(), dialect.OnConflict) {
+			up := &prDefaulted{Name: "up"}
+			ok, err := db.Rows.Upsert(ctx, up, ant.OnConflict(&f.Name))
+			require.NoError(t, err)
+			require.True(t, ok)
 
-		if !up.Active || up.Score != 7 || up.Label == nil {
-			t.Errorf("Upsert did not copy the defaults back: %+v", up)
+			if !up.Active || up.Score != 7 || up.Label == nil {
+				t.Errorf("Upsert did not copy the defaults back: %+v", up)
+			}
 		}
 
 		// Zero values written by SaveChanges and Set are real zeros.
@@ -821,10 +878,14 @@ func TestProbeDefaults(t *testing.T) {
 			t.Errorf("bulk Set of zero values: %+v", got)
 		}
 
+		if !dialect.Supports(db.Dialect(), dialect.OnConflict) {
+			return
+		}
+
 		// Upserting the zero value over an existing row writes the zero, as
 		// Update does: only the insert leaves it to the database (#142).
 		over := &prDefaulted{Name: "many2"}
-		ok, err = db.Rows.Upsert(ctx, over, ant.OnConflict(&f.Name))
+		ok, err := db.Rows.Upsert(ctx, over, ant.OnConflict(&f.Name))
 		require.NoError(t, err)
 		require.True(t, ok)
 
@@ -842,7 +903,7 @@ func TestProbeDefaults(t *testing.T) {
 // Explicit CreatedAt / UpdatedAt are kept; zero ones are stamped; times survive.
 type prStamped struct {
 	ID        int64
-	Name      string
+	Name      string `ant:"unique"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -944,6 +1005,10 @@ func TestProbeTimestamps(t *testing.T) {
 			t.Errorf("HasChanges after SaveChanges: %s", fixture.DebugTracked(t, db))
 		}
 
+		if !dialect.Supports(db.Dialect(), dialect.OnConflict) {
+			return
+		}
+
 		// Upsert with explicit timestamps overwrites them (UpdatedAt) as written.
 		ok, err := db.Rows.Upsert(
 			ctx,
@@ -1042,36 +1107,41 @@ func TestProbeTimeLimits(t *testing.T) {
 		"row",
 	) + ` (id BIGSERIAL PRIMARY KEY, v TIMESTAMPTZ NOT NULL)`
 
-	fixture.RunWith(t, ddl, func(t *testing.T, db *probekit.PrDB[time.Time]) {
-		ctx := t.Context()
+	fixture.Postgres(
+		t,
+		"only PostgreSQL stores years before 1 and past 9999",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[probekit.PrDB[time.Time]](t, target, ddl)
+			ctx := t.Context()
 
-		for _, v := range []time.Time{
-			time.Date(-4000, 1, 1, 0, 0, 0, 0, time.UTC),
-			time.Date(-1, 12, 31, 23, 59, 59, 0, time.UTC),
-			time.Date(1, 1, 1, 0, 0, 0, 1000, time.UTC),
-			time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
-			time.Date(200000, 6, 7, 8, 9, 10, 0, time.UTC),
-			time.Unix(1<<40, 0).UTC(),
-		} {
-			e := &probekit.PrRow[time.Time]{V: v}
-			if err := db.Rows.Insert(ctx, e); err != nil {
-				t.Errorf("Insert %v: %v", v, err)
+			for _, v := range []time.Time{
+				time.Date(-4000, 1, 1, 0, 0, 0, 0, time.UTC),
+				time.Date(-1, 12, 31, 23, 59, 59, 0, time.UTC),
+				time.Date(1, 1, 1, 0, 0, 0, 1000, time.UTC),
+				time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+				time.Date(200000, 6, 7, 8, 9, 10, 0, time.UTC),
+				time.Unix(1<<40, 0).UTC(),
+			} {
+				e := &probekit.PrRow[time.Time]{V: v}
+				if err := db.Rows.Insert(ctx, e); err != nil {
+					t.Errorf("Insert %v: %v", v, err)
 
-				continue
+					continue
+				}
+
+				got, err := db.Rows.NoTracking().Find(ctx, e.ID)
+				if err != nil {
+					t.Errorf("Find %v: %v", v, err)
+
+					continue
+				}
+
+				if !got.V.Equal(v) {
+					t.Errorf("wrote %v, read %v", v, got.V)
+				}
 			}
-
-			got, err := db.Rows.NoTracking().Find(ctx, e.ID)
-			if err != nil {
-				t.Errorf("Find %v: %v", v, err)
-
-				continue
-			}
-
-			if !got.V.Equal(v) {
-				t.Errorf("wrote %v, read %v", v, got.V)
-			}
-		}
-	})
+		},
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -1086,6 +1156,14 @@ type prTimeKey struct {
 type prBytesKey struct {
 	ID   []byte
 	Name string
+}
+
+// A key of bytes needs a length on MySQL and SQL Server, which cannot index a
+// blob.
+func (*prBytesKey) Configure(b *ant.ModelBuilder[prBytesKey]) {
+	k := ant.Fields[prBytesKey]()
+
+	b.Column(&k.ID).Type("varbinary(16)")
 }
 
 type prReading struct {
@@ -1194,6 +1272,13 @@ func TestProbeOddKeys(t *testing.T) {
 
 			f := ant.Fields[prReading]()
 			at := time.Now()
+
+			// MySQL and MariaDB keep microseconds, and SQL Server 100 ns, so a key
+			// finer than that would not find its row (docs/databases.md, What differs).
+			if name := probekit.Name(db); name != "postgres" && name != "sqlite" {
+				at = at.Truncate(time.Microsecond)
+			}
+
 			r := &prReading{DeviceID: 7, At: at, Value: 1.5}
 			require.NoError(t, db.Readings.Insert(ctx, r))
 			require.False(t, fixture.HasChanges(t, db))
@@ -1225,29 +1310,31 @@ func TestProbeOddKeys(t *testing.T) {
 			require.Equal(t, 2.5, fresh.Value)
 			require.Equal(t, sql.NullString{String: "t", Valid: true}, fresh.Tag)
 
-			ok, err := db.Readings.Upsert(
-				ctx,
-				&prReading{DeviceID: 7, At: at, Value: 9},
-				ant.OnConflict(&f.DeviceID).And(ant.F(&f.At)),
-			)
-			require.NoError(t, err)
-			require.True(t, ok)
+			if dialect.Supports(db.Dialect(), dialect.OnConflict) {
+				ok, err := db.Readings.Upsert(
+					ctx,
+					&prReading{DeviceID: 7, At: at, Value: 9},
+					ant.OnConflict(&f.DeviceID).And(ant.F(&f.At)),
+				)
+				require.NoError(t, err)
+				require.True(t, ok)
 
-			n, err := db.Readings.Count(ctx)
-			require.NoError(t, err)
+				n, err := db.Readings.Count(ctx)
+				require.NoError(t, err)
 
-			require.EqualValues(
-				t,
-				1,
-				n,
-				"Upsert on a composite key with a ns time made a second row",
-			)
+				require.EqualValues(
+					t,
+					1,
+					n,
+					"Upsert on a composite key with a ns time made a second row",
+				)
+			}
 
 			// Delete by the tracked entity.
 			require.NoError(t, ant.Remove(ctx, db, r))
 			require.NoError(t, db.SaveChanges(ctx))
 
-			n, err = db.Readings.Count(ctx)
+			n, err := db.Readings.Count(ctx)
 			require.NoError(t, err)
 			require.Zero(t, n, "Remove + SaveChanges of a composite-key row with a ns time")
 		})
@@ -1274,7 +1361,29 @@ func TestProbePointScanFormats(t *testing.T) {
 // never a panic. Logged, not asserted, because the answer differs by type.
 // ---------------------------------------------------------------------------
 
-func nullInto[V any](t *testing.T, sqlType string) {
+// prNullRow is probekit.PrRow with a column that allows NULL, which a
+// non-pointer field would not on the databases that make their tables from the
+// models.
+type prNullRow[V any] struct {
+	ID int64
+	V  V
+}
+
+func (*prNullRow[V]) Configure(b *ant.ModelBuilder[prNullRow[V]]) {
+	f := ant.Fields[prNullRow[V]]()
+
+	b.Table(probekit.PrTable[V]("row"))
+	b.Column(&f.V).Nullable()
+}
+
+type prNullDB[V any] struct {
+	ant.Context
+	Rows ant.Table[prNullRow[V]]
+}
+
+// nullInto reads a NULL into a V. postgres, when set, is why only PostgreSQL
+// has a column for V.
+func nullInto[V any](t *testing.T, sqlType string, postgres ...string) {
 	t.Helper()
 
 	var zero V
@@ -1285,7 +1394,8 @@ func nullInto[V any](t *testing.T, sqlType string) {
 		ddl := `CREATE TABLE ` + probekit.PrTable[V](
 			"row",
 		) + ` (id BIGSERIAL PRIMARY KEY, v ` + sqlType + `)`
-		fixture.RunWith(t, ddl, func(t *testing.T, db *probekit.PrDB[V]) {
+
+		run := func(t *testing.T, db *prNullDB[V]) {
 			ctx := t.Context()
 
 			_, err := db.DB().
@@ -1306,9 +1416,21 @@ func nullInto[V any](t *testing.T, sqlType string) {
 			}
 
 			t.Logf("NULL into %T: silently %#v", zero, rows[0].V)
-		})
+		}
+
+		if len(postgres) > 0 {
+			fixture.Postgres(t, postgres[0], func(t *testing.T, target fixture.Target) {
+				run(t, fixture.OpenWith[prNullDB[V]](t, target, ddl))
+			})
+
+			return
+		}
+
+		fixture.RunWith(t, ddl, run)
 	})
 }
+
+const noColumn = "a Valuer with no declared column type has none off PostgreSQL"
 
 func TestProbeNullIntoNonNullable(t *testing.T) {
 	probekit.KnownHere(t)
@@ -1324,16 +1446,16 @@ func TestProbeNullIntoNonNullable(t *testing.T) {
 	nullInto[ant.Gob[probekit.PrPair]](t, "BYTEA")
 	nullInto[uuid.UUID](t, "UUID")
 	nullInto[decimal.Decimal](t, "NUMERIC")
-	nullInto[postgres.Point](t, "POINT")
-	nullInto[postgres.Array[string]](t, "TEXT[]")
+	nullInto[postgres.Point](t, "POINT", "POINT is PostgreSQL's")
+	nullInto[postgres.Array[string]](t, "TEXT[]", "postgres.Array is PostgreSQL's")
 	nullInto[prStatus](t, "TEXT")
-	nullInto[probekit.PrMoney](t, "NUMERIC")
-	nullInto[probekit.PrOptional](t, "BIGINT")
+	nullInto[probekit.PrMoney](t, "NUMERIC", noColumn)
+	nullInto[probekit.PrOptional](t, "BIGINT", noColumn)
 	nullInto[secure.Value[string]](t, "TEXT")
 	nullInto[time.Duration](t, "BIGINT")
-	nullInto[probekit.PrTags](t, "JSONB")
+	nullInto[probekit.PrTags](t, "JSONB", noColumn)
 	nullInto[json.RawMessage](t, "JSONB")
-	nullInto[netip.Addr](t, "INET")
+	nullInto[netip.Addr](t, "INET", "INET is PostgreSQL's, and netip.Addr has no column elsewhere")
 }
 
 // The reverse: a value too big for the Go type is an error, not a wrapped number.
@@ -1346,11 +1468,22 @@ func TestProbeOutOfRangeReads(t *testing.T) {
 
 			fixture.RunWith(
 				t,
-				`CREATE TABLE pr_probe_tmp (v `+sqlType+`)`,
+				`CREATE TABLE `+probekit.PrTable[int64](
+					"row",
+				)+` (id BIGSERIAL PRIMARY KEY, v BIGINT NOT NULL);
+				CREATE TABLE `+probekit.PrTable[int64](
+					"nrow",
+				)+` (id BIGSERIAL PRIMARY KEY, p BIGINT)`,
 				func(t *testing.T, db *probekit.PrDB[int64]) {
 					ctx := t.Context()
-					_, err := db.DB().
-						ExecContext(ctx, "INSERT INTO pr_probe_tmp VALUES ("+literal+")")
+
+					// The table is made here, for it is not a model: every database
+					// spells a column of these types alike.
+					_, err := db.DB().ExecContext(ctx, `CREATE TABLE pr_probe_tmp (v `+sqlType+`)`)
+					require.NoError(t, err)
+
+					_, err = db.DB().
+						ExecContext(ctx, "INSERT INTO pr_probe_tmp (v) VALUES ("+literal+")")
 					require.NoError(t, err)
 
 					if err := read(ctx, db); err == nil {
@@ -1385,11 +1518,17 @@ func TestProbeOutOfRangeReads(t *testing.T) {
 		},
 	)
 
-	check(t, "1.5 into int64", "NUMERIC", "1.5", func(ctx context.Context, h ant.Handle) error {
-		_, err := ant.Raw[int64](h, "SELECT v FROM pr_probe_tmp").First(ctx)
+	check(
+		t,
+		"1.5 into int64",
+		"NUMERIC(10,1)",
+		"1.5",
+		func(ctx context.Context, h ant.Handle) error {
+			_, err := ant.Raw[int64](h, "SELECT v FROM pr_probe_tmp").First(ctx)
 
-		return err
-	})
+			return err
+		},
+	)
 
 	check(
 		t,

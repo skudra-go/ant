@@ -205,6 +205,21 @@ func TestIsolateDiagnostics(t *testing.T) {
 			require.Empty(t, r.failures)
 		})
 
+		// A handler test sends many requests, each with a session of its own, and
+		// each request is checked by itself.
+		t.Run("sessions are counted apart", func(t *testing.T) {
+			r := &recorder{T: t}
+			tx := anttest.Isolate(r, db)
+			user := Users.Create(t, &tx.Users)
+
+			for range 3 * ant.DefaultRepeatLimit {
+				_, err := ant.Session(tx).Users.Find(ctx, user.ID)
+				require.NoError(t, err)
+			}
+
+			require.Empty(t, r.failures)
+		})
+
 		t.Run("NoDiagnostics turns it off", func(t *testing.T) {
 			r := &recorder{T: t}
 			tx := anttest.Isolate(r, db, anttest.NoDiagnostics())

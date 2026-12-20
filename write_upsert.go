@@ -116,8 +116,10 @@ func (c *Conflict) DoNothing() *Conflict {
 }
 
 // DoUpdate overwrites only the named columns of the existing row. By default,
-// every column except the key and the constraint's own is overwritten, with the
-// entity's values, including a zero the insert leaves to a column's default.
+// every column except the key, the constraint's own and the soft delete's
+// DeletedAt is overwritten, with the entity's values, including a zero the
+// insert leaves to a column's default. So an upsert does not bring back a
+// soft-deleted row unless DoUpdate names DeletedAt.
 func (c *Conflict) DoUpdate(fields ...FieldRef) *Conflict {
 	n := *c
 	n.update = slices.Clone(c.update)
@@ -200,7 +202,11 @@ func (c *Conflict) clause(
 	names := c.update
 	if len(names) == 0 && len(c.set) == 0 {
 		for _, f := range model.Updatable() {
-			if slices.Contains(c.columns, f.Column) || f == model.Version || f == model.Updated {
+			// The soft delete stays as it is: written with the rest, the
+			// entity's zero DeletedAt brought a deleted row back (#380). Name it
+			// in DoUpdate to restore the row on purpose.
+			if slices.Contains(c.columns, f.Column) || f == model.Version || f == model.Updated ||
+				f == model.SoftDelete {
 				continue
 			}
 
@@ -252,9 +258,9 @@ func (c *Conflict) clause(
 func writeFilters(model *meta.Model) []qb.Cond {
 	var out []qb.Cond
 
-	for _, f := range model.Filters {
+	for i, f := range model.Filters {
 		if f.Name != meta.SoftDeleteFilter {
-			out = append(out, qb.Lazy{Build: f.Build})
+			out = append(out, qb.Lazy{Build: f.Build, Key: &model.Filters[i]})
 		}
 	}
 
@@ -433,6 +439,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		return false, err
 	}
 
+	if err := validateSet(ctx, model, conflict.set); err != nil {
+		return false, err
+	}
+
 	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
 	if err != nil {
 		return false, err
@@ -443,8 +453,9 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// The hooks run in the write's transaction, the context's or the one ctx is
 	// bound to, and what they run with their ctx does too (#144). BeforeInsert
 	// runs in it as well, so what it writes is undone with the upsert. Outside a
-	// transaction, only an AfterInsert opens one: with Before hooks alone, one
-	// row opens none, as Insert does, and what BeforeInsert writes stands.
+	// transaction, only an AfterInsert or a read-back opens one: with Before hooks
+	// alone, one row opens none, as Insert does, and what BeforeInsert writes
+	// stands.
 	hooked := ctx.Value(skipHooks{}) == nil && hooksOf(model).writes()
 
 	n := &node{model: model, entity: unsafe.Pointer(e)}
@@ -454,10 +465,11 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// ErrNotFound, told apart from a hook's own ErrNotFound.
 	var checked, missed bool
 
-	// An AfterInsert error has to undo the write, which a transaction covers.
+	// An AfterInsert error has to undo the write, which a transaction covers, and
+	// so has an error of the SELECT that reads the row back (decision 252).
 	err = t.state.transactHooked(
 		ctx,
-		hooksOf(model).afterInsert,
+		hooksOf(model).afterInsert || !t.upsertReturns(),
 		hooked,
 		func(ctx context.Context, to exec.Executor) error {
 			if err := n.beforeInsert(ctx); err != nil {
@@ -607,6 +619,12 @@ func (t *Table[T]) guardSet(model *meta.Model, c *qb.Conflict) {
 	c.Where = nil
 }
 
+// upsertReturns reports whether an upsert returns the stored row itself, rather
+// than have a SELECT read it back.
+func (t *Table[T]) upsertReturns() bool {
+	return t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey
+}
+
 // upsertRows runs an upsert and returns the stored row, or ErrNotFound if it did
 // nothing. ON DUPLICATE KEY returns the old row even when it changed nothing, so
 // there, as with no RETURNING at all, the row count decides, and the row is read
@@ -620,7 +638,7 @@ func (t *Table[T]) upsertRows(
 	e unsafe.Pointer,
 	checked bool,
 ) (exec.Rows, error) {
-	if t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey {
+	if t.upsertReturns() {
 		stmt.Returning = storedColumns(model)
 
 		return t.state.queryOn(ctx, to, stmt)
@@ -634,7 +652,19 @@ func (t *Table[T]) upsertRows(
 		)
 	}
 
-	changed, err := t.state.runOn(ctx, to, stmt)
+	text, args, err := t.state.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	if err != nil {
+		return nil, err
+	}
+
+	t.state.wrote()
+
+	result, err := to.ExecContext(ctx, text, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	changed, err := result.RowsAffected()
 
 	switch {
 	case err != nil:
@@ -643,6 +673,21 @@ func (t *Table[T]) upsertRows(
 	// copy's version, turned the update down.
 	case changed == 0 && (len(stmt.Conflict.Set) == 0 || checked):
 		return nil, ErrNotFound
+	}
+
+	// A conflict on a generated key the entity left zero reads the row back by a
+	// key it does not have: an inserted row, which MySQL counts as one, has the
+	// key LastInsertId gives.
+	if key := model.Key(); changed == 1 && key != nil && key.FromDatabase() &&
+		key.Value(e).IsZero() && slices.Contains(stmt.Conflict.Columns, key.Column) {
+		id, err := result.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+
+		if err := assignKey(key, e, id); err != nil {
+			return nil, err
+		}
 	}
 
 	read := &qb.Select{Columns: storedColumns(model), From: qb.Source{Table: model.Table}}
@@ -675,7 +720,8 @@ type insertOptions struct {
 // InsertOption configures InsertMany and InsertFrom.
 type InsertOption func(*insertOptions)
 
-// BatchSize sets the most rows in one statement. The default is 1000.
+// BatchSize sets the most rows in one statement. The default is 1000, which is
+// also the most SQL Server takes in one.
 func BatchSize(n int) InsertOption { return func(o *insertOptions) { o.batch = n } }
 
 // WithConflict applies a Conflict to every row of InsertMany or InsertFrom.
@@ -683,8 +729,11 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 
 // InsertMany writes many rows quickly, in multi-row statements inside one
 // transaction, and returns how many were inserted. Unlike Insert, it ignores
-// relations, runs no hooks and does not track the rows, so a column a
-// BeforeInsert hook would set, such as a tenant, must be set on each row. What
+// relations, runs no hooks but Validate and does not track the rows, so a column
+// a BeforeInsert hook would set, such as a tenant, must be set on each row. Every
+// row is checked against the model's rules, and by its Validate method, before
+// any is sent: one bad row stops them all, with an error that says which it is.
+// WithoutValidation skips that. What
 // the database fills is read back into the structs, as Insert does: generated
 // keys, columns with a default a row leaves zero, and read-only columns. Rows
 // whose key the database fills from a default go in one at a time, since
@@ -711,6 +760,11 @@ func (t *Table[T]) InsertMany(
 		return 0, fmt.Errorf("ant: batch size %d", o.batch)
 	}
 
+	// A batch is one VALUES list, which SQL Server takes up to 1000 rows of.
+	if most := dialect.SyntaxOf(t.state.dialect).MaxRows; most > 0 {
+		o.batch = min(o.batch, most)
+	}
+
 	if o.conflict != nil && o.conflict.err != nil {
 		return 0, o.conflict.err
 	}
@@ -731,6 +785,17 @@ func (t *Table[T]) InsertMany(
 		if _, err := o.conflict.clause(model, time.Time{}, nil, nil); err != nil {
 			return 0, err
 		}
+
+		if err := validateSet(ctx, model, o.conflict.set); err != nil {
+			return 0, err
+		}
+	}
+
+	// A conflict's update can write the zero an insert leaves to a default, so
+	// there the zero is checked too, as Upsert does.
+	insert := o.conflict == nil || o.conflict.nothing
+	if err := validateMany(ctx, t.state, model, entities, nil, insert); err != nil {
+		return 0, err
 	}
 
 	for _, e := range entities {
@@ -1328,7 +1393,9 @@ func (t *Table[T]) insertBatch(
 
 // InsertFrom inserts the rows of a projection, and returns how many. The
 // projection's mappings name the columns. Automatic timestamps, the initial
-// version, and the discriminator are filled when their mapping is omitted.
+// version, and the discriminator are filled when their mapping is omitted. A
+// key made in Go with GenerateKey must be mapped, since one statement inserts
+// every row; left out, InsertFrom returns an error and sends nothing.
 //
 //	db.Archive.InsertFrom(ctx, ant.Project[Archive](db.Posts.Where(old),
 //		ant.Into(&Archives.Title, &Posts.Title)))
@@ -1377,11 +1444,19 @@ func (t *Table[T]) InsertFrom(
 		return 0, err
 	}
 
+	if err := keyMapped(model, stmt.Columns); err != nil {
+		return 0, err
+	}
+
 	now := t.state.settings.timestamp()
 
 	if o.conflict != nil {
 		clause, err := o.conflict.clause(model, now, nil, stmt.Columns)
 		if err != nil {
+			return 0, err
+		}
+
+		if err := validateSet(ctx, model, o.conflict.set); err != nil {
 			return 0, err
 		}
 
@@ -1490,6 +1565,10 @@ func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, boo
 // As a bulk Update does, it moves the version on, sets UpdatedAt unless a field
 // names it, and skips rows the model's filters leave out, such as soft-deleted
 // ones. The entities themselves are not changed.
+//
+// Every entity is checked before any is written: the rules of the named columns,
+// then its Validate method, which sees the whole entity, so give it whole ones or
+// skip the checks with WithoutValidation. One bad entity stops them all.
 func (t *Table[T]) UpdateMany(
 	ctx context.Context,
 	entities []*T,
@@ -1507,7 +1586,7 @@ func (t *Table[T]) UpdateMany(
 		)
 	}
 
-	columns := make([]string, 0, len(fields))
+	columns, named := make([]string, 0, len(fields)), make([]*meta.Field, 0, len(fields))
 
 	for _, ref := range fields {
 		if err := ref.fault(); err != nil {
@@ -1518,7 +1597,7 @@ func (t *Table[T]) UpdateMany(
 			return 0, wrongField(ref.field, ref.model, model)
 		}
 
-		columns = append(columns, ref.field.Column)
+		columns, named = append(columns, ref.field.Column), append(named, ref.field)
 	}
 
 	if err := managedColumns(model, columns, nil); err != nil {
@@ -1531,6 +1610,10 @@ func (t *Table[T]) UpdateMany(
 
 	if slices.Contains(entities, nil) {
 		return 0, ErrNilEntity
+	}
+
+	if err := validateMany(ctx, t.state, model, entities, named, false); err != nil {
+		return 0, err
 	}
 
 	var kept []qb.Assignment

@@ -4,10 +4,10 @@ ALL_DATABASES := postgres,mysql,mariadb,sqlite,sqlserver
 # TESTS picks the packages the database targets run, as CI does to split them
 # into shards, such as TESTS=./tests/matrix. Left empty, test-pg and
 # test-integration run every package under tests, and the targets of the other
-# databases run DIALECT_TESTS: the feature examples run on PostgreSQL alone, so
-# elsewhere they would only compile and skip.
+# databases run DIALECT_TESTS, the packages that reach a database: through
+# internal/testdb, or the feature examples' fixture and probekit.
 TESTS ?=
-DIALECT_TESTS = $(shell go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./tests/... | awk '/internal\/testdb/ {print $$1}')
+DIALECT_TESTS = $(shell go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./tests/... | awk '/internal\/testdb|tests\/features\/(fixture|value_handling\/probekit)/ {print $$1}')
 
 # PARALLEL is how many tests of a package run at once. Each test has a database
 # of its own and mostly waits on it, so more than the CPUs pays.
@@ -65,18 +65,26 @@ test:
 test-modules:
 	@for module in $(NESTED_MODULES); do (cd $$module && go test $(TESTFLAGS) $(module_cover_flags) ./...) || exit 1; done
 
-# cover measures coverage with the PostgreSQL and SQLite tests, writes it to
-# coverage.txt and prints the total and each package's share. The PostgreSQL run
-# takes every package, unit tests included, as CI's postgres job does, but the
-# probes, which have a job of their own. It starts no database: run make db-up
-# DATABASES=postgres first, as for test-pg. Where two runs cover the same block,
-# the higher count wins. Open the result with go tool cover -html=coverage.txt.
+# COVER_DATABASES are the databases make cover runs besides PostgreSQL. CI
+# measures them all, as COVER_DATABASES="sqlite mysql mariadb sqlserver" does.
+COVER_DATABASES ?= sqlite
+
+# cover measures coverage with the PostgreSQL tests and those of COVER_DATABASES,
+# writes it to coverage.txt and prints the total and each package's share. The
+# PostgreSQL run takes every package, unit tests included, as CI's postgres job
+# does, but the probes, which have a job of their own. It starts no database: run
+# make db-up DATABASES=postgres first, as for test-pg. Where two runs cover the
+# same block, the higher count wins. Open the result with
+# go tool cover -html=coverage.txt.
 cover:
-	$(MAKE) --no-print-directory test-pg COVER=1 COVERPROFILE=coverage-pg.txt \
+	$(MAKE) --no-print-directory test-pg COVER=1 COVERPROFILE=coverage-postgres.txt \
 		TESTS="$$(go list ./... | grep -v /tests/features/value_handling/probes/ | tr '\n' ' ')"
-	$(MAKE) --no-print-directory test-sqlite COVER=1 COVERPROFILE=coverage-sqlite.txt
+	@for db in $(COVER_DATABASES); do \
+		$(MAKE) --no-print-directory test-$$(echo $$db | sed 's/sqlserver/mssql/') COVER=1 COVERPROFILE=coverage-$$db.txt || exit 1; \
+	done
 	@{ echo "mode: atomic"; \
-		awk 'FNR > 1 { k = $$1 " " $$2; if (!(k in c) || $$3 > c[k]) c[k] = $$3 } END { for (k in c) print k, c[k] }' coverage-pg.txt coverage-sqlite.txt | sort; \
+		awk 'FNR > 1 { k = $$1 " " $$2; if (!(k in c) || $$3 > c[k]) c[k] = $$3 } END { for (k in c) print k, c[k] }' \
+			$(foreach db,postgres $(COVER_DATABASES),coverage-$(db).txt) | sort; \
 	} > coverage.txt
 	@awk 'NR > 1 { split($$1, f, ":"); d = f[1]; sub("/[^/]*$$", "", d); all[d] += $$2; if ($$3 > 0) hit[d] += $$2 } \
 		END { for (d in all) printf "%-70s %5.1f%%\n", d, 100 * hit[d] / all[d] }' coverage.txt | sort
@@ -98,7 +106,7 @@ fmt:
 	done
 
 # ANTVET is where lint builds the analyzer, out of the source tree.
-ANTVET := $(shell go env GOCACHE)/antvet-lint
+ANTVET := $(subst \,/,$(shell go env GOCACHE))/antvet-lint$(shell go env GOEXE)
 
 # lint is vet, golangci and staticcheck. CI runs vet first, as it takes the
 # least time, and golangci and staticcheck once it passes, beside the tests.

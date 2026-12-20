@@ -84,7 +84,7 @@ func TestUpdate(t *testing.T) {
 		t.Run("a constraint failure is the database's error", func(t *testing.T) {
 			_, err := db.Users.Where(ant.Eq(&Users.ID, alice.ID)).
 				Update(ctx, ant.Set(&Users.Email, "Carol@example.com"))
-			require.ErrorContains(t, err, "duplicate key")
+			require.True(t, ant.IsUniqueViolation(err), "got %v", err)
 		})
 
 		// One column with two values is refused before it runs, the same on

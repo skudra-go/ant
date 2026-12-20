@@ -59,7 +59,7 @@ func TestInsert(t *testing.T) {
 			require.NoError(t, db.Users.Insert(ctx, first))
 
 			copycat := &fixture.User{Name: "G", Email: "f@example.com"}
-			require.ErrorContains(t, db.Users.Insert(ctx, copycat), "duplicate key")
+			require.True(t, ant.IsUniqueViolation(db.Users.Insert(ctx, copycat)))
 			require.Zero(t, copycat.ID)
 		})
 

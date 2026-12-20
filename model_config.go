@@ -436,11 +436,16 @@ func (b *ModelBuilder[E]) Discriminator[V comparable](field *V, value V) {
 	})
 }
 
-// Validate adds a rule for a field, checked before Insert, Upsert, and
-// SaveChanges write it, as a Validate hook is, and by Query.Check. A failure is
-// a *ValidationError that names the field by its JSON name, and a write that
-// fails several fields returns one for each, joined. Rules do not run for bulk
-// writes, which load no entities. Package validate has common ones.
+// Validate adds a rule for a field, checked before a write stores a value in it
+// and by Query.Check. A failure is a *ValidationError that names the field by
+// its JSON name, a write that fails several fields returns one for each, joined,
+// and a write that fails sends nothing. Package validate has common rules.
+//
+// Writes of entities check them: Insert, Upsert, SaveChanges, InsertMany, and
+// UpdateMany, which checks the columns it names. So does a value given with Set,
+// to Update, to a Conflict or to a Merge. What only the database works out is not
+// checked: Inc, SetExpr of an expression, InsertFrom, the rows a Merge reads, and
+// Raw; nor are the rows of PrepareBulk. WithoutValidation skips the rules.
 func (b *ModelBuilder[E]) Validate[V any](field *V, rule func(V) error) {
 	f := b.keyField(F(field))
 	if f == nil {
@@ -449,9 +454,7 @@ func (b *ModelBuilder[E]) Validate[V any](field *V, rule func(V) error) {
 
 	b.model.Rules = append(b.model.Rules, meta.Rule{
 		Field: f,
-		Check: func(entity unsafe.Pointer) error {
-			return rule(*(*V)(unsafe.Add(entity, f.Offset)))
-		},
+		Check: func(value unsafe.Pointer) error { return rule(*(*V)(value)) },
 	})
 }
 

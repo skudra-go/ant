@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -14,13 +15,12 @@ import (
 func TestTimestamps(t *testing.T) {
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
-		_, err := target.DB.ExecContext(ctx, notesDDL)
-		require.NoError(t, err)
 
 		now := time.Date(2026, 1, 1, 12, 0, 0, 123456789, time.UTC)
-		db := fixture.Open[NotesDB](
+		db := fixture.OpenWith[NotesDB](
 			t,
 			target,
+			notesDDL,
 			ant.WithTracking(true),
 			ant.WithNow(func() time.Time { return now }),
 		)
@@ -96,6 +96,8 @@ func TestTimestamps(t *testing.T) {
 
 		// Merge keeps them as Insert and Update do, and a value it is given wins.
 		t.Run("Merge sets them", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.Merge)
+
 			tick()
 
 			owner := &Author{Name: "owner"}
@@ -207,10 +209,12 @@ func TestTimestamps(t *testing.T) {
 	})
 }
 
+// Tagged keeps its CreatedAt as a UnixTime, whose zero is stored as 0: MySQL
+// refuses the zero time.Time, 0000-00-00.
 type Tagged struct {
 	ID        int64
 	Name      string
-	CreatedAt time.Time
+	CreatedAt ant.UnixTime
 }
 
 func (Tagged) Configure(b *ant.ModelBuilder[Tagged]) { b.NoTimestamps() }
@@ -222,7 +226,7 @@ type TaggedDB struct {
 
 // NoTimestamps switches this off for a model.
 func TestNoTimestamps(t *testing.T) {
-	ddl := `CREATE TABLE taggeds (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL)`
+	ddl := `CREATE TABLE taggeds (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, created_at BIGINT NOT NULL)`
 	fixture.RunWith(t, ddl, func(t *testing.T, db *TaggedDB) {
 		row := &Tagged{Name: "a"}
 		require.NoError(t, db.Rows.Insert(t.Context(), row))

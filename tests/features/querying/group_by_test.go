@@ -78,7 +78,7 @@ func TestGroupBy(t *testing.T) {
 		})
 
 		t.Run("an expression", func(t *testing.T) {
-			decade := ant.SQL[int]("? / 20", ant.Col(&Users.Age))
+			decade := ant.Col(&Users.Age).Div(20)
 			got, err := ant.Project[bucket](
 				db.Users.GroupByExpr(decade).Order(decade.Asc()),
 				ant.IntoExpr(&Buckets.Age, decade),

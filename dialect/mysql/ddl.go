@@ -28,14 +28,32 @@ type (
 	dropKeyIndex struct {
 		schema.DropForeignKey
 	}
+	// setIdentity writes a column's whole definition again, to take
+	// AUTO_INCREMENT off it or put it back: see keyed.
+	setIdentity struct {
+		Table schema.Ref
+		To    *schema.Column
+	}
+	// addKeyed adds an AUTO_INCREMENT column and the primary key on it in one
+	// statement, as neither can go first: see keyed.
+	addKeyed struct {
+		schema.AddColumn
+		Key *schema.Key
+	}
 )
+
+func (c setIdentity) String() string {
+	return fmt.Sprintf("change whether %s.%s is numbered", c.Table, c.To.Name)
+}
+func (setIdentity) Warning() string { return "" }
 
 // Prepare says which kind of constraint a DropConstraint or RenameConstraint
 // is about, as MySQL drops and renames each kind its own way; makes a column's
 // comment a MODIFY COLUMN; renames a check or a foreign key by dropping and
 // adding it; and
 // drops the index MySQL made for a foreign key it drops. The primary key is
-// always named PRIMARY, so renaming it does nothing.
+// always named PRIMARY, so renaming it does nothing. It takes AUTO_INCREMENT off
+// a column while the table has no key for it.
 func (p parts) Prepare(d *schema.Dialect, plan *schema.Plan) ([]schema.Change, error) {
 	from, to := plan.From(), plan.To()
 
@@ -128,7 +146,123 @@ func (p parts) Prepare(d *schema.Dialect, plan *schema.Plan) ([]schema.Change, e
 		}
 	}
 
-	return out, nil
+	return keyed(from, to, out), nil
+}
+
+// keyed makes the changes of a plan that replaces a primary key ones MySQL takes.
+// It refuses an AUTO_INCREMENT column that no key begins with (error 1075), at
+// every moment, so dropping such a column's key failed, and so did adding the
+// column before its key (#463). The column loses AUTO_INCREMENT before its key
+// goes and gets it back once the table has the new key, and a new column is added
+// together with its key.
+func keyed(from, to *schema.Schema, changes []schema.Change) []schema.Change {
+	// The tables whose key changes, with the new key if there is one.
+	keys := map[schema.Ref]*schema.Key{}
+
+	for _, c := range changes {
+		switch c := c.(type) {
+		case schema.DropPrimaryKey:
+			if _, seen := keys[c.Table]; !seen {
+				keys[c.Table] = nil
+			}
+		case schema.AddPrimaryKey:
+			keys[c.Table] = c.Key
+		}
+	}
+
+	if len(keys) == 0 {
+		return changes
+	}
+
+	begins := func(table schema.Ref, column string) bool {
+		k := keys[table]
+
+		return k != nil && k.Columns[0] == column
+	}
+
+	var out, last []schema.Change
+
+	added := map[schema.Ref]schema.AddColumn{}
+
+	for _, c := range changes {
+		switch c := c.(type) {
+		case schema.DropPrimaryKey:
+			out = append(out, numbered(from.Table(c.Table), false)...)
+			out = append(out, c)
+		case schema.AlterColumn:
+			if _, changes := keys[c.Table]; changes && c.To.Identity {
+				c.From, c.To = unnumbered(c.From), unnumbered(c.To)
+
+				if *c.From == *c.To {
+					continue
+				}
+			}
+
+			out = append(out, c)
+		case schema.AddColumn:
+			if c.Column.Identity && begins(c.Table, c.Column.Name) {
+				added[c.Table] = c
+
+				continue
+			}
+
+			out = append(out, c)
+		case schema.AddPrimaryKey:
+			if add, ok := added[c.Table]; ok {
+				out = append(out, addKeyed{add, c.Key})
+
+				continue
+			}
+
+			out = append(out, c)
+
+			for _, again := range numbered(to.Table(c.Table), true) {
+				if begins(c.Table, again.(setIdentity).To.Name) {
+					out = append(out, again)
+				} else {
+					last = append(last, again) // another index, made later, is its key
+				}
+			}
+		default:
+			out = append(out, c)
+		}
+	}
+
+	return append(out, last...)
+}
+
+// numbered returns the changes that put AUTO_INCREMENT on t's identity columns,
+// or take it off them.
+func numbered(t *schema.Table, on bool) []schema.Change {
+	if t == nil {
+		return nil
+	}
+
+	var out []schema.Change
+
+	for _, c := range t.Columns {
+		switch {
+		case !c.Identity:
+		case on:
+			out = append(out, setIdentity{t.Ref(), c})
+		default:
+			out = append(out, setIdentity{t.Ref(), unnumbered(c)})
+		}
+	}
+
+	return out
+}
+
+// unnumbered returns c without AUTO_INCREMENT, which implies NOT NULL.
+func unnumbered(c *schema.Column) *schema.Column {
+	if !c.Identity {
+		return c
+	}
+
+	out := *c
+	out.Identity, out.Nullable, out.Default = false, false, ""
+
+	return &out
 }
 
 func checkNamed(t *schema.Table, name string) *schema.Check {
@@ -294,7 +428,35 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 	case schema.RenameColumn:
 		return alter(c.Table, "RENAME COLUMN "+d.Quote(c.From)+" TO "+d.Quote(c.To)), nil
 	case schema.AlterColumn:
+		modify := alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To))
+
+		if c.Fill == "" {
+			return modify, nil
+		}
+
+		fill := d.FillNull(c.Table, c.To.Name, defaultValue(c.To.Type, c.Fill))
+
+		if c.From.Type == c.To.Type && c.From.Generated == "" {
+			return append([]string{fill}, modify...), nil
+		}
+
+		// The default is of the new type, and a generated column takes no
+		// value, so the column changes first and refuses NULL last.
+		open := *c.To
+		open.Nullable = true
+
+		return slices.Concat(
+			alter(c.Table, "MODIFY COLUMN "+p.column(d, &open)),
+			[]string{fill},
+			modify,
+		), nil
+	case setIdentity:
 		return alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To)), nil
+	case addKeyed:
+		return alter(
+			c.Table,
+			"ADD COLUMN "+p.column(d, c.Column)+", ADD PRIMARY KEY ("+d.List(c.Key.Columns)+")",
+		), nil
 	case modifyColumn:
 		return alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To)), nil
 	case schema.AddPrimaryKey:
@@ -354,7 +516,8 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 		return nil, p.unsupported(
 			"partitions that ant makes, so table " + c.Table.String() + " cannot be partitioned",
 		)
-	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.DropEnum:
+	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.RebuildEnum,
+		schema.DropEnum:
 		return nil, p.unsupported("enum types: an enum is the column type ENUM")
 	case schema.CreateSequence, schema.AlterSequence, schema.DropSequence:
 		return nil, p.unsupported("sequences")
@@ -416,7 +579,25 @@ func constant(def string) bool {
 	return false
 }
 
+// MySQL requires a timestamp default to match the column's fractional
+// precision. MariaDB supplies that precision when it reads the column back.
+func timestampDefault(columnType, def string) string {
+	switch strings.ToUpper(strings.TrimSpace(def)) {
+	case "CURRENT_TIMESTAMP", "NOW":
+		base, rest, _ := strings.Cut(typeName(columnType), "(")
+		precision, ok := strings.CutSuffix(rest, ")")
+
+		if ok && (base == "datetime" || base == "timestamp") {
+			return "CURRENT_TIMESTAMP(" + precision + ")"
+		}
+	}
+
+	return def
+}
+
 func defaultValue(columnType, def string) string {
+	def = timestampDefault(columnType, def)
+
 	wrapped := strings.HasPrefix(def, "(") && strings.HasSuffix(def, ")")
 
 	if !wrapped && (textual(columnType) || !constant(def)) {

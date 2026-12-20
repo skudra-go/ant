@@ -32,7 +32,7 @@ Run these, in this order, before every commit you push. They are what CI runs, a
 ```sh
 make db-up DATABASES=postgres     # start PostgreSQL in Docker (all five without DATABASES)
 ANT_TEST_DATABASES=postgres go test ./schema ./migrate .    # packages outside ./tests that use a database
-make cover                        # coverage of the PostgreSQL and SQLite runs into coverage.txt, with a per-package table (CI uploads it to Codecov)
+make cover                        # coverage of the PostgreSQL and SQLite runs into coverage.txt, with a per-package table; COVER_DATABASES="sqlite mysql mariadb sqlserver" measures all five, as CI uploads to Codecov
 ```
 
 - Default ports are in `docker-compose.yml`. On Windows hosts some may be reserved (`netsh interface ipv4 show excludedportrange protocol=tcp`); then run the server on another port and set `ANT_PG_DSN`, `ANT_MYSQL_DSN`, `ANT_MARIADB_DSN` or `ANT_MSSQL_DSN` (MySQL and MariaDB connect as `root`, with `parseTime=true`). SQLite needs nothing.
@@ -103,7 +103,7 @@ Pick the first rule that fits:
 
 | Path | Kind | How it runs |
 |---|---|---|
-| `tests/features/<section>/` | one short example per feature, which users read to learn ant and the docs link to (`<Tests path="<section>">` in ant-docs). Every feature gets one | PostgreSQL only, `fixture.Run`, or `fixture.RunTracked` for a context that tracks |
+| `tests/features/<section>/` | one short example per feature, which users read to learn ant and the docs link to (`<Tests path="<section>">` in ant-docs). Every feature gets one | every database, `fixture.Run`, `fixture.RunTracked` for a context that tracks, or `fixture.RunWith` for a model's own tables. A database is skipped only for a gap `docs/databases.md` records, with `fixture.Lacks`, `Only`, `Postgres`, `TwoWriters` or `SuppliedKeys` |
 | `tests/conformance/<section>/` | everything else ant guarantees: edge cases, regressions, what differs between databases, and checks that need no database | every database in `ANT_TEST_DATABASES` through `testdb.ForEach` (or `ForOnly` when a feature exists on some), or no database at all |
 | `tests/matrix` | a grid of source, condition, order, paging and terminal against a Go oracle, with SQL snapshots per dialect (`-update`); its `known` list must stay empty | every database |
 | `tests/concurrency` | what servers do, under the race detector | every database |
@@ -121,7 +121,7 @@ Pick the first rule that fits:
 A fix is complete when it holds along every axis below that applies. Most review findings are a sibling that was missed.
 
 - **Databases.** PostgreSQL, MySQL, MariaDB, SQLite, SQL Server. Quoting, placeholders (`$1`, `?`, `@p1`), `RETURNING` (PostgreSQL, SQLite, MariaDB) against `OUTPUT` and `LAST_INSERT_ID`, `OFFSET ... FETCH` (SQL Server needs an `ORDER BY`), upsert syntax (`ON CONFLICT`, `ON DUPLICATE KEY`, `MERGE`), `DEFAULT` in a `VALUES` list (not SQLite), booleans and times (UTC everywhere), collations, and MySQL error 1093 when a write reads its own table. PostgreSQL comes first. A bug only on another database, outside the task, becomes its own issue labelled `dialect: <name>`. Migrations run on all five; each dialect's DDL, inspector and runner live in `dialect/<name>`, and `tests/conformance/migrations/dialect_support_test.go` runs the kit on each.
-- **Query shape.** `Where`, model filters (`IgnoreFilters`, `Unfiltered`), scopes, `Has`/`HasNone`/`Related`, `InSub`, `Exists`, joins, `Include`/`Load`, `Project`/`Select`/`Pluck`, aggregates, `GroupBy`/`Having`, set operations, CTEs, `FromRaw`/`FromFunc`; and the order they are chained in.
+- **Query shape.** `Where`, model filters (`IgnoreFilters`, `AllRows`), scopes, `Has`/`HasNone`/`Related`, `InSub`, `Exists`, joins, `Include`/`Load`, `Project`/`Select`/`Pluck`, aggregates, `GroupBy`/`Having`, set operations, CTEs, `FromRaw`/`FromFunc`; and the order they are chained in.
 - **Paging.** `Page`, `Pages`, `Chunk`, `ChunkByKey`, `Each`, `First`, `Single`, keyset paging, `Limit`/`Offset`.
 - **Write paths.** `Insert`, `Update`, `Delete`, `Upsert`, `Merge`; the bulk ones, `InsertMany`, `UpdateMany`, `InsertFrom`, `PrepareBulk`, split by `BatchSize` at the parameter limit; `*Returning`, `ToSQL`, `DryRun`; `Fields`, `Omit`, `InsertOnly`; `OnConflict`, `DoUpdate`, `DoNothing`; `FirstOrCreate`; soft deletes against `ForceDelete`, `WithDeleted`, `Restore`. The bulk path usually builds its SQL apart from the single one.
 - **Tracking.** `SaveChanges` against direct writes, a `Session` against the root that does not track (`ErrNoTracking`), `NoTracking`, `Attach`/`Detach`/`MarkModified`, `TrackGraph`, relations (`Link`, `SyncLinks`, many-to-many), the entity states, timestamps (`NoTimestamps`, `Touch`), versions, and hooks (`WithoutHooks`).

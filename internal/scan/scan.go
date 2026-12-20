@@ -4,11 +4,8 @@ package scan
 import (
 	"database/sql"
 	"database/sql/driver"
-	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
-	"strings"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
@@ -162,7 +159,7 @@ func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error
 		// Scanned first and moved after, so a NULL or a value no time comes
 		// from is refused by database/sql, as it is for any other field.
 		if err := rows.Scan(dest...); err != nil {
-			return scanError(model, fields, err)
+			return scanError(rows, model, fields, err)
 		}
 
 		for _, f := range times {
@@ -182,6 +179,9 @@ type zeroNull struct {
 	dst    any
 }
 
+// ScanTarget implements exec.Targeted.
+func (z *zeroNull) ScanTarget() any { return z.dst }
+
 // Scan implements sql.Scanner.
 func (z *zeroNull) Scan(src any) error {
 	if src == nil {
@@ -197,57 +197,50 @@ func (z *zeroNull) Scan(src any) error {
 	return sql.ConvertAssign(driver.ScanContext{}, z.dst, src)
 }
 
-// scanError wraps a database/sql scan failure with the model, field and column
-// the NULL could not be read into, and the fix: a pointer or sql.Null[T] so
-// the field can hold NULL. The original error stays wrapped, so errors.Is and
-// errors.As still reach it. Only a NULL the destination type cannot hold gets
-// the model/field context and the pointer-or-sql.Null suggestion; other
-// conversion failures (text into an int, for example) are returned as-is. When
-// the error does not name a column index, or the column has no field, it is
-// returned as-is.
-func scanError(model *meta.Model, fields []*meta.Field, err error) error {
-	const prefix = "sql: Scan error on column index "
+// scanError names the model and field a failed scan met NULL in, when the
+// field's type cannot hold one, and the fix: database/sql's message names only a
+// column, and words the failure by the field's type. The row is read again into
+// plain values to find the column, which database/sql allows on the current row.
+// Any other failure, such as text into an int, is returned as it is. The
+// original error stays wrapped, so errors.Is and errors.As still reach it.
+func scanError(rows Row, model *meta.Model, fields []*meta.Field, err error) error {
+	values := make([]any, len(fields))
+	dest := make([]any, len(fields))
 
-	msg := err.Error()
-	if !strings.HasPrefix(msg, prefix) {
+	for i := range values {
+		dest[i] = &values[i]
+	}
+
+	if rows.Scan(dest...) != nil {
 		return err
 	}
 
-	rest := msg[len(prefix):]
-	comma := strings.IndexByte(rest, ',')
+	for i, f := range fields {
+		if f == nil || values[i] != nil || holdsNull(f.Type) {
+			continue
+		}
 
-	if comma < 0 {
-		return err
+		return &scanColumnError{
+			model:  model.Type.Name(),
+			field:  f.Name,
+			column: f.Column,
+			typ:    f.Type,
+			err:    err,
+		}
 	}
 
-	ci, err2 := strconv.Atoi(rest[:comma])
-	if err2 != nil || ci < 0 || ci >= len(fields) {
-		return err
+	return err
+}
+
+// holdsNull reports whether a value of t can be given NULL: a pointer, a map, a
+// slice or an interface, or a type whose pointer scans itself.
+func holdsNull(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
+		return true
 	}
 
-	f := fields[ci]
-	if f == nil {
-		return err
-	}
-
-	// A non-NULL conversion failure (text into an int, say) is reported as-is:
-	// only NULL that the destination type cannot hold gets the model/field
-	// context and the pointer-or-sql.Null[T] suggestion. The underlying
-	// conversion error must say converting NULL to ... is unsupported.
-	cause := errors.Unwrap(err)
-	if cause == nil ||
-		!strings.HasPrefix(cause.Error(), "converting NULL to") ||
-		!strings.HasSuffix(cause.Error(), "is unsupported") {
-		return err
-	}
-
-	return &scanColumnError{
-		model:  model.Type.Name(),
-		field:  f.Name,
-		column: f.Column,
-		typ:    f.Type,
-		err:    err,
-	}
+	return reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
 // scanColumnError wraps a scan failure with the model, field and column the

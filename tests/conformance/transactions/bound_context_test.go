@@ -38,7 +38,7 @@ func TestConformanceBoundContextRunsInTheTransaction(t *testing.T) {
 		clear := func(t *testing.T) {
 			t.Helper()
 
-			_, err := db.Signups.Unfiltered().Delete(t.Context())
+			_, err := db.Signups.AllRows().Delete(t.Context())
 			require.NoError(t, err)
 		}
 

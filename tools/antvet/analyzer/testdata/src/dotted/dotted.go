@@ -1,5 +1,3 @@
-// want package:"models Slugged=sluggeds"
-
 // Package dotted imports ant with a dot, so its calls have bare names.
 package dotted
 

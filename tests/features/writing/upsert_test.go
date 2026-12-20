@@ -6,12 +6,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
 // Upsert inserts a row, or updates the one a unique constraint already holds.
 func TestUpsert(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
+		fixture.Lacks(t, target, dialect.OnConflict)
+
 		ctx := t.Context()
 		onEmail := ant.OnConflict(&Users.Email)
 
@@ -75,6 +79,10 @@ func TestUpsert(t *testing.T) {
 		})
 
 		t.Run("no matching constraint is the database's error", func(t *testing.T) {
+			if target.Name == "mysql" || target.Name == "mariadb" {
+				t.Skip("ON DUPLICATE KEY has no target, so any key matches (docs/databases.md)")
+			}
+
 			_, err := db.Users.Upsert(ctx, &fixture.User{Email: "b@x"}, ant.OnConflict(&Users.Age))
 			require.Error(t, err)
 		})

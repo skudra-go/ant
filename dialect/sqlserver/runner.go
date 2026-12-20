@@ -94,6 +94,19 @@ func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
 // the pool resets it.
 func (parts) SessionReset(d *schema.Dialect) string { return "" }
 
+// LockTimeout sets LOCK_TIMEOUT, which is the session's and outlives a
+// transaction. It goes back to the server's default, which is no limit.
+func (parts) LockTimeout(
+	d *schema.Dialect,
+	timeout time.Duration,
+	inTx bool,
+) (set, restore string) {
+	return fmt.Sprintf(
+		"SET LOCK_TIMEOUT %d",
+		max(timeout.Milliseconds(), 1),
+	), "SET LOCK_TIMEOUT -1"
+}
+
 // Database returns the database the connection uses.
 func (parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name string
@@ -132,66 +145,146 @@ func (p parts) Guarded(d *schema.Dialect, condition string, scripts ...string) (
 }
 
 // Wipe drops what is in each schema, the default one included: the foreign
-// keys that point into it, its views, routines, tables, sequences and types.
-// A schema is kept, and made if it is missing. The statements run in order on
-// q's connection.
+// keys that point into it, its views, routines, tables, synonyms, sequences and
+// types. A schema is kept, and made if it is missing. The statements run in
+// order on q's connection.
+//
+// All the schemas are read before anything is dropped, and an object can be
+// found from two of them: a key between them, or anything in the default one
+// when it is also named. Each is dropped once. SQL Server refuses to drop what
+// something else is bound to, so that goes first, whichever schema it is in.
 func (parts) Wipe(
 	ctx context.Context,
 	d *schema.Dialect,
 	q schema.Querier,
 	schemas []string,
 ) ([]string, error) {
-	var out []string
+	var schemasMade, before, objects, last []string
+
+	found := map[int64]string{}
+
+	var ids []int64
 
 	for _, name := range schemas {
 		if name != "" {
-			out = append(
-				out,
-				"IF SCHEMA_ID("+literal(
-					name,
-				)+") IS NULL EXEC("+literal(
-					"CREATE SCHEMA "+d.Quote(name),
-				)+")",
+			schemasMade = append(
+				schemasMade,
+				"IF SCHEMA_ID("+literal(name)+") IS NULL EXEC("+
+					literal("CREATE SCHEMA "+d.Quote(name))+")",
 			)
 		}
 
-		statements, err := wipeSchema(ctx, d, q, name)
+		dropped, err := wipeSchema(ctx, d, q, name)
 		if err != nil {
 			return nil, err
 		}
 
-		out = append(out, statements...)
+		for _, o := range dropped {
+			switch {
+			case o.step == wipeBefore:
+				before = appendNew(before, o.statement)
+			case o.step == wipeLast:
+				last = appendNew(last, o.statement)
+			case found[o.id] == "":
+				found[o.id] = o.statement
+				ids = append(ids, o.id)
+			}
+		}
 	}
 
-	return out, nil
+	boundTo, err := bindings(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	// An object is dropped once all that are bound to it are.
+	done := map[int64]bool{}
+
+	var visit func(id int64)
+
+	visit = func(id int64) {
+		if done[id] || found[id] == "" {
+			return
+		}
+
+		done[id] = true
+
+		for _, user := range boundTo[id] {
+			visit(user)
+		}
+
+		objects = append(objects, found[id])
+	}
+
+	for _, id := range ids {
+		visit(id)
+	}
+
+	return slices.Concat(schemasMade, before, objects, last), nil
 }
 
-// wipeObjects lists what a schema holds, in the order it is dropped. The
-// schema is a parameter, or the default one when it is NULL.
+func appendNew(statements []string, statement string) []string {
+	if slices.Contains(statements, statement) {
+		return statements
+	}
+
+	return append(statements, statement)
+}
+
+// The steps of a Wipe.
+const (
+	wipeBefore = 1 // what ties tables to others: constraints, and system versioning
+	wipeObject = 2 // views, routines and tables, by what is bound to what
+	wipeLast   = 3 // what only those use
+)
+
+// wipeObjects lists what a schema holds. The schema is a parameter, or the
+// default one when it is NULL. A check or default that calls a function is
+// dropped by itself, as a foreign key is: its table can be in another schema,
+// and the function can read the table.
 const wipeObjects = `
-SELECT 1, QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name), fk.name, ''
+DECLARE @schema int = SCHEMA_ID(coalesce(@p1, SCHEMA_NAME()));
+SELECT 1 AS step, 0 AS id, QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name) AS name, fk.name AS part, 'F' AS type
 FROM sys.foreign_keys fk
 JOIN sys.tables t ON t.object_id = fk.parent_object_id
 JOIN sys.tables r ON r.object_id = fk.referenced_object_id
-WHERE r.schema_id = SCHEMA_ID(coalesce(@p1, SCHEMA_NAME())) OR t.schema_id = SCHEMA_ID(coalesce(@p1, SCHEMA_NAME()))
-UNION ALL
-SELECT 2, QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), '', o.type
+WHERE r.schema_id = @schema OR t.schema_id = @schema
+UNION
+SELECT 1, 0, QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name), c.name, 'C'
+FROM sys.sql_expression_dependencies e
+JOIN sys.objects c ON c.object_id = e.referencing_id AND c.type IN ('C', 'D')
+JOIN sys.tables t ON t.object_id = c.parent_object_id
+JOIN sys.objects r ON r.object_id = e.referenced_id AND r.type IN ('FN', 'SO')
+WHERE r.schema_id = @schema OR t.schema_id = @schema
+UNION
+SELECT 1, 0, QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name), '', 'VERSIONED'
+FROM sys.tables t
+WHERE t.schema_id = @schema AND t.temporal_type = 2
+UNION
+SELECT CASE WHEN o.type IN ('SO', 'SN') THEN 3 ELSE 2 END, o.object_id, QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), '', o.type
 FROM sys.objects o
-WHERE o.schema_id = SCHEMA_ID(coalesce(@p1, SCHEMA_NAME())) AND o.is_ms_shipped = 0
-	AND o.type IN ('V', 'P', 'FN', 'IF', 'TF', 'U', 'SO')
+WHERE o.schema_id = @schema AND o.is_ms_shipped = 0
+	AND o.type IN ('V', 'P', 'FN', 'IF', 'TF', 'U', 'SO', 'SN')
 	AND o.parent_object_id = 0
-UNION ALL
-SELECT 3, QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name), '', 'TYPE'
+UNION
+SELECT 3, 0, QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name), '', 'TYPE'
 FROM sys.types t
-WHERE t.is_user_defined = 1 AND t.schema_id = SCHEMA_ID(coalesce(@p1, SCHEMA_NAME()))
-ORDER BY 1`
+WHERE t.is_user_defined = 1 AND t.schema_id = @schema
+ORDER BY step, type DESC, name, part`
+
+// wiped is a statement of a Wipe, and the object it drops.
+type wiped struct {
+	step      int
+	id        int64
+	statement string
+}
 
 func wipeSchema(
 	ctx context.Context,
 	d *schema.Dialect,
 	q schema.Querier,
 	name string,
-) ([]string, error) {
+) ([]wiped, error) {
 	var param any
 
 	if name != "" {
@@ -204,41 +297,72 @@ func wipeSchema(
 	}
 	defer rows.Close()
 
-	var keys, views, routines, tables, rest []string
+	var out []wiped
 
 	for rows.Next() {
 		var (
-			step                  int
-			object, key, objectOf string
+			w                wiped
+			object, part, of string
 		)
 
-		if err := rows.Scan(&step, &object, &key, &objectOf); err != nil {
+		if err := rows.Scan(&w.step, &w.id, &object, &part, &of); err != nil {
 			return nil, err
 		}
 
-		switch strings.TrimSpace(objectOf) {
-		case "":
-			keys = append(keys, "ALTER TABLE "+object+" DROP CONSTRAINT "+d.Quote(key))
+		switch strings.TrimSpace(of) {
+		case "F", "C":
+			w.statement = "ALTER TABLE " + object + " DROP CONSTRAINT " + d.Quote(part)
+		case "VERSIONED":
+			w.statement = "ALTER TABLE " + object + " SET (SYSTEM_VERSIONING = OFF)"
 		case "V":
-			views = append(views, "DROP VIEW "+object)
+			w.statement = "DROP VIEW " + object
 		case "P":
-			routines = append(routines, "DROP PROCEDURE "+object)
+			w.statement = "DROP PROCEDURE " + object
 		case "FN", "IF", "TF":
-			routines = append(routines, "DROP FUNCTION "+object)
+			w.statement = "DROP FUNCTION " + object
 		case "U":
-			tables = append(tables, "DROP TABLE "+object)
+			w.statement = "DROP TABLE " + object
 		case "SO":
-			rest = append(rest, "DROP SEQUENCE "+object)
+			w.statement = "DROP SEQUENCE " + object
+		case "SN":
+			w.statement = "DROP SYNONYM " + object
 		case "TYPE":
-			rest = append(rest, "DROP TYPE "+object)
+			w.statement = "DROP TYPE " + object
 		}
+
+		out = append(out, w)
 	}
 
-	if err := rows.Err(); err != nil {
+	return out, rows.Err()
+}
+
+// bindings returns, for each object, the views, routines and tables that keep
+// it from being dropped: those made WITH SCHEMABINDING, and a table with a
+// computed column that calls a function.
+func bindings(ctx context.Context, q schema.Querier) (map[int64][]int64, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT e.referenced_id, o.object_id
+		FROM sys.sql_expression_dependencies e
+		JOIN sys.objects o ON o.object_id = e.referencing_id AND o.parent_object_id = 0
+		WHERE e.is_schema_bound_reference = 1 AND e.referenced_class = 1 AND e.referenced_id <> o.object_id
+		ORDER BY 1, 2`)
+	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 
-	return slices.Concat(keys, views, routines, tables, rest), nil
+	out := map[int64][]int64{}
+
+	for rows.Next() {
+		var object, user int64
+		if err := rows.Scan(&object, &user); err != nil {
+			return nil, err
+		}
+
+		out[object] = append(out[object], user)
+	}
+
+	return out, rows.Err()
 }
 
 func queryRow(ctx context.Context, q schema.Querier, into []any, query string, args ...any) error {

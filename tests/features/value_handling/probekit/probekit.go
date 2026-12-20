@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -86,11 +87,128 @@ type Spec[V any] struct {
 	IsNull   func(V) bool
 	Same     func(a, b V) bool // default reflect.DeepEqual
 	Norm     func(V) V         // documented conversion applied on write
-	Eq       func(*V, V) ant.Cond
-	In       func(*V, ...V) ant.Cond
-	Gt       func(*V, V) ant.Cond
-	NoPtr    bool // skip the pointer-column phase
-	NoEq     bool // the database type has no = operator
+	// NormBy replaces Norm on the named databases, where one keeps a different
+	// precision (docs/databases.md, What differs).
+	NormBy map[string]func(V) V
+	Eq     func(*V, V) ant.Cond
+	In     func(*V, ...V) ant.Cond
+	Gt     func(*V, V) ant.Cond
+	NoPtr  bool // skip the pointer-column phase
+	NoEq   bool // the database type has no = operator
+
+	// Postgres, when set, is why the type is probed on PostgreSQL only: its Go
+	// type needs a PostgreSQL column type or a pgx conversion (docs/databases.md,
+	// Values), and Open refuses such a field on the other databases.
+	Postgres string
+
+	// Sealed marks a type whose every write stores different bytes (an
+	// encrypted value), so a write of the value a row holds still changes it.
+	Sealed bool
+
+	// Gaps names the databases that cannot hold some of Vals, each with why,
+	// as docs/databases.md records it. They skip the probe: put the values they
+	// do hold in a spec of their own.
+	Gaps map[string]string
+}
+
+// Dialected is a database handle, which knows its dialect.
+type Dialected interface{ Dialect() dialect.Dialect }
+
+// Name is the name of the database db is open on, such as "postgres".
+func Name(db Dialected) string { return db.Dialect().Name() }
+
+// SkipUnless skips the running test on the databases not in names, for a gap
+// docs/databases.md records, which reason names.
+func SkipUnless(t *testing.T, db Dialected, reason string, names ...string) {
+	t.Helper()
+
+	if !slices.Contains(names, Name(db)) {
+		t.Skipf("%s: %s (docs/databases.md)", Name(db), reason)
+	}
+}
+
+// SkipOn skips the running test on the named databases, for a gap
+// docs/databases.md records, which reason names.
+func SkipOn(t *testing.T, db Dialected, reason string, names ...string) {
+	t.Helper()
+
+	if slices.Contains(names, Name(db)) {
+		t.Skipf("%s: %s (docs/databases.md)", Name(db), reason)
+	}
+}
+
+// TimePrecision is NormBy for a time.Time that carries nanoseconds: SQLite keeps
+// the whole value as text, MySQL rounds to microseconds, and SQL Server's
+// DATETIME2 counts in 100 ns. PostgreSQL and MariaDB truncate to microseconds
+// (docs/databases.md, What differs).
+var TimePrecision = map[string]func(time.Time) time.Time{
+	"sqlite":    func(v time.Time) time.Time { return v },
+	"mysql":     func(v time.Time) time.Time { return v.Round(time.Microsecond) },
+	"sqlserver": func(v time.Time) time.Time { return v.Truncate(100 * time.Nanosecond) },
+}
+
+// Lacks skips the running test when db's dialect lacks any of features, as
+// docs/databases.md records.
+func Lacks(t *testing.T, db Dialected, features ...dialect.Feature) {
+	t.Helper()
+
+	for _, f := range features {
+		if !dialect.Supports(db.Dialect(), f) {
+			t.Skipf("%s lacks %s (docs/databases.md)", Name(db), f)
+		}
+	}
+}
+
+// Counted is the count an UPDATE reports: the rows it matched, or on MySQL and
+// MariaDB the rows it changed (docs/databases.md, Affected rows).
+func Counted(db Dialected, matched, changed int) int {
+	if name := Name(db); name == "mysql" || name == "mariadb" {
+		return changed
+	}
+
+	return matched
+}
+
+// HighBitGaps is Gaps for a type that holds a uint64 above math.MaxInt64: the
+// SQLite and SQL Server drivers refuse one through database/sql.
+var HighBitGaps = map[string]string{
+	"sqlite":    "the driver refuses a uint64 with the high bit set",
+	"sqlserver": "the driver refuses a uint64 with the high bit set",
+}
+
+// run runs fn on every database, or on PostgreSQL alone for a Postgres spec.
+func (s Spec[V]) run(t *testing.T, tracked bool, fn func(t *testing.T, s Spec[V], db *PrDB[V])) {
+	t.Helper()
+
+	var options []ant.Option
+
+	if tracked {
+		options = append(options, ant.WithTracking(true))
+	}
+
+	if s.Postgres == "" {
+		fixture.Each(t, func(t *testing.T, target fixture.Target) {
+			KnownHere(t)
+
+			if why, ok := s.Gaps[target.Name]; ok {
+				t.Skipf("%s: %s (docs/databases.md)", target.Name, why)
+			}
+
+			spec := s
+
+			if norm, ok := s.NormBy[target.Name]; ok {
+				spec.Norm = norm
+			}
+
+			fn(t, spec, fixture.OpenWith[PrDB[V]](t, target, s.ddl(), options...))
+		})
+
+		return
+	}
+
+	fixture.Postgres(t, s.Postgres, func(t *testing.T, target fixture.Target) {
+		fn(t, s, fixture.OpenWith[PrDB[V]](t, target, s.ddl(), options...))
+	})
 }
 
 func (s Spec[V]) ddl() string {
@@ -167,22 +285,22 @@ func Probe[V any](t *testing.T, s Spec[V]) {
 		}
 
 		phase("crud", func(t *testing.T) {
-			fixture.RunWith(t, s.ddl(), func(t *testing.T, db *PrDB[V]) { s.crud(t, db) })
+			s.run(t, false, func(t *testing.T, s Spec[V], db *PrDB[V]) { s.crud(t, db) })
 		})
 
 		if !s.NoPtr {
 			phase("pointers", func(t *testing.T) {
-				fixture.RunWith(t, s.ddl(), func(t *testing.T, db *PrDB[V]) { s.pointers(t, db) })
+				s.run(t, false, func(t *testing.T, s Spec[V], db *PrDB[V]) { s.pointers(t, db) })
 			})
 		}
 
 		phase("tracked", func(t *testing.T) {
-			fixture.RunTrackedWith(t, s.ddl(), func(t *testing.T, db *PrDB[V]) { s.tracked(t, db) })
+			s.run(t, true, func(t *testing.T, s Spec[V], db *PrDB[V]) { s.tracked(t, db) })
 		})
 
 		if !s.NoPtr {
 			phase("pointers tracked", func(t *testing.T) {
-				fixture.RunTrackedWith(t, s.ddl(), func(t *testing.T, db *PrDB[V]) {
+				s.run(t, true, func(t *testing.T, s Spec[V], db *PrDB[V]) {
 					s.pointersTracked(t, db)
 				})
 			})
@@ -354,9 +472,15 @@ func (s Spec[V]) crud(t *testing.T, db *PrDB[V]) {
 
 		for i, id := range ids {
 			v := s.Vals[(i+1)%n]
+			changes := 0
+
+			if s.Sealed || !s.equal(find(t, id), s.want(v)) {
+				changes = 1
+			}
+
 			cnt, err := db.Rows.Where(ant.Eq(&f.ID, id)).Update(ctx, ant.Set(&f.V, v))
 			require.NoError(t, err, "Set %#v", v)
-			require.EqualValues(t, 1, cnt)
+			require.EqualValues(t, Counted(db, 1, changes), cnt)
 
 			if got := find(t, id); !s.equal(got, s.want(v)) {
 				t.Errorf("Update Set(%#v): read back %#v, want %#v", v, got, s.want(v))
@@ -364,9 +488,20 @@ func (s Spec[V]) crud(t *testing.T, db *PrDB[V]) {
 		}
 
 		for _, v := range s.Vals {
+			before, err := db.Rows.NoTracking().All(ctx)
+			require.NoError(t, err)
+
+			changes := 0
+
+			for _, r := range before {
+				if s.Sealed || !s.equal(r.V, s.want(v)) {
+					changes++
+				}
+			}
+
 			cnt, err := db.Rows.Where(ant.IsNotNull(&f.ID)).Update(ctx, ant.Set(&f.V, v))
 			require.NoError(t, err, "Set %#v", v)
-			require.EqualValues(t, n, cnt)
+			require.EqualValues(t, Counted(db, n, changes), cnt)
 
 			rows, err := db.Rows.NoTracking().All(ctx)
 			require.NoError(t, err)
@@ -384,13 +519,15 @@ func (s Spec[V]) crud(t *testing.T, db *PrDB[V]) {
 			}
 		}
 
-		v := s.Vals[n-1]
-		got, err := db.Rows.Where(ant.Eq(&f.ID, ids[0])).UpdateReturning(ctx, ant.Set(&f.V, v))
-		require.NoError(t, err)
-		require.Len(t, got, 1)
+		if dialect.Supports(db.Dialect(), dialect.ReturningUpdate) {
+			v := s.Vals[n-1]
+			got, err := db.Rows.Where(ant.Eq(&f.ID, ids[0])).UpdateReturning(ctx, ant.Set(&f.V, v))
+			require.NoError(t, err)
+			require.Len(t, got, 1)
 
-		if !s.equal(got[0].V, s.want(v)) {
-			t.Errorf("UpdateReturning(%#v): got %#v, want %#v", v, got[0].V, s.want(v))
+			if !s.equal(got[0].V, s.want(v)) {
+				t.Errorf("UpdateReturning(%#v): got %#v, want %#v", v, got[0].V, s.want(v))
+			}
 		}
 	})
 
@@ -426,6 +563,7 @@ func (s Spec[V]) crud(t *testing.T, db *PrDB[V]) {
 
 	PrStep(t, "upsert", func(t *testing.T) {
 		KnownHere(t)
+		Lacks(t, db, dialect.OnConflict)
 
 		for i := range s.Vals {
 			id := int64(1_000_000 + i)
@@ -527,9 +665,15 @@ func (s Spec[V]) crud(t *testing.T, db *PrDB[V]) {
 			r.V = s.Vals[(i+1)%n]
 		}
 
+		changes := n
+
+		if n == 1 && !s.Sealed {
+			changes = 0 // the one row is set to the value it holds
+		}
+
 		cnt, err := db.Rows.UpdateMany(ctx, rows, ant.F(&f.V))
 		require.NoError(t, err)
-		require.EqualValues(t, n, cnt)
+		require.EqualValues(t, Counted(db, n, changes), cnt)
 
 		for i, r := range rows {
 			if got := find(t, r.ID); !s.equal(got, s.want(s.Vals[(i+1)%n])) {
@@ -552,6 +696,10 @@ func (s Spec[V]) crud(t *testing.T, db *PrDB[V]) {
 
 		for i, r := range rows {
 			ids[i] = r.ID
+		}
+
+		if !dialect.Supports(db.Dialect(), dialect.ReturningDelete) {
+			return
 		}
 
 		deleted, err := db.Rows.Where(ant.In(&f.ID, ids...)).DeleteReturning(ctx)
@@ -775,9 +923,15 @@ func (s Spec[V]) pointers(t *testing.T, db *PrDB[V]) {
 		KnownHere(t)
 
 		// A value to NULL, and NULL to a value.
+		changes := 0
+
+		if read(t, ids[0]) != nil {
+			changes = 1
+		}
+
 		cnt, err := db.NRows.Where(ant.Eq(&f.ID, ids[0])).Update(ctx, ant.Set(&f.P, (*V)(nil)))
 		require.NoError(t, err)
-		require.EqualValues(t, 1, cnt)
+		require.EqualValues(t, Counted(db, 1, changes), cnt)
 
 		if p := read(t, ids[0]); p != nil {
 			t.Errorf("Set(P, nil): read back %#v, want nil", *p)
@@ -823,6 +977,7 @@ func (s Spec[V]) pointers(t *testing.T, db *PrDB[V]) {
 
 	PrStep(t, "upsert", func(t *testing.T) {
 		KnownHere(t)
+		Lacks(t, db, dialect.OnConflict)
 
 		v := s.Vals[n-1]
 		e := &PrNRow[V]{ID: 5_000_000, P: &v}
@@ -1103,7 +1258,8 @@ func RefusesInvalidUTF8[V any](t *testing.T, v V, sqlType string) {
 
 // knownProbes are probes that fail for a reason docs/databases.md gives, a limit
 // of a driver or of the standard library that ant does not work around, by test
-// name. ANT_RUN_KNOWN=1 runs them, to see whether that has changed.
+// name. ANT_RUN_KNOWN=1 runs them, to see whether that has
+// changed.
 var knownProbes = []struct {
 	pattern *regexp.Regexp
 	reason  string
@@ -1112,6 +1268,13 @@ var knownProbes = []struct {
 	{
 		regexp.MustCompile(`^TestProbeNullTypes/sql\.Null\[uint64\]_high_bit/`),
 		"a database/sql limit",
+	},
+	// SQL Server compares binary values without their trailing zero bytes.
+	{
+		regexp.MustCompile(
+			`^TestProbeBytes/\[\]byte_\(nil_is_NULL,_empty_is_empty\)/pointers/sqlserver/conditions$`,
+		),
+		"how SQL Server compares binary values",
 	},
 }
 
