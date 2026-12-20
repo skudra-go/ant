@@ -66,10 +66,10 @@ func TestConformanceNetipValues(t *testing.T) {
 			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE net_hosts")
 		})
 
+		// The keys are generated: SQL Server's identity column refuses an
+		// explicit value, so Insert fills them in on every dialect alike.
 		gateway := netip.MustParseAddr("10.0.0.254")
 		full := &NetHost{
-
-			ID:      1,
 			Addr:    netip.MustParseAddr("2001:db8::1"),
 			Gateway: &gateway,
 			Network: netip.MustParsePrefix("10.0.0.0/8"),
@@ -77,12 +77,11 @@ func TestConformanceNetipValues(t *testing.T) {
 		}
 
 		other := &NetHost{
-			ID:      2,
 			Addr:    netip.MustParseAddr("192.168.0.1"),
 			Network: netip.MustParsePrefix("2001:db8::/32"),
 		}
 
-		empty := &NetHost{ID: 3}
+		empty := &NetHost{}
 
 		require.NoError(t, db.Hosts.Insert(ctx, full, other, empty))
 
@@ -147,8 +146,8 @@ func TestConformanceNetipValues(t *testing.T) {
 			t,
 			db.Probes.Insert(
 				ctx,
-				&NetProbe{ID: 1, HostID: &full.ID},
-				&NetProbe{ID: 2},
+				&NetProbe{HostID: &full.ID},
+				&NetProbe{},
 			),
 		)
 

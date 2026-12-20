@@ -69,4 +69,23 @@ func TestNetipBindsAsTextOnPlainDialects(t *testing.T) {
 
 	require.Equal(t, addr, dialect.Arg(postgres.Dialect, addr), "pgx writes the value itself")
 	require.Equal(t, prefix, dialect.Arg(postgres.Dialect, prefix))
+
+	// pgx has no encoding for a sql.Null around a netip value, so ant takes
+	// the wrapper apart and binds the value (or NULL) itself.
+	require.Equal(
+		t,
+		addr,
+		dialect.Arg(postgres.Dialect, sql.Null[netip.Addr]{V: addr, Valid: true}),
+	)
+	require.Nil(t, dialect.Arg(postgres.Dialect, sql.Null[netip.Addr]{}))
+	require.Equal(
+		t,
+		prefix,
+		dialect.Arg(postgres.Dialect, sql.Null[netip.Prefix]{V: prefix, Valid: true}),
+	)
+	require.Nil(t, dialect.Arg(postgres.Dialect, sql.Null[netip.Prefix]{}))
+	require.Nil(
+		t,
+		dialect.Arg(postgres.Dialect, sql.Null[*netip.Addr]{V: nil, Valid: true}),
+	)
 }

@@ -296,6 +296,8 @@ func boundValue(s *Syntax, v any) any {
 		if text, ok := netipText(v); ok {
 			return text
 		}
+	} else if unwrapped, ok := netipUnwrap(v); ok {
+		return unwrapped
 	}
 
 	if plain(v) {
@@ -374,6 +376,51 @@ func netipText(v any) (any, bool) {
 		if t != nil {
 			if text, ok := netipText(t.V); ok {
 				return &qb.Secret{V: text}, true
+			}
+		}
+	}
+
+	return nil, false
+}
+
+// netipUnwrap takes a sql.Null around a netip value apart for a driver that
+// converts the value itself: pgx encodes a netip.Addr for inet but has no
+// encoding for the wrapper around it, so a valid one binds as the value and
+// an invalid one as NULL (#501).
+func netipUnwrap(v any) (any, bool) {
+	switch t := v.(type) {
+	case sql.Null[netip.Addr]:
+		if !t.Valid {
+			return nil, true
+		}
+
+		return t.V, true
+	case sql.Null[*netip.Addr]:
+		if !t.Valid || t.V == nil {
+			return nil, true
+		}
+
+		return *t.V, true
+	case sql.Null[netip.Prefix]:
+		if !t.Valid {
+			return nil, true
+		}
+
+		return t.V, true
+	case sql.Null[*netip.Prefix]:
+		if !t.Valid || t.V == nil {
+			return nil, true
+		}
+
+		return *t.V, true
+	case qb.Secret:
+		if inner, ok := netipUnwrap(t.V); ok {
+			return qb.Secret{V: inner}, true
+		}
+	case *qb.Secret:
+		if t != nil {
+			if inner, ok := netipUnwrap(t.V); ok {
+				return &qb.Secret{V: inner}, true
 			}
 		}
 	}
