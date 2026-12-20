@@ -774,7 +774,7 @@ func (s *state) savepoint(ctx context.Context, body func() error) error {
 // a write, which ends it when its body returns, or by Begin, whose context ends
 // it with Commit or Rollback. mark, waiting, and tracked are where the
 // transaction's tracker changes, observers, and tracked entries stood when it
-// opened. ctx is the context Begin opened it with.
+// opened. ctx is the context Begin opened it with, without its tracker claims.
 type savepointState struct {
 	name    string
 	ctx     context.Context
@@ -1158,7 +1158,7 @@ func beginSavepoint[DB any](ctx context.Context, c *Context) (*DB, error) {
 		return nil, err
 	}
 
-	sp.ctx = ctx
+	sp.ctx = withoutClaims{ctx}
 
 	child := *c.state
 	child.begun = sp
@@ -1170,6 +1170,18 @@ func beginSavepoint[DB any](ctx context.Context, c *Context) (*DB, error) {
 	}
 
 	return tx, nil
+}
+
+// withoutClaims is a context.Context that hides the tracker claims of the context it
+// wraps, and passes its other values and its cancellation through.
+type withoutClaims struct{ context.Context }
+
+func (c withoutClaims) Value(key any) any {
+	if _, ok := key.(claimed); ok {
+		return nil
+	}
+
+	return c.Context.Value(key)
 }
 
 // UseTx returns a context bound to a transaction started outside ant, so that
