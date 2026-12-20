@@ -106,7 +106,7 @@ fmt:
 	done
 
 # ANTVET is where lint builds the analyzer, out of the source tree.
-ANTVET := $(shell go env GOCACHE)/antvet-lint
+ANTVET := $(subst \,/,$(shell go env GOCACHE))/antvet-lint$(shell go env GOEXE)
 
 # lint is vet, golangci and staticcheck. CI runs vet first, as it takes the
 # least time, and golangci and staticcheck once it passes, beside the tests.
