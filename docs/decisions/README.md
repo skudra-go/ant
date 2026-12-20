@@ -507,6 +507,7 @@ Before changing a file, read the decisions about it.
 | `internal/exec/observe.go` | [46](046-interceptors.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/exec/observe_rows_test.go` | [207](207-outcome-reported-when-rows-finish.md) |
 | `internal/exec/operation.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
+| `internal/exec/operation_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/jsontext/jsontext.go` | [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `internal/liveschema/liveschema.go` | [174](174-drift-checks-the-views-that-view-models-read.md) |
 | `internal/meta/interval.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |

@@ -1,7 +1,6 @@
 package developer_tooling
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,50 +79,6 @@ func TestOutcomeRows(t *testing.T) {
 				_, ok := o.Rows()
 				require.False(t, ok)
 			}
-		})
-
-		// SQLite keeps the count of its last INSERT, UPDATE or DELETE, and
-		// PostgreSQL counts a SELECT run as a command, so only those writes
-		// report affected rows.
-		t.Run("DDL and a SELECT run with Exec have no count", func(t *testing.T) {
-			_, err := db.Users.Where(ant.Gt(&Users.Age, 18)).Update(ctx, ant.Set(&Users.Age, 60))
-			require.NoError(t, err)
-
-			rec.reset()
-
-			_, err = ant.Raw[any](db, `CREATE TABLE outcome_rows (x INT)`).Exec(ctx)
-			require.NoError(t, err)
-
-			_, err = ant.Raw[any](db, `SELECT name FROM users`).Exec(ctx)
-			require.NoError(t, err)
-
-			rec.mu.Lock()
-			defer rec.mu.Unlock()
-
-			require.Len(t, rec.done, 2)
-
-			for i, o := range rec.done {
-				_, ok := o.Rows()
-				require.False(t, ok, rec.sql[i])
-			}
-		})
-
-		t.Run("a refused statement has no count", func(t *testing.T) {
-			first := &recorder{}
-			refuser := &recorder{refuse: errors.New("read-only mode")}
-			guarded := fixture.Open[fixture.AppDB](
-				t,
-				target,
-				ant.WithInterceptor(first),
-				ant.WithInterceptor(refuser),
-			)
-
-			_, err := guarded.Users.All(ctx)
-			require.ErrorContains(t, err, "read-only mode")
-			require.Len(t, first.done, 1)
-
-			_, ok := first.done[0].Rows()
-			require.False(t, ok)
 		})
 	})
 }

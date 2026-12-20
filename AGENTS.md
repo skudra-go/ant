@@ -81,7 +81,7 @@ The root also holds the in-package tests, which must stay there (see [Tests](#te
 |---|---|
 | `internal/meta` | model metadata: tags, naming, fields, relations |
 | `internal/track` | the tracker: entries, snapshots, identity map, claims, rollback histories |
-| `internal/exec`, `internal/scan` | the executor every statement goes through; row scanning |
+| `internal/exec`, `internal/scan` | the executor every statement goes through, and the operation a statement performs (`Operation`, which `metrics.Operation` gives users); row scanning |
 | `internal/errs`, `internal/jsontext`, `internal/liveschema` | sentinel errors shared by ant's packages; checking values before JSON encoding and reading JSON without losing digits; putting a schema from models or a snapshot in the terms a dialect's `Inspect` uses, to compare the two |
 | `internal/testdb` | test targets, per-test databases, `ForEach`, `ForOnly`, `Serial` |
 | `qb`, `dialect`, `dialect/<name>` | the SQL AST; rendering, quoting, placeholders and per-database syntax |

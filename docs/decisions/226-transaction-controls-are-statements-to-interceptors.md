@@ -8,7 +8,7 @@ issues: [401]
 related: [46, 106, 154]
 changed_by: [257]
 code: [tx.go, internal/exec/observe.go, tooling_diagnostics.go, tooling_intercept.go, internal/exec/operation.go, contrib/otel, skills/ant/SKILL.md]
-tests: [tests/conformance/developer_tooling/transaction_interceptor_test.go, tx_internal_test.go, tests/features/change_tracking/concurrent_use_test.go, tests/features/developer_tooling/interceptor_test.go, tests/features/developer_tooling/diagnostics_test.go, metrics/operation_test.go, contrib/otel/otel_test.go]
+tests: [tests/conformance/developer_tooling/transaction_interceptor_test.go, tx_internal_test.go, tests/features/change_tracking/concurrent_use_test.go, tests/features/developer_tooling/interceptor_test.go, tests/features/developer_tooling/diagnostics_test.go, internal/exec/operation_test.go, metrics/operation_test.go, contrib/otel/otel_test.go]
 ---
 
 # 226. Transaction controls are statements to interceptors
