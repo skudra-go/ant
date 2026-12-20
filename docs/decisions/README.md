@@ -390,10 +390,11 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [212](212-n-plus-one-warns-by-default-and-counts-reads.md) | The N+1 warning is on by default, and counts reads only | active | `Diagnostics` `RepeatLimit` `N+1` `Watch` `Diagnose` |
 | [213](213-anttest-fails-a-test-on-diagnostics.md) | anttest fails a test on an N+1 read or a cartesian join | active | `anttest` `Isolate` `Diagnose` `Diagnostics` `N+1` `testing` |
 | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) | antvet reaches golangci-lint, the editor and CI as one analyzer | active | `antvet` `golangci-lint` `module-plugin` `editor` `gopls` `vscode` `github-actions` `ci` |
-| [221](221-antvet-checks-raw-select-columns-against-the-models.md) | antvet checks the columns of a raw SELECT against the models | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` `PostgreSQL` `antvet-ignore` `WithNaming` `WithConvention` `rawsql-flag` |
+| [221](221-antvet-checks-raw-select-columns-against-the-models.md) | antvet checks the columns of a raw SELECT against the models | superseded by [234](234-antvet-does-not-read-raw-sql.md) | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` `PostgreSQL` `antvet-ignore` `WithNaming` `WithConvention` `rawsql-flag` |
 | [224](224-not-found-names-the-model-and-key.md) | Not found names the model and the key | active | `ErrNotFound` `NotFoundError` `errors` `Find` `First` `Single` `DeleteByID` `Reload` `Sensitive` |
 | [231](231-probe-errors-name-the-call-and-the-fix.md) | Probe errors name the call and the fix | active | `ErrNotProbe` `ErrWrongModel` `ErrNotColumn` `ErrNotRelation` `ErrKeyType` `probes` `errors` `runtime.Callers` |
 | [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) | Probe mistakes are caught by antvet, not the compiler | active | `ErrWrongModel` `ErrNotProbe` `antvet` `generics` `generic-methods` `closures` `golangci-lint` |
+| [234](234-antvet-does-not-read-raw-sql.md) | antvet does not read raw SQL | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` |
 
 #### Process and history
 
@@ -799,18 +800,13 @@ Before changing a file, read the decisions about it.
 | `tools/antvet` | [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `tools/antvet/action.yml` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/analyzer` | [4](004-conditions-are-not-tied-to-a-model.md) |
-| `tools/antvet/analyzer/analyzer.go` | [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
+| `tools/antvet/analyzer/analyzer.go` | [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md) |
 | `tools/antvet/analyzer/analyzer_test.go` | [4](004-conditions-are-not-tied-to-a-model.md) [83](083-antvet-judges-only-what-it-can-see.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) |
-| `tools/antvet/analyzer/rawsql.go` | [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
 | `tools/antvet/analyzer/sessions.go` | [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) |
 | `tools/antvet/analyzer/testdata` | [83](083-antvet-judges-only-what-it-can-see.md) |
 | `tools/antvet/analyzer/testdata/src/example/sessions.go` | [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) |
 | `tools/antvet/analyzer/testdata/src/example/variables.go` | [175](175-antvet-follows-a-query-built-up-in-a-variable.md) |
-| `tools/antvet/analyzer/testdata/src/rawsql` | [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
-| `tools/antvet/analyzer/testdata/src/renamed` | [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
 | `tools/antvet/cmd` | [83](083-antvet-judges-only-what-it-can-see.md) |
-| `tools/antvet/internal/pgselect` | [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
-| `tools/antvet/internal/pgselect/check_test.go` | [221](221-antvet-checks-raw-select-columns-against-the-models.md) |
 | `tools/antvet/plugin/plugin.go` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/plugin/plugin_test.go` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/plugin/testdata` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
@@ -839,10 +835,10 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `alias`: [34](034-self-joins.md) [225](225-relation-subqueries-alias-by-depth.md) [243](243-a-filter-may-read-through-relations.md)
 - `All`: [6](006-return-shapes-and-tracking.md) [27](027-all-returns-t.md)
 - `AlterColumn`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [199](199-sql-server-defaults-dependents-and-identity.md)
-- `analyzer`: [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
+- `analyzer`: [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `ant:no-transaction`: [56](056-failure.md) [245](245-changes-that-refuse-a-transaction-get-their-own-file.md)
 - `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md)
-- `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
+- `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `api`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
 - `api.txt`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
@@ -930,7 +926,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ForShare`: [112](112-a-locking-read-puts-the-row-into-the-tracked-instance.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md)
 - `ForUpdate`: [112](112-a-locking-read-puts-the-row-into-the-tracked-instance.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md)
 - `FromCTE`: [36](036-derived-tables-keep-the-models-name.md) [38](038-bulk-writes.md)
-- `FromRaw`: [36](036-derived-tables-keep-the-models-name.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
+- `FromRaw`: [36](036-derived-tables-keep-the-models-name.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `generated`: [122](122-what-the-database-fills-is-read-back-by-key.md) [186](186-insertmany-reads-back-what-the-database-fills.md) [249](249-mysql-expressions-are-read-back-from-the-server.md)
 - `generated-column`: [78](078-a-replaced-column-takes-its-dependents-along-and-they.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md)
 - `generated-key`: [19](019-a-zero-generated-key-means-assign-one.md) [22](022-inserts-run-one-statement-per-row.md) [90](090-merge-keeps-what-other-writes-keep.md)
@@ -1034,7 +1030,9 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `probes`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [21](021-configuration-runs-when-a-context-opens.md) [34](034-self-joins.md) [37](037-references-to-outer-queries.md) [231](231-probe-errors-name-the-call-and-the-fix.md)
 - `Project`: [5](005-select-closures-run-client-side.md) [35](035-typed-expressions.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md)
 - `qb`: [14](014-the-dialect-interface-exposes-an-internal-type.md) [62](062-the-statement-ast-is-public.md)
-- `Raw`: [24](024-raw-sql-arguments.md) [27](027-all-returns-t.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
+- `Raw`: [24](024-raw-sql-arguments.md) [27](027-all-returns-t.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
+- `raw-sql`: [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
+- `RawFile`: [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `read-back`: [186](186-insertmany-reads-back-what-the-database-fills.md) [252](252-a-write-and-its-read-back-are-one-transaction.md)
 - `read-write-split`: [48](048-replicas.md) [187](187-reads-that-serve-a-write-use-the-primary.md)
 - `readonly`: [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [122](122-what-the-database-fills-is-read-back-by-key.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [186](186-insertmany-reads-back-what-the-database-fills.md) [252](252-a-write-and-its-read-back-are-one-transaction.md)

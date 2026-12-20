@@ -2,18 +2,20 @@
 id: 221
 title: "antvet checks the columns of a raw SELECT against the models"
 area: tooling
-status: active
+status: superseded
 tags: [antvet, analyzer, Raw, FromRaw, RawFile, raw-sql, PostgreSQL, antvet-ignore, WithNaming, WithConvention, rawsql-flag]
 issues: [522]
 related: [71, 83]
-changed_by: []
-code: [tools/antvet/analyzer/rawsql.go, tools/antvet/analyzer/analyzer.go, tools/antvet/internal/pgselect]
-tests: [tools/antvet/analyzer/testdata/src/rawsql, tools/antvet/analyzer/testdata/src/renamed, tools/antvet/internal/pgselect/check_test.go]
+changed_by: [234]
+code: [tools/antvet/analyzer/analyzer.go]
+tests: []
 ---
 
 # 221. antvet checks the columns of a raw SELECT against the models
 
 **In short:** antvet reads a constant SELECT given to `ant.Raw` or `ant.FromRaw` with a PostgreSQL grammar of its own and reports a column that no model mapped to the table it names has, and stays silent on everything it cannot resolve for sure.
+
+> **Superseded.** Decision 234 removed the check before any release had it: antvet does not read raw SQL.
 
 ## Decision
 
