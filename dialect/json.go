@@ -603,9 +603,12 @@ func (s *jsonSpelled) path(p jsonPlace) {
 		return
 	}
 
+	// OPENJSON's key has a collation of its own, which a path made with it has
+	// too, and what is read at that path then has that and the document's, and
+	// compares with nothing.
 	r.write("CONCAT(")
 	s.path(*p.up)
-	r.write(", '[', " + p.alias + ".[key], ']'")
+	r.write(", '[', " + p.alias + ".[key] COLLATE DATABASE_DEFAULT, ']'")
 
 	if len(p.keys) > 0 {
 		r.write(", ")
