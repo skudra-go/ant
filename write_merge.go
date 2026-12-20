@@ -3,14 +3,15 @@ package ant
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 	"unsafe"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -428,14 +429,13 @@ func PrepareBulk[T any](h Handle, entities []*T) (*BulkRows, error) {
 		row := make([]any, len(fields))
 
 		for i, f := range fields {
-			value := f.Value(n.entity).Interface()
-			if valuer, ok := value.(driver.Valuer); ok {
-				if value, err = valuer.Value(); err != nil {
-					return nil, err
-				}
-			}
+			// What Insert binds, with a value that converts itself converted, as a
+			// loader outside database/sql may not ask it.
+			bound := dialect.Arg(s.dialect, f.Bound(f.Value(n.entity).Interface()))
 
-			row[i] = value
+			if row[i], err = valuer.Of(bound); err != nil {
+				return nil, err
+			}
 		}
 
 		out.Rows = append(out.Rows, row)

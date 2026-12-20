@@ -1,6 +1,7 @@
 package dialect_test
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -377,6 +378,14 @@ func TestLongInLists(t *testing.T) {
 			return "x"
 		},
 		"secrets": func(i int) any { return qb.Secret{V: i} },
+		// A nil pointer is NULL, and asking it for its value would panic.
+		"a nil pointer that converts itself": func(i int) any {
+			if i == 7 {
+				return (*sql.NullInt64)(nil)
+			}
+
+			return &sql.NullInt64{Int64: int64(i), Valid: true}
+		},
 	} {
 		_, args, err := postgres.Dialect.Render(list(long, value))
 		if err != nil {
