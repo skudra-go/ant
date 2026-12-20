@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -618,8 +619,66 @@ func (c RenameEnumValue) String() string {
 	return fmt.Sprintf("rename value %s of enum %s to %s", c.From, c.Enum, c.To)
 }
 
+// RebuildEnum makes an enum's type again, with the values the models list, and
+// moves the columns that have it over, as PostgreSQL can neither remove a value
+// nor change the order of those there are.
+type RebuildEnum struct {
+	// Enum is the enum as the models have it, and Was the values it had.
+	Enum *Enum
+	Was  []string
+	// Columns are the columns that have the type and keep their place, as they
+	// are before the plan changes them, and as it leaves them.
+	Columns []EnumUse
+}
+
+// EnumUse is a column of an enum's type that RebuildEnum moves over.
+type EnumUse struct {
+	Table    Ref
+	From, To *Column
+}
+
+// removed returns the values that the enum loses.
+func (c RebuildEnum) removed() []string {
+	return slices.DeleteFunc(slices.Clone(c.Was), func(value string) bool {
+		return slices.Contains(c.Enum.Values, value)
+	})
+}
+
+// String implements Change.
+func (c RebuildEnum) String() string {
+	if gone := c.removed(); len(gone) > 0 {
+		return fmt.Sprintf("rebuild enum %s without %s", c.Enum.Name, strings.Join(gone, ", "))
+	}
+
+	return fmt.Sprintf(
+		"rebuild enum %s in the order %s",
+		c.Enum.Name,
+		strings.Join(c.Enum.Values, ", "),
+	)
+}
+
+// Warning implements Change.
+func (c RebuildEnum) Warning() string {
+	gone := c.removed()
+	if len(gone) == 0 || len(c.Columns) == 0 {
+		return ""
+	}
+
+	columns := make([]string, len(c.Columns))
+
+	for i, use := range c.Columns {
+		columns[i] = use.Table.String() + "." + use.To.Name
+	}
+
+	return fmt.Sprintf(
+		"this fails if a row still holds %s in %s. Give those rows another value first, with an UPDATE above it.",
+		strings.Join(gone, " or "),
+		strings.Join(columns, " or "),
+	)
+}
+
 // ReorderEnum reports an enum whose values sort in another order than the models
-// list, which needs a person: PostgreSQL cannot reorder them.
+// list, for a person to change. Diff makes a RebuildEnum instead.
 type ReorderEnum struct {
 	Enum   string
 	Values []string // as the models list them
@@ -679,8 +738,8 @@ type DropEnum struct {
 // String implements Change.
 func (c DropEnum) String() string { return "drop enum " + c.Enum }
 
-// RemoveEnumValue reports a value gone from an enum, which needs a person: rows
-// may hold it, and PostgreSQL cannot drop one.
+// RemoveEnumValue reports a value gone from an enum, for a person to change.
+// Diff makes a RebuildEnum instead.
 type RemoveEnumValue struct {
 	Enum  string
 	Value string

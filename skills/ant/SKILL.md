@@ -609,7 +609,9 @@ existing connection.
 run it again, or pass `--lock-timeout 1m` (`0` for no limit). `diff` writes an index with
 `.Concurrently()` in a second file, and a new enum value the same change uses in a first
 one, so review every file it lists. A nullable column that becomes required needs a
-`.Default(...)` for its NULL rows, or the migration fails on them.
+`.Default(...)` for its NULL rows, or the migration fails on them. Removing a value from
+a PostgreSQL enum rebuilds its type, and fails while a row holds the value: add an
+`UPDATE` above the rebuild.
 
 After changing a model, run `diff` and show the user the SQL; don't hand-write the
 migration it would generate. `db.EnsureCreated(ctx)` creates tables straight from the

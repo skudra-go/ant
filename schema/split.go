@@ -83,6 +83,8 @@ func (p *Plan) adds(h Hint) bool {
 		switch c := c.(type) {
 		case AddEnumValue:
 			return h.Enum == c.Enum && h.To == c.Value
+		case RebuildEnum:
+			return h.Enum == c.Enum.Name
 		case AddColumn:
 			return h.Enum == "" && h.Column != "" && h.Table == c.Table && h.To == c.Column.Name
 		case CreateTable:
@@ -137,6 +139,12 @@ func splitOnline(changes []Change) (rest, last []Change) {
 
 		if table, ok := TableOf(c); ok {
 			tables[table] = true
+		}
+
+		if enum, ok := c.(RebuildEnum); ok {
+			for _, use := range enum.Columns {
+				tables[use.Table] = true
+			}
 		}
 
 		for _, name := range indexNames(c) {

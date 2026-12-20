@@ -478,7 +478,8 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 		return nil, unsupported(
 			"partitions that ant makes, so table " + c.Table.String() + " cannot be partitioned",
 		)
-	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.DropEnum:
+	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.RebuildEnum,
+		schema.DropEnum:
 		return nil, unsupported("enum types: an enum is nvarchar with a CHECK")
 	}
 

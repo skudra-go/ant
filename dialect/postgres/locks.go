@@ -48,6 +48,12 @@ func (parts) LockWarning(d *schema.Dialect, change schema.Change) string {
 			schema.Ref{Schema: c.Key.RefSchema, Name: c.Key.RefTable},
 			notValid(c.Key.Name),
 		)
+	case schema.RebuildEnum:
+		if len(c.Columns) == 0 {
+			return ""
+		}
+
+		return "it rewrites each table with such a column, and reads and writes of it wait until that is done."
 	case schema.AlterColumn:
 		// Replacing a column has a warning of its own, which says as much.
 		if c.Replaces() || c.From.Type == c.To.Type || !rewrites(c.From.Type, c.To.Type) {
