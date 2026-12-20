@@ -36,6 +36,24 @@ const (
 	DistinctNullsOrder Feature = "NULLS FIRST or NULLS LAST against the default order in a SELECT DISTINCT"
 )
 
+// JSONStyle is how a database reads inside a JSON document.
+type JSONStyle int
+
+// The ways of reading inside a JSON document.
+const (
+	// JSONOperators is PostgreSQL's ->, ->>, ?, @> and jsonb functions.
+	JSONOperators JSONStyle = iota
+	// JSONMySQL is MySQL's JSON_EXTRACT, JSON_VALUE ... RETURNING and
+	// JSON_CONTAINS, from 8.0.21.
+	JSONMySQL
+	// JSONMariaDB is MariaDB's JSON_EXTRACT, JSON_VALUE and JSON_CONTAINS.
+	JSONMariaDB
+	// JSONSQLite is SQLite's json_extract, json_type and json_each.
+	JSONSQLite
+	// JSONSQLServer is SQL Server's JSON_VALUE, JSON_QUERY and OPENJSON.
+	JSONSQLServer
+)
+
 // Syntax says where a dialect's SQL differs from what Render writes, which is
 // PostgreSQL's. The zero value changes nothing, so a dialect states only its
 // differences.
@@ -167,17 +185,16 @@ type Syntax struct {
 	// refuses a quoted one; a name of anything but letters, digits and
 	// underscores is then refused, since it would be SQL.
 	BareCollation bool
-	// Truncate, if set, is the statement that empties a table, written before
-	// its name, for a database with no TRUNCATE. Empty is TRUNCATE TABLE.
-	Truncate string
-	// Referrers, if set, is a query that takes a table's name as ?1 and returns
-	// the names of the other tables whose foreign keys refer to it. Truncate
-	// refuses such a table, as TRUNCATE does where it exists, rather than let
-	// Truncate's DELETE cascade into them.
-	Referrers string
-	// WideInt8 binds an int8 as an int64, for a driver that sends an int8 as an
-	// unsigned type and so stores a negative one as another number.
-	WideInt8 bool
+	// LateErrors says a write that returns rows can fail while they are read, as
+	// MariaDB's RETURNING and SQL Server's OUTPUT do, rather than when the
+	// statement is sent. ant then keeps the statement with its rows, to name it
+	// in the error.
+	LateErrors bool
+	// SwapsGUIDs says the driver gives a UUID column's 16 bytes with the first
+	// three groups byte-reversed, as SQL Server stores a uniqueidentifier. ant
+	// then puts them in order for a type that keeps them as they come, such as
+	// uuid.UUID.
+	SwapsGUIDs bool
 	// PlainValues says the driver writes and reads only what database/sql
 	// converts, where pgx converts slices, maps and structs itself. Open then
 	// refuses a field of a type database/sql can't pass or fill, naming it,
@@ -188,7 +205,13 @@ type Syntax struct {
 	// EXPLAIN QUERY PLAN. The plan's text is in the last column of each row it
 	// returns. Empty is EXPLAIN.
 	Explain string
+	// Truncate is the command put before a table name to empty it, such as
+	// DELETE FROM for SQLite, which has no TRUNCATE TABLE statement. Empty is
+	// TRUNCATE TABLE.
+	Truncate string
 
+	// JSON is how the database reads inside a JSON document.
+	JSON JSONStyle
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is
@@ -202,6 +225,23 @@ type Syntax struct {
 	// an enum in a column type of its own, as MySQL's ENUM, or as a string with
 	// a check, so a value assigns to the column as it is.
 	NoEnumTypes bool
+	// BackslashEscapes says a backslash inside a quoted string escapes the next
+	// character, in both '...' and "...", as MySQL and MariaDB read strings
+	// under the default sql_mode. Under NO_BACKSLASH_ESCAPES a backslash is an
+	// ordinary character. The client cannot see sql_mode, so ant assumes the
+	// default and misreads a string that ends in a backslash there (#480).
+	BackslashEscapes bool
+	// EStringBackslashEscapes says a backslash inside an E'...' or e'...'
+	// string escapes the next character, as PostgreSQL reads them. A plain
+	// '...' keeps the standard reading, where a backslash is an ordinary
+	// character.
+	EStringBackslashEscapes bool
+	// BindInt8AsInt64 rewrites a Go int8 bound value (and a named type whose
+	// kind is int8) to int64 before the driver sees it. go-mssqldb encodes a
+	// one-byte int as an unsigned tinyint byte, so a negative value wraps
+	// (-5 becomes 251) even though ant maps int8 to a signed smallint column.
+	// int16 and wider encode with a signed width and are unaffected.
+	BindInt8AsInt64 bool
 }
 
 // Lacks reports whether the database is missing f.
@@ -223,6 +263,15 @@ func (s *Syntax) ExplainCommand() string {
 	}
 
 	return s.Explain + " "
+}
+
+// TruncateCommand returns the command put before a table name to empty it.
+func (s *Syntax) TruncateCommand() string {
+	if s.Truncate == "" {
+		return "TRUNCATE TABLE "
+	}
+
+	return s.Truncate + " "
 }
 
 // SavepointCommands returns the commands that take a savepoint's name. An empty

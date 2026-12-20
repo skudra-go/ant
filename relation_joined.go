@@ -2,14 +2,13 @@ package ant
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"slices"
 	"strconv"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
-	"github.com/skudra-go/ant/internal/scan"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -178,8 +177,8 @@ func picked(j joinedInclude) qb.Cond {
 }
 
 // collectJoined reads rows that hold the root's columns, then each joined model's.
-func (q *Query[T]) collectJoined(ctx context.Context, rows *sql.Rows) (out []*T, err error) {
-	defer func() { err = closeRows(rows, err) }()
+func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T, err error) {
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	model := q.model()
 
@@ -226,7 +225,7 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows *sql.Rows) (out []*T,
 			}
 		}
 
-		if err := scan.Scan(rows, dest...); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 
@@ -259,7 +258,7 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows *sql.Rows) (out []*T,
 		out = append(out, entity)
 	}
 
-	if err := rowsErr(rows); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 

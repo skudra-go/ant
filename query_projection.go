@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/scan"
 	"github.com/skudra-go/ant/qb"
@@ -25,7 +26,25 @@ func (q *Query[T]) base() *builder { return &q.builder }
 type Projection[R any] struct {
 	builder
 	columns []qb.Selected
-	reader  func(*sql.Rows) (func() (R, error), error)
+	reader  func(exec.Rows) (func() (R, error), error)
+}
+
+// intoOther is the error for a mapping into a field that is not one of model,
+// the projected type. It names the field it got, as Post.Title.
+func intoOther(model *meta.Model, m Mapping) error {
+	got := "an empty Mapping"
+
+	if m.owner != nil && m.dst != nil {
+		got = m.owner.Type.Name() + "." + m.dst.Name
+	}
+
+	return fmt.Errorf(
+		"%w: Into needs a probe of %s, and ant.Project got %s; pass a field of %s as the first argument of ant.Into",
+		ErrWrongModel,
+		model.Type.Name(),
+		got,
+		probesOf([]string{model.Type.Name()}),
+	)
 }
 
 // Project selects only the mapped expressions, and scans them into R. Use it
@@ -53,14 +72,14 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 		case m.err != nil:
 			p.fail(m.err)
 		case !model.Has(m.dst):
-			p.fail(fmt.Errorf("%w: Into needs a probe of %s", ErrWrongModel, model.Type.Name()))
+			p.fail(intoOther(model, m))
 		default:
 			p.refs = append(p.refs, m.refs...)
 			p.columns = append(p.columns, qb.Selected{Value: m.node, Alias: m.dst.Column})
 		}
 	}
 
-	p.reader = func(rows *sql.Rows) (func() (R, error), error) {
+	p.reader = func(rows exec.Rows) (func() (R, error), error) {
 		into, err := scan.Projected[R](rows, zeroOnNull)
 		if err != nil {
 			return nil, err
@@ -90,7 +109,7 @@ func zeroOnNull(f *meta.Field) bool {
 // projectRows reads every source of b into fresh values and passes them to f.
 func projectRows[R any](b builder, f func([]unsafe.Pointer) R) *Projection[R] {
 	p := &Projection[R]{builder: b.cloned(), columns: b.allColumns()}
-	p.reader = func(rows *sql.Rows) (func() (R, error), error) {
+	p.reader = func(rows exec.Rows) (func() (R, error), error) {
 		row := newRowReader(p.sources, rows)
 
 		return func() (R, error) {
@@ -110,7 +129,7 @@ func projectRows[R any](b builder, f func([]unsafe.Pointer) R) *Projection[R] {
 
 // rowReader scans a joined row into one value per source.
 type rowReader struct {
-	rows    *sql.Rows
+	rows    exec.Rows
 	sources []source
 	fields  [][]*meta.Field
 	// drivers holds, for a source that may have no row, the columns only the
@@ -121,7 +140,7 @@ type rowReader struct {
 	seen    []bool
 }
 
-func newRowReader(sources []source, rows *sql.Rows) *rowReader {
+func newRowReader(sources []source, rows exec.Rows) *rowReader {
 	r := &rowReader{
 		rows:    rows,
 		sources: sources,
@@ -260,7 +279,7 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 		}
 	}
 
-	if err := scan.Scan(r.rows, r.dest...); err != nil {
+	if err := r.rows.Scan(r.dest...); err != nil {
 		return nil, err
 	}
 
@@ -343,7 +362,7 @@ func (p *Projection[R]) Exists(ctx context.Context) (bool, error) {
 	return existsRows(ctx, &p.builder, p.selection, true)
 }
 
-func (p *Projection[R]) open(ctx context.Context) (*sql.Rows, func() (R, error), error) {
+func (p *Projection[R]) open(ctx context.Context) (exec.Rows, func() (R, error), error) {
 	if err := p.runnable(); err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +378,7 @@ func (p *Projection[R]) open(ctx context.Context) (*sql.Rows, func() (R, error),
 
 	read, err := p.reader(rows)
 	if err != nil {
-		return nil, nil, closeRows(rows, err)
+		return nil, nil, joinCleanup(err, rows.Close())
 	}
 
 	return rows, read, nil
@@ -371,7 +390,7 @@ func (p *Projection[R]) All(ctx context.Context) (out []R, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = closeRows(rows, err) }()
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	out = []R{}
 
@@ -384,7 +403,7 @@ func (p *Projection[R]) All(ctx context.Context) (out []R, err error) {
 		out = append(out, v)
 	}
 
-	return out, rowsErr(rows)
+	return out, rows.Err()
 }
 
 // First returns the first projected row, or ErrNotFound.
@@ -421,10 +440,7 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 
 			return
 		}
-
-		var failed error
-
-		defer func() { _ = closeRows(rows, failed) }()
+		defer rows.Close()
 
 		// As in Query.Each, the connection streams until the loop ends.
 		on := p.state.streamsOf(ctx)
@@ -435,7 +451,6 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 		for rows.Next() {
 			v, err := read()
 			if err != nil {
-				failed = err
 				yield(zero, err)
 
 				return
@@ -446,7 +461,7 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 			}
 		}
 
-		if err := rowsErr(rows); err != nil {
+		if err := rows.Err(); err != nil {
 			yield(zero, err)
 		}
 	}

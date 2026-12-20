@@ -28,6 +28,11 @@ var (
 	ErrNotProbe = errors.New("ant: pointer is not a field of a probe from ant.Fields")
 	// ErrNotColumn reports a probe field that is a relation, used as a column.
 	ErrNotColumn = errors.New("ant: field is a relation, not a column")
+	// ErrJSONPath reports a probe field inside the value of an ant.JSON column,
+	// as &Users.Meta.V.Address.City, used where only a column works, as in Set,
+	// Omit or Configure, or one encoding/json leaves out of the document. Such a
+	// field is read and compared, as conditions, Col and Pluck do.
+	ErrJSONPath = errors.New("ant: field is a value inside a JSON column")
 	// ErrNotRelation reports a probe field that is not a relation.
 	ErrNotRelation = errors.New("ant: field is not a relation")
 	// ErrWrongModel reports a probe from a model the query does not use.

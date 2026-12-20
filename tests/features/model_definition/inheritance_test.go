@@ -122,6 +122,9 @@ func TestMixin(t *testing.T) {
 type Renamed struct {
 	RowID    int64 `ant:"column=row_id"`
 	FullName string
+	Address  struct {
+		ZipCode string
+	} `ant:"embedded,prefix=addr_"`
 }
 
 func (Renamed) Configure(b *ant.ModelBuilder[Renamed]) { b.Key(&Renameds.RowID) }
@@ -135,14 +138,13 @@ type NamingDB struct {
 	Rows ant.Table[Renamed]
 }
 
-// A naming strategy replaces the conventions, which suits an existing database
-// with its own style. Names set explicitly stay.
+// A naming strategy can prefix the conventional names. Explicit names stay.
 func TestNamingStrategy(t *testing.T) {
 	fixture.Serial(t) // the naming is process-wide while it is set
 
 	strategy := ant.WithNaming(ant.Naming{
-		Table:  func(name string) string { return "tbl_" + name },
-		Column: func(name string) string { return "col_" + name },
+		Table:  func(_, defaultName string) string { return "tbl_" + defaultName },
+		Column: func(_, defaultName string) string { return "col_" + defaultName },
 	})
 
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
@@ -151,7 +153,9 @@ func TestNamingStrategy(t *testing.T) {
 		db := fixture.OpenWith[NamingDB](
 			t,
 			target,
-			`CREATE TABLE "tbl_Renamed" (row_id BIGSERIAL PRIMARY KEY, "col_FullName" TEXT NOT NULL)`,
+			`CREATE TABLE tbl_renameds (
+				row_id BIGSERIAL PRIMARY KEY, col_full_name TEXT NOT NULL, addr_col_zip_code TEXT NOT NULL
+			)`,
 			strategy,
 		)
 		// Metadata is global, so the test leaves things as it found them.
@@ -159,12 +163,14 @@ func TestNamingStrategy(t *testing.T) {
 		require.NoError(t, err)
 
 		row := &Renamed{FullName: "x"}
+		row.Address.ZipCode = "01234"
 		require.NoError(t, db.Rows.Insert(ctx, row))
 		require.NotZero(t, row.RowID)
 
 		loaded, err := db.Rows.Where(ant.Eq(&Renameds.FullName, "x")).First(ctx)
 		require.NoError(t, err)
 		require.Equal(t, row.RowID, loaded.RowID)
+		require.Equal(t, row.Address, loaded.Address)
 	})
 }
 

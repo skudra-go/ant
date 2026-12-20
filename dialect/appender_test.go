@@ -3,7 +3,6 @@ package dialect_test
 import (
 	"fmt"
 	"reflect"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -375,13 +374,18 @@ func TestPlainValuesBindAsTheyAre(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// SQL Server's driver encodes a one-byte int as unsigned tinyint, so
+		// ant binds int8 as int64 there; every other plain value stays as is.
 		want := values
 
-		if dialect.SyntaxOf(d).WideInt8 {
-			// The one exception: an int8 goes as an int64 where the driver
-			// would send it unsigned (#459).
-			want = slices.Clone(values)
-			want[slices.Index(values, any(int8(2)))] = int64(2)
+		if d.Name() == "sqlserver" {
+			want = append([]any(nil), values...)
+
+			for i, v := range want {
+				if n, ok := v.(int8); ok {
+					want[i] = int64(n)
+				}
+			}
 		}
 
 		if !reflect.DeepEqual(args, want) {

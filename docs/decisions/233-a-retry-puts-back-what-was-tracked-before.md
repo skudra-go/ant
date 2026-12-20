@@ -1,5 +1,5 @@
 ---
-id: 228
+id: 233
 title: "A retry puts back the values of entities tracked before the transaction"
 area: transactions
 status: active
@@ -11,7 +11,7 @@ code: [tx.go]
 tests: [tests/features/transactions/retry_test.go]
 ---
 
-# 228. A retry puts back the values of entities tracked before the transaction
+# 233. A retry puts back the values of entities tracked before the transaction
 
 **In short:** Before an `Attempts` retry, every entity tracked before the transaction gets back the values it held when the failed attempt began, so `acc.Score += 10` in the body adds 10 once, however many attempts run.
 

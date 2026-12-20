@@ -278,8 +278,8 @@ func (r *renderer) bind(v any) {
 func Arg(d Dialect, v any) any { return boundValue(SyntaxOf(d), v) }
 
 func boundValue(s *Syntax, v any) any {
-	if s.WideInt8 {
-		v = widenInt8(v)
+	if s.BindInt8AsInt64 {
+		v = coerceInt8Kind(v)
 	}
 
 	if s.DecimalDigits > 0 && !plain(v) {
@@ -316,21 +316,6 @@ func timeText(v any, layout string) any {
 	case *qb.Secret:
 		if at, ok := t.V.(time.Time); ok {
 			return &qb.Secret{V: at.Format(layout)}
-		}
-	}
-
-	return v
-}
-
-// widenInt8 binds an int8 as an int64. go-mssqldb sends an int8 as tinyint,
-// which is unsigned, so -5 was stored as 251 (#459).
-func widenInt8(v any) any {
-	switch n := v.(type) {
-	case int8:
-		return int64(n)
-	case *int8:
-		if n != nil {
-			return int64(*n)
 		}
 	}
 
@@ -522,6 +507,10 @@ func (r *renderer) node(e qb.Expr) {
 		}
 
 		r.cond(e)
+	case qb.JSONValue:
+		r.jsonValue(e)
+	case qb.JSONLength:
+		r.jsonLength(e)
 	default:
 		r.fail("expression", e)
 	}
@@ -612,11 +601,13 @@ func (r *renderer) fragment(f qb.Fragment) {
 		r.maybe = true
 	}
 
+	esc := escapesFor(r.d)
+
 	// With arguments, each ? outside a quoted region takes one, and the counts
 	// must match: a ? left over would reach the database as a syntax error far
 	// from its cause, or take a value meant for a later one. With none, as for
 	// PostgreSQL's jsonb ? operator, every ? is written as it is.
-	if marks := fragmentMarks(f.SQL); len(f.Args) > 0 && marks != len(f.Args) {
+	if marks := fragmentMarks(f.SQL, esc); len(f.Args) > 0 && marks != len(f.Args) {
 		if r.err == nil {
 			r.err = fmt.Errorf(
 				"ant: SQL fragment %q has %d ? marks and %d arguments",
@@ -632,7 +623,7 @@ func (r *renderer) fragment(f qb.Fragment) {
 	args := f.Args
 
 	for i := 0; i < len(f.SQL); {
-		if end := skipQuoted(f.SQL, i); end > i {
+		if end := skipQuoted(f.SQL, i, esc); end > i {
 			r.write(f.SQL[i:end])
 			i = end
 
@@ -651,11 +642,11 @@ func (r *renderer) fragment(f qb.Fragment) {
 }
 
 // fragmentMarks counts the ? marks of raw SQL outside quoted regions.
-func fragmentMarks(text string) int {
+func fragmentMarks(text string, esc stringEscapes) int {
 	n := 0
 
 	for i := 0; i < len(text); {
-		if end := skipQuoted(text, i); end > i {
+		if end := skipQuoted(text, i, esc); end > i {
 			i = end
 
 			continue
@@ -1954,6 +1945,10 @@ func (r *renderer) escape(c rune) {
 func (r *renderer) cond(c qb.Cond) {
 	switch c := c.(type) {
 	case qb.Compare:
+		if bind := r.jsonOperand(c.Left); bind != nil {
+			c.Right = bind(c.Right)
+		}
+
 		if c.Op == qb.OpILike && r.s.NoILike {
 			r.write("LOWER(")
 			r.expr(c.Left)
@@ -1980,8 +1975,22 @@ func (r *renderer) cond(c qb.Cond) {
 
 		r.escape(c.Escape)
 	case qb.In:
+		if bind := r.jsonOperand(c.Left); bind != nil && c.Sub == nil {
+			values := make([]qb.Expr, len(c.Values))
+
+			for i, v := range c.Values {
+				values[i] = bind(v)
+			}
+
+			c.Values = values
+		}
+
 		r.in(c)
 	case qb.Between:
+		if bind := r.jsonOperand(c.Left); bind != nil {
+			c.Low, c.High = bind(c.Low), bind(c.High)
+		}
+
 		r.expr(c.Left)
 		r.write(" BETWEEN ")
 		r.expr(c.Low)
@@ -2028,6 +2037,10 @@ func (r *renderer) cond(c qb.Cond) {
 		r.write("NOT (")
 		r.cond(c.Child)
 		r.write(")")
+	case qb.JSONHasKey:
+		r.jsonHasKey(c)
+	case qb.JSONContains:
+		r.jsonContains(c)
 	default:
 		r.fail("condition", c)
 	}

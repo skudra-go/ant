@@ -452,6 +452,11 @@ ant: func IsNull[V any](field *V) Cond
 ant: func IsRetryable(err error) bool
 ant: func IsUniqueViolation(err error) bool
 ant: func Isolation(level sql.IsolationLevel) TxOption
+ant: func JSONContains[V any](field *V, value any) Cond
+ant: func JSONHasKey[V any](field *V, key string) Cond
+ant: func JSONHas[V any](field *V) Cond
+ant: func JSONLength[V any](field *V) Expr[int]
+ant: func JSONText[V any](field *V, path ...string) Expr[string]
 ant: func JoinLateral[T, J any](q *Query[T], sub *Query[J], on ...Cond) *Join2[T, J]
 ant: func JoinSub[T, J any](q *Query[T], sub *Query[J], on ...Cond) *Join2[T, J]
 ant: func KindOf(err error) ErrorKind
@@ -635,6 +640,7 @@ ant: var ErrCursor
 ant: var ErrCycle
 ant: var ErrIncludeInEach
 ant: var ErrIncludeInSubquery
+ant: var ErrJSONPath
 ant: var ErrKeyChanged
 ant: var ErrKeyType
 ant: var ErrMultipleRows
@@ -693,6 +699,11 @@ dialect: const DefaultKeyword
 dialect: const DistinctNullsOrder
 dialect: const ExplainPlan
 dialect: const FullJoin
+dialect: const JSONMariaDB
+dialect: const JSONMySQL
+dialect: const JSONOperators
+dialect: const JSONSQLServer
+dialect: const JSONSQLite
 dialect: const LateralJoin
 dialect: const Merge
 dialect: const OnConflict
@@ -709,6 +720,7 @@ dialect: func (s *Syntax) ExplainCommand() string
 dialect: func (s *Syntax) Lacks(f Feature) bool
 dialect: func (s *Syntax) ParameterLimit() int
 dialect: func (s *Syntax) SavepointCommands() (save, rollback, release string)
+dialect: func (s *Syntax) TruncateCommand() string
 dialect: func AppendNumbered(dst []byte, prefix string, n int) []byte
 dialect: func AppendQuoteWith(dst []byte, ident, open, close string) []byte
 dialect: func Arg(d Dialect, v any) any
@@ -728,6 +740,7 @@ dialect: type ChangedRowsOnly
 dialect: type DSNChecker
 dialect: type Dialect
 dialect: type Feature
+dialect: type JSONStyle
 dialect: type RangeError
 dialect: type Syntactic
 dialect: type Syntax
@@ -783,9 +796,13 @@ metrics: func (m *Metrics) Before(ctx context.Context, _ *ant.Statement) (contex
 metrics: func (m *Metrics) ServeHTTP(w http.ResponseWriter, _ *http.Request)
 metrics: func (m *Metrics) Snapshot() []Sample
 metrics: func (m *Metrics) WritePrometheus(w io.Writer)
+metrics: func ByTable() Option
 metrics: func New() *Metrics
+metrics: func NewWith(options ...Option) *Metrics
 metrics: func Operation(text string) string
+metrics: func WithPool(pool *sql.DB) Option
 metrics: type Metrics
+metrics: type Option
 metrics: type Sample
 migrate: const Absorbed
 migrate: const Changed
@@ -840,6 +857,14 @@ migrate: var ErrUnconfirmed
 qb: const CrossJoin
 qb: const FullJoin
 qb: const InnerJoin
+qb: const JSONBool
+qb: const JSONDocument
+qb: const JSONFloat
+qb: const JSONInteger
+qb: const JSONScalarText
+qb: const JSONText
+qb: const JSONTime
+qb: const JSONUnsigned
 qb: const LeftJoin
 qb: const NullsDefault
 qb: const NullsFirst
@@ -881,6 +906,11 @@ qb: type Func
 qb: type In
 qb: type Insert
 qb: type IsNull
+qb: type JSONContains
+qb: type JSONHasKey
+qb: type JSONLength
+qb: type JSONType
+qb: type JSONValue
 qb: type Join
 qb: type JoinKind
 qb: type Lazy

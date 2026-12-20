@@ -3,6 +3,7 @@ package ant
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -59,7 +60,7 @@ func (s *state) wrote() {
 }
 
 // query renders and runs a statement that returns rows.
-func (s *state) query(ctx context.Context, stmt qb.Statement) (*sql.Rows, error) {
+func (s *state) query(ctx context.Context, stmt qb.Statement) (exec.Rows, error) {
 	stmt = s.heldLock(ctx, stmt)
 
 	text, args, err := s.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
@@ -67,7 +68,45 @@ func (s *state) query(ctx context.Context, stmt qb.Statement) (*sql.Rows, error)
 		return nil, err
 	}
 
-	return s.reader(ctx, stmt).QueryContext(ctx, text, args...)
+	return s.reader(ctx, stmt).QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+}
+
+// withTable names table on ctx for the context's interceptors, which read it as
+// Statement.Table. With no interceptors, or no table, it returns ctx as it is.
+func (s *state) withTable(ctx context.Context, table *qb.TableRef) context.Context {
+	if len(s.settings.interceptors) == 0 || table == nil {
+		return ctx
+	}
+
+	if table.Schema == "" {
+		return exec.WithTable(ctx, table.Name)
+	}
+
+	return exec.WithTable(ctx, table.Schema+"."+table.Name)
+}
+
+// tableOf returns the one table stmt reads or writes, or nil when it names
+// several, through a join, a set operation or a common table expression, or
+// reads from a subquery.
+func tableOf(stmt qb.Statement) *qb.TableRef {
+	switch st := stmt.(type) {
+	case *qb.Select:
+		if len(st.With) > 0 || len(st.Joins) > 0 || len(st.Sets) > 0 {
+			return nil
+		}
+
+		return st.From.Table
+	case *qb.Insert:
+		return st.Table
+	case *qb.Update:
+		return st.Table
+	case *qb.Delete:
+		return st.Table
+	case *qb.Merge:
+		return st.Table
+	default:
+		return nil
+	}
 }
 
 // heldLock leaves the row lock off a SELECT in a transaction that holds the
@@ -94,7 +133,7 @@ func (s *state) queryOn(
 	ctx context.Context,
 	to exec.Executor,
 	stmt qb.Statement,
-) (*sql.Rows, error) {
+) (exec.Rows, error) {
 	text, args, err := s.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
 	if err != nil {
 		return nil, err
@@ -102,11 +141,11 @@ func (s *state) queryOn(
 
 	s.wrote()
 
-	return to.QueryContext(ctx, text, args...)
+	return to.QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
 }
 
 // querySQL runs a SELECT with no row locks, already rendered.
-func (s *state) querySQL(ctx context.Context, text string, args []any) (*sql.Rows, error) {
+func (s *state) querySQL(ctx context.Context, text string, args []any) (exec.Rows, error) {
 	return s.selectReader(ctx, false).QueryContext(ctx, text, args...)
 }
 
@@ -124,7 +163,7 @@ func (s *state) runOn(ctx context.Context, to exec.Executor, stmt qb.Statement) 
 
 	s.wrote()
 
-	result, err := to.ExecContext(ctx, text, args...)
+	result, err := to.ExecContext(s.withTable(ctx, tableOf(stmt)), text, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -145,21 +184,23 @@ func (s *state) debugStatement(ctx context.Context, stmt qb.Statement) {
 }
 
 // checkColumns enforces WithStrict.
-func (s *state) checkColumns(rows *sql.Rows, model *meta.Model) error {
+func (s *state) checkColumns(rows exec.Rows, model *meta.Model) error {
 	if !s.settings.strict {
 		return nil
 	}
 
 	columns, err := rows.Columns()
 	if err != nil {
-		return closeRows(rows, err)
+		// Close so an observing executor's deferred After still runs with
+		// this error; callers do not close after a failed check.
+		return joinCleanup(err, rows.Close())
 	}
 
 	for _, name := range columns {
 		if model.Column(name) == nil {
-			return closeRows(
-				rows,
+			return errors.Join(
 				fmt.Errorf("%w: %s on %s", ErrUnknownColumn, name, model.Type.Name()),
+				rows.Close(),
 			)
 		}
 	}
@@ -172,8 +213,8 @@ func (s *state) checkColumns(rows *sql.Rows, model *meta.Model) error {
 // meta.KeyValue gives it, so a key from a join table is found by the key it
 // holds. Read into an interface, a NUMERIC or BIGINT UNSIGNED column came as
 // text, which matched no integer key (#206).
-func collectKeys(rows *sql.Rows, fields ...*meta.Field) (out [][]any, err error) {
-	defer func() { err = closeRows(rows, err) }()
+func collectKeys(rows exec.Rows, fields ...*meta.Field) (out [][]any, err error) {
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	values := make([]reflect.Value, len(fields))
 	dests := make([]any, len(fields))
@@ -202,12 +243,12 @@ func collectKeys(rows *sql.Rows, fields ...*meta.Field) (out [][]any, err error)
 		out = append(out, keys)
 	}
 
-	return out, rowsErr(rows)
+	return out, rows.Err()
 }
 
 // collect reads all rows and closes them.
-func collect[T any](rows *sql.Rows) (out []T, err error) {
-	defer func() { err = closeRows(rows, err) }()
+func collect[T any](rows exec.Rows) (out []T, err error) {
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -231,7 +272,7 @@ func collect[T any](rows *sql.Rows) (out []T, err error) {
 		out = append(out, v)
 	}
 
-	return out, rowsErr(rows)
+	return out, rows.Err()
 }
 
 // entityBlock is the most entities one block holds. A block lives as long as
@@ -242,8 +283,8 @@ const entityBlock = 1024
 // blocks, which saves most of the per-row allocations. limit is the most rows
 // the statement can return, or 0 if it has no limit: the first block is no
 // larger, so that reading one row by its key does not allocate eight.
-func collectEntities[T any](rows *sql.Rows, limit int) (out []*T, err error) {
-	defer func() { err = closeRows(rows, err) }()
+func collectEntities[T any](rows exec.Rows, limit int) (out []*T, err error) {
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -274,11 +315,11 @@ func collectEntities[T any](rows *sql.Rows, limit int) (out []*T, err error) {
 		out = append(out, v)
 	}
 
-	return out, rowsErr(rows)
+	return out, rows.Err()
 }
 
 // first reads one row and closes the rows, or returns ErrNotFound.
-func first[T any](rows *sql.Rows) (*T, error) {
+func first[T any](rows exec.Rows) (*T, error) {
 	v := new(T)
 	if err := readInto(rows, v); err != nil {
 		return nil, err
@@ -288,8 +329,8 @@ func first[T any](rows *sql.Rows) (*T, error) {
 }
 
 // readInto scans one row into v and closes the rows, or returns ErrNotFound.
-func readInto[T any](rows *sql.Rows, v *T) (err error) {
-	defer func() { err = closeRows(rows, err) }()
+func readInto[T any](rows exec.Rows, v *T) (err error) {
+	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	into, err := scan.For[T](rows)
 	if err != nil {
@@ -297,7 +338,7 @@ func readInto[T any](rows *sql.Rows, v *T) (err error) {
 	}
 
 	if !rows.Next() {
-		if err := rowsErr(rows); err != nil {
+		if err := rows.Err(); err != nil {
 			return err
 		}
 
@@ -371,7 +412,7 @@ func (g guarded) ExecContext(ctx context.Context, query string, args ...any) (sq
 	return g.Executor.ExecContext(ctx, query, args...)
 }
 
-func (g guarded) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+func (g guarded) QueryContext(ctx context.Context, query string, args ...any) (exec.Rows, error) {
 	if err := g.streams.check(); err != nil {
 		return nil, err
 	}
@@ -379,41 +420,14 @@ func (g guarded) QueryContext(ctx context.Context, query string, args ...any) (*
 	return g.Executor.QueryContext(ctx, query, args...)
 }
 
-// rowsErr is the error rows ended with, naming the statement they came from, as
-// FailedSQL and WithDetailedErrors expect of any statement's error.
-func rowsErr(rows *sql.Rows) error { return exec.Failed(rows, rows.Err()) }
-
-// closeRows closes rows that err ended reading, and reports the statement's
-// outcome to the interceptors waiting for it: err, or else the error the rows
-// ended with. It returns err joined with Close's error.
-func closeRows(rows *sql.Rows, err error) error {
-	outcome := err
-	if outcome == nil {
-		outcome = rows.Err()
-	}
-
-	closed := rows.Close()
-
-	if outcome == nil {
-		outcome = closed
-	}
-
-	exec.Settle(rows, outcome)
-
-	return joinCleanup(err, closed)
-}
-
 // stream yields rows until the consumer stops or an error occurs.
-func stream[T any](rows *sql.Rows, yield func(T, error) bool) {
-	var failed error
-
-	defer func() { _ = closeRows(rows, failed) }()
+func stream[T any](rows exec.Rows, yield func(T, error) bool) {
+	defer rows.Close()
 
 	var zero T
 
 	into, err := scan.For[T](rows)
 	if err != nil {
-		failed = err
 		yield(zero, err)
 
 		return
@@ -428,7 +442,6 @@ func stream[T any](rows *sql.Rows, yield func(T, error) bool) {
 		v = zero
 
 		if err := into(&v); err != nil {
-			failed = err
 			yield(zero, err)
 
 			return
@@ -439,7 +452,7 @@ func stream[T any](rows *sql.Rows, yield func(T, error) bool) {
 		}
 	}
 
-	if err := rowsErr(rows); err != nil {
+	if err := rows.Err(); err != nil {
 		yield(zero, err)
 	}
 }

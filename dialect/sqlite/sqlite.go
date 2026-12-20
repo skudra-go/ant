@@ -20,6 +20,7 @@ var Dialect dialect.Dialect = impl{}
 type impl struct{}
 
 var syntax = dialect.Syntax{
+	JSON: dialect.JSONSQLite,
 	Missing: []dialect.Feature{
 		dialect.LateralJoin,
 		dialect.Merge,
@@ -31,6 +32,7 @@ var syntax = dialect.Syntax{
 	},
 	Unlimited:     "-1",
 	Explain:       "EXPLAIN QUERY PLAN",
+	Truncate:      "DELETE FROM",
 	NoILike:       true,
 	NoRowIn:       true,
 	BareSets:      true,
@@ -49,12 +51,6 @@ var syntax = dialect.Syntax{
 	// A NUMERIC column keeps a decimal as a REAL, which holds 15 significant
 	// digits for sure (#460).
 	DecimalDigits: 15,
-	// SQLite has no TRUNCATE; a DELETE with no WHERE empties the table as fast.
-	// A DELETE would cascade where TRUNCATE is refused, so the tables that
-	// refer to it are looked for first.
-	Truncate: "DELETE FROM ",
-	Referrers: `SELECT DISTINCT m.name FROM sqlite_schema AS m, pragma_foreign_key_list(m.name) AS f
-		WHERE m.type = 'table' AND lower(f."table") = lower(?1) AND m.name <> ?1 ORDER BY m.name`,
 	MaxParameters: 32766,
 	// A statement on the connection steps its own cursor, beside the open one.
 	RunsWhileStreaming: true,

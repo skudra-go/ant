@@ -153,6 +153,10 @@ func Dec[V, N any](field *V, n N) Assignment { return step(field, "-", n) }
 // can hold NULL, which would otherwise stay NULL.
 func step[V, N any](field *V, op string, n N) Assignment {
 	col, f, model, err := columnExpr(field)
+	if err == nil {
+		err = notJSONPath(f, model)
+	}
+
 	if err != nil {
 		return Assignment{err: err}
 	}

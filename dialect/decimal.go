@@ -38,6 +38,19 @@ func exactDecimal(v any, digits int) any {
 		rv = rv.Elem()
 	}
 
+	// An sql.Null passes its value on as it is, and a NULL one has none.
+	if t := rv.Type(); t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") {
+		if !rv.FieldByName("Valid").Bool() {
+			return v
+		}
+
+		rv = rv.FieldByName("V")
+
+		for rv.Kind() == reflect.Pointer && !rv.IsNil() {
+			rv = rv.Elem()
+		}
+	}
+
 	t := rv.Type()
 	if t.PkgPath() != shopspring || t.Name() != "Decimal" && t.Name() != "NullDecimal" {
 		return v

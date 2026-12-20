@@ -96,6 +96,14 @@ func reads(node any, secret func(qb.Column) bool) bool {
 		return some(n.Value)
 	case qb.Cast:
 		return some(n.Value)
+	case qb.JSONValue:
+		return some(n.Doc)
+	case qb.JSONLength:
+		return some(n.Doc)
+	case qb.JSONHasKey:
+		return some(n.Doc)
+	case qb.JSONContains:
+		return some(n.Doc)
 	case qb.Row:
 		for _, v := range n.Values {
 			if some(v) {

@@ -246,16 +246,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 
-		// SQLite refuses DEFAULT in a VALUES list, so InsertMany can't leave a
-		// column to its default there yet (#372).
-		leavesDefaults := func(t *testing.T) {
-			t.Helper()
-
-			if target.Name == "sqlite" {
-				t.Skip("#372: SQLite refuses DEFAULT in a VALUES list")
-			}
-		}
-
 		for _, stmt := range insertManyReadBackDDL(target.Name) {
 			_, err := target.DB.ExecContext(ctx, stmt)
 			require.NoError(t, err)
@@ -305,8 +295,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		}
 
 		t.Run("generated key, defaults and a computed column", func(t *testing.T) {
-			leavesDefaults(t)
-
 			rows := tickets("plain", 3)
 			rows[2].Status = "closed"
 			rows[2].Priority = 1
@@ -322,8 +310,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("across batches", func(t *testing.T) {
-			leavesDefaults(t)
-
 			rows := tickets("batched", 5)
 			rows[1].Status = "closed"
 
@@ -333,8 +319,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("inside Tx", func(t *testing.T) {
-			leavesDefaults(t)
-
 			rows := tickets("tx", 2)
 
 			err := db.Tx(ctx, func(tx *InsertManyReadBackDB) error {
@@ -347,8 +331,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a failed call leaves the structs as they were", func(t *testing.T) {
-			leavesDefaults(t)
-
 			rows := tickets("failed", 3)
 			rows[2].Title = rows[0].Title // unique violation in the second batch
 
@@ -364,8 +346,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a key given, a default left", func(t *testing.T) {
-			leavesDefaults(t)
-
 			log := &statementLog{}
 			logged, err := ant.Open[InsertManyReadBackDB](
 				ctx,
@@ -413,8 +393,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a model with no key", func(t *testing.T) {
-			leavesDefaults(t)
-
 			events := []*ImrEvent{{Kind: "a"}, {Kind: "b"}}
 
 			_, err := db.Events.InsertMany(ctx, events)
@@ -428,8 +406,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a key of two columns", func(t *testing.T) {
-			leavesDefaults(t)
-
 			seats := []*ImrSeat{
 				{Hall: "a", Num: 2},
 				{Hall: "a", Num: 1, Class: "vip"},
@@ -447,8 +423,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a time key outside UTC", func(t *testing.T) {
-			leavesDefaults(t)
-
 			zone := time.FixedZone("UTC+2", 2*60*60)
 			readings := []*ImrReading{
 				{At: time.Date(2026, 12, 8, 10, 0, 0, 0, zone)},
@@ -469,8 +443,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a fixed-width key shorter than its column", func(t *testing.T) {
-			leavesDefaults(t)
-
 			codes := []*ImrCode{{Code: "ab"}, {Code: "cd", Tier: 1}, {Code: "ef"}}
 
 			_, err := db.Codes.InsertMany(ctx, codes)
@@ -481,8 +453,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		// The database compares the keys, as it stored them: what a Valuer
 		// wrote, a CHAR padded, a uuid in its own form.
 		t.Run("a key the database stores in another form", func(t *testing.T) {
-			leavesDefaults(t)
-
 			lowers := []*ImrLower{{Code: "AB"}, {Code: "Cd", Tier: 1}}
 			_, err := db.Lowers.InsertMany(ctx, lowers)
 			require.NoError(t, err)
@@ -503,8 +473,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a byte slice key", func(t *testing.T) {
-			leavesDefaults(t)
-
 			blobs := []*ImrBlob{
 				{Code: []byte("a")},
 				{Code: []byte("b"), Tier: 1},
@@ -517,8 +485,6 @@ func TestConformanceInsertManyReadsBackWhatTheDatabaseFilled(t *testing.T) {
 		})
 
 		t.Run("a key the database fills", func(t *testing.T) {
-			leavesDefaults(t)
-
 			docs := []*ImrDoc{{Title: "a"}, {Title: "b"}, {Title: "c"}}
 
 			_, err := db.Docs.InsertMany(ctx, docs)

@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"runtime"
 	"slices"
 	"sync"
 	"time"
-	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
 )
@@ -18,16 +16,52 @@ type Statement struct {
 	SQL     string
 	Args    []any
 	Replica bool // read from a replica
+	// Table is the one table the statement reads or writes, from the model ant
+	// built it for. It is empty for raw SQL, transaction controls, and a
+	// statement that names several tables, such as a join.
+	Table string
 }
 
-// Outcome is what happened to a statement.
+type tableKey struct{}
+
+// WithTable returns ctx naming the table of the statement an Observed runs on
+// it next.
+func WithTable(ctx context.Context, table string) context.Context {
+	return context.WithValue(ctx, tableKey{}, table)
+}
+
+// takeTable returns the table WithTable put on ctx, and ctx without it, so a
+// statement run on the context an interceptor is given names its own table.
+func takeTable(ctx context.Context) (context.Context, string) {
+	table, _ := ctx.Value(tableKey{}).(string)
+	if table == "" {
+		return ctx, ""
+	}
+
+	return context.WithValue(ctx, tableKey{}, ""), table
+}
+
+// Outcome is what happened to a statement. For a query, Duration is measured
+// until the database answers, but the final After is held until the returned
+// rows are closed, so Err also carries an error the driver reports while rows
+// are read (a deferred RETURNING/OUTPUT error, a later row, or a scan failure).
 type Outcome struct {
 	Duration time.Duration
 	Err      error
 }
 
-// Interceptor observes statements. Before can replace the context, and stop the
+// Interceptor observes every statement a context runs, for logging, metrics,
+// and tracing. Before can replace the context, and stop the
 // statement by returning an error.
+//
+// Deliberate exception: schema introspection run by EnsureCreated (and the
+// live-schema inspection it uses) is not observed. It needs the concrete
+// *sql.Rows that schema.Querier returns and is bound to the transaction/
+// connection the DDL runs on, while the observing Executor returns the
+// exec.Rows seam; routing it through the observer would lose that binding and
+// its replica/guarded path. The DDL statements themselves still go through the
+// observing ExecContext. TestEnsureCreatedIntrospectionBypassesInterceptors
+// pins this boundary.
 type Interceptor interface {
 	Before(ctx context.Context, s *Statement) (context.Context, error)
 	After(ctx context.Context, s *Statement, o Outcome)
@@ -36,9 +70,16 @@ type Interceptor interface {
 // Observed runs statements through interceptors.
 type Observed struct {
 	Executor
+	Config
+}
+
+// Config says how a context's statements run and how their rows are read.
+type Config struct {
 	Interceptors []Interceptor
 	Replica      bool
-	Detailed     bool
+	Detailed     bool // put the SQL in an error's message
+	LateErrors   bool // dialect.Syntax.LateErrors
+	SwapsGUIDs   bool // dialect.Syntax.SwapsGUIDs
 }
 
 // Error is a failed statement. Its message is the driver's own, unless Detailed
@@ -83,7 +124,7 @@ func (e *Error) Unwrap() error { return e.Err }
 // Plain runs statements with no interceptors, and records which one failed.
 type Plain struct {
 	Executor
-	Detailed bool
+	Config
 }
 
 // ExecContext implements Executor.
@@ -97,29 +138,69 @@ func (p *Plain) ExecContext(ctx context.Context, query string, args ...any) (sql
 }
 
 // QueryContext implements Executor.
-func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
 	rows, err := p.Executor.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, &Error{query, err, p.Detailed}
 	}
 
-	// Kept so an error the rows end with names the statement too, as a failed
-	// insert on MariaDB or SQL Server reports one only then. Settle forgets it.
-	statements.put(rows, statement{query, p.Detailed})
+	// Keeping the statement costs each query an allocation, so a database that
+	// reports a failure when the statement is sent goes without.
+	if p.LateErrors || p.SwapsGUIDs || p.Detailed {
+		return p.named(rows, query), nil
+	}
 
 	return rows, nil
 }
 
 // Wrap returns e with error context, and interceptors if there are any.
-func Wrap(e Executor, interceptors []Interceptor, replica, detailed bool) Executor {
-	if len(interceptors) == 0 {
-		return &Plain{e, detailed}
+func Wrap(e Executor, c Config) Executor {
+	if len(c.Interceptors) == 0 {
+		return &Plain{e, c}
 	}
 
-	return &Observed{e, interceptors, replica, detailed}
+	return &Observed{e, c}
 }
 
-func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, func(error), error) {
+// Observe reports a statement whose operation does not run through an
+// Executor, such as database/sql's transaction controls.
+func Observe(
+	ctx context.Context,
+	interceptors []Interceptor,
+	detailed bool,
+	text string,
+	run func(context.Context) error,
+) error {
+	if len(interceptors) == 0 {
+		if err := run(ctx); err != nil {
+			return &Error{text, err, detailed}
+		}
+
+		return nil
+	}
+
+	o := &Observed{Config: Config{Interceptors: interceptors, Detailed: detailed}}
+	s := &Statement{SQL: text}
+
+	ctx, start, emit, err := o.before(ctx, s)
+	if err != nil {
+		return err
+	}
+
+	err = run(ctx)
+	emit(err, time.Since(start))
+
+	if err != nil {
+		return &Error{s.SQL, err, detailed}
+	}
+
+	return nil
+}
+
+func (o *Observed) before(
+	ctx context.Context,
+	s *Statement,
+) (context.Context, time.Time, func(error, time.Duration), error) {
 	for i, in := range o.Interceptors {
 		next, err := in.Before(ctx, s)
 		if err != nil {
@@ -127,7 +208,7 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 				earlier.After(ctx, s, Outcome{Err: err})
 			}
 
-			return ctx, nil, err
+			return ctx, time.Time{}, nil, err
 		}
 
 		ctx = next
@@ -135,30 +216,34 @@ func (o *Observed) before(ctx context.Context, s *Statement) (context.Context, f
 
 	start := time.Now()
 
-	return ctx, func(err error) {
-		outcome := Outcome{Duration: time.Since(start), Err: err}
-
-		if answered, ok := err.(answeredAt); ok {
-			outcome = Outcome{Duration: answered.at.Sub(start), Err: answered.err}
-		}
+	emit := func(err error, duration time.Duration) {
+		outcome := Outcome{Duration: duration, Err: err}
 
 		for _, interceptor := range slices.Backward(o.Interceptors) {
 			interceptor.After(ctx, s, outcome)
 		}
-	}, nil
+	}
+
+	return ctx, start, emit, nil
 }
 
 // ExecContext implements Executor.
 func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+	ctx, table := takeTable(ctx)
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   table,
+	}
 
-	ctx, done, err := o.before(ctx, s)
+	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 
 	result, err := o.Executor.ExecContext(ctx, s.SQL, s.Args...)
-	done(err)
+	emit(err, time.Since(start))
 
 	if err != nil {
 		return nil, &Error{s.SQL, err, o.Detailed}
@@ -168,188 +253,98 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 }
 
 // QueryContext implements Executor.
-func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	s := &Statement{SQL: query, Args: args, Replica: o.Replica}
+func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
+	ctx, table := takeTable(ctx)
+	s := &Statement{
+		SQL:     query,
+		Args:    args,
+		Replica: o.Replica,
+		Table:   table,
+	}
 
-	ctx, done, err := o.before(ctx, s)
+	ctx, start, emit, err := o.before(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 
 	rows, err := o.Executor.QueryContext(ctx, s.SQL, s.Args...)
+
+	// Duration ends when the database answers, as the metrics docs state; the
+	// error is only known once the rows are read, so the final After is held
+	// until the wrapped rows close (#423).
+	answered := time.Since(start)
+
 	if err != nil {
-		done(err)
+		emit(err, answered)
 
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
-	// The outcome waits for the rows: MariaDB's RETURNING and SQL Server's
-	// OUTPUT report a failed insert while its rows are read, and PostgreSQL an
-	// error on a later row, which After got as a success (#423). The duration
-	// still ends when the database answered.
-	answered := time.Now()
-
-	hold(rows, s.SQL, o.Detailed, func(err error) { done(answeredAt{err, answered}) })
-
-	return rows, nil
-}
-
-// answeredAt is a statement's error with the time the database answered it,
-// for an outcome reported once its rows are read.
-type answeredAt struct {
-	err error
-	at  time.Time
-}
-
-func (a answeredAt) Error() string {
-	if a.err == nil {
-		return ""
+	observed := &observedRows{
+		Rows:   rows,
+		finish: func(err error) { emit(err, answered) },
 	}
 
-	return a.err.Error()
+	return o.named(observed, s.SQL), nil
 }
 
-// held are the outcomes that wait for their rows to be settled, by the rows'
-// address: a key that holds no reference, so rows nobody settles can still be
-// collected, and a cleanup reports them then.
-var held sync.Map // uintptr -> *heldOutcome
-
-type heldOutcome struct {
-	once     sync.Once
-	dones    []func(error)
-	mu       sync.Mutex
-	sql      string
-	detailed bool
+// observedRows finalizes the interceptor outcome when the rows finish. A
+// driver can report an error while the rows are read (MariaDB/SQL Server
+// RETURNING/OUTPUT, a later PostgreSQL row, or a scan conversion failure) after
+// QueryContext returned nil; the immediate call could not see it (#423).
+type observedRows struct {
+	Rows
+	finish func(error)
+	once   sync.Once
+	err    error
 }
 
-func (h *heldOutcome) report(err error) {
-	h.once.Do(func() {
-		h.mu.Lock()
-		dones := h.dones
-		h.mu.Unlock()
-
-		// The innermost executor held its outcome first, and reports first,
-		// as it did when outcomes were reported at once.
-		for _, done := range dones {
-			done(err)
-		}
-	})
-}
-
-func hold(rows *sql.Rows, query string, detailed bool, done func(error)) {
-	id := uintptr(unsafe.Pointer(rows))
-
-	h, loaded := held.LoadOrStore(id, &heldOutcome{sql: query, detailed: detailed})
-	outcome := h.(*heldOutcome)
-
-	outcome.mu.Lock()
-	outcome.dones = append(outcome.dones, done)
-	outcome.mu.Unlock()
-
-	if !loaded {
-		runtime.AddCleanup(
-			rows,
-			func(id uintptr) {
-				if h, ok := held.LoadAndDelete(id); ok {
-					h.(*heldOutcome).report(nil)
-				}
-			},
-			id,
-		)
-	}
-}
-
-// Settle reports the outcome of the statement rows came from to the
-// interceptors that wait for it, with err, the error the rows ended with: a
-// scan's, rows.Err's or Close's. Rows from an executor with no interceptors
-// have none waiting. Call it once the rows are read, before or after Close.
-func Settle(rows *sql.Rows, err error) {
-	if h, ok := held.LoadAndDelete(uintptr(unsafe.Pointer(rows))); ok {
-		h.(*heldOutcome).report(err)
-	}
-
-	statements.forget(rows)
-}
-
-// Failed returns err, the error rows ended with, as an *Error that names the
-// statement the rows came from, as an error from QueryContext does: MariaDB's
-// RETURNING and SQL Server's OUTPUT report a failed insert only once its rows
-// are read, and PostgreSQL an error on a later row. A nil err, one that is an
-// *Error already, or rows Settle has forgotten, give err as it is. Call it
-// before Settle.
-func Failed(rows *sql.Rows, err error) error {
-	if err == nil {
-		return nil
-	}
-
-	if _, ok := errors.AsType[*Error](err); ok {
-		return err
-	}
-
-	if s, ok := statements.get(rows); ok {
-		return &Error{s.sql, err, s.detailed}
-	}
-
-	h, ok := held.Load(uintptr(unsafe.Pointer(rows)))
+func (r *observedRows) Next() bool {
+	ok := r.Rows.Next()
 	if !ok {
-		return err
+		if err := r.Rows.Err(); err != nil {
+			r.err = err
+		}
 	}
 
-	outcome := h.(*heldOutcome)
-
-	return &Error{outcome.sql, err, outcome.detailed}
+	return ok
 }
 
-// statement is the query rows came from, for an error they end with.
-type statement struct {
-	sql      string
-	detailed bool
-}
-
-// statements are the queries of the rows a Plain executor gave out, by the
-// rows' address, until Settle. They are in plain maps under a lock, in shards
-// by address, where a sync.Map would allocate on every query.
-var statements registry
-
-type registry struct {
-	shards [32]struct {
-		mu sync.Mutex
-		m  map[uintptr]statement
-	}
-}
-
-func (r *registry) shard(rows *sql.Rows) (*sync.Mutex, *map[uintptr]statement, uintptr) {
-	id := uintptr(unsafe.Pointer(rows))
-	// Allocations are aligned, so the low bits are the same for every rows.
-	s := &r.shards[(id>>6)%uintptr(len(r.shards))]
-
-	return &s.mu, &s.m, id
-}
-
-func (r *registry) put(rows *sql.Rows, s statement) {
-	mu, m, id := r.shard(rows)
-	mu.Lock()
-
-	if *m == nil {
-		*m = map[uintptr]statement{}
+func (r *observedRows) Scan(dest ...any) error {
+	err := r.Rows.Scan(dest...)
+	if err != nil {
+		r.err = err
 	}
 
-	(*m)[id] = s
-	mu.Unlock()
+	return err
 }
 
-func (r *registry) get(rows *sql.Rows) (statement, bool) {
-	mu, m, id := r.shard(rows)
-	mu.Lock()
-	s, ok := (*m)[id]
-	mu.Unlock()
+// Columns records a failure so a caller that closes after Columns fails still
+// finalizes After with that error.
+func (r *observedRows) Columns() ([]string, error) {
+	columns, err := r.Rows.Columns()
+	if err != nil {
+		r.err = err
+	}
 
-	return s, ok
+	return columns, err
 }
 
-func (r *registry) forget(rows *sql.Rows) {
-	mu, m, id := r.shard(rows)
-	mu.Lock()
-	delete(*m, id)
-	mu.Unlock()
+func (r *observedRows) Close() error {
+	closeErr := r.Rows.Close()
+
+	r.once.Do(func() {
+		err := r.err
+		if err == nil {
+			err = r.Rows.Err()
+		}
+
+		if err == nil {
+			err = closeErr
+		}
+
+		r.finish(err)
+	})
+
+	return closeErr
 }

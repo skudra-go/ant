@@ -12,6 +12,7 @@ import (
 	_ "modernc.org/sqlite" // driver "sqlite"
 
 	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/internal/track"
 )
 
 type externalUser struct {
@@ -158,4 +159,61 @@ func TestJoinCleanupOnlyJoinsAFailedCleanup(t *testing.T) {
 	err := joinCleanup(boom, rollbackErr)
 	require.ErrorIs(t, err, boom)
 	require.ErrorIs(t, err, rollbackErr)
+}
+
+type claimProbe struct {
+	tracker *track.Tracker
+	held    bool
+}
+
+func (p *claimProbe) Before(ctx context.Context, s *Statement) (context.Context, error) {
+	if s.SQL == "ROLLBACK" {
+		p.held = holding(ctx, p.tracker)
+	}
+
+	return ctx, nil
+}
+
+func (*claimProbe) After(context.Context, *Statement, Outcome) {}
+
+// The rollback for an ended context runs on another goroutine, so its
+// interceptors get a context without the claim of the operation that began it.
+func TestCancelRollbackDropsTheClaim(t *testing.T) {
+	ctx := t.Context()
+	probe := &claimProbe{}
+
+	dsn := "file:" + filepath.Join(
+		t.TempDir(),
+		"ant.db",
+	) + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+
+	db, err := Open[externalDB](
+		ctx,
+		sqlite.Dialect,
+		dsn,
+		WithTracking(true),
+		WithInterceptor(probe),
+	)
+	require.NoError(t, err)
+
+	defer db.Close()
+
+	s := db.state
+	probe.tracker = s.tracker
+
+	cancelCtx, cancel := context.WithCancel(ctx)
+	claimCtx, release, err := s.claim(cancelCtx, true)
+	require.NoError(t, err)
+
+	defer release()
+
+	require.True(t, holding(claimCtx, s.tracker))
+
+	tx, err := s.begin(claimCtx, txOptions{})
+	require.NoError(t, err)
+
+	cancel()
+	<-tx.stopped
+
+	require.False(t, probe.held)
 }

@@ -42,6 +42,18 @@ func TestAliasedReachesEveryNode(t *testing.T) {
 		"window and filter": func(c qb.Expr) qb.Cond {
 			return qb.Compare{Left: window(c), Right: param}
 		},
+		"json value": func(c qb.Expr) qb.Cond {
+			return qb.IsNull{Left: qb.JSONValue{Doc: c, Path: []string{"a"}}}
+		},
+		"json length": func(c qb.Expr) qb.Cond {
+			return qb.Compare{Left: qb.JSONLength{Doc: c}, Right: param}
+		},
+		"json has key": func(c qb.Expr) qb.Cond {
+			return qb.JSONHasKey{Doc: c, Key: "a"}
+		},
+		"json contains": func(c qb.Expr) qb.Cond {
+			return qb.JSONContains{Doc: c, Text: "1"}
+		},
 		"binary": func(c qb.Expr) qb.Cond {
 			return qb.Compare{Left: qb.Binary{Left: param, Op: "+", Right: c}, Right: param}
 		},

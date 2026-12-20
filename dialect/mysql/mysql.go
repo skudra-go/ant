@@ -35,6 +35,9 @@ var (
 func noLockOf(s dialect.Syntax) dialect.Syntax {
 	s.NoLockOf = true
 	s.Explain = "EXPLAIN FORMAT=JSON"
+	s.JSON = dialect.JSONMariaDB
+	// RETURNING reports a failed insert while its rows are read.
+	s.LateErrors = true
 
 	return s
 }
@@ -47,6 +50,7 @@ func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
 	s.CastIntegers = true
+	s.JSON = dialect.JSONMySQL
 
 	return s
 }
@@ -79,6 +83,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		Functions:        map[string]string{"RANDOM": "RAND"},
 		NoArrayParams:    true,
 		PlainValues:      true,
+		BackslashEscapes: true,
 	}
 }
 

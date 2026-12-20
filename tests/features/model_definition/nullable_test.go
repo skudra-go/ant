@@ -81,6 +81,86 @@ func TestNullable(t *testing.T) {
 		t.Run("NULL in a plain field is an error", func(t *testing.T) {
 			_, err := ant.Raw[Profile](db, `SELECT NULL::text AS website`).First(ctx)
 			require.Error(t, err)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"Profile.Website",
+				"the wrapped error must name the model and field",
+			)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"string",
+				"the wrapped error must name the field's type",
+			)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"*string or sql.Null[string]",
+				"the wrapped error must name the fix",
+			)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"converting NULL to string is unsupported",
+				"the wrapped error must keep the original scan error",
+			)
+		})
+
+		t.Run("NULL in a plain field read with All is an error", func(t *testing.T) {
+			_, err := ant.Raw[Profile](db, `SELECT NULL::text AS website`).All(ctx)
+			require.Error(t, err)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"Profile.Website",
+				"the wrapped error must name the model and field",
+			)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"string",
+				"the wrapped error must name the field's type",
+			)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"*string or sql.Null[string]",
+				"the wrapped error must name the fix",
+			)
+		})
+
+		t.Run("non-NULL conversion failure is reported as-is", func(t *testing.T) {
+			_, err := ant.Raw[Profile](db, `SELECT 'abc'::text AS id`).First(ctx)
+			require.Error(t, err)
+
+			require.NotContains(
+				t,
+				err.Error(),
+				"is NULL in the database",
+				"a non-NULL conversion failure must not get the NULL message",
+			)
+
+			require.NotContains(
+				t,
+				err.Error(),
+				"make it *",
+				"a non-NULL conversion failure must not suggest a pointer",
+			)
+
+			require.Contains(
+				t,
+				err.Error(),
+				"converting",
+				"the original conversion error must be preserved",
+			)
 		})
 	})
 }

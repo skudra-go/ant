@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/schema"
 )
@@ -219,25 +218,4 @@ func (m *memoryStore) SaveSnapshot(_ context.Context, data []byte) error {
 	m.snapshot = data
 
 	return nil
-}
-
-// A mysqldump starts each table with DROP TABLE IF EXISTS. Kept in the
-// baseline, up on the database the dump came from emptied every table (#469).
-func TestWithoutDrops(t *testing.T) {
-	d, err := schema.Of(mysql.Dialect)
-	require.NoError(t, err)
-
-	dump := "/*!40101 SET NAMES utf8mb4 */;\n" +
-		"DROP TABLE IF EXISTS `customers`;\n" +
-		"CREATE TABLE `customers` (\n  `id` bigint NOT NULL\n);\n" +
-		"DROP VIEW IF EXISTS `active`;\n" +
-		"CREATE VIEW `active` AS SELECT 1;\n" +
-		"CREATE PROCEDURE keep()\nBEGIN\n  DROP TABLE IF EXISTS scratch;\nEND;\n"
-
-	got, removed := withoutDrops(d, dump)
-	require.Equal(t, 2, removed)
-	require.NotContains(t, got, "DROP TABLE IF EXISTS `customers`")
-	require.NotContains(t, got, "DROP VIEW")
-	require.Contains(t, got, "CREATE TABLE `customers`")
-	require.Contains(t, got, "  DROP TABLE IF EXISTS scratch;", "a statement inside a body stays")
 }

@@ -32,6 +32,7 @@ Run these, in this order, before every commit you push. They are what CI runs, a
 ```sh
 make db-up DATABASES=postgres     # start PostgreSQL in Docker (all five without DATABASES)
 ANT_TEST_DATABASES=postgres go test ./schema ./migrate .    # packages outside ./tests that use a database
+make cover                        # coverage of the PostgreSQL and SQLite runs into coverage.txt, with a per-package table (CI uploads it to Codecov)
 ```
 
 - Default ports are in `docker-compose.yml`. On Windows hosts some may be reserved (`netsh interface ipv4 show excludedportrange protocol=tcp`); then run the server on another port and set `ANT_PG_DSN`, `ANT_MYSQL_DSN`, `ANT_MARIADB_DSN` or `ANT_MSSQL_DSN` (MySQL and MariaDB connect as `root`, with `parseTime=true`). SQLite needs nothing.
@@ -63,7 +64,7 @@ A root file is `<prefix>_<topic>.go`, with the prefix of its section. A new pref
 |---|---|---|
 | none | core | `ant.go`: `Open`, `Wrap`, `Session`, the context's `state`, tracker claims (`claim`, `ErrConcurrentUse`). `options.go`: `With*` options. `options_conventions.go`: `WithNaming`, `WithConvention`, which are process-wide. `errors.go`: sentinel errors. `errors_kind.go`: `KindOf`, `IsUniqueViolation` and the other classifiers. `exec.go`: running statements, replicas and `OnPrimary`, reading rows. `table.go`: `Table[T]`: `Find`, `Insert`, `DeleteByID`, `Reload`, and the query starters |
 | `model_` | model_definition, keys_and_identity | `model_config.go`: `Configure` and the builders (`ModelBuilder`, `ColumnBuilder`, relations). `model_fields.go`: probes from `ant.Fields`, resolving a field pointer. `model_schema.go`: `SchemaOf`, `EnsureCreated`, `TableOf`, the checks a context runs on its models when it opens |
-| `value_` | value_handling | `value_json.go`: `JSON[V]` and `Gob[V]` |
+| `value_` | value_handling | `value_json.go`: `JSON[V]` and `Gob[V]`. `value_json_query.go`: `JSONText`, `JSONContains`, `JSONHasKey`, `JSONHas`, `JSONLength` |
 | `query_` | querying, performance | `query.go`: `Query[T]` and its terminals. `query_builder.go`: the builder state every query carries. `query_plan.go`: statement shapes cached by plan. `query_cond.go`: conditions. `query_expr.go`: typed expressions. `query_aggregate.go`: aggregates. `query_join.go`: joins and lateral joins. `query_subquery.go`: `InSub`, `Exists`, CTEs, `FromRaw`. `query_projection.go`: `Project`, `Select`. `query_paging.go`: `Page`, `Chunk`, keyset paging. `query_raw.go`: `Raw`, `RawFile` |
 | `relation_` | relations, loading | `relation_include.go`: `Include`, `Load`, `Related`. `relation_joined.go`: `IncludeJoined`. `relation_pivot.go`: many-to-many `Link`, `Unlink`, `SyncLinks`, and the pivot statements `SaveChanges` runs |
 | `write_` | writing | `write_upsert.go`: `Upsert`, `InsertMany`, `InsertFrom`, `FirstOrCreate`, `OnConflict`. `write_merge.go`: `Merge`. `write_assign.go`: `Set`, `Inc` |
@@ -87,6 +88,7 @@ The root also holds the in-package tests, which must stay there (see [Tests](#te
 | `schema`, `migrate` | DDL model and diff; the parts each dialect implements (`schema.Dialect`) and their kit (`schema/schematest`); the migration engine and CLI |
 | `anttest`, `secure`, `ids`, `validate`, `metrics` | test helpers for users; encrypted values; ID generators; validation rules; metrics |
 | `contrib/otel`, `tools/antvet`, `tools/antfmt`, `tools/compare` | nested modules: tracing, the analyzer, the formatter, benchmarks against other ORMs |
+| `tools/antvet/analyzer`, `tools/antvet/cmd/antvet`, `tools/antvet/plugin`, `tools/antvet/action.yml` | antvet's analyzer; its `go vet` tool; its golangci-lint module plugin, with the sample module CI lints in `plugin/testdata`; the GitHub Action that runs it on a pull request |
 | `skills/ant/SKILL.md`, `.claude-plugin` | the skill that teaches coding agents ant's API, and its plugin manifest |
 | `docs/` | `decisions/` (why ant works as it does), `ROADMAP.md`, `databases.md`, `api.txt` (the exported API record). User docs live in ant-docs |
 

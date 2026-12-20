@@ -400,7 +400,6 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 	}
 
 	body, roles := withoutRoles(t.d, withoutMetaCommands(string(data)))
-	body, drops := withoutDrops(t.d, body)
 	text := fmt.Sprintf(
 		"-- The schema as it was when this project adopted ant, from %s.\n\n%s",
 		schema.Comment(filepath.Base(file)),
@@ -444,15 +443,6 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 		)
 	}
 
-	if drops > 0 {
-		t.say(
-			"Left out %d DROP statements (DROP TABLE, DROP VIEW, DROP DATABASE): run by up on a database "+
-				"that already has this schema, they emptied its tables. mysqldump and mariadb-dump write "+
-				"them unless given --skip-add-drop-table.",
-			drops,
-		)
-	}
-
 	t.say(
 		"New databases run that file. On each database that already has this schema, run: baseline %s",
 		m.Version,
@@ -468,46 +458,24 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 // statement of the script goes, so one inside a function's body stays. It
 // returns how many it removed.
 func withoutRoles(d *schema.Dialect, text string) (string, int) {
-	return withoutStatements(d, text, func(upper string) bool {
+	names := func(statement string) bool {
+		upper := strings.ToUpper(statement)
+
 		return strings.HasPrefix(upper, "ALTER ") && strings.Contains(upper, " OWNER TO ") ||
 			strings.HasPrefix(upper, "GRANT ") ||
 			strings.HasPrefix(upper, "REVOKE ") ||
 			strings.HasPrefix(upper, "ALTER DEFAULT PRIVILEGES ")
-	})
-}
+	}
 
-// withoutDrops removes the DROP TABLE, DROP VIEW and DROP DATABASE statements a
-// dump starts each object with: mysqldump and mariadb-dump write them by default.
-// The baseline is pending on a database that already has the schema until
-// baseline records it, and up there dropped every table and recreated it empty
-// (#469). Without them, up fails on the first CREATE and keeps the rows. It
-// returns how many it removed.
-func withoutDrops(d *schema.Dialect, text string) (string, int) {
-	return withoutStatements(d, text, func(upper string) bool {
-		return strings.HasPrefix(upper, "DROP TABLE ") ||
-			strings.HasPrefix(upper, "DROP VIEW ") ||
-			strings.HasPrefix(upper, "DROP DATABASE ")
-	})
-}
-
-// withoutStatements removes each line of text that is a whole statement of the
-// script and that match, given it in upper case, accepts. Only a line that is a
-// whole statement goes, so one inside a function's body stays. It returns how
-// many it removed.
-func withoutStatements(
-	d *schema.Dialect,
-	text string,
-	match func(upper string) bool,
-) (string, int) {
-	found := map[string]bool{}
+	roles := map[string]bool{}
 
 	for _, statement := range d.Runner.Split(d, text) {
 		// Split keeps the comments before a statement with it.
 		lines := strings.Split(statement, "\n")
 		last := strings.TrimSpace(lines[len(lines)-1])
 
-		if match(strings.ToUpper(last)) {
-			found[last] = true
+		if names(last) {
+			roles[last] = true
 		}
 	}
 
@@ -518,7 +486,7 @@ func withoutStatements(
 
 	for line := range strings.Lines(text) {
 		statement, whole := strings.CutSuffix(strings.TrimSpace(line), ";")
-		if whole && found[statement] {
+		if whole && roles[statement] {
 			removed++
 
 			continue

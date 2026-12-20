@@ -6,7 +6,7 @@ status: amended
 tags: [Attempts, retry, deadlock, tracker, Rollback, serialization-failure]
 issues: [63]
 related: [79]
-changed_by: [121, 228]
+changed_by: [121, 233]
 code: [tx.go, track_unit.go, internal/track/track.go]
 tests: [tests/features/transactions/retry_test.go, tests/features/transactions/retry_policy_test.go, tests/concurrency/tx_test.go]
 ---
@@ -17,7 +17,7 @@ tests: [tests/features/transactions/retry_test.go, tests/features/transactions/r
 
 > **Amended.** Decision 121 does on every rollback what this did only before a retry, which this rejected: a rollback forgets the entities its transaction began tracking, since the next save wrote what a rolled back transaction had done (#145, #224). A retried attempt still leaves nothing in the tracker, now through that rollback.
 >
-> **Amended.** Decision 228 puts back, before a retry, the values of entities tracked before the transaction, so an edit the attempt made to one is not made twice (#149).
+> **Amended.** Decision 233 puts back, before a retry, the values of entities tracked before the transaction, so an edit the attempt made to one is not made twice (#149).
 
 ## Decision
 

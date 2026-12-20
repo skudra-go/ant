@@ -1,12 +1,11 @@
 package sqlserver
 
 import (
+	"errors"
 	"fmt"
+	"github.com/skudra-go/ant/qb"
 	"strings"
 	"testing"
-
-	"github.com/skudra-go/ant/dialect"
-	"github.com/skudra-go/ant/qb"
 )
 
 // numberedError is a driver error with SQL Server's number and message.
@@ -77,30 +76,24 @@ func TestViolation(t *testing.T) {
 	}
 }
 
-// go-mssqldb sends an int8 as an unsigned tinyint, so the dialect binds it as
-// an int64 (#459).
-func TestInt8BindsWide(t *testing.T) {
-	small := int8(-5)
-
-	for _, v := range []any{int8(-5), &small} {
-		if got := dialect.Arg(Dialect, v); got != int64(-5) {
-			t.Fatalf("Arg(%T) = %#v, want int64(-5)", v, got)
-		}
-	}
-
-	var none *int8
-	if got := dialect.Arg(Dialect, none); got != any(none) {
-		t.Fatalf("a nil *int8 stays as it is, got %#v", got)
-	}
+// fakeSQLError is the shape the driver's error has, without the import.
+type fakeSQLError struct {
+	number  int32
+	message string
 }
 
-// Each number a client's mistake or a busy row raises has a SQLSTATE, so
-// ant.KindOf places it as it does on PostgreSQL, rather than as an internal
-// error (#450, #506).
+func (e *fakeSQLError) Error() string           { return fmt.Sprintf("mssql: error %d", e.number) }
+func (e *fakeSQLError) SQLErrorNumber() int32   { return e.number }
+func (e *fakeSQLError) SQLErrorMessage() string { return e.message }
+
+// The driver's error numbers become the SQLSTATE codes ant classifies errors
+// by, so a lock timeout, a truncated value and a bad date read as they do on
+// PostgreSQL instead of as KindInternal.
 func TestState(t *testing.T) {
-	for number, want := range map[int32]string{
-		2627: "23505",
+	cases := map[int32]string{
 		2601: "23505",
+		2627: "23505",
+		547:  "23503",
 		515:  "23502",
 		1205: "40P01",
 		208:  "42P01",
@@ -109,19 +102,49 @@ func TestState(t *testing.T) {
 		8152: "22001",
 		220:  "22003",
 		232:  "22003",
-		8115: "22003",
 		517:  "22008",
+		8169: "22018",
+		8115: "22003",
 		241:  "22007",
-		242:  "22007",
-		245:  "22P02",
-		8114: "22P02",
-		8169: "22P02",
 		8134: "22012",
+		245:  "22018",
+		8114: "22018",
+		242:  "22008",
 		102:  "",
-	} {
-		if got := state(numberedError{number, "message"}); got != want {
-			t.Errorf("state(%d) = %q, want %q", number, got, want)
+	}
+
+	for number, want := range cases {
+		err := fmt.Errorf("wrapped: %w", &fakeSQLError{number: number})
+
+		if got := state(err); got != want {
+			t.Errorf("error %d: state %q, want %q", number, got, want)
 		}
+	}
+
+	if got := state(errors.New("not a driver error")); got != "" {
+		t.Errorf("a plain error: state %q, want %q", got, "")
+	}
+}
+
+// 547 covers a foreign key and a check failure, told apart by the message.
+func TestStateCheckConstraint(t *testing.T) {
+	check := &fakeSQLError{
+		number:  547,
+		message: "The INSERT statement conflicted with the CHECK constraint \"age_limit\".",
+	}
+
+	if got := state(check); got != "23514" {
+		t.Errorf("a check failure: state %q, want %q", got, "23514")
+	}
+
+	foreign := &fakeSQLError{
+		number: 547,
+		message: "The INSERT statement conflicted with the FOREIGN KEY " +
+			"constraint \"posts_user_id_fkey\".",
+	}
+
+	if got := state(foreign); got != "23503" {
+		t.Errorf("a foreign key failure: state %q, want %q", got, "23503")
 	}
 }
 

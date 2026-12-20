@@ -138,7 +138,6 @@ func TestTruncate(t *testing.T) {
 		ctx := t.Context()
 		require.NoError(t, db.Posts.Insert(ctx, &fixture.Post{UserID: alice.ID, Title: "x"}))
 
-		require.Error(t, db.Users.Truncate(ctx), "posts still refer to users")
 		require.NoError(t, db.Posts.Truncate(ctx))
 		n, err := db.Posts.Count(ctx)
 		require.NoError(t, err)

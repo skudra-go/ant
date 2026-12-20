@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"path/filepath"
@@ -347,7 +348,14 @@ func TestDecimalsBindOnlyWhenExact(t *testing.T) {
 	} {
 		d := decimal.RequireFromString(text)
 
-		for _, v := range []any{d, &d, decimal.NullDecimal{Decimal: d, Valid: true}} {
+		for _, v := range []any{
+			d,
+			&d,
+			decimal.NullDecimal{Decimal: d, Valid: true},
+			sql.Null[decimal.Decimal]{V: d, Valid: true},
+			&sql.Null[decimal.Decimal]{V: d, Valid: true},
+			sql.Null[*decimal.Decimal]{V: &d, Valid: true},
+		} {
 			arg := dialect.Arg(Dialect, v)
 
 			valuer, isValuer := arg.(driver.Valuer)
@@ -361,6 +369,20 @@ func TestDecimalsBindOnlyWhenExact(t *testing.T) {
 			if refused := errors.As(err, &rangeErr); refused == ok {
 				t.Errorf("%s (%T): refused = %v, want %v (%v)", text, v, refused, !ok, err)
 			}
+		}
+	}
+}
+
+// A value with no decimal in it binds as it is.
+func TestNoDecimalToCheck(t *testing.T) {
+	for _, v := range []any{
+		sql.Null[decimal.Decimal]{},
+		sql.Null[*decimal.Decimal]{Valid: true},
+		(*decimal.Decimal)(nil),
+		sql.Null[int64]{V: 1, Valid: true},
+	} {
+		if got := dialect.Arg(Dialect, v); got != v {
+			t.Errorf("%T bound as %#v", v, got)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"iter"
 	"reflect"
 	"slices"
+	"strings"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
@@ -86,15 +87,66 @@ func (t *Table[T]) keyed() (*meta.Model, *meta.Field, error) {
 }
 
 // checkKey requires K to be the key's type, or an integer for an integer key,
-// so an untyped constant works with an int64 key.
-func checkKey[K any](key *meta.Field) error {
+// so an untyped constant works with an int64 key. The error names the function
+// called, the key field of model, both types, and the type to pass.
+func checkKey[K any](model *meta.Model, key *meta.Field) error {
 	k := reflect.TypeFor[K]()
 	if k == key.Type || k.Kind() == key.Type.Kind() && k.ConvertibleTo(key.Type) ||
 		meta.IsInteger(k) && meta.IsInteger(key.Type) {
 		return nil
 	}
 
-	return fmt.Errorf("%w: %s for %s", ErrKeyType, k, key.Type)
+	call := calledName()
+	if call != "" {
+		call += " "
+	}
+
+	return fmt.Errorf(
+		"%w: %sgot a key of type %s, and %s.%s is %s; pass a key of type %s",
+		ErrKeyType,
+		call,
+		k,
+		model.Type.Name(),
+		key.Short,
+		key.Type,
+		key.Type,
+	)
+}
+
+// keyParts is the error for FindKey given n parts for a key of another number
+// of columns. It names the model's key columns, in the order FindKey takes them.
+func keyParts(model *meta.Model, n int) error {
+	keys := make([]string, len(model.Keys))
+
+	for i, f := range model.Keys {
+		keys[i] = f.Short
+	}
+
+	fix := "pass one part per key column, in key order: " + strings.Join(keys, ", ")
+
+	if len(keys) == 0 {
+		fix = "give " + model.Type.Name() + " a primary key"
+	}
+
+	return fmt.Errorf(
+		"%w: Table.FindKey got %d %s, and %s has %d key %s; %s",
+		ErrKeyType,
+		n,
+		plural(n, "part", "parts"),
+		model.Type.Name(),
+		len(keys),
+		plural(len(keys), "column", "columns"),
+		fix,
+	)
+}
+
+// plural is one for a count of 1, and many for any other count.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+
+	return many
 }
 
 func keyEquals(model *meta.Model, key *meta.Field, v any) []qb.Cond {
@@ -156,7 +208,7 @@ func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 		return nil, err
 	}
 
-	if err := checkKey[K](field); err != nil {
+	if err := checkKey[K](model, field); err != nil {
 		return nil, err
 	}
 
@@ -189,12 +241,7 @@ func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error) {
 	q := t.query()
 
 	if len(model.Keys) == 0 || len(parts) != len(model.Keys) {
-		return nil, fmt.Errorf(
-			"%w: %d parts for %d key columns",
-			ErrKeyType,
-			len(parts),
-			len(model.Keys),
-		)
+		return nil, keyParts(model, len(parts))
 	}
 
 	for i, f := range model.Keys {
@@ -222,7 +269,7 @@ func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error {
 		return err
 	}
 
-	if err := checkKey[K](field); err != nil {
+	if err := checkKey[K](model, field); err != nil {
 		return err
 	}
 
