@@ -1,20 +1,67 @@
 package otel
 
 import (
-	"path/filepath"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"io"
 	"testing"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	_ "modernc.org/sqlite"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/sqlite"
 )
 
-type rowsDB struct {
-	ant.Context
+// threeRows is a database/sql driver whose every write affects three rows and
+// whose every query returns three rows.
+type threeRows struct{}
+
+func (threeRows) Open(string) (driver.Conn, error) { return threeRowsConn{}, nil }
+
+type threeRowsConn struct{}
+
+func (threeRowsConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+
+func (threeRowsConn) Close() error { return nil }
+
+func (threeRowsConn) Begin() (driver.Tx, error) { return nil, driver.ErrSkip }
+
+func (threeRowsConn) ExecContext(
+	context.Context,
+	string,
+	[]driver.NamedValue,
+) (driver.Result, error) {
+	return driver.RowsAffected(3), nil
 }
+
+func (threeRowsConn) QueryContext(
+	context.Context,
+	string,
+	[]driver.NamedValue,
+) (driver.Rows, error) {
+	return &threeRowsRows{}, nil
+}
+
+type threeRowsRows struct{ read int }
+
+func (*threeRowsRows) Columns() []string { return []string{"x"} }
+
+func (*threeRowsRows) Close() error { return nil }
+
+func (r *threeRowsRows) Next(dest []driver.Value) error {
+	if r.read == 3 {
+		return io.EOF
+	}
+
+	r.read++
+	dest[0] = int64(r.read)
+
+	return nil
+}
+
+func init() { sql.Register("otel-three-rows", threeRows{}) }
 
 // A SELECT's span carries the rows it returned; a write's span carries no count,
 // because OpenTelemetry has no attribute for affected rows.
@@ -23,12 +70,14 @@ func TestReturnedRows(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 
-	db, err := ant.Open[rowsDB](
-		ctx,
+	pool, err := sql.Open("otel-three-rows", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := ant.Wrap[rowsDB](
 		sqlite.Dialect,
-		"file:"+filepath.ToSlash(
-			filepath.Join(t.TempDir(), "ant.db"),
-		)+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate",
+		pool,
 		ant.WithInterceptor(New(provider.Tracer("test"), WithDialect(sqlite.Dialect))),
 	)
 	if err != nil {
@@ -37,11 +86,7 @@ func TestReturnedRows(t *testing.T) {
 
 	t.Cleanup(func() { _ = db.Close() })
 
-	if _, err := ant.Raw[any](db, "CREATE TABLE t (x INTEGER)").Exec(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := ant.Raw[any](db, "INSERT INTO t VALUES (1), (2), (3)").Exec(ctx); err != nil {
+	if _, err := ant.Raw[any](db, "UPDATE t SET x = 1").Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -50,9 +95,8 @@ func TestReturnedRows(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"CREATE TABLE t (x INTEGER)":         "",
-		"INSERT INTO t VALUES (1), (2), (3)": "",
-		"SELECT x FROM t":                    "3",
+		"UPDATE t SET x = 1": "",
+		"SELECT x FROM t":    "3",
 	}
 
 	spans := recorder.Ended()
@@ -61,13 +105,16 @@ func TestReturnedRows(t *testing.T) {
 	}
 
 	for _, s := range spans {
-		got := returnedRows(s)
 		text := attributes(s)["db.query.text"]
 
-		if got != want[text] {
+		if got := returnedRows(s); got != want[text] {
 			t.Errorf("%s: db.response.returned_rows = %q, want %q", text, got, want[text])
 		}
 	}
+}
+
+type rowsDB struct {
+	ant.Context
 }
 
 func returnedRows(s sdktrace.ReadOnlySpan) string {
