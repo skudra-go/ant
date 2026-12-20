@@ -25,19 +25,19 @@ import (
 // same overflow once it does see the value (MySQL/MariaDB, or a numeric
 // column).
 //
-// The check runs wherever model rules run (Insert, SaveChanges and Upsert
-// entities, and Query.Check audits), over the writable fields, plus ant.Set,
-// which has no entity to run rules on. Only fields whose Storage.Type names a
+// The check runs wherever model rules run (the entities of Insert, SaveChanges,
+// Upsert, InsertMany and UpdateMany, and Query.Check audits), over the fields the
+// write stores, plus ant.Set, which has no entity to run rules on. Only fields whose Storage.Type names a
 // narrower integer family are checked. A field with no explicit type is
 // migrated to a width that matches its Go type (int -> bigint on PostgreSQL),
 // so it cannot overflow and is left alone; an externally created narrower
 // table with no declared type is not visible to ant and still reaches the
 // driver, whose server-side code 22003 classifies correctly when the server
 // sees the value. This keeps the check additive and free of false positives.
-func checkIntegerRanges(model *meta.Model, entity unsafe.Pointer) error {
+func checkIntegerRanges(model *meta.Model, entity unsafe.Pointer, fields []*meta.Field) error {
 	var failures []error
 
-	for _, f := range model.Writable() {
+	for _, f := range fields {
 		if verr := integerRangeError(model, f, f.Value(entity)); verr != nil {
 			failures = append(failures, verr)
 		}

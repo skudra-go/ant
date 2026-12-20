@@ -15,6 +15,56 @@ ant: const NoAction
 ant: const Restrict
 ant: const SetNull
 ant: const Unchanged
+ant: field Alert.Kind string
+ant: field Alert.Message string
+ant: field Alert.SQL string
+ant: field Base.CreatedAt time.Time json:"createdAt"
+ant: field Base.ID int64 json:"id"
+ant: field Base.UpdatedAt time.Time json:"updatedAt"
+ant: field BulkRows.Columns []string
+ant: field BulkRows.Rows [][]any
+ant: field BulkRows.Schema string
+ant: field BulkRows.Table string
+ant: field Change.Changed []string
+ant: field Change.Entity any
+ant: field Change.Model string
+ant: field Change.State State
+ant: field ConcurrencyError.Key any
+ant: field ConcurrencyError.Model string
+ant: field CursorPage.Items []*T json:"items"
+ant: field CursorPage.Next string json:"next"
+ant: field Diagnostics.Alert func(ctx context.Context, a Alert)
+ant: field Diagnostics.Budget time.Duration
+ant: field Diagnostics.RepeatLimit int
+ant: field Events.SaveFailed func(ctx context.Context, err error)
+ant: field Events.Saved func(ctx context.Context, changes []Change)
+ant: field Events.Saving func(ctx context.Context, changes []Change)
+ant: field Events.StateChanged func(model string, entity any, from, to State)
+ant: field Events.Tracked func(model string, entity any)
+ant: field FieldConvention.Column string
+ant: field FieldConvention.Name string
+ant: field FieldConvention.Type reflect.Type
+ant: field Gob.V V
+ant: field GraphNode.Entity any
+ant: field GraphNode.HasKey bool
+ant: field GraphNode.Model string
+ant: field GraphNode.Parent any
+ant: field JSON.V V
+ant: field Naming.Column func(goName, defaultName string) string
+ant: field Naming.Table func(goName, defaultName string) string
+ant: field NotFoundError.Key any
+ant: field NotFoundError.Model string
+ant: field Observer.Deleted func(ctx context.Context, entity *T)
+ant: field Observer.Inserted func(ctx context.Context, entity *T)
+ant: field Observer.Updated func(ctx context.Context, entity *T)
+ant: field Page.Items []*T json:"items"
+ant: field Page.Number int json:"number"
+ant: field Page.Size int json:"size"
+ant: field Page.Total int64 json:"total"
+ant: field Retry.Attempts int
+ant: field ValidationError.Err error
+ant: field ValidationError.Field string
+ant: field ValidationError.Model string
 ant: func (b *ModelBuilder[E]) BelongsTo[R any](rel **R) *RelationBuilder
 ant: func (b *ModelBuilder[E]) Check(name, expr string)
 ant: func (b *ModelBuilder[E]) Column[V any](field *V) *ColumnBuilder
@@ -225,6 +275,7 @@ ant: func (p *Projection[R]) ToSQL() (string, []any, error)
 ant: func (p *Projection[R]) ToSQLContext(ctx context.Context) (string, []any, error)
 ant: func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error)
 ant: func (q *Query[T]) All(ctx context.Context) ([]*T, error)
+ant: func (q *Query[T]) AllRows() *Query[T]
 ant: func (q *Query[T]) Check(ctx context.Context) error
 ant: func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) error
 ant: func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error) error
@@ -325,6 +376,7 @@ ant: func (s Sort) NullsFirst() Sort
 ant: func (s Sort) NullsLast() Sort
 ant: func (s Sub[V]) Expr() Expr[V]
 ant: func (t *Table[T]) All(ctx context.Context) ([]*T, error)
+ant: func (t *Table[T]) AllRows() *Query[T]
 ant: func (t *Table[T]) Column[V any](field *V) *Query[T]
 ant: func (t *Table[T]) Count(ctx context.Context) (int64, error)
 ant: func (t *Table[T]) CrossJoin[J any]() *Join2[T, J]
@@ -402,7 +454,8 @@ ant: func ConstraintName(err error) string
 ant: func Contains[V any, S ~string](field *V, text S) Cond
 ant: func Count() Expr[int64]
 ant: func CountDistinct[V any](field *V) Expr[int64]
-ant: func CountOf[V any](field *V) Expr[int64]
+ant: func CountNonNull[V any](field *V) Expr[int64]
+ant: func CountOf[T, V any](ctx context.Context, q *Query[T], field *V) (int64, error)
 ant: func CountRelated[R any](rel *[]R, conds ...Cond) Expr[int64]
 ant: func CurrentTx(h Handle) *sql.Tx
 ant: func DatePart[V any](field *V, part string) Expr[float64]
@@ -555,6 +608,7 @@ ant: func WithStrict() Option
 ant: func WithTracking(on bool) Option
 ant: func WithoutAutoTx() Option
 ant: func WithoutHooks(ctx context.Context) context.Context
+ant: func WithoutValidation(ctx context.Context) context.Context
 ant: func Wrap[DB any](d dialect.Dialect, pool *sql.DB, options ...Option) (*DB, error)
 ant: type Action
 ant: type AfterDeleter

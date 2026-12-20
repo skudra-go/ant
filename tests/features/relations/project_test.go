@@ -121,7 +121,7 @@ func TestProjectNull(t *testing.T) {
 			ant.Into(&Shelves.Author, &Users.Name),
 			ant.IntoExpr(&Shelves.Title, ant.Max(&Posts.Title)),
 			ant.IntoExpr(&Shelves.Newest, ant.Nullable(ant.Max(&Posts.ID))),
-			ant.IntoExpr(&Shelves.Count, ant.CountOf(&Posts.ID)),
+			ant.IntoExpr(&Shelves.Count, ant.CountNonNull(&Posts.ID)),
 		).
 			All(ctx)
 		require.NoError(t, err)

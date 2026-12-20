@@ -122,7 +122,7 @@ func TestChunkLetsGoOfEachGroup(t *testing.T) {
 				require.NoError(t, err)
 				require.EqualValues(t, 10, n)
 
-				_, err = app.Users.Query().Unfiltered().Update(ctx, ant.Set(&fixture.Users.Age, 0))
+				_, err = app.Users.Query().AllRows().Update(ctx, ant.Set(&fixture.Users.Age, 0))
 				require.NoError(t, err)
 			})
 
@@ -183,7 +183,7 @@ func TestChunkKeepsWhatIsStillNeeded(t *testing.T) {
 				require.EqualValues(t, 10, n)
 
 				_, err = app.Users.Query().
-					Unfiltered().
+					AllRows().
 					Update(ctx, ant.Set(&fixture.Users.Bio, nil))
 				require.NoError(t, err)
 			})
