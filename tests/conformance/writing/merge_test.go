@@ -276,42 +276,78 @@ func TestConformanceMergeRefusals(t *testing.T) {
 			want error
 			text string
 		}{
-			{name: "a read-only model", want: ant.ErrReadOnly, run: func() (int64, error) {
-				return ant.Merge(&db.Labels, source, ant.EqCol(&MergeLabels.SKU, &fixture.Wanteds.Name)).
-					WhenMatched(ant.Set(&MergeLabels.SKU, "x")).
-					Exec(ctx)
-			}},
-			{name: "no condition, with a delete", want: ant.ErrNoCondition, run: func() (int64, error) {
-				return ant.Merge(&db.Products, source).WhenMatched().Delete().Exec(ctx)
-			}},
-			{name: "a condition every row meets", want: ant.ErrNoCondition, run: func() (int64, error) {
-				return ant.Merge(&db.Products, source, ant.And(), ant.NotIn(&MergeProducts.ID)).
-					WhenMatchedIf(ant.And(), rename).
-					Exec(ctx)
-			}},
-			{name: "a second clause nothing narrows", want: ant.ErrNoCondition, run: func() (int64, error) {
-				return ant.Merge(&db.Products, source).
-					WhenMatchedIf(sameSKU, rename).
-					WhenMatched().
-					Delete().
-					Exec(ctx)
-			}},
-			{name: "itself as the source", text: "a source other than MergeProduct", run: func() (int64, error) {
-				return ant.Merge(&db.Products, db.Products.Query(), sameSKU).WhenMatched(rename).Exec(ctx)
-			}},
-			{name: "a source that failed", want: ant.ErrThenWithoutOrder, run: func() (int64, error) {
-				return ant.Merge(&db.Products, source.ThenBy(&fixture.Wanteds.Rank), sameSKU).
-					WhenMatched(rename).
-					Exec(ctx)
-			}},
-			{name: "a condition that is no column", want: ant.ErrNotProbe, run: func() (int64, error) {
-				return ant.Merge(&db.Products, source, ant.Eq(new(string), "x")).WhenMatched(rename).Exec(ctx)
-			}},
-			{name: "a mapping that is no column", want: ant.ErrNotProbe, run: func() (int64, error) {
-				return ant.Merge(&db.Products, source, sameSKU).
-					WhenNotMatched(ant.Into(&MergeProducts.SKU, new(string))).
-					Exec(ctx)
-			}},
+			{
+				name: "a read-only model",
+				want: ant.ErrReadOnly,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Labels, source, ant.EqCol(&MergeLabels.SKU, &fixture.Wanteds.Name)).
+						WhenMatched(ant.Set(&MergeLabels.SKU, "x")).
+						Exec(ctx)
+				},
+			},
+			{
+				name: "no condition, with a delete",
+				want: ant.ErrNoCondition,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, source).WhenMatched().Delete().Exec(ctx)
+				},
+			},
+			{
+				name: "a condition every row meets",
+				want: ant.ErrNoCondition,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, source, ant.And(), ant.NotIn(&MergeProducts.ID)).
+						WhenMatchedIf(ant.And(), rename).
+						Exec(ctx)
+				},
+			},
+			{
+				name: "a second clause nothing narrows",
+				want: ant.ErrNoCondition,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, source).
+						WhenMatchedIf(sameSKU, rename).
+						WhenMatched().
+						Delete().
+						Exec(ctx)
+				},
+			},
+			{
+				name: "itself as the source",
+				text: "a source other than MergeProduct",
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, db.Products.Query(), sameSKU).
+						WhenMatched(rename).
+						Exec(ctx)
+				},
+			},
+			{
+				name: "a source that failed",
+				want: ant.ErrThenWithoutOrder,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, source.ThenBy(&fixture.Wanteds.Rank), sameSKU).
+						WhenMatched(rename).
+						Exec(ctx)
+				},
+			},
+			{
+				name: "a condition that is no column",
+				want: ant.ErrNotProbe,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, source, ant.Eq(new(string), "x")).
+						WhenMatched(rename).
+						Exec(ctx)
+				},
+			},
+			{
+				name: "a mapping that is no column",
+				want: ant.ErrNotProbe,
+				run: func() (int64, error) {
+					return ant.Merge(&db.Products, source, sameSKU).
+						WhenNotMatched(ant.Into(&MergeProducts.SKU, new(string))).
+						Exec(ctx)
+				},
+			},
 		}
 
 		for _, r := range refused {
