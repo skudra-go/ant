@@ -2,6 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -325,6 +328,63 @@ func TestViolation(t *testing.T) {
 		got, ok := violation(c.err)
 		if !ok || got.Name != c.name || strings.Join(got.Columns, ",") != c.columns {
 			t.Errorf("%q: got %+v, %v", c.err.msg, got, ok)
+		}
+	}
+}
+
+// A NUMERIC column keeps a decimal as an 8-byte float, so one with more than
+// 15 significant digits is refused before it is stored rounded (#460). A whole
+// number in int64's range is stored as an integer, exactly.
+func TestDecimalsBindOnlyWhenExact(t *testing.T) {
+	for text, ok := range map[string]bool{
+		"12345678901234.123456789": false,
+		"1234567890123.45":         true,
+		"-0.000123456789012345":    true,
+		"0.0001234567890123456":    false,
+		"0.00012345678901234":      true,
+		"9223372036854775807":      true,
+		"92233720368547758070":     false,
+		"100.500000000000000000":   true,
+	} {
+		d := decimal.RequireFromString(text)
+
+		for _, v := range []any{
+			d,
+			&d,
+			decimal.NullDecimal{Decimal: d, Valid: true},
+			sql.Null[decimal.Decimal]{V: d, Valid: true},
+			&sql.Null[decimal.Decimal]{V: d, Valid: true},
+			sql.Null[*decimal.Decimal]{V: &d, Valid: true},
+			sql.Null[**decimal.Decimal]{V: new(&d), Valid: true},
+			sql.Null[any]{V: d, Valid: true},
+		} {
+			arg := dialect.Arg(Dialect, v)
+
+			valuer, isValuer := arg.(driver.Valuer)
+			if !isValuer {
+				t.Fatalf("%s: %T bound as %T", text, v, arg)
+			}
+
+			_, err := valuer.Value()
+
+			var rangeErr *dialect.RangeError
+			if refused := errors.As(err, &rangeErr); refused == ok {
+				t.Errorf("%s (%T): refused = %v, want %v (%v)", text, v, refused, !ok, err)
+			}
+		}
+	}
+}
+
+// A value with no decimal in it binds as it is.
+func TestNoDecimalToCheck(t *testing.T) {
+	for _, v := range []any{
+		sql.Null[decimal.Decimal]{},
+		sql.Null[*decimal.Decimal]{Valid: true},
+		(*decimal.Decimal)(nil),
+		sql.Null[int64]{V: 1, Valid: true},
+	} {
+		if got := dialect.Arg(Dialect, v); got != v {
+			t.Errorf("%T bound as %#v", v, got)
 		}
 	}
 }

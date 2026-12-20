@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/postgres/pgxext"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
@@ -45,16 +46,22 @@ const mergeDDL = `
 // Merge decides per row what a batch of source rows does to a table: here an
 // update, an insert, and a delete, in one statement. Upsert only does the first two.
 func TestMerge(t *testing.T) {
-	fixture.RunWith(t, mergeDDL, func(t *testing.T, db *MergeDB) {
-		ctx := t.Context()
-		version, err := ant.Raw[int](
-			db,
-			"SELECT current_setting('server_version_num')::int",
-		).First(ctx)
-		require.NoError(t, err)
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		fixture.Lacks(t, target, dialect.Merge)
 
-		if *version < 150000 {
-			t.Skip("MERGE needs PostgreSQL 15")
+		db := fixture.OpenWith[MergeDB](t, target, mergeDDL)
+		ctx := t.Context()
+
+		if target.Name == "postgres" {
+			version, err := ant.Raw[int](
+				db,
+				"SELECT current_setting('server_version_num')::int",
+			).First(ctx)
+			require.NoError(t, err)
+
+			if *version < 150000 {
+				t.Skip("MERGE needs PostgreSQL 15")
+			}
 		}
 
 		require.NoError(
@@ -103,7 +110,8 @@ func TestMerge(t *testing.T) {
 // Copy is the fast path for loading many rows: timestamps are filled in, and keys
 // from the database do not come back.
 func TestCopy(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Postgres(t, "COPY is pgx's (pgxext)", func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		ctx := t.Context()
 		users := make([]*fixture.User, 0, 1000)
 
@@ -148,7 +156,8 @@ func TestCopy(t *testing.T) {
 
 // A Batch sends statements in one round trip, as one transaction.
 func TestBatch(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Postgres(t, "Batch is pgx's (pgxext)", func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
 		ctx := t.Context()
 		alice, bob, _ := fixture.Seed(t, db)
 

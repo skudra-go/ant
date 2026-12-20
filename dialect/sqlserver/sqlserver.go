@@ -45,13 +45,19 @@ var syntax = dialect.Syntax{
 	RetryEndsTx:        true,
 	RecursiveUnionAll:  true,
 	UTCTimes:           true,
-	Functions:          map[string]string{"LENGTH": "LEN", "RANDOM": "NEWID"},
-	MaxParameters:      2000, // 2100, less what the driver's sp_executesql call uses
-	NoArrayParams:      true,
-	PlainValues:        true,
-	UntypedValues:      true,
-	NoEnumTypes:        true,
-	BindInt8AsInt64:    true,
+	// A VALUES list takes 1000 rows at most (error 10738).
+	MaxRows: 1000,
+	// COLLATE takes a bare name: [Latin1_General_BIN] is a syntax error.
+	BareCollation:   true,
+	LateErrors:      true,
+	SwapsGUIDs:      true,
+	Functions:       map[string]string{"LENGTH": "LEN", "RANDOM": "NEWID"},
+	MaxParameters:   2000, // 2100, less what the driver's sp_executesql call uses
+	NoArrayParams:   true,
+	PlainValues:     true,
+	UntypedValues:   true,
+	NoEnumTypes:     true,
+	BindInt8AsInt64: true,
 }
 
 func (impl) Name() string       { return "sqlserver" }
@@ -147,15 +153,15 @@ func state(err error) string {
 		return "55P03"
 	case 2628, 8152: // string or binary data would be truncated
 		return "22001"
-	case 220, 8115: // arithmetic overflow
+	case 220, 232, 8115: // arithmetic overflow
 		return "22003"
 	case 241: // conversion failed for a date or time string
 		return "22007"
 	case 8134: // divide by zero
 		return "22012"
-	case 245, 8114: // a value that will not convert to the column's type
+	case 245, 8114, 8169: // a value that will not convert to the column's type
 		return "22018"
-	case 242: // a date or time value out of range
+	case 242, 517: // a date or time value out of range
 		return "22008"
 	case 208: // invalid object name
 		return "42P01"

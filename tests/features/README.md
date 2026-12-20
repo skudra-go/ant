@@ -23,13 +23,17 @@ Most examples run with tracking off, so that each read shows what the database h
 
 These examples teach. What ant guarantees beyond them, on every database, is in [tests/conformance](../conformance/), in folders of the same names. [AGENTS.md](../../AGENTS.md#tests) says which kind of test goes where.
 
-The shared models and helpers are in [fixture](fixture/fixture.go). `fixture.Run` gives each example an empty database, and `fixture.Seed` adds Alice (30), Bob (17), and Carol (40, with a bio).
+The shared models and helpers are in [fixture](fixture/fixture.go). `fixture.Run` gives each example an empty database, and `fixture.Seed` adds Alice (30), Bob (17), and Carol (40, with a bio). `fixture.RunWith` takes a model's own tables: its DDL is PostgreSQL's, and the other databases make them from the models with `EnsureCreated`, so declare on the model what the DDL says.
+
+Every example runs on each database in `ANT_TEST_DATABASES`. One skips a database only for a gap [docs/databases.md](../../docs/databases.md) records, through `fixture.Lacks` (a `dialect.Feature` the database lacks), `fixture.Postgres` or `fixture.Only` (what only some have), `fixture.TwoWriters` (SQLite's one writer) or `fixture.SuppliedKeys` (SQL Server's `IDENTITY`), and the skip names the gap.
 
 ## Running them
 
 ```sh
 make db-up DATABASES=postgres
 make test-pg
+make db-up                     # all five
+make test-mysql                # or test-mariadb, test-sqlite, test-mssql
 ```
 
 Without a database they skip, so `go test ./...` still passes.

@@ -26,6 +26,19 @@ type settings struct {
 	beginLocks bool
 	// migrations replaces the dialect's own migration support.
 	migrations *schema.Dialect
+	// lateErrors and swapsGUIDs are the dialect's, from its Syntax.
+	lateErrors, swapsGUIDs bool
+}
+
+// running returns how an executor made with s runs statements.
+func (s *settings) running(replica bool) exec.Config {
+	return exec.Config{
+		Interceptors: s.interceptors,
+		Replica:      replica,
+		Detailed:     s.detailed,
+		LateErrors:   s.lateErrors,
+		SwapsGUIDs:   s.swapsGUIDs,
+	}
 }
 
 func defaultSettings() settings {

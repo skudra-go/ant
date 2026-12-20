@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/secure"
 	"github.com/skudra-go/ant/tests/features/fixture"
@@ -38,6 +39,7 @@ func arrayNullable[E string | int | int32 | int64 | float64 | bool](
 ) probekit.Spec[postgres.Array[E]] {
 	return probekit.Spec[postgres.Array[E]]{
 		Name:     name,
+		Postgres: "postgres.Array is PostgreSQL's",
 		SQL:      sqlType,
 		Nullable: true,
 		Vals:     vals,
@@ -115,8 +117,9 @@ func TestProbeArrays(t *testing.T) {
 	))
 
 	probekit.Probe(t, probekit.Spec[postgres.Point]{
-		Name: "postgres.Point extremes",
-		SQL:  "POINT",
+		Name:     "postgres.Point extremes",
+		Postgres: "POINT is PostgreSQL's",
+		SQL:      "POINT",
 		Vals: []postgres.Point{
 			{},
 			{X: 1.5, Y: -2.5},
@@ -128,9 +131,10 @@ func TestProbeArrays(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[postgres.Point]{
-		Name: "postgres.Point with Inf and NaN",
-		SQL:  "POINT",
-		Vals: []postgres.Point{{X: math.Inf(1), Y: math.Inf(-1)}, {X: math.NaN(), Y: 1}},
+		Name:     "postgres.Point with Inf and NaN",
+		Postgres: "POINT is PostgreSQL's",
+		SQL:      "POINT",
+		Vals:     []postgres.Point{{X: math.Inf(1), Y: math.Inf(-1)}, {X: math.NaN(), Y: 1}},
 		Same: func(a, b postgres.Point) bool {
 			return probekit.FloatSame(a.X, b.X) && probekit.FloatSame(a.Y, b.Y)
 		},
@@ -156,20 +160,27 @@ func TestProbeOtherNative(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[time.Duration]{
-		Name: "time.Duration in INTERVAL",
-		SQL:  "INTERVAL",
-		Vals: []time.Duration{-time.Hour, 0, time.Microsecond, 36 * time.Hour},
-		Eq:   ant.Eq[time.Duration],
-		In:   ant.In[time.Duration],
+		Name:     "time.Duration in INTERVAL",
+		Postgres: "INTERVAL is PostgreSQL's",
+		SQL:      "INTERVAL",
+		Vals:     []time.Duration{-time.Hour, 0, time.Microsecond, 36 * time.Hour},
+		Eq:       ant.Eq[time.Duration],
+		In:       ant.In[time.Duration],
 	})
 
 	probekit.Probe(t, probekit.Spec[float32]{
 		Name: "float32 in DOUBLE PRECISION",
 		SQL:  "DOUBLE PRECISION",
 		Vals: []float32{-1.5, 0, 0.1, 16777217},
-		Eq:   ant.Eq[float32],
-		In:   ant.In[float32],
-		Gt:   ant.Gt[float32],
+		// Off PostgreSQL the column is the model's FLOAT, which the MySQL driver
+		// reads as text with 6 significant digits in a query with no arguments.
+		Gaps: map[string]string{
+			"mysql":   "a FLOAT read as text has 6 significant digits",
+			"mariadb": "a FLOAT read as text has 6 significant digits",
+		},
+		Eq: ant.Eq[float32],
+		In: ant.In[float32],
+		Gt: ant.Gt[float32],
 	})
 
 	probekit.Probe(t, probekit.Spec[float64]{
@@ -182,8 +193,9 @@ func TestProbeOtherNative(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[netip.Addr]{
-		Name: "netip.Addr in INET",
-		SQL:  "INET",
+		Name:     "netip.Addr in INET",
+		Postgres: "INET is PostgreSQL's, and netip.Addr has no column elsewhere",
+		SQL:      "INET",
 		Vals: []netip.Addr{
 			netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("::1"),
 		},
@@ -193,6 +205,7 @@ func TestProbeOtherNative(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[net.IP]{
 		Name:     "net.IP in INET",
+		Postgres: "INET is PostgreSQL's",
 		SQL:      "INET",
 		Nullable: true,
 		Vals:     []net.IP{nil, net.ParseIP("10.0.0.1").To4()},
@@ -202,6 +215,7 @@ func TestProbeOtherNative(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[map[string]any]{
 		Name:     "map[string]any in JSONB (no ant.JSON)",
+		Postgres: "only pgx converts a map",
 		SQL:      "JSONB",
 		Nullable: true,
 		Vals:     []map[string]any{nil, {}, {"a": json.Number("1.5"), "b": []any{"x"}}},
@@ -211,6 +225,7 @@ func TestProbeOtherNative(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[[]string]{
 		Name:     "[]string in TEXT[] (raw slice)",
+		Postgres: "only pgx converts a slice",
 		SQL:      "TEXT[]",
 		Nullable: true,
 		Vals:     [][]string{nil, {}, {"a", "b"}},
@@ -220,6 +235,7 @@ func TestProbeOtherNative(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[[]int64]{
 		Name:     "[]int64 in BIGINT[] (raw slice)",
+		Postgres: "only pgx converts a slice",
 		SQL:      "BIGINT[]",
 		Nullable: true,
 		Vals:     [][]int64{nil, {}, {1, 2}},
@@ -247,127 +263,133 @@ func TestProbeValuerScannerErrors(t *testing.T) {
 
 	const ddl = `CREATE TABLE pr_color_rows (id BIGSERIAL PRIMARY KEY, c TEXT NOT NULL)`
 
-	fixture.RunTrackedWith(t, ddl, func(t *testing.T, db *prColorDB) {
-		ctx := t.Context()
-		f := ant.Fields[prColorRow]()
+	fixture.Postgres(
+		t,
+		"a Valuer on an int stores text, and the column the Go kind gets is an integer",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[prColorDB](t, target, ddl, ant.WithTracking(true))
+			ctx := t.Context()
+			f := ant.Fields[prColorRow]()
 
-		count := func() int64 {
-			n, err := db.Rows.Count(ctx)
-			require.NoError(t, err)
+			count := func() int64 {
+				n, err := db.Rows.Count(ctx)
+				require.NoError(t, err)
 
-			return n
-		}
-
-		good := &prColorRow{C: 1}
-		require.NoError(t, db.Rows.Insert(ctx, good))
-
-		t.Run("Valuer error on Insert", func(t *testing.T) {
-			probekit.KnownHere(t)
-
-			a, b := &prColorRow{C: 2}, &prColorRow{C: 99}
-			err := db.Rows.Insert(ctx, a, b)
-			require.Error(t, err)
-			require.ErrorContains(t, err, "out of range")
-
-			if count() != 1 {
-				t.Errorf("rows after a failed Insert: %d, want 1", count())
+				return n
 			}
 
-			if a.ID != 0 {
-				t.Errorf("rolled-back entity kept key %d", a.ID)
-			}
-		})
+			good := &prColorRow{C: 1}
+			require.NoError(t, db.Rows.Insert(ctx, good))
 
-		t.Run("Valuer error on InsertMany", func(t *testing.T) {
-			probekit.KnownHere(t)
+			t.Run("Valuer error on Insert", func(t *testing.T) {
+				probekit.KnownHere(t)
 
-			rows := []*prColorRow{{C: 0}, {C: 99}}
-			_, err := db.Rows.InsertMany(ctx, rows)
-			require.Error(t, err)
+				a, b := &prColorRow{C: 2}, &prColorRow{C: 99}
+				err := db.Rows.Insert(ctx, a, b)
+				require.Error(t, err)
+				require.ErrorContains(t, err, "out of range")
 
-			if count() != 1 {
-				t.Errorf("rows after a failed InsertMany: %d, want 1", count())
-			}
-		})
-
-		t.Run("Valuer error in conditions and Set", func(t *testing.T) {
-			probekit.KnownHere(t)
-
-			_, err := db.Rows.Where(ant.Eq(&f.C, probekit.PrColor(99))).Count(ctx)
-			require.Error(t, err)
-
-			_, err = db.Rows.Where(ant.In(&f.C, 1, 99)).Count(ctx)
-			require.Error(t, err)
-
-			_, err = db.Rows.Where(ant.Eq(&f.ID, good.ID)).
-				Update(ctx, ant.Set(&f.C, probekit.PrColor(99)))
-			require.Error(t, err)
-
-			_, err = db.Rows.Upsert(ctx, &prColorRow{ID: good.ID, C: 99}, ant.OnConflict(&f.ID))
-			require.Error(t, err)
-		})
-
-		t.Run("Valuer error in SaveChanges keeps the entity dirty", func(t *testing.T) {
-			probekit.KnownHere(t)
-
-			tracked, err := db.Rows.Find(ctx, good.ID)
-			require.NoError(t, err)
-
-			tracked.C = 99
-
-			require.Error(t, db.SaveChanges(ctx))
-
-			if !fixture.HasChanges(t, db) {
-				t.Errorf("a failed SaveChanges left the entity looking clean")
-			}
-
-			tracked.C = 2
-
-			require.NoError(t, db.SaveChanges(ctx))
-
-			got, err := db.Rows.NoTracking().Find(ctx, good.ID)
-			require.NoError(t, err)
-			require.Equal(t, probekit.PrColor(2), got.C)
-		})
-
-		t.Run("Scanner error on every read path", func(t *testing.T) {
-			probekit.KnownHere(t)
-
-			_, err := db.DB().ExecContext(ctx, `INSERT INTO pr_color_rows (c) VALUES ('purple')`)
-			require.NoError(t, err)
-
-			_, err = db.Rows.NoTracking().All(ctx)
-			require.ErrorContains(t, err, "purple")
-
-			_, err = db.Rows.Where(ant.Eq(&f.ID, good.ID+1)).First(ctx)
-			require.ErrorContains(t, err, "purple")
-
-			_, err = db.Rows.NoTracking().Find(ctx, good.ID+1)
-			require.ErrorContains(t, err, "purple")
-
-			var yielded int
-
-			var each error
-
-			for _, e := range db.Rows.Query().Each(ctx) {
-				if e != nil {
-					each = e
-
-					break
+				if count() != 1 {
+					t.Errorf("rows after a failed Insert: %d, want 1", count())
 				}
 
-				yielded++
-			}
+				if a.ID != 0 {
+					t.Errorf("rolled-back entity kept key %d", a.ID)
+				}
+			})
 
-			require.ErrorContains(t, each, "purple")
+			t.Run("Valuer error on InsertMany", func(t *testing.T) {
+				probekit.KnownHere(t)
 
-			_, err = ant.Pluck(ctx, db.Rows.Query(), &f.C)
-			require.ErrorContains(t, err, "purple")
+				rows := []*prColorRow{{C: 0}, {C: 99}}
+				_, err := db.Rows.InsertMany(ctx, rows)
+				require.Error(t, err)
 
-			_, err = ant.MaxOf(ctx, db.Rows.Query(), &f.ID)
-			require.NoError(t, err)
-		})
-	})
+				if count() != 1 {
+					t.Errorf("rows after a failed InsertMany: %d, want 1", count())
+				}
+			})
+
+			t.Run("Valuer error in conditions and Set", func(t *testing.T) {
+				probekit.KnownHere(t)
+
+				_, err := db.Rows.Where(ant.Eq(&f.C, probekit.PrColor(99))).Count(ctx)
+				require.Error(t, err)
+
+				_, err = db.Rows.Where(ant.In(&f.C, 1, 99)).Count(ctx)
+				require.Error(t, err)
+
+				_, err = db.Rows.Where(ant.Eq(&f.ID, good.ID)).
+					Update(ctx, ant.Set(&f.C, probekit.PrColor(99)))
+				require.Error(t, err)
+
+				_, err = db.Rows.Upsert(ctx, &prColorRow{ID: good.ID, C: 99}, ant.OnConflict(&f.ID))
+				require.Error(t, err)
+			})
+
+			t.Run("Valuer error in SaveChanges keeps the entity dirty", func(t *testing.T) {
+				probekit.KnownHere(t)
+
+				tracked, err := db.Rows.Find(ctx, good.ID)
+				require.NoError(t, err)
+
+				tracked.C = 99
+
+				require.Error(t, db.SaveChanges(ctx))
+
+				if !fixture.HasChanges(t, db) {
+					t.Errorf("a failed SaveChanges left the entity looking clean")
+				}
+
+				tracked.C = 2
+
+				require.NoError(t, db.SaveChanges(ctx))
+
+				got, err := db.Rows.NoTracking().Find(ctx, good.ID)
+				require.NoError(t, err)
+				require.Equal(t, probekit.PrColor(2), got.C)
+			})
+
+			t.Run("Scanner error on every read path", func(t *testing.T) {
+				probekit.KnownHere(t)
+
+				_, err := db.DB().
+					ExecContext(ctx, `INSERT INTO pr_color_rows (c) VALUES ('purple')`)
+				require.NoError(t, err)
+
+				_, err = db.Rows.NoTracking().All(ctx)
+				require.ErrorContains(t, err, "purple")
+
+				_, err = db.Rows.Where(ant.Eq(&f.ID, good.ID+1)).First(ctx)
+				require.ErrorContains(t, err, "purple")
+
+				_, err = db.Rows.NoTracking().Find(ctx, good.ID+1)
+				require.ErrorContains(t, err, "purple")
+
+				var yielded int
+
+				var each error
+
+				for _, e := range db.Rows.Query().Each(ctx) {
+					if e != nil {
+						each = e
+
+						break
+					}
+
+					yielded++
+				}
+
+				require.ErrorContains(t, each, "purple")
+
+				_, err = ant.Pluck(ctx, db.Rows.Query(), &f.C)
+				require.ErrorContains(t, err, "purple")
+
+				_, err = ant.MaxOf(ctx, db.Rows.Query(), &f.ID)
+				require.NoError(t, err)
+			})
+		},
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -469,23 +491,29 @@ func TestProbeAggregates(t *testing.T) {
 	moneyDDL := `CREATE TABLE ` + probekit.PrTable[probekit.PrMoney](
 		"row",
 	) + ` (id BIGSERIAL PRIMARY KEY, v NUMERIC(12,2) NOT NULL)`
-	fixture.RunWith(t, moneyDDL, func(t *testing.T, db *probekit.PrDB[probekit.PrMoney]) {
-		ctx := t.Context()
-		f := ant.Fields[probekit.PrRow[probekit.PrMoney]]()
 
-		_, err := db.Rows.InsertMany(
-			ctx,
-			[]*probekit.PrRow[probekit.PrMoney]{
-				{V: probekit.PrMoney{Cents: 150}},
-				{V: probekit.PrMoney{Cents: -5}},
-			},
-		)
-		require.NoError(t, err)
+	fixture.Postgres(
+		t,
+		"PrMoney is a Valuer with no declared column type",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[probekit.PrDB[probekit.PrMoney]](t, target, moneyDDL)
+			ctx := t.Context()
+			f := ant.Fields[probekit.PrRow[probekit.PrMoney]]()
 
-		got, err := ant.Pluck(ctx, db.Rows.Query().OrderBy(&f.ID), &f.V)
-		require.NoError(t, err)
-		require.Equal(t, []probekit.PrMoney{{Cents: 150}, {Cents: -5}}, got)
-	})
+			_, err := db.Rows.InsertMany(
+				ctx,
+				[]*probekit.PrRow[probekit.PrMoney]{
+					{V: probekit.PrMoney{Cents: 150}},
+					{V: probekit.PrMoney{Cents: -5}},
+				},
+			)
+			require.NoError(t, err)
+
+			got, err := ant.Pluck(ctx, db.Rows.Query().OrderBy(&f.ID), &f.V)
+			require.NoError(t, err)
+			require.Equal(t, []probekit.PrMoney{{Cents: 150}, {Cents: -5}}, got)
+		},
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -622,89 +650,97 @@ func TestProbeTrackingMutations(t *testing.T) {
 		},
 	}
 
-	fixture.RunTrackedWith(t, prTrackDDL, func(t *testing.T, db *prTrackDB) {
-		ctx := t.Context()
+	fixture.Postgres(
+		t,
+		"the rows hold PostgreSQL types and Valuers with no declared column type",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[prTrackDB](t, target, prTrackDDL, ant.WithTracking(true))
+			ctx := t.Context()
 
-		load := func(t *testing.T) *prTrackRow {
-			t.Helper()
+			load := func(t *testing.T) *prTrackRow {
+				t.Helper()
 
-			seed := prTrackSeed()
-			require.NoError(t, db.Rows.Insert(ctx, seed))
-			require.NoError(t, db.ClearTracked(ctx))
-			e, err := db.Rows.Find(ctx, seed.ID)
-			require.NoError(t, err)
-
-			require.False(
-				t,
-				fixture.HasChanges(t, db),
-				"fresh load: %s",
-				fixture.DebugTracked(t, db),
-			)
-
-			return e
-		}
-
-		for name, mutate := range mutations {
-			t.Run("mutate "+name, func(t *testing.T) {
-				probekit.KnownHere(t)
-
-				e := load(t)
-				mutate(e)
-
-				if !fixture.HasChanges(t, db) {
-					t.Fatalf("change not detected")
-				}
-
-				if err := db.SaveChanges(ctx); err != nil {
-					t.Fatalf("SaveChanges: %v", err)
-				}
-
-				if fixture.HasChanges(t, db) {
-					t.Errorf("still dirty after SaveChanges: %s", fixture.DebugTracked(t, db))
-				}
-
-				got, err := db.Rows.NoTracking().Find(ctx, e.ID)
+				seed := prTrackSeed()
+				require.NoError(t, db.Rows.Insert(ctx, seed))
+				require.NoError(t, db.ClearTracked(ctx))
+				e, err := db.Rows.Find(ctx, seed.ID)
 				require.NoError(t, err)
 
-				// Compare through JSON of the values that matter, and times by instant.
-				want, _ := json.Marshal(e)
-				have, _ := json.Marshal(got)
+				require.False(
+					t,
+					fixture.HasChanges(t, db),
+					"fresh load: %s",
+					fixture.DebugTracked(t, db),
+				)
 
-				var w, h map[string]any
+				return e
+			}
 
-				_ = json.Unmarshal(want, &w)
-				_ = json.Unmarshal(have, &h)
+			for name, mutate := range mutations {
+				t.Run("mutate "+name, func(t *testing.T) {
+					probekit.KnownHere(t)
 
-				for k := range w {
-					if !reflect.DeepEqual(w[k], h[k]) {
-						if tw, ok := w[k].(string); ok {
-							a, e1 := time.Parse(time.RFC3339Nano, tw)
+					e := load(t)
+					mutate(e)
 
-							b, e2 := time.Parse(time.RFC3339Nano, fmt.Sprint(h[k]))
-							if e1 == nil && e2 == nil && a.Equal(b) {
-								continue
-							}
-						}
-
-						t.Errorf("column %s: saved %v, read %v", k, w[k], h[k])
+					if !fixture.HasChanges(t, db) {
+						t.Fatalf("change not detected")
 					}
-				}
-			})
-		}
 
-		for name, mutate := range noops {
-			t.Run("no-op "+name, func(t *testing.T) {
-				probekit.KnownHere(t)
+					if err := db.SaveChanges(ctx); err != nil {
+						t.Fatalf("SaveChanges: %v", err)
+					}
 
-				e := load(t)
-				mutate(e)
+					if fixture.HasChanges(t, db) {
+						t.Errorf("still dirty after SaveChanges: %s", fixture.DebugTracked(t, db))
+					}
 
-				if fixture.HasChanges(t, db) {
-					t.Errorf("an equal value counts as a change: %s", fixture.DebugTracked(t, db))
-				}
-			})
-		}
-	})
+					got, err := db.Rows.NoTracking().Find(ctx, e.ID)
+					require.NoError(t, err)
+
+					// Compare through JSON of the values that matter, and times by instant.
+					want, _ := json.Marshal(e)
+					have, _ := json.Marshal(got)
+
+					var w, h map[string]any
+
+					_ = json.Unmarshal(want, &w)
+					_ = json.Unmarshal(have, &h)
+
+					for k := range w {
+						if !reflect.DeepEqual(w[k], h[k]) {
+							if tw, ok := w[k].(string); ok {
+								a, e1 := time.Parse(time.RFC3339Nano, tw)
+
+								b, e2 := time.Parse(time.RFC3339Nano, fmt.Sprint(h[k]))
+								if e1 == nil && e2 == nil && a.Equal(b) {
+									continue
+								}
+							}
+
+							t.Errorf("column %s: saved %v, read %v", k, w[k], h[k])
+						}
+					}
+				})
+			}
+
+			for name, mutate := range noops {
+				t.Run("no-op "+name, func(t *testing.T) {
+					probekit.KnownHere(t)
+
+					e := load(t)
+					mutate(e)
+
+					if fixture.HasChanges(t, db) {
+						t.Errorf(
+							"an equal value counts as a change: %s",
+							fixture.DebugTracked(t, db),
+						)
+					}
+				})
+			}
+		},
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -720,9 +756,10 @@ func TestProbeSecure(t *testing.T) {
 	sv := func(s string) secure.Value[string] { return secure.New(s) }
 
 	probekit.Probe(t, probekit.Spec[secure.Value[string]]{
-		NoEq: true,
-		Name: "secure.Value[string]",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[string]",
+		Sealed: true,
+		SQL:    "TEXT",
 		Vals: []secure.Value[string]{
 			sv(""),
 			sv("a"),
@@ -730,7 +767,6 @@ func TestProbeSecure(t *testing.T) {
 			sv("NULL"),
 			sv("\U0001F600 \u65e5\u672c"),
 			sv(`"'\`),
-			sv(strings.Repeat("x", 500_000)),
 		},
 	})
 
@@ -738,10 +774,26 @@ func TestProbeSecure(t *testing.T) {
 	// such text is refused, as a TEXT column refuses it.
 	probekit.RefusesInvalidUTF8(t, sv("ab\xffcd"), "TEXT")
 
+	probekit.Probe(t, probekit.Spec[secure.Value[string]]{
+		NoEq:   true,
+		Name:   "secure.Value[string] of half a megabyte",
+		Sealed: true,
+		SQL:    "TEXT",
+		Vals: []secure.Value[string]{
+			sv(strings.Repeat("x", 500_000)),
+		},
+		Gaps: map[string]string{
+			"mysql":     "a string with no length is varchar(255)",
+			"mariadb":   "a string with no length is varchar(255)",
+			"sqlserver": "a string with no length is nvarchar(255)",
+		},
+	})
+
 	probekit.Probe(t, probekit.Spec[secure.Value[int64]]{
-		NoEq: true,
-		Name: "secure.Value[int64]",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[int64]",
+		Sealed: true,
+		SQL:    "TEXT",
 		Vals: []secure.Value[int64]{
 			secure.New(
 				int64(math.MinInt64),
@@ -752,34 +804,38 @@ func TestProbeSecure(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[secure.Value[uint64]]{
-		NoEq: true,
-		Name: "secure.Value[uint64]",
-		SQL:  "TEXT",
-		Vals: []secure.Value[uint64]{secure.New(uint64(0)), secure.New(uint64(math.MaxUint64))},
+		NoEq:   true,
+		Name:   "secure.Value[uint64]",
+		Sealed: true,
+		SQL:    "TEXT",
+		Vals:   []secure.Value[uint64]{secure.New(uint64(0)), secure.New(uint64(math.MaxUint64))},
 	})
 
 	probekit.Probe(t, probekit.Spec[secure.Value[float64]]{
-		NoEq: true,
-		Name: "secure.Value[float64]",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[float64]",
+		Sealed: true,
+		SQL:    "TEXT",
 		Vals: []secure.Value[float64]{
 			secure.New(-math.MaxFloat64), secure.New(0.1), secure.New(math.SmallestNonzeroFloat64),
 		},
 	})
 
 	probekit.Probe(t, probekit.Spec[secure.Value[[]byte]]{
-		NoEq: true,
-		Name: "secure.Value[[]byte] (nil vs empty)",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[[]byte] (nil vs empty)",
+		Sealed: true,
+		SQL:    "TEXT",
 		Vals: []secure.Value[[]byte]{
 			secure.New([]byte(nil)), secure.New([]byte{}), secure.New([]byte{0, 255}),
 		},
 	})
 
 	probekit.Probe(t, probekit.Spec[secure.Value[time.Time]]{
-		NoEq: true,
-		Name: "secure.Value[time.Time]",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[time.Time]",
+		Sealed: true,
+		SQL:    "TEXT",
 		Vals: []secure.Value[time.Time]{
 			secure.New(time.Time{}),
 			secure.New(time.Date(2024, 1, 2, 3, 4, 5, 123456789, time.UTC)),
@@ -789,9 +845,10 @@ func TestProbeSecure(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[secure.Value[map[string]any]]{
-		NoEq: true,
-		Name: "secure.Value[map[string]any]",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[map[string]any]",
+		Sealed: true,
+		SQL:    "TEXT",
 		Norm: func(v secure.Value[map[string]any]) secure.Value[map[string]any] {
 			return secure.New(probekit.JSONNumbers(v.V))
 		},
@@ -803,9 +860,10 @@ func TestProbeSecure(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[secure.Value[probekit.PrPair]]{
-		NoEq: true,
-		Name: "secure.Value[struct]",
-		SQL:  "TEXT",
+		NoEq:   true,
+		Name:   "secure.Value[struct]",
+		Sealed: true,
+		SQL:    "TEXT",
 		Vals: []secure.Value[probekit.PrPair]{
 			secure.New(probekit.PrPair{}),
 			secure.New(probekit.PrPair{A: 1, B: "x"}),
@@ -841,12 +899,14 @@ func TestProbeSecureIsCiphertext(t *testing.T) {
 			Update(ctx, ant.Set(&f.V, secure.New("hunter3-secret")))
 		require.NoError(t, err)
 
-		_, err = db.Rows.Upsert(
-			ctx,
-			&probekit.PrRow[secure.Value[string]]{ID: e.ID, V: secure.New("hunter4-secret")},
-			ant.OnConflict(&f.ID),
-		)
-		require.NoError(t, err)
+		if dialect.Supports(db.Dialect(), dialect.OnConflict) {
+			_, err = db.Rows.Upsert(
+				ctx,
+				&probekit.PrRow[secure.Value[string]]{ID: e.ID, V: secure.New("hunter4-secret")},
+				ant.OnConflict(&f.ID),
+			)
+			require.NoError(t, err)
+		}
 
 		_, err = db.Rows.InsertMany(
 			ctx,

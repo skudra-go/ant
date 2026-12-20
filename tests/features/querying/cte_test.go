@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -28,7 +29,9 @@ var Branches = ant.Fields[Branch]()
 // model to itself as far as it goes.
 func TestCTE(t *testing.T) {
 	ddl := `CREATE TABLE branches (id BIGSERIAL PRIMARY KEY, parent_id BIGINT REFERENCES branches, name TEXT NOT NULL)`
-	fixture.RunWith(t, ddl, func(t *testing.T, db *TreeDB) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[TreeDB](t, target, ddl)
 		ctx := t.Context()
 		add := func(name string, parent *Branch) *Branch {
 			b := &Branch{Name: name}
@@ -117,6 +120,8 @@ func TestCTE(t *testing.T) {
 		// Update and Delete change only the rows the query found: here the tmp
 		// under archive, not the one under inbox.
 		t.Run("Update and Delete keep to the tree", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.SubqueryWith)
+
 			archive := add("archive", nil)
 			year := add("2025", archive)
 			add("tmp", year)

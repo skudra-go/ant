@@ -103,7 +103,7 @@ Pick the first rule that fits:
 
 | Path | Kind | How it runs |
 |---|---|---|
-| `tests/features/<section>/` | one short example per feature, which users read to learn ant and the docs link to (`<Tests path="<section>">` in ant-docs). Every feature gets one | PostgreSQL only, `fixture.Run`, or `fixture.RunTracked` for a context that tracks |
+| `tests/features/<section>/` | one short example per feature, which users read to learn ant and the docs link to (`<Tests path="<section>">` in ant-docs). Every feature gets one | every database, `fixture.Run`, `fixture.RunTracked` for a context that tracks, or `fixture.RunWith` for a model's own tables. A database is skipped only for a gap `docs/databases.md` records, with `fixture.Lacks`, `Only`, `Postgres`, `TwoWriters` or `SuppliedKeys` |
 | `tests/conformance/<section>/` | everything else ant guarantees: edge cases, regressions, what differs between databases, and checks that need no database | every database in `ANT_TEST_DATABASES` through `testdb.ForEach` (or `ForOnly` when a feature exists on some), or no database at all |
 | `tests/matrix` | a grid of source, condition, order, paging and terminal against a Go oracle, with SQL snapshots per dialect (`-update`); its `known` list must stay empty | every database |
 | `tests/concurrency` | what servers do, under the race detector | every database |

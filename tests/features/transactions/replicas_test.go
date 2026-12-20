@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -106,6 +107,8 @@ func TestReplicas(t *testing.T) {
 		})
 
 		t.Run("a lock uses the primary", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.RowLocks)
+
 			_, err := db.Users.Where().ForUpdate().All(ctx)
 			require.NoError(t, err)
 

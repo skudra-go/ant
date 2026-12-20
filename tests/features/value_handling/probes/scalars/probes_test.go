@@ -19,6 +19,29 @@ import (
 // the scalar matrix
 // ---------------------------------------------------------------------------
 
+var (
+	// floatText: the MySQL driver reads a query with no arguments as text, in
+	// which a FLOAT has 6 significant digits.
+	floatText = map[string]string{
+		"mysql":   "a FLOAT read as text has 6 significant digits",
+		"mariadb": "a FLOAT read as text has 6 significant digits",
+	}
+	noYearOne = map[string]string{
+		"mysql":   "its DATETIME has no year 0001",
+		"mariadb": "its DATETIME has no year 0001",
+	}
+	noInfinity = map[string]string{
+		"mysql":     "it refuses an infinity",
+		"mariadb":   "it refuses an infinity",
+		"sqlserver": "it refuses an infinity",
+	}
+)
+
+const (
+	noFloatExtremes = "NaN, infinities and denormals: SQLite keeps NaN as NULL, MySQL, MariaDB and SQL Server refuse them"
+	textGap         = "a string with no length is varchar(255), and the default collation ignores case, accents and trailing spaces"
+)
+
 func TestProbeScalars(t *testing.T) {
 	probekit.KnownHere(t)
 
@@ -56,7 +79,10 @@ func TestProbeScalars(t *testing.T) {
 		probekit.Ord("uint32", "BIGINT", uint32(0), 1, math.MaxInt32+1, math.MaxUint32),
 	)
 
-	probekit.Probe(t, probekit.Ord(
+	probekit.Probe(t, probekit.Ord("uint64", "BIGINT", uint64(0), 1, math.MaxInt64))
+	probekit.Probe(t, probekit.Ord("uint", "BIGINT", uint(0), 1, math.MaxInt64))
+
+	u64 := probekit.Ord(
 		"uint64 numeric",
 		"NUMERIC(20,0)",
 		uint64(0),
@@ -64,9 +90,11 @@ func TestProbeScalars(t *testing.T) {
 		math.MaxInt64,
 		math.MaxInt64+1,
 		math.MaxUint64,
-	))
+	)
+	u64.Gaps = probekit.HighBitGaps
+	probekit.Probe(t, u64)
 
-	probekit.Probe(t, probekit.Ord(
+	u := probekit.Ord(
 		"uint numeric",
 		"NUMERIC(20,0)",
 		uint(0),
@@ -74,10 +102,23 @@ func TestProbeScalars(t *testing.T) {
 		math.MaxInt64,
 		math.MaxInt64+1,
 		math.MaxUint64,
+	)
+	u.Gaps = probekit.HighBitGaps
+	probekit.Probe(t, u)
+
+	probekit.Probe(t, probekit.Ord(
+		"float64",
+		"DOUBLE PRECISION",
+		-math.MaxFloat64,
+		-1.5,
+		0,
+		0.1,
+		1.5,
+		math.MaxFloat64,
 	))
 
 	s := probekit.Ord(
-		"float64",
+		"float64 extremes",
 		"DOUBLE PRECISION",
 		math.Inf(-1),
 		-math.MaxFloat64,
@@ -92,10 +133,30 @@ func TestProbeScalars(t *testing.T) {
 		math.NaN(),
 	)
 	s.Same = probekit.FloatSame[float64]
+	s.Postgres = noFloatExtremes
 	probekit.Probe(t, s)
 
-	s32 := probekit.Ord(
+	probekit.Probe(t, probekit.Ord(
 		"float32",
+		"REAL",
+		float32(-1.5),
+		0,
+		0.1,
+		1.5,
+	))
+
+	f32 := probekit.Ord(
+		"float32 of many digits",
+		"REAL",
+		float32(-math.MaxFloat32),
+		16777216,
+		math.MaxFloat32,
+	)
+	f32.Gaps = floatText
+	probekit.Probe(t, f32)
+
+	s32 := probekit.Ord(
+		"float32 extremes",
 		"REAL",
 		float32(math.Inf(-1)),
 		-math.MaxFloat32,
@@ -110,48 +171,96 @@ func TestProbeScalars(t *testing.T) {
 		float32(math.NaN()),
 	)
 	s32.Same = probekit.FloatSame[float32]
+	s32.Postgres = noFloatExtremes
 	probekit.Probe(t, s32)
 
-	str := probekit.Ord(
+	// A string with no length is varchar(255) on MySQL, MariaDB and SQL Server,
+	// and their collations ignore case, accents and trailing spaces.
+	probekit.Probe(t, probekit.Ord(
 		"string",
+		`TEXT COLLATE "C"`,
+		"",
+		"'",
+		"1",
+		"a",
+		"b",
+		"null",
+		"\u65e5\u672c\u8a9e",
+	))
+
+	str := probekit.Ord(
+		"string with case, accents and a megabyte",
 		`TEXT COLLATE "C"`,
 		"",
 		" ",
 		"a",
 		"A",
-		"a b",
-		"NULL",
-		"null",
+		"e\u0301",
+		"\u00e9",
+		"\n\t\r",
+		"\u00a0",
+		"%_",
 		"'",
 		`"`,
 		`\`,
 		`\\n`,
-		"%_",
-		"\n\t\r",
+		"NULL",
+		"null",
+		"a b",
 		"\u65e5\u672c\u8a9e",
 		"emoji \U0001F600\U0001F389\U0001F468\u200d\U0001F469\u200d\U0001F467",
-		"e\u0301",
-		"\u00e9",
-		"\u00a0",
 		"\ufeffbom",
 		"\u202eRTL",
 		strings.Repeat("x", 1<<20),
 		strings.Repeat("ab", 70_000)+"\U0001F600",
 	)
 	slices.Sort(str.Vals)
+
+	str.Gaps = map[string]string{
+		"mysql":     textGap,
+		"mariadb":   textGap,
+		"sqlserver": textGap,
+	}
+
 	probekit.Probe(t, str)
 
 	probekit.Probe(t, probekit.Spec[time.Time]{
 		Name: "time.Time timestamptz",
 		SQL:  "TIMESTAMPTZ",
 		Vals: []time.Time{
-			time.Time{},
 			time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
 			time.Date(1969, 12, 31, 23, 59, 59, 999_999_000, time.UTC),
 			time.Unix(0, 0),
 			time.Date(2024, 2, 29, 12, 0, 0, 123_456_000, time.FixedZone("x", 5*3600+1800)),
 			time.Date(2024, 2, 29, 12, 0, 1, 0, time.FixedZone("x", -8*3600)),
 			time.Date(2038, 1, 19, 3, 14, 8, 0, time.UTC),
+			time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC),
+		},
+		Same: probekit.TimeSame,
+		Eq:   ant.Eq[time.Time],
+		In:   ant.In[time.Time],
+		Gt:   ant.Gt[time.Time],
+	})
+
+	probekit.Probe(t, probekit.Spec[time.Time]{
+		Name: "time.Time from year 1",
+		SQL:  "TIMESTAMPTZ",
+		Vals: []time.Time{
+			time.Time{},
+			time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+		Gaps: noYearOne,
+		Same: probekit.TimeSame,
+		Eq:   ant.Eq[time.Time],
+		In:   ant.In[time.Time],
+		Gt:   ant.Gt[time.Time],
+	})
+
+	probekit.Probe(t, probekit.Spec[time.Time]{
+		Name:     "time.Time past year 9999",
+		SQL:      "TIMESTAMPTZ",
+		Postgres: "only PostgreSQL stores a year past 9999",
+		Vals: []time.Time{
 			time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC),
 			time.Date(100000, 1, 1, 0, 0, 0, 0, time.UTC),
 		},
@@ -183,12 +292,13 @@ func TestProbeScalars(t *testing.T) {
 			time.Date(2024, 1, 1, 0, 0, 0, 123_456_789, time.UTC),
 			time.Date(2024, 1, 1, 0, 0, 0, 999_999_999, time.UTC),
 		},
-		Same:  probekit.TimeSame,
-		Norm:  func(v time.Time) time.Time { return v.Truncate(time.Microsecond) },
-		Eq:    ant.Eq[time.Time],
-		In:    ant.In[time.Time],
-		Gt:    ant.Gt[time.Time],
-		NoPtr: true,
+		Same:   probekit.TimeSame,
+		Norm:   func(v time.Time) time.Time { return v.Truncate(time.Microsecond) },
+		NormBy: probekit.TimePrecision,
+		Eq:     ant.Eq[time.Time],
+		In:     ant.In[time.Time],
+		Gt:     ant.Gt[time.Time],
+		NoPtr:  true,
 	})
 
 	probekit.Probe(t, probekit.Spec[time.Time]{
@@ -305,8 +415,18 @@ func TestProbeNullTypes(t *testing.T) {
 		func(v sql.Null[float64]) bool { return v.Valid },
 		sql.Null[float64]{},
 		sql.Null[float64]{V: 0, Valid: true},
-		sql.Null[float64]{V: math.Inf(1), Valid: true},
+		sql.Null[float64]{V: 1.5, Valid: true},
 	))
+
+	inf := nullSpec(
+		"sql.Null[float64] infinity",
+		"DOUBLE PRECISION",
+		func(v sql.Null[float64]) bool { return v.Valid },
+		sql.Null[float64]{},
+		sql.Null[float64]{V: math.Inf(1), Valid: true},
+	)
+	inf.Gaps = noInfinity
+	probekit.Probe(t, inf)
 
 	probekit.Probe(t, nullSpec(
 		"sql.Null[uint8]",
@@ -339,11 +459,21 @@ func TestProbeNullTypes(t *testing.T) {
 		"TIMESTAMPTZ",
 		func(v sql.Null[time.Time]) bool { return v.Valid },
 		sql.Null[time.Time]{},
-		sql.Null[time.Time]{V: time.Time{}, Valid: true},
 		sql.Null[time.Time]{V: ts, Valid: true},
 	)
 	tn.Same = func(a, b sql.Null[time.Time]) bool { return a.Valid == b.Valid && a.V.Equal(b.V) }
 	probekit.Probe(t, tn)
+
+	tz := nullSpec(
+		"sql.Null[time.Time] from year 1",
+		"TIMESTAMPTZ",
+		func(v sql.Null[time.Time]) bool { return v.Valid },
+		sql.Null[time.Time]{},
+		sql.Null[time.Time]{V: time.Time{}, Valid: true},
+	)
+	tz.Same = tn.Same
+	tz.Gaps = noYearOne
+	probekit.Probe(t, tz)
 
 	probekit.Probe(t, nullSpec(
 		"sql.NullString",
@@ -413,11 +543,21 @@ func TestProbeNullTypes(t *testing.T) {
 		"TIMESTAMPTZ",
 		func(v sql.NullTime) bool { return v.Valid },
 		sql.NullTime{},
-		sql.NullTime{Valid: true},
 		sql.NullTime{Time: ts, Valid: true},
 	)
 	nt.Same = func(a, b sql.NullTime) bool { return a.Valid == b.Valid && a.Time.Equal(b.Time) }
 	probekit.Probe(t, nt)
+
+	ntz := nullSpec(
+		"sql.NullTime from year 1",
+		"TIMESTAMPTZ",
+		func(v sql.NullTime) bool { return v.Valid },
+		sql.NullTime{},
+		sql.NullTime{Valid: true},
+	)
+	ntz.Same = nt.Same
+	ntz.Gaps = noYearOne
+	probekit.Probe(t, ntz)
 }
 
 // An invalid Null value that still holds data is stored as NULL.

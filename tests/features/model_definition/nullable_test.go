@@ -79,7 +79,7 @@ func TestNullable(t *testing.T) {
 		})
 
 		t.Run("NULL in a plain field is an error", func(t *testing.T) {
-			_, err := ant.Raw[Profile](db, `SELECT NULL::text AS website`).First(ctx)
+			_, err := ant.Raw[Profile](db, `SELECT CAST(NULL AS CHAR(9)) AS website`).First(ctx)
 			require.Error(t, err)
 
 			require.Contains(
@@ -112,7 +112,7 @@ func TestNullable(t *testing.T) {
 		})
 
 		t.Run("NULL in a plain field read with All is an error", func(t *testing.T) {
-			_, err := ant.Raw[Profile](db, `SELECT NULL::text AS website`).All(ctx)
+			_, err := ant.Raw[Profile](db, `SELECT CAST(NULL AS CHAR(9)) AS website`).All(ctx)
 			require.Error(t, err)
 
 			require.Contains(
@@ -138,7 +138,7 @@ func TestNullable(t *testing.T) {
 		})
 
 		t.Run("non-NULL conversion failure is reported as-is", func(t *testing.T) {
-			_, err := ant.Raw[Profile](db, `SELECT 'abc'::text AS id`).First(ctx)
+			_, err := ant.Raw[Profile](db, `SELECT 'abc' AS id`).First(ctx)
 			require.Error(t, err)
 
 			require.NotContains(

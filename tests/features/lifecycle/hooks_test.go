@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -364,16 +365,38 @@ func TestObserversWithoutTracking(t *testing.T) {
 	})
 }
 
-const uniqueMembersDDL = `CREATE TABLE members (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE)`
+const uniqueMembersDDL = `CREATE TABLE unique_members (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE)`
+
+// UniqueMember is a Member whose email is unique, which an upsert needs to name.
+type UniqueMember struct {
+	Member
+}
+
+func (UniqueMember) Configure(b *ant.ModelBuilder[UniqueMember]) {
+	b.Table("unique_members")
+	b.Index(&UniqueMembers.Email).Unique()
+}
+
+// UniqueMembers is UniqueMember's probe.
+var UniqueMembers = ant.Fields[UniqueMember]()
+
+// UniqueMembersDB holds it.
+type UniqueMembersDB struct {
+	ant.Context
+	Members ant.Table[UniqueMember]
+}
 
 // Upsert offers its entity as a new row, so it runs Validate and the insert
 // hooks, whichever way the database goes.
 func TestUpsertHooks(t *testing.T) {
-	fixture.RunTrackedWith(t, uniqueMembersDDL, func(t *testing.T, db *MembersDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		fixture.Lacks(t, target, dialect.OnConflict)
+
+		db := fixture.OpenWith[UniqueMembersDB](t, target, uniqueMembersDDL, ant.WithTracking(true))
 		ctx := t.Context()
 
 		byEmail := func() *ant.Conflict {
-			return ant.OnConflict(&Members.Email).DoUpdate(ant.F(&Members.Name))
+			return ant.OnConflict(&UniqueMembers.Email).DoUpdate(ant.F(&UniqueMembers.Name))
 		}
 
 		count := func() int64 {
@@ -384,7 +407,7 @@ func TestUpsertHooks(t *testing.T) {
 		}
 
 		t.Run("an insert runs the hooks, in order", func(t *testing.T) {
-			m := &Member{Name: "Ann", Email: "ANN@X"}
+			m := &UniqueMember{Member: Member{Name: "Ann", Email: "ANN@X"}}
 			wrote, err := db.Members.Upsert(ctx, m, byEmail())
 			require.NoError(t, err)
 			require.True(t, wrote)
@@ -393,7 +416,7 @@ func TestUpsertHooks(t *testing.T) {
 		})
 
 		t.Run("an update runs them too", func(t *testing.T) {
-			m := &Member{Name: "Anna", Email: "Ann@X"}
+			m := &UniqueMember{Member: Member{Name: "Anna", Email: "Ann@X"}}
 			_, err := db.Members.Upsert(ctx, m, byEmail())
 			require.NoError(t, err)
 			require.Equal(t, []string{"before insert", "after insert"}, m.Log)
@@ -405,7 +428,7 @@ func TestUpsertHooks(t *testing.T) {
 
 		t.Run("Validate stops the write", func(t *testing.T) {
 			before := count()
-			m := &Member{Email: "nameless@x"}
+			m := &UniqueMember{Member: Member{Email: "nameless@x"}}
 
 			_, err := db.Members.Upsert(ctx, m, byEmail())
 			require.ErrorIs(t, err, errInvalid)
@@ -415,7 +438,7 @@ func TestUpsertHooks(t *testing.T) {
 
 		t.Run("an after hook's error undoes the write", func(t *testing.T) {
 			before := count()
-			m := &Member{Name: "fail after insert", Email: "fail@x"}
+			m := &UniqueMember{Member: Member{Name: "fail after insert", Email: "fail@x"}}
 
 			_, err := db.Members.Upsert(ctx, m, byEmail())
 			require.ErrorContains(t, err, "rejected")
@@ -431,7 +454,7 @@ func TestUpsertHooks(t *testing.T) {
 		})
 
 		t.Run("WithoutHooks skips them", func(t *testing.T) {
-			m := &Member{Email: "NOT LOWERED"}
+			m := &UniqueMember{Member: Member{Email: "NOT LOWERED"}}
 			_, err := db.Members.Upsert(ant.WithoutHooks(ctx), m, byEmail())
 			require.NoError(t, err)
 			require.Empty(t, m.Log)
@@ -469,7 +492,8 @@ func TestAfterHookChangesAreSaved(t *testing.T) {
 	ddl := `CREATE TABLE stories (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL,
 		slug TEXT NOT NULL, edits INT NOT NULL)`
 
-	fixture.RunTrackedWith(t, ddl, func(t *testing.T, db *StoriesDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[StoriesDB](t, target, ddl, ant.WithTracking(true))
 		ctx := t.Context()
 		stored := func(id int64) *Story {
 			t.Helper()
@@ -499,6 +523,10 @@ func TestAfterHookChangesAreSaved(t *testing.T) {
 			}},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				if c.name == "Upsert" {
+					fixture.Lacks(t, target, dialect.OnConflict)
+				}
+
 				session := ant.Session(db)
 				s := &Story{Name: "x"}
 				require.NoError(t, c.insert(session, s))

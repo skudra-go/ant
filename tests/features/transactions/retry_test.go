@@ -1,6 +1,7 @@
 package transactions
 
 import (
+	"cmp"
 	"database/sql"
 	"sync"
 	"sync/atomic"
@@ -14,7 +15,8 @@ import (
 
 // Attempts reruns a transaction that lost a serialization conflict or deadlock.
 func TestRetry(t *testing.T) {
-	fixture.RunTracked(t, func(t *testing.T, db *AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[AppDB](t, target, ant.WithTracking(true))
 		ctx := t.Context()
 
 		t.Run("conflicting transactions all finish", func(t *testing.T) {
@@ -67,7 +69,8 @@ func TestRetry(t *testing.T) {
 		})
 
 		t.Run("without Attempts a conflict is returned", func(t *testing.T) {
-			require.True(t, ant.IsRetryable(serializationFailure(t, db)))
+			fixture.TwoWriters(t, target)
+			require.True(t, ant.IsRetryable(serializationFailure(t, db, target)))
 		})
 
 		// A retried attempt starts from what was tracked before the transaction,
@@ -178,6 +181,47 @@ func TestRetry(t *testing.T) {
 			require.Same(t, before, again)
 		})
 
+		// An entity loaded before the transaction gets back, before a retry,
+		// the values it held when the failed attempt began, so an edit the
+		// attempt makes to it is made once (#149).
+		t.Run("a retry applies an edit to an entity loaded before once", func(t *testing.T) {
+			row := user("loaded-before")
+			row.Age = 100
+			require.NoError(t, db.Users.Insert(ctx, row))
+
+			session := ant.Session(db)
+			acc, err := session.Users.Find(ctx, row.ID)
+			require.NoError(t, err)
+
+			runs := 0
+			err = session.Tx(
+				ctx,
+				func(tx *AppDB) error {
+					runs++
+					acc.Age += 10
+
+					if err := tx.SaveChanges(ctx); err != nil {
+						return err
+					}
+
+					if runs == 1 {
+						return conflict{}
+					}
+
+					return nil
+				},
+				ant.Attempts(3),
+			)
+			require.NoError(t, err)
+			require.Equal(t, 2, runs)
+			require.Equal(t, 110, acc.Age)
+
+			got, err := db.Users.NoTracking().Find(ctx, row.ID)
+			require.NoError(t, err)
+			require.Equal(t, 110, got.Age, "one increment, not one per attempt")
+			require.False(t, fixture.HasChanges(t, session))
+		})
+
 		t.Run("an ordinary error is not retried", func(t *testing.T) {
 			runs := 0
 			err := db.Tx(
@@ -202,7 +246,11 @@ func (conflict) Error() string    { return "serialization failure" }
 func (conflict) SQLState() string { return "40001" }
 
 // serializationFailure forces one conflict between two transactions.
-func serializationFailure(t *testing.T, db *AppDB) error {
+//
+// PostgreSQL and SQLite fail the second writer's update. In InnoDB and SQL Server
+// a SERIALIZABLE read takes a shared lock, so the two updates wait for each other
+// until one is chosen as the deadlock victim, which is a conflict as well.
+func serializationFailure(t *testing.T, db *AppDB, target fixture.Target) error {
 	t.Helper()
 	ctx := t.Context()
 	row := user("conflict")
@@ -221,6 +269,23 @@ func serializationFailure(t *testing.T, db *AppDB) error {
 	require.NoError(t, err)
 	_, err = two.Users.NoTracking().Find(ctx, row.ID)
 	require.NoError(t, err)
+
+	if target.Name == "mysql" || target.Name == "mariadb" || target.Name == "sqlserver" {
+		results := make(chan error, 2)
+
+		for _, tx := range []*AppDB{one, two} {
+			go func() {
+				_, err := tx.Users.Where(ant.Eq(&Users.ID, row.ID)).
+					Update(ctx, ant.Set(&Users.Age, 1))
+				results <- err
+			}()
+		}
+
+		first, second := <-results, <-results
+
+		return cmp.Or(first, second)
+	}
+
 	_, err = one.Users.Where(ant.Eq(&Users.ID, row.ID)).Update(ctx, ant.Set(&Users.Age, 1))
 	require.NoError(t, err)
 	require.NoError(t, one.Commit())

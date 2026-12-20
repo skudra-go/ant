@@ -119,8 +119,12 @@ func TestProbeNamedTypes(t *testing.T) {
 
 	probekit.Probe(
 		t,
-		probekit.Ord("named uint64", "NUMERIC(20,0)", prBig(0), 5, math.MaxInt64, math.MaxUint64),
+		probekit.Ord("named uint64 within int64", "BIGINT", prBig(0), 5, math.MaxInt64),
 	)
+
+	big := probekit.Ord("named uint64", "NUMERIC(20,0)", prBig(0), 5, math.MaxInt64, math.MaxUint64)
+	big.Gaps = probekit.HighBitGaps
+	probekit.Probe(t, big)
 
 	probekit.Probe(t, probekit.Ord("named float32", "REAL", prCelsius(-40), 0, 36.6))
 
@@ -137,8 +141,9 @@ func TestProbeCustomValuers(t *testing.T) {
 	probekit.KnownHere(t)
 
 	probekit.Probe(t, probekit.Spec[probekit.PrMoney]{
-		Name: "Money (value Valuer, pointer Scanner)",
-		SQL:  "NUMERIC(12,2)",
+		Name:     "Money (value Valuer, pointer Scanner)",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
+		SQL:      "NUMERIC(12,2)",
 		Vals: []probekit.PrMoney{
 			{Cents: -100050},
 			{Cents: -1},
@@ -152,15 +157,17 @@ func TestProbeCustomValuers(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[prTemp]{
-		Name: "Temp (pointer Valuer and Scanner, non-pointer field)",
-		SQL:  "BIGINT",
-		Vals: []prTemp{{-5}, {0}, {7}},
-		Eq:   ant.Eq[prTemp],
-		In:   ant.In[prTemp],
+		Name:     "Temp (pointer Valuer and Scanner, non-pointer field)",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
+		SQL:      "BIGINT",
+		Vals:     []prTemp{{-5}, {0}, {7}},
+		Eq:       ant.Eq[prTemp],
+		In:       ant.In[prTemp],
 	})
 
 	probekit.Probe(t, probekit.Spec[probekit.PrOptional]{
 		Name:     "Optional (Valuer returns nil for zero)",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
 		SQL:      "BIGINT",
 		Nullable: true,
 		Vals:     []probekit.PrOptional{{N: 0}, {N: 1}, {N: 9}},
@@ -179,15 +186,17 @@ func TestProbeCustomValuers(t *testing.T) {
 	})
 
 	probekit.Probe(t, probekit.Spec[probekit.PrColor]{
-		Name: "Color (int enum stored by name)",
-		SQL:  "TEXT",
-		Vals: []probekit.PrColor{0, 1, 2},
-		Eq:   ant.Eq[probekit.PrColor],
-		In:   ant.In[probekit.PrColor],
+		Name:     "Color (int enum stored by name)",
+		Postgres: "a Valuer on an int stores text, and the column the Go kind gets is an integer",
+		SQL:      "TEXT",
+		Vals:     []probekit.PrColor{0, 1, 2},
+		Eq:       ant.Eq[probekit.PrColor],
+		In:       ant.In[probekit.PrColor],
 	})
 
 	probekit.Probe(t, probekit.Spec[probekit.PrTags]{
 		Name:     "Tags (slice with Valuer, nil is NULL)",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
 		SQL:      "JSONB",
 		Nullable: true,
 		Vals:     []probekit.PrTags{nil, {}, {"a"}, {"a", "b\"\\"}},
@@ -196,6 +205,7 @@ func TestProbeCustomValuers(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[prLines]{
 		Name:     "Lines (slice of structs with Valuer)",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
 		SQL:      "JSONB",
 		Nullable: true,
 		Vals:     []prLines{nil, {}, {{"a", 1}}, {{"a", 1}, {"b", 2}}},
@@ -446,7 +456,12 @@ func TestProbeJSON(t *testing.T) {
 func TestProbeUnstorableValues(t *testing.T) {
 	probekit.KnownHere(t)
 
-	check := func(t *testing.T, name string, insert func(ctx context.Context, db *probekit.PrDB[ant.JSON[any]]) error) {
+	check := func(
+		t *testing.T,
+		name string,
+		insert func(ctx context.Context, db *probekit.PrDB[ant.JSON[any]]) error,
+		postgresOnly ...string,
+	) {
 		ddl := `CREATE TABLE ` + probekit.PrTable[ant.JSON[any]](
 			"row",
 		) + ` (id BIGSERIAL PRIMARY KEY, v JSONB NOT NULL)`
@@ -456,6 +471,10 @@ func TestProbeUnstorableValues(t *testing.T) {
 
 			fixture.RunWith(t, ddl, func(t *testing.T, db *probekit.PrDB[ant.JSON[any]]) {
 				ctx := t.Context()
+
+				if len(postgresOnly) > 0 {
+					probekit.SkipUnless(t, db, postgresOnly[0], "postgres")
+				}
 
 				err := insert(ctx, db)
 				if err == nil {
@@ -478,7 +497,13 @@ func TestProbeUnstorableValues(t *testing.T) {
 	check(t, "NaN in JSON", one(math.NaN()))
 	check(t, "Inf in JSON", one(math.Inf(1)))
 	check(t, "channel in JSON", one(make(chan int)))
-	check(t, "NUL in JSON string (jsonb rejects \\u0000)", one("a\x00b"))
+
+	check(
+		t,
+		"NUL in JSON string (jsonb rejects \\u0000)",
+		one("a\x00b"),
+		"only PostgreSQL's jsonb rejects \\u0000",
+	)
 }
 
 // ---------------------------------------------------------------------------
@@ -505,6 +530,7 @@ func TestProbeThirdParty(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[uuid.NullUUID]{
 		Name:     "uuid.NullUUID",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
 		SQL:      "UUID",
 		Nullable: true,
 		Vals: []uuid.NullUUID{
@@ -532,12 +558,29 @@ func TestProbeThirdParty(t *testing.T) {
 		Name: "decimal.Decimal",
 		SQL:  "NUMERIC(40,10)",
 		Vals: []decimal.Decimal{
+			d("-0.0000000001"),
+			d("0"),
+			d("0.1"),
+			d("1.5"),
+		},
+		Same: func(a, b decimal.Decimal) bool { return a.Equal(b) },
+		Eq:   ant.Eq[decimal.Decimal],
+		In:   ant.In[decimal.Decimal],
+	})
+
+	probekit.Probe(t, probekit.Spec[decimal.Decimal]{
+		Name: "decimal.Decimal beyond 15 digits",
+		SQL:  "NUMERIC(40,10)",
+		Vals: []decimal.Decimal{
 			d("-12345678901234567890.0123456789"),
 			d("-0.0000000001"),
 			d("0"),
 			d("0.1"),
 			d("1.5"),
 			d("99999999999999999999.9999999999"),
+		},
+		Gaps: map[string]string{
+			"sqlite": "SQLite keeps a decimal as a REAL, so ant refuses one with more than 15 digits",
 		},
 		Same: func(a, b decimal.Decimal) bool { return a.Equal(b) },
 		Eq:   ant.Eq[decimal.Decimal],
@@ -546,6 +589,7 @@ func TestProbeThirdParty(t *testing.T) {
 
 	probekit.Probe(t, probekit.Spec[decimal.NullDecimal]{
 		Name:     "decimal.NullDecimal",
+		Postgres: "a Valuer with no declared column type has none off PostgreSQL",
 		SQL:      "NUMERIC(20,4)",
 		Nullable: true,
 		Vals: []decimal.NullDecimal{
@@ -603,7 +647,8 @@ type prMoodDB struct {
 func TestProbeNativeEnum(t *testing.T) {
 	probekit.KnownHere(t)
 
-	fixture.RunWith(t, prEnumDDL, func(t *testing.T, db *prMoodDB) {
+	fixture.Postgres(t, "native enums are PostgreSQL's", func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[prMoodDB](t, target, prEnumDDL)
 		ctx := t.Context()
 		f := ant.Fields[prMood]()
 		ok := prStatus("ok")

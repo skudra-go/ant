@@ -70,9 +70,16 @@ type Interceptor interface {
 // Observed runs statements through interceptors.
 type Observed struct {
 	Executor
+	Config
+}
+
+// Config says how a context's statements run and how their rows are read.
+type Config struct {
 	Interceptors []Interceptor
 	Replica      bool
-	Detailed     bool
+	Detailed     bool // put the SQL in an error's message
+	LateErrors   bool // dialect.Syntax.LateErrors
+	SwapsGUIDs   bool // dialect.Syntax.SwapsGUIDs
 }
 
 // Error is a failed statement. Its message is the driver's own, unless Detailed
@@ -117,7 +124,7 @@ func (e *Error) Unwrap() error { return e.Err }
 // Plain runs statements with no interceptors, and records which one failed.
 type Plain struct {
 	Executor
-	Detailed bool
+	Config
 }
 
 // ExecContext implements Executor.
@@ -137,16 +144,22 @@ func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (Ro
 		return nil, &Error{query, err, p.Detailed}
 	}
 
+	// Keeping the statement costs each query an allocation, so a database that
+	// reports a failure when the statement is sent goes without.
+	if p.LateErrors || p.SwapsGUIDs || p.Detailed {
+		return p.named(rows, query), nil
+	}
+
 	return rows, nil
 }
 
 // Wrap returns e with error context, and interceptors if there are any.
-func Wrap(e Executor, interceptors []Interceptor, replica, detailed bool) Executor {
-	if len(interceptors) == 0 {
-		return &Plain{e, detailed}
+func Wrap(e Executor, c Config) Executor {
+	if len(c.Interceptors) == 0 {
+		return &Plain{e, c}
 	}
 
-	return &Observed{e, interceptors, replica, detailed}
+	return &Observed{e, c}
 }
 
 // Observe reports a statement whose operation does not run through an
@@ -166,7 +179,7 @@ func Observe(
 		return nil
 	}
 
-	o := &Observed{Interceptors: interceptors, Detailed: detailed}
+	o := &Observed{Config: Config{Interceptors: interceptors, Detailed: detailed}}
 	s := &Statement{SQL: text}
 
 	ctx, start, emit, err := o.before(ctx, s)
@@ -267,10 +280,12 @@ func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) 
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
-	return &observedRows{
+	observed := &observedRows{
 		Rows:   rows,
 		finish: func(err error) { emit(err, answered) },
-	}, nil
+	}
+
+	return o.named(observed, s.SQL), nil
 }
 
 // observedRows finalizes the interceptor outcome when the rows finish. A
