@@ -77,13 +77,17 @@ func TestNetipBindsAsTextOnPlainDialects(t *testing.T) {
 		addr,
 		dialect.Arg(postgres.Dialect, sql.Null[netip.Addr]{V: addr, Valid: true}),
 	)
+
 	require.Nil(t, dialect.Arg(postgres.Dialect, sql.Null[netip.Addr]{}))
+
 	require.Equal(
 		t,
 		prefix,
 		dialect.Arg(postgres.Dialect, sql.Null[netip.Prefix]{V: prefix, Valid: true}),
 	)
+
 	require.Nil(t, dialect.Arg(postgres.Dialect, sql.Null[netip.Prefix]{}))
+
 	require.Nil(
 		t,
 		dialect.Arg(postgres.Dialect, sql.Null[*netip.Addr]{V: nil, Valid: true}),
