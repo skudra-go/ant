@@ -78,7 +78,7 @@ Database tests run in parallel, eight at a time per package (`PARALLEL=8`). Each
 
 ## Releases
 
-A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub release and asks the module proxy for the version. The nested modules are released with tags of their own, `contrib/otel/vX.Y.Z`, `tools/antvet/vX.Y.Z` and `tools/antfmt/vX.Y.Z`. A program that adds `contrib/otel` ignores its `replace` directive, so the ant it requires must be a release:
+A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub release, unless the tag came from publishing one on GitHub, and asks the module proxy for the version. The nested modules are released with tags of their own, `contrib/otel/vX.Y.Z`, `tools/antvet/vX.Y.Z` and `tools/antfmt/vX.Y.Z`. A program that adds `contrib/otel` ignores its `replace` directive, so the ant it requires must be a release:
 
 1. Tag and push ant's `vX.Y.Z`.
 2. In a pull request, set the `github.com/skudra-go/ant` require of `contrib/otel/go.mod` to `vX.Y.Z` (the `replace` stays, for working in this repository), and run its tests.

@@ -17,13 +17,19 @@ jobs:
       - uses: actions/checkout@v7
 
       # A draft, so the notes can be edited before publishing. A tag with a
-      # suffix, such as v1.2.0-rc.1, is marked as a pre-release.
+      # suffix, such as v1.2.0-rc.1, is marked as a pre-release. Publishing a
+      # release on GitHub creates its tag, which runs this too: then the
+      # release exists already, and a second one would be a duplicate.
       - name: Draft the release
         if: ${{ !contains(github.ref_name, '/') }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          if gh release view "$TAG" --json tagName > /dev/null 2>&1; then
+            echo "The release $TAG exists already, so there is nothing to draft."
+            exit 0
+          fi
           flags=(--draft --generate-notes --verify-tag --title "$TAG")
           if [[ "$TAG" == *-* ]]; then
             flags+=(--prerelease)
