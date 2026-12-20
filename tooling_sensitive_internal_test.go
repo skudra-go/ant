@@ -18,14 +18,28 @@ func TestReadsFindsAColumnAnywhere(t *testing.T) {
 	isNull := func(e qb.Expr) qb.Cond { return qb.IsNull{Left: e} }
 
 	for name, around := range map[string]func(e qb.Expr) any{
-		"itself":             func(e qb.Expr) any { return e },
-		"an argument":        func(e qb.Expr) any { return qb.Func{Name: "LOWER", Args: []qb.Expr{plain, e}} },
-		"a FILTER":           func(e qb.Expr) any { return qb.Func{Name: "COUNT", Filter: []qb.Cond{isNull(plain), isNull(e)}} },
-		"raw SQL":            func(e qb.Expr) any { return qb.Fragment{SQL: "? || ?", Args: []qb.Expr{plain, e}} },
-		"the left of a sum":  func(e qb.Expr) any { return qb.Binary{Left: e, Op: "+", Right: plain} },
-		"the right of a sum": func(e qb.Expr) any { return qb.Binary{Left: plain, Op: "+", Right: e} },
-		"a WHEN":             func(e qb.Expr) any { return qb.Case{Whens: []qb.When{{If: isNull(plain), Then: plain}, {If: isNull(e), Then: plain}}} },
-		"a THEN":             func(e qb.Expr) any { return qb.Case{Whens: []qb.When{{If: isNull(plain), Then: e}}} },
+		"itself": func(e qb.Expr) any { return e },
+		"an argument": func(e qb.Expr) any {
+			return qb.Func{Name: "LOWER", Args: []qb.Expr{plain, e}}
+		},
+		"a FILTER": func(e qb.Expr) any {
+			return qb.Func{Name: "COUNT", Filter: []qb.Cond{isNull(plain), isNull(e)}}
+		},
+		"raw SQL": func(e qb.Expr) any {
+			return qb.Fragment{SQL: "? || ?", Args: []qb.Expr{plain, e}}
+		},
+		"the left of a sum": func(e qb.Expr) any {
+			return qb.Binary{Left: e, Op: "+", Right: plain}
+		},
+		"the right of a sum": func(e qb.Expr) any {
+			return qb.Binary{Left: plain, Op: "+", Right: e}
+		},
+		"a WHEN": func(e qb.Expr) any {
+			return qb.Case{Whens: []qb.When{{If: isNull(plain), Then: plain}, {If: isNull(e), Then: plain}}}
+		},
+		"a THEN": func(e qb.Expr) any {
+			return qb.Case{Whens: []qb.When{{If: isNull(plain), Then: e}}}
+		},
 		"an ELSE":            func(e qb.Expr) any { return qb.Case{Else: e} },
 		"a collation":        func(e qb.Expr) any { return qb.Collate{Value: e} },
 		"a cast":             func(e qb.Expr) any { return qb.Cast{Value: e, Type: "text"} },
@@ -39,18 +53,29 @@ func TestReadsFindsAColumnAnywhere(t *testing.T) {
 		"IN":                 func(e qb.Expr) any { return qb.In{Left: e} },
 		"BETWEEN":            func(e qb.Expr) any { return qb.Between{Left: e} },
 		"IS NULL":            func(e qb.Expr) any { return isNull(e) },
-		"AND":                func(e qb.Expr) any { return qb.And{Children: []qb.Cond{isNull(plain), isNull(e)}} },
-		"OR":                 func(e qb.Expr) any { return qb.Or{Children: []qb.Cond{isNull(plain), isNull(e)}} },
-		"NOT":                func(e qb.Expr) any { return qb.Not{Child: isNull(e)} },
+		"AND": func(e qb.Expr) any {
+			return qb.And{Children: []qb.Cond{isNull(plain), isNull(e)}}
+		},
+		"OR": func(e qb.Expr) any {
+			return qb.Or{Children: []qb.Cond{isNull(plain), isNull(e)}}
+		},
+		"NOT": func(e qb.Expr) any { return qb.Not{Child: isNull(e)} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.True(t, reads(around(secret), is))
 			require.False(t, reads(around(plain), is))
 
 			// However deep it is.
-			deep := qb.Case{Whens: []qb.When{{If: qb.Not{Child: isNull(qb.Func{
-				Args: []qb.Expr{qb.Cast{Value: secret}},
-			})}, Then: plain}}}
+			deep := qb.Case{
+				Whens: []qb.When{{
+					If: qb.Not{
+						Child: isNull(qb.Func{
+							Args: []qb.Expr{qb.Cast{Value: secret}},
+						}),
+					},
+					Then: plain,
+				}},
+			}
 			require.True(t, reads(around(deep), is))
 		})
 	}

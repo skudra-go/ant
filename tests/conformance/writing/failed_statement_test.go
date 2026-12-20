@@ -163,115 +163,165 @@ func TestAFailedStatementUndoesTheWrite(t *testing.T) {
 			prepare func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error
 			needs   dialect.Feature
 		}{
-			{name: "SaveChanges of a graph", prepare: func(t *testing.T, s *AlbumDB, _ *Album, labels []*Label) func() error {
-				album, err := s.Albums.Include(&Albums.Tracks).
-					Include(&Albums.Labels).
-					Where(ant.Eq(&Albums.Name, "first")).
-					First(ctx)
-				require.NoError(t, err)
-				other, err := s.Albums.Where(ant.Eq(&Albums.Name, "second")).First(ctx)
-				require.NoError(t, err)
+			{
+				name: "SaveChanges of a graph",
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, labels []*Label) func() error {
+					album, err := s.Albums.Include(&Albums.Tracks).
+						Include(&Albums.Labels).
+						Where(ant.Eq(&Albums.Name, "first")).
+						First(ctx)
+					require.NoError(t, err)
+					other, err := s.Albums.Where(ant.Eq(&Albums.Name, "second")).First(ctx)
+					require.NoError(t, err)
 
-				album.Plays = 7
-				album.Tracks[0].Title = "renamed"
-				album.Tracks = append(album.Tracks, Track{Title: "new"}, Track{Title: "newer"})
-				album.Labels = []Label{*labels[2], {Name: "made"}}
-				require.NoError(t, ant.Remove(ctx, s, other))
+					album.Plays = 7
+					album.Tracks[0].Title = "renamed"
+					album.Tracks = append(album.Tracks, Track{Title: "new"}, Track{Title: "newer"})
+					album.Labels = []Label{*labels[2], {Name: "made"}}
 
-				return func() error { return s.SaveChanges(ctx) }
-			}},
-			{name: "Insert of a graph", prepare: func(t *testing.T, s *AlbumDB, _ *Album, labels []*Label) func() error {
-				album := &Album{
-					Name:   "third",
-					Tracks: []Track{{Title: "a"}, {Title: "b"}},
-					Labels: []Label{*labels[0], {Name: "made"}},
-				}
+					require.NoError(t, ant.Remove(ctx, s, other))
 
-				return func() error { return s.Albums.Insert(ctx, album) }
-			}},
-			{name: "Insert of one row", prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
-				album := &Album{Name: "third"}
-
-				return func() error {
-					if err := s.Albums.Insert(ctx, album); err != nil {
-						return err
+					return func() error { return s.SaveChanges(ctx) }
+				},
+			},
+			{
+				name: "Insert of a graph",
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, labels []*Label) func() error {
+					album := &Album{
+						Name:   "third",
+						Tracks: []Track{{Title: "a"}, {Title: "b"}},
+						Labels: []Label{*labels[0], {Name: "made"}},
 					}
 
-					require.Equal(t, 3, album.Place)
-					require.Equal(t, "new", album.Shelf)
+					return func() error { return s.Albums.Insert(ctx, album) }
+				},
+			},
+			{
+				name: "Insert of one row",
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
+					album := &Album{Name: "third"}
 
-					return nil
-				}
-			}},
-			{name: "SaveChanges of one row", prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
-				album, err := s.Albums.Where(ant.Eq(&Albums.Name, "first")).First(ctx)
-				require.NoError(t, err)
+					return func() error {
+						if err := s.Albums.Insert(ctx, album); err != nil {
+							return err
+						}
 
-				album.Plays = 6
+						require.Equal(t, 3, album.Place)
+						require.Equal(t, "new", album.Shelf)
 
-				return func() error { return s.SaveChanges(ctx) }
-			}},
-			{name: "InsertMany", prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
-				albums := []*Album{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+						return nil
+					}
+				},
+			},
+			{
+				name: "SaveChanges of one row",
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
+					album, err := s.Albums.Where(ant.Eq(&Albums.Name, "first")).First(ctx)
+					require.NoError(t, err)
 
-				return func() error {
-					_, err := s.Albums.InsertMany(ctx, albums, ant.BatchSize(2))
+					album.Plays = 6
 
-					return err
-				}
-			}},
-			{name: "UpdateMany", prepare: func(t *testing.T, s *AlbumDB, album *Album, _ []*Label) func() error {
-				other, err := s.Albums.NoTracking().Where(ant.Eq(&Albums.Name, "second")).First(ctx)
-				require.NoError(t, err)
+					return func() error { return s.SaveChanges(ctx) }
+				},
+			},
+			{
+				name: "InsertMany",
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
+					albums := []*Album{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 
-				albums := []*Album{
-					{ID: album.ID, Name: "first", Plays: 8},
-					{ID: other.ID, Name: "second", Plays: 9},
-				}
+					return func() error {
+						_, err := s.Albums.InsertMany(ctx, albums, ant.BatchSize(2))
 
-				return func() error {
-					_, err := s.Albums.UpdateMany(ctx, albums, ant.F(&Albums.Plays))
+						return err
+					}
+				},
+			},
+			{
+				name: "UpdateMany",
+				prepare: func(t *testing.T, s *AlbumDB, album *Album, _ []*Label) func() error {
+					other, err := s.Albums.NoTracking().Where(ant.Eq(&Albums.Name, "second")).First(ctx)
+					require.NoError(t, err)
 
-					return err
-				}
-			}},
-			{name: "Upsert of a row there is", needs: dialect.OnConflict, prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
-				album := &Album{Name: "first", Plays: 5}
+					albums := []*Album{
+						{ID: album.ID, Name: "first", Plays: 8},
+						{ID: other.ID, Name: "second", Plays: 9},
+					}
 
-				return func() error {
-					_, err := s.Albums.Upsert(ctx, album, onName.DoUpdate(ant.F(&Albums.Plays)))
+					return func() error {
+						_, err := s.Albums.UpdateMany(ctx, albums, ant.F(&Albums.Plays))
 
-					return err
-				}
-			}},
-			{name: "Upsert of a new row", needs: dialect.OnConflict, prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
-				album := &Album{Name: "third", Plays: 5}
+						return err
+					}
+				},
+			},
+			{
+				name:  "Upsert of a row there is",
+				needs: dialect.OnConflict,
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
+					album := &Album{Name: "first", Plays: 5}
 
-				return func() error {
-					_, err := s.Albums.Upsert(ctx, album, onName)
+					return func() error {
+						_, err := s.Albums.Upsert(ctx, album, onName.DoUpdate(ant.F(&Albums.Plays)))
 
-					return err
-				}
-			}},
-			{name: "FirstOrCreate", prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
-				return func() error {
-					_, _, err := s.Albums.FirstOrCreate(ctx, &Album{Name: "third"}, ant.Eq(&Albums.Name, "third"))
+						return err
+					}
+				},
+			},
+			{
+				name:  "Upsert of a new row",
+				needs: dialect.OnConflict,
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
+					album := &Album{Name: "third", Plays: 5}
 
-					return err
-				}
-			}},
-			{name: "Link", prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
-				return func() error { return ant.Link(ctx, s, album, &Albums.Labels, labels...) }
-			}},
-			{name: "Unlink", prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
-				return func() error { return ant.Unlink(ctx, s, album, &Albums.Labels, labels[0]) }
-			}},
-			{name: "SyncLinks", prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
-				return func() error { return ant.SyncLinks(ctx, s, album, &Albums.Labels, labels[1], labels[2]) }
-			}},
-			{name: "Toggle", prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
-				return func() error { return ant.Toggle(ctx, s, album, &Albums.Labels, labels...) }
-			}},
+					return func() error {
+						_, err := s.Albums.Upsert(ctx, album, onName)
+
+						return err
+					}
+				},
+			},
+			{
+				name: "FirstOrCreate",
+				prepare: func(t *testing.T, s *AlbumDB, _ *Album, _ []*Label) func() error {
+					return func() error {
+						_, _, err := s.Albums.FirstOrCreate(ctx, &Album{Name: "third"}, ant.Eq(&Albums.Name, "third"))
+
+						return err
+					}
+				},
+			},
+			{
+				name: "Link",
+				prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
+					return func() error {
+						return ant.Link(ctx, s, album, &Albums.Labels, labels...)
+					}
+				},
+			},
+			{
+				name: "Unlink",
+				prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
+					return func() error {
+						return ant.Unlink(ctx, s, album, &Albums.Labels, labels[0])
+					}
+				},
+			},
+			{
+				name: "SyncLinks",
+				prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
+					return func() error {
+						return ant.SyncLinks(ctx, s, album, &Albums.Labels, labels[1], labels[2])
+					}
+				},
+			},
+			{
+				name: "Toggle",
+				prepare: func(t *testing.T, s *AlbumDB, album *Album, labels []*Label) func() error {
+					return func() error {
+						return ant.Toggle(ctx, s, album, &Albums.Labels, labels...)
+					}
+				},
+			},
 		} {
 			t.Run(w.name, func(t *testing.T) {
 				if w.needs != "" && !fixture.Has(target, w.needs) {

@@ -127,7 +127,13 @@ func TestMultiJoinSteps(t *testing.T) {
 		ann, bob := &Writer{Name: "Ann"}, &Writer{Name: "Bob"}
 		require.NoError(t, db.Writers.Insert(ctx, ann, bob))
 
-		first, second := &Entry{WriterID: ann.ID, Title: "Go"}, &Entry{WriterID: bob.ID, Title: "SQL"}
+		first, second := &Entry{
+			WriterID: ann.ID,
+			Title:    "Go",
+		}, &Entry{
+			WriterID: bob.ID,
+			Title:    "SQL",
+		}
 		require.NoError(t, db.Entries.Insert(ctx, first, second))
 
 		a := &Comment{EntryID: first.ID, Text: "a"}
@@ -283,13 +289,24 @@ func TestMultiJoinSteps(t *testing.T) {
 			plain := entries.Join(&Entries.Writer)
 			wide := plain.JoinMany(&Comments.Likes)
 
-			require.ElementsMatch(t, []Tally{{"Ann", 2}, {"Bob", 1}}, tally(plain.GroupBy(&Writers.Name)))
+			require.ElementsMatch(
+				t,
+				[]Tally{{"Ann", 2}, {"Bob", 1}},
+				tally(plain.GroupBy(&Writers.Name)),
+			)
+
 			require.ElementsMatch(
 				t,
 				[]Tally{{"Ann", 2}, {"Bob", 1}},
 				tally(plain.GroupByExpr(ant.Col(&Writers.Name))),
 			)
-			require.ElementsMatch(t, []Tally{{"Ann", 2}, {"Bob", 1}}, tally(wide.GroupBy(&Writers.Name)))
+
+			require.ElementsMatch(
+				t,
+				[]Tally{{"Ann", 2}, {"Bob", 1}},
+				tally(wide.GroupBy(&Writers.Name)),
+			)
+
 			require.ElementsMatch(
 				t,
 				[]Tally{{"Ann", 2}, {"Bob", 1}},

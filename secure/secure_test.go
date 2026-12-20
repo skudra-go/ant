@@ -281,6 +281,7 @@ func TestScanRefusesWhatItDidNotSeal(t *testing.T) {
 // With no keys, nothing is written in the clear, and nothing is read.
 func TestNoKeys(t *testing.T) {
 	was := keyring.Swap(nil)
+
 	t.Cleanup(func() { keyring.Store(was) })
 
 	if out, err := New("secret").Value(); out != nil || !errors.Is(err, ErrNoKeys) {

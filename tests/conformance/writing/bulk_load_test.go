@@ -59,8 +59,19 @@ func TestCopyStoresWhatInsertStores(t *testing.T) {
 
 		rows := func() []*Parcel {
 			return []*Parcel{
-				{Label: "a", Tags: ant.JSON[[]string]{V: []string{"x"}}, At: at, Local: at, Maybe: &at},
-				{Label: "b", Extra: &ant.JSON[map[string]int]{V: map[string]int{"n": 1}}, At: at, Local: at},
+				{
+					Label: "a",
+					Tags:  ant.JSON[[]string]{V: []string{"x"}},
+					At:    at,
+					Local: at,
+					Maybe: &at,
+				},
+				{
+					Label: "b",
+					Extra: &ant.JSON[map[string]int]{V: map[string]int{"n": 1}},
+					At:    at,
+					Local: at,
+				},
 			}
 		}
 
