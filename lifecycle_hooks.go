@@ -23,10 +23,13 @@ import (
 // ant.InTx(ctx, db), with db in no transaction, unbinds it for a write that must
 // stay. A write of one row with no After hook opens no transaction, so its
 // Before hooks get the ctx as it came. Upsert runs the insert hooks whichever
-// way the database goes. Bulk Update and Delete, InsertMany, UpdateMany, Merge,
-// and Raw load no entities and do not run them.
+// way the database goes. Bulk Update and Delete, Merge, and Raw load no entities
+// and do not run them. InsertMany and UpdateMany run Validate and no other.
 type (
-	// Validator checks an entity before Insert, Upsert, or SaveChanges writes it.
+	// Validator checks an entity before Insert, Upsert, SaveChanges, InsertMany,
+	// or UpdateMany writes it, once the rules of its fields have passed. The bulk
+	// two check every entity before they send anything, so ctx is bound to a
+	// transaction only if the call was made in one.
 	Validator interface {
 		Validate(ctx context.Context) error
 	}
@@ -72,9 +75,27 @@ type (
 // skipHooks is the context key of WithoutHooks.
 type skipHooks struct{}
 
-// WithoutHooks skips model hooks for writes made with ctx.
+// WithoutHooks skips model hooks for writes made with ctx, and validation with
+// them. WithoutValidation skips validation only.
 func WithoutHooks(ctx context.Context) context.Context {
 	return context.WithValue(ctx, skipHooks{}, true)
+}
+
+// skipValidation is the context key of WithoutValidation.
+type skipValidation struct{}
+
+// WithoutValidation skips the rules of ModelBuilder.Validate and the model's
+// Validate method for writes made with ctx, and runs its other hooks. It suits a
+// backfill of rows the rules would refuse, or an UpdateMany of entities that hold
+// only their key and the columns to write, which a Validate method that reads
+// other fields would judge wrongly.
+func WithoutValidation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipValidation{}, true)
+}
+
+// validates reports whether writes made with ctx check what they store.
+func validates(ctx context.Context) bool {
+	return ctx.Value(skipHooks{}) == nil && ctx.Value(skipValidation{}) == nil
 }
 
 // hookKinds records which hooks a model has, so that models with none pay nothing.
@@ -125,7 +146,7 @@ func (n *node) hook(ctx context.Context, run func(any) error) error {
 
 // checkRules runs the model's field rules in a hook.
 func (n *node) checkRules(ctx context.Context) error {
-	if ctx.Value(skipHooks{}) != nil {
+	if !validates(ctx) {
 		return nil
 	}
 
@@ -136,45 +157,60 @@ func (n *node) checkRules(ctx context.Context) error {
 // *ValidationError per failing field, joined. insert leaves a zero default
 // field to the database, so the value the database will store is not checked.
 func checkRules(model *meta.Model, entity unsafe.Pointer, insert bool) error {
+	return checkFields(model, entity, insert, model.Rules, model.Writable())
+}
+
+// checkFields is checkRules for some of the model's rules, and for the integer
+// widths of some of its fields.
+func checkFields(
+	model *meta.Model,
+	entity unsafe.Pointer,
+	insert bool,
+	rules []meta.Rule,
+	fields []*meta.Field,
+) error {
 	var failures []error
 
-	for _, rule := range model.Rules {
+	for _, rule := range rules {
 		if insert && rule.Field.Default && rule.Field.Value(entity).IsZero() {
 			continue
 		}
 
-		if err := rule.Check(entity); err != nil {
-			failures = append(failures, &ValidationError{
-				Model: model.Type.Name(),
-				Field: rule.Field.JSON,
-				Err:   err,
-			})
+		if err := rule.Check(unsafe.Add(entity, rule.Field.Offset)); err != nil {
+			failures = append(failures, ruleError(model, rule, err))
 		}
 	}
 
-	if err := checkIntegerRanges(model, entity); err != nil {
+	if err := checkIntegerRanges(model, entity, fields); err != nil {
 		failures = append(failures, err)
 	}
 
 	return errors.Join(failures...)
 }
 
-func (n *node) beforeInsert(ctx context.Context) error {
+// validate runs the model's field rules, and then its Validate method.
+func (n *node) validate(ctx context.Context) error {
+	if !validates(ctx) {
+		return nil
+	}
+
 	if err := n.checkRules(ctx); err != nil {
 		return err
 	}
 
-	h := hooksOf(n.model)
-	if h.validate {
-		if err := n.hook(
-			ctx,
-			func(e any) error { return e.(Validator).Validate(ctx) },
-		); err != nil {
-			return err
-		}
+	if hooksOf(n.model).validate {
+		return n.hook(ctx, func(e any) error { return e.(Validator).Validate(ctx) })
 	}
 
-	if h.beforeInsert {
+	return nil
+}
+
+func (n *node) beforeInsert(ctx context.Context) error {
+	if err := n.validate(ctx); err != nil {
+		return err
+	}
+
+	if hooksOf(n.model).beforeInsert {
 		return n.hook(ctx, func(e any) error { return e.(BeforeInserter).BeforeInsert(ctx) })
 	}
 
@@ -204,21 +240,11 @@ func (n *node) after(ctx context.Context, run func(any) error) error {
 }
 
 func (n *node) beforeUpdate(ctx context.Context) error {
-	if err := n.checkRules(ctx); err != nil {
+	if err := n.validate(ctx); err != nil {
 		return err
 	}
 
-	h := hooksOf(n.model)
-	if h.validate {
-		if err := n.hook(
-			ctx,
-			func(e any) error { return e.(Validator).Validate(ctx) },
-		); err != nil {
-			return err
-		}
-	}
-
-	if h.beforeUpdate {
+	if hooksOf(n.model).beforeUpdate {
 		return n.hook(ctx, func(e any) error { return e.(BeforeUpdater).BeforeUpdate(ctx) })
 	}
 

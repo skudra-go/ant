@@ -182,6 +182,12 @@ func (m *Merger[T]) Exec(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 
+	for _, a := range stmt.Actions {
+		if err := validateSet(ctx, model, a.Set); err != nil {
+			return 0, err
+		}
+	}
+
 	now := m.table.state.settings.timestamp()
 
 	stmt.Actions, err = maintained(model, filteredMatches(model, stmt.Actions, now), now)
@@ -216,8 +222,8 @@ func filteredMatches(model *meta.Model, actions []qb.MergeAction, now time.Time)
 
 		a.If = slices.Clip(a.If)
 
-		for _, f := range model.Filters {
-			a.If = append(a.If, qb.Lazy{Build: f.Build})
+		for at, f := range model.Filters {
+			a.If = append(a.If, qb.Lazy{Build: f.Build, Key: &model.Filters[at]})
 		}
 
 		if soft := model.SoftDelete; soft != nil && a.Delete {
@@ -350,7 +356,9 @@ type BulkRows struct {
 
 // PrepareBulk fills what Insert fills in Go, such as timestamps and generated
 // keys, and returns the values to load. Keys from the database are left to it, and
-// do not come back. Hooks do not run.
+// do not come back. Hooks do not run, and the rows are not checked against the
+// model's rules: ant.WithoutValidation has nothing to skip here, and Query.Check
+// audits the rows once they are stored.
 func PrepareBulk[T any](h Handle, entities []*T) (*BulkRows, error) {
 	s, model, err := handleModel[T](h)
 	if err != nil {

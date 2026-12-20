@@ -71,7 +71,7 @@ func TestConformanceProjectionReadsNullAsZero(t *testing.T) {
 				app.Users.LeftJoinMany(&fixture.Users.Posts).GroupBy(&fixture.Users.Name),
 				ant.Into(&T.Name, &fixture.Users.Name),
 				ant.IntoExpr(&T.Newest, ant.Max(&fixture.Posts.ID)),
-				ant.IntoExpr(&T.Count, ant.CountOf(&fixture.Posts.ID)),
+				ant.IntoExpr(&T.Count, ant.CountNonNull(&fixture.Posts.ID)),
 			).
 				All(ctx)
 			require.NoError(t, err)

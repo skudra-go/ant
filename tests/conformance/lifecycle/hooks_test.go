@@ -136,7 +136,7 @@ func TestConformanceBeforeHookRunsInItsWritesTransaction(t *testing.T) {
 					)
 				}
 
-				_, err := db.Signups.Unfiltered().Delete(ctx)
+				_, err := db.Signups.AllRows().Delete(ctx)
 				require.NoError(t, err)
 
 				require.ErrorIs(t, write(&Gizmo{Name: name, root: db}), errGizmo)

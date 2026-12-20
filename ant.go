@@ -83,6 +83,7 @@ type state struct {
 	observed  *observers
 	self      any
 	tx        *txState        // nil outside a transaction
+	owner     bool            // Close closes the pool: the context is from Open or Wrap
 	streams   *streams        // the Each loops on a transaction's or UseConn's connection
 	begun     *savepointState // the savepoint of a context from Begin inside a transaction
 	lastWrite *atomic.Int64   // when this session last wrote, for sticky reads
@@ -252,13 +253,21 @@ func wrap[DB any](
 		return nil, err
 	}
 
-	return bindState[DB](s)
+	db, err := bindState[DB](s)
+	if err != nil {
+		return nil, err
+	}
+
+	s.owner = true
+
+	return db, nil
 }
 
-// bindState makes a new DB around s.
+// bindState makes a new DB around s. It owns no pool: wrap says so of the one
+// context that does, and the rest start as copies of its state.
 func bindState[DB any](s *state) (*DB, error) {
 	db := new(DB)
-	s.self = db
+	s.self, s.owner = db, false
 
 	any(db).(Handle).context().state = s
 
@@ -348,10 +357,15 @@ func bindTables(db any, s *state) error {
 	return eachTable(db, func(table any) error { return table.(tableBinder).bind(s) })
 }
 
-// Close closes the underlying connection pool, for every context that shares
-// it.
+// Close closes the connection pool, and those of its replicas, when the context
+// came from Open or Wrap. On a context made from another, by Session, Begin, Tx,
+// UseTx, UseConn or Diagnose, it does nothing and returns nil: the pool is the
+// first context's, and every other request is using it. So a deferred Close of a
+// session is harmless, and it does not end a transaction, which Commit and
+// Rollback do. Replicas given to a session by its own options are for the caller
+// to close.
 func (c *Context) Close() error {
-	if c.state == nil {
+	if c.state == nil || !c.state.owner {
 		return nil
 	}
 
