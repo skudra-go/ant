@@ -285,31 +285,45 @@ func state(err error) string {
 }
 
 func mattnErrorCode(err error) (int, error) {
-	for err != nil {
-		value := reflect.Indirect(reflect.ValueOf(err))
-		if value.IsValid() && value.Kind() == reflect.Struct &&
-			value.Type().
-				PkgPath() ==
-				"github.com/mattn/go-sqlite3" && value.Type().Name() == "Error" {
-			if code := value.FieldByName("ExtendedCode"); code.CanInt() {
-				return int(code.Int()), err
-			}
+	if err == nil {
+		return 0, nil
+	}
+
+	if code, ok := mattnExtendedCode(err); ok {
+		return code, err
+	}
+
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return mattnErrorCode(errors.Unwrap(err))
+	}
+
+	for _, inner := range joined.Unwrap() {
+		if code, source := mattnErrorCode(inner); source != nil {
+			return code, source
 		}
-
-		if joined, ok := err.(interface{ Unwrap() []error }); ok {
-			for _, inner := range joined.Unwrap() {
-				if code, source := mattnErrorCode(inner); source != nil {
-					return code, source
-				}
-			}
-
-			break
-		}
-
-		err = errors.Unwrap(err)
 	}
 
 	return 0, nil
+}
+
+func mattnExtendedCode(err error) (int, bool) {
+	value := reflect.Indirect(reflect.ValueOf(err))
+	if value.Kind() != reflect.Struct {
+		return 0, false
+	}
+
+	typ := value.Type()
+	if typ.Name() != "Error" || typ.PkgPath() != "github.com/mattn/go-sqlite3" {
+		return 0, false
+	}
+
+	code := value.FieldByName("ExtendedCode")
+	if !code.CanInt() {
+		return 0, false
+	}
+
+	return int(code.Int()), true
 }
 
 func stateOfCode(code int, err error) string {
