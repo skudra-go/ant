@@ -285,7 +285,8 @@ func bindState[DB any](s *state) (*DB, error) {
 //
 // A session takes its other settings from db, and options change them for the
 // session. Interceptors, a logger and replicas it is given add to db's, for every
-// statement the session runs, in a transaction or not.
+// statement the session runs, in a transaction or not. On a context from Diagnose,
+// which anttest.Isolate returns, each session is a scope of its own.
 func Session[DB any](db *DB, options ...Option) *DB {
 	h := any(db).(Handle)
 
@@ -305,6 +306,7 @@ func Session[DB any](db *DB, options ...Option) *DB {
 	// its other sessions: clipped, an append makes a list of the session's own.
 	s.settings.interceptors = slices.Clip(s.settings.interceptors)
 	s.settings.replicas = slices.Clip(s.settings.replicas)
+	s.settings.freshScopes()
 
 	for _, option := range options {
 		option(&s.settings)
