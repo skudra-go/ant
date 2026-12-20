@@ -30,7 +30,7 @@ type rangeWidthSmallintDB struct {
 }
 
 const rangeWidthSmallintDDL = `CREATE TABLE IF NOT EXISTS range_width_smallint (
-	id     bigint PRIMARY KEY,
+	id     bigserial PRIMARY KEY,
 	credit smallint NOT NULL
 )`
 
@@ -53,7 +53,7 @@ type rangeWidthIntegerDB struct {
 }
 
 const rangeWidthIntegerDDL = `CREATE TABLE IF NOT EXISTS range_width_integer (
-	id     bigint PRIMARY KEY,
+	id     bigserial PRIMARY KEY,
 	credit integer NOT NULL
 )`
 
@@ -66,7 +66,7 @@ func TestIntegerOverflowIsInvalid(t *testing.T) {
 		ctx := t.Context()
 
 		// The reproduction: 100000 into smallint.
-		err := db.Credits.Insert(ctx, &rangeWidthSmallint{ID: 1, Credit: 100000})
+		err := db.Credits.Insert(ctx, &rangeWidthSmallint{Credit: 100000})
 		require.Equal(t, ant.KindInvalid, ant.KindOf(err))
 
 		var validation *ant.ValidationError
@@ -81,11 +81,12 @@ func TestIntegerOverflowIsInvalid(t *testing.T) {
 		require.Zero(t, n)
 
 		// Both signed boundaries are accepted and stored.
-		require.NoError(t, db.Credits.Insert(ctx, &rangeWidthSmallint{ID: 2, Credit: 32767}))
-		require.NoError(t, db.Credits.Insert(ctx, &rangeWidthSmallint{ID: 3, Credit: -32768}))
+		most := &rangeWidthSmallint{Credit: 32767}
+		require.NoError(t, db.Credits.Insert(ctx, most))
+		require.NoError(t, db.Credits.Insert(ctx, &rangeWidthSmallint{Credit: -32768}))
 
 		// Update with Set is the other path the issue names.
-		_, setErr := db.Credits.Where(ant.Eq(&rangeWidthSmallintFields.ID, 2)).
+		_, setErr := db.Credits.Where(ant.Eq(&rangeWidthSmallintFields.ID, most.ID)).
 			Update(ctx, ant.Set(&rangeWidthSmallintFields.Credit, 100000))
 		require.Equal(t, ant.KindInvalid, ant.KindOf(setErr))
 
@@ -100,13 +101,13 @@ func TestIntegerOverflowIsInvalid(t *testing.T) {
 		require.Equal(t, "Credit", validation.Field)
 
 		// An in-range Set succeeds and changes the row.
-		changed, err := db.Credits.Where(ant.Eq(&rangeWidthSmallintFields.ID, 2)).
+		changed, err := db.Credits.Where(ant.Eq(&rangeWidthSmallintFields.ID, most.ID)).
 			Update(ctx, ant.Set(&rangeWidthSmallintFields.Credit, 32766))
 		require.NoError(t, err)
 		require.EqualValues(t, 1, changed)
 
 		// The failed Set did not alter the stored value.
-		rows, err := db.Credits.Where(ant.Eq(&rangeWidthSmallintFields.ID, 2)).All(ctx)
+		rows, err := db.Credits.Where(ant.Eq(&rangeWidthSmallintFields.ID, most.ID)).All(ctx)
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		require.Equal(t, 32766, rows[0].Credit)
@@ -118,7 +119,7 @@ func TestIntegerOverflowIntegerColumn(t *testing.T) {
 	fixture.RunWith(t, rangeWidthIntegerDDL, func(t *testing.T, db *rangeWidthIntegerDB) {
 		ctx := t.Context()
 
-		err := db.Credits.Insert(ctx, &rangeWidthInteger{ID: 1, Credit: 1 << 31})
+		err := db.Credits.Insert(ctx, &rangeWidthInteger{Credit: 1 << 31})
 		require.Equal(t, ant.KindInvalid, ant.KindOf(err))
 
 		var validation *ant.ValidationError
@@ -126,7 +127,7 @@ func TestIntegerOverflowIntegerColumn(t *testing.T) {
 		require.ErrorContains(t, validation.Err, "integer")
 
 		// Max int32 fits.
-		require.NoError(t, db.Credits.Insert(ctx, &rangeWidthInteger{ID: 2, Credit: 1<<31 - 1}))
+		require.NoError(t, db.Credits.Insert(ctx, &rangeWidthInteger{Credit: 1<<31 - 1}))
 	})
 }
 

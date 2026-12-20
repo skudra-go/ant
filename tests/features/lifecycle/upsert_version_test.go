@@ -224,6 +224,8 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		// A copy that came without a key is named by the column it conflicted
 		// on, not by its zero key, which is no row (#502).
 		t.Run("a stale copy without a key is named by its conflict column", func(t *testing.T) {
+			needUpsert(t)
+
 			seed(t, "keyless")
 
 			stale := &Article{Slug: "keyless", Title: "stale", Version: 1}
