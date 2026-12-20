@@ -6,9 +6,11 @@
 //
 // Each statement becomes a span under the caller's, named after the kind of
 // statement, with its SQL in db.query.text, its operation in
-// db.operation.name, and the table ant built it for in db.collection.name. Values are never recorded, and a
-// failed span carries SafeErrorText rather than the driver's raw message,
-// which can quote a bound value; WithErrorValues opts into the full text.
+// db.operation.name, the table ant built it for in db.collection.name, and the
+// rows a SELECT returned in db.response.returned_rows. Values are never
+// recorded, and a failed span carries SafeErrorText rather than the driver's
+// raw message, which can quote a bound value; WithErrorValues opts into the
+// full text.
 package otel
 
 import (
@@ -168,11 +170,17 @@ func (t *Tracer) Before(ctx context.Context, s *ant.Statement) (context.Context,
 	return context.WithValue(ctx, spanKey{}, span), nil
 }
 
-// After implements ant.Interceptor.
-func (t *Tracer) After(ctx context.Context, _ *ant.Statement, o ant.Outcome) {
+// After implements ant.Interceptor. A SELECT with a row count sets
+// db.response.returned_rows to the rows the caller read. Other statements set
+// no count, because OpenTelemetry has no attribute for affected rows.
+func (t *Tracer) After(ctx context.Context, s *ant.Statement, o ant.Outcome) {
 	span, ok := ctx.Value(spanKey{}).(trace.Span)
 	if !ok {
 		return
+	}
+
+	if rows, ok := o.Rows(); ok && metrics.Operation(s.SQL) == "select" {
+		span.SetAttributes(attribute.Int64("db.response.returned_rows", rows))
 	}
 
 	if o.Err != nil {

@@ -16,7 +16,8 @@ type Statement = exec.Statement
 
 // Outcome is what happened to a statement. For a query, Duration runs until the
 // database answers; the final After is delivered when the rows close, and Err
-// includes an error found while reading them.
+// includes an error found while reading them. Rows returns the rows the
+// statement affected or the caller read.
 type Outcome = exec.Outcome
 
 // Interceptor observes every statement a context runs, for logging, metrics,
@@ -53,6 +54,10 @@ func (l *logging) After(ctx context.Context, s *Statement, o Outcome) {
 		slog.String("sql", s.SQL),
 		slog.Duration("duration", o.Duration),
 		slog.Int("args", len(s.Args)),
+	}
+
+	if rows, ok := o.Rows(); ok {
+		attrs = append(attrs, slog.Int64("rows", rows))
 	}
 
 	if l.sensitive {
@@ -94,9 +99,10 @@ func SlowThreshold(d time.Duration) LogOption { return func(l *logging) { l.slow
 func LogValues() LogOption { return func(l *logging) { l.sensitive = true } }
 
 // WithLogger logs every statement to logger: failures at error level, slow ones
-// at warning level, and the rest at debug level. Argument values and the
-// driver's raw error text are never logged unless LogValues asks; failures log
-// the value-free SafeErrorText classification instead (#424).
+// at warning level, and the rest at debug level. A statement with a row count
+// (Outcome.Rows) logs it as rows. Argument values and the driver's raw error
+// text are never logged unless LogValues asks; failures log the value-free
+// SafeErrorText classification instead (#424).
 func WithLogger(logger *slog.Logger, options ...LogOption) Option {
 	l := &logging{logger: logger}
 

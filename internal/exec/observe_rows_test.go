@@ -17,9 +17,18 @@ type fakeRows struct {
 	closed      int
 	scanCalls   int
 	columnsCall int
+	left        int
 }
 
-func (f *fakeRows) Next() bool { return false }
+func (f *fakeRows) Next() bool {
+	if f.left == 0 {
+		return false
+	}
+
+	f.left--
+
+	return true
+}
 
 func (f *fakeRows) Scan(...any) error {
 	f.scanCalls++
@@ -52,7 +61,7 @@ func TestObservedRowsColumnsErrorReachesFinish(t *testing.T) {
 
 	r := &observedRows{
 		Rows:   &fakeRows{columnsErr: columnsErr},
-		finish: func(err error) { got = append(got, err) },
+		finish: func(err error, _ int64) { got = append(got, err) },
 	}
 
 	_, err := r.Columns()
@@ -73,7 +82,7 @@ func TestObservedRowsScanErrorReachesFinish(t *testing.T) {
 
 	r := &observedRows{
 		Rows:   &fakeRows{scanErr: scanErr},
-		finish: func(err error) { got = err },
+		finish: func(err error, _ int64) { got = err },
 	}
 
 	require.ErrorIs(t, r.Scan(new(int)), scanErr)
@@ -87,10 +96,36 @@ func TestObservedRowsCleanCloseReportsNil(t *testing.T) {
 
 	r := &observedRows{
 		Rows:   &fakeRows{},
-		finish: func(err error) { got = err },
+		finish: func(err error, _ int64) { got = err },
 	}
 
 	require.False(t, r.Next())
 	require.NoError(t, r.Close())
 	require.NoError(t, got)
+}
+
+// A query that fails while its rows are read reports the error with the rows
+// read before it.
+func TestObservedRowsCountRowsReadBeforeAnError(t *testing.T) {
+	lateErr := errors.New("division by zero")
+
+	var (
+		got  error
+		read int64
+	)
+
+	r := &observedRows{
+		Rows: &fakeRows{left: 2, err: lateErr},
+		finish: func(err error, n int64) {
+			got, read = err, n
+		},
+	}
+
+	require.True(t, r.Next())
+	require.True(t, r.Next())
+	require.False(t, r.Next())
+
+	require.NoError(t, r.Close())
+	require.ErrorIs(t, got, lateErr)
+	require.EqualValues(t, 2, read)
 }

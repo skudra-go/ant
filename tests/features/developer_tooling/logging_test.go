@@ -39,6 +39,18 @@ func TestLogging(t *testing.T) {
 			)
 		})
 
+		t.Run("statements log their row count", func(t *testing.T) {
+			out.Reset()
+
+			db := fixture.Open[fixture.AppDB](t, target, ant.WithLogger(logger))
+			fixture.Seed(t, db)
+			out.Reset()
+
+			_, err := db.Users.All(ctx)
+			require.NoError(t, err)
+			require.Contains(t, out.String(), "rows=3")
+		})
+
 		t.Run("LogValues opts in", func(t *testing.T) {
 			out.Reset()
 

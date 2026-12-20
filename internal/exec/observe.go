@@ -48,7 +48,17 @@ func takeTable(ctx context.Context) (context.Context, string) {
 type Outcome struct {
 	Duration time.Duration
 	Err      error
+	rows     int64
+	counted  bool
 }
+
+// Rows returns the number of rows the statement affected, or the rows the
+// caller read from it, and false when the statement has no count. A statement
+// run with ExecContext counts what the driver reports as affected; one run with
+// QueryContext counts the rows Next returned, including the rows written by an
+// INSERT with RETURNING or OUTPUT. Transaction controls, a statement an
+// interceptor refused, and a statement the database refused have no count.
+func (o Outcome) Rows() (int64, bool) { return o.rows, o.counted }
 
 // Interceptor observes every statement a context runs, for logging, metrics,
 // and tracing. Before can replace the context, and stop the
@@ -188,7 +198,7 @@ func Observe(
 	}
 
 	err = run(ctx)
-	emit(err, time.Since(start))
+	emit(Outcome{Duration: time.Since(start), Err: err})
 
 	if err != nil {
 		return &Error{s.SQL, err, detailed}
@@ -200,7 +210,7 @@ func Observe(
 func (o *Observed) before(
 	ctx context.Context,
 	s *Statement,
-) (context.Context, time.Time, func(error, time.Duration), error) {
+) (context.Context, time.Time, func(Outcome), error) {
 	for i, in := range o.Interceptors {
 		next, err := in.Before(ctx, s)
 		if err != nil {
@@ -216,9 +226,7 @@ func (o *Observed) before(
 
 	start := time.Now()
 
-	emit := func(err error, duration time.Duration) {
-		outcome := Outcome{Duration: duration, Err: err}
-
+	emit := func(outcome Outcome) {
 		for _, interceptor := range slices.Backward(o.Interceptors) {
 			interceptor.After(ctx, s, outcome)
 		}
@@ -243,11 +251,19 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 	}
 
 	result, err := o.Executor.ExecContext(ctx, s.SQL, s.Args...)
-	emit(err, time.Since(start))
+	outcome := Outcome{Duration: time.Since(start), Err: err}
 
 	if err != nil {
+		emit(outcome)
+
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
+
+	if rows, err := result.RowsAffected(); err == nil {
+		outcome.rows, outcome.counted = rows, true
+	}
+
+	emit(outcome)
 
 	return result, nil
 }
@@ -275,14 +291,21 @@ func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) 
 	answered := time.Since(start)
 
 	if err != nil {
-		emit(err, answered)
+		emit(Outcome{Duration: answered, Err: err})
 
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
 	observed := &observedRows{
-		Rows:   rows,
-		finish: func(err error) { emit(err, answered) },
+		Rows: rows,
+		finish: func(err error, read int64) {
+			emit(Outcome{
+				Duration: answered,
+				Err:      err,
+				rows:     read,
+				counted:  true,
+			})
+		},
 	}
 
 	return o.named(observed, s.SQL), nil
@@ -294,20 +317,24 @@ func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) 
 // QueryContext returned nil; the immediate call could not see it (#423).
 type observedRows struct {
 	Rows
-	finish func(error)
+	finish func(err error, read int64)
 	once   sync.Once
 	err    error
+	read   int64
 }
 
 func (r *observedRows) Next() bool {
-	ok := r.Rows.Next()
-	if !ok {
-		if err := r.Rows.Err(); err != nil {
-			r.err = err
-		}
+	if r.Rows.Next() {
+		r.read++
+
+		return true
 	}
 
-	return ok
+	if err := r.Rows.Err(); err != nil {
+		r.err = err
+	}
+
+	return false
 }
 
 func (r *observedRows) Scan(dest ...any) error {
@@ -343,7 +370,7 @@ func (r *observedRows) Close() error {
 			err = closeErr
 		}
 
-		r.finish(err)
+		r.finish(err, r.read)
 	})
 
 	return closeErr
