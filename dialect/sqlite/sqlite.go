@@ -20,6 +20,7 @@ var Dialect dialect.Dialect = impl{}
 type impl struct{}
 
 var syntax = dialect.Syntax{
+	JSON: dialect.JSONSQLite,
 	Missing: []dialect.Feature{
 		dialect.LateralJoin,
 		dialect.Merge,
@@ -31,6 +32,7 @@ var syntax = dialect.Syntax{
 	},
 	Unlimited:     "-1",
 	Explain:       "EXPLAIN QUERY PLAN",
+	Truncate:      "DELETE FROM",
 	NoILike:       true,
 	NoRowIn:       true,
 	BareSets:      true,

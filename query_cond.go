@@ -53,14 +53,20 @@ func orNull(c qb.Cond, column qb.Expr) qb.Cond {
 	return qb.Or{Children: []qb.Cond{c, qb.IsNull{Left: column}}}
 }
 
-// on builds a condition on one column.
+// on builds a condition on one column, or on a value inside a JSON column
+// other than an object or an array, which only IsNull asks about.
 func on[V any](field *V, node func(qb.Expr) qb.Cond) Cond {
-	col, f, model, err := columnExpr(field)
+	f, model, err := valueOf(field)
 	if err != nil {
 		return Cond{err: err}
 	}
 
-	built := node(col)
+	return onField(f, model, node)
+}
+
+// onField is on for a resolved field.
+func onField(f *meta.Field, model *meta.Model, node func(qb.Expr) qb.Cond) Cond {
+	built := node(model.ColumnOf(f))
 
 	if f.Sensitive {
 		built = hideParams(built)
@@ -130,7 +136,11 @@ func hideEach(conds []qb.Cond) []qb.Cond {
 // compare is on for a comparison with a value, written out so that the most
 // common condition allocates no closure.
 func compare[V any](field *V, op qb.Op, v any) Cond {
-	f, model, err := fieldOf(field)
+	f, model, err := valueOf(field)
+	if err == nil && op != qb.OpLike && op != qb.OpILike {
+		err = unordered(f, model)
+	}
+
 	if err != nil {
 		return Cond{err: err}
 	}
@@ -145,8 +155,32 @@ func compare[V any](field *V, op qb.Op, v any) Cond {
 	}
 }
 
+// nullCheck is IsNull or IsNotNull, which also ask whether an object or an
+// array inside a JSON column is there.
 func nullCheck[V any](field *V, negate bool) Cond {
-	return on(field, func(c qb.Expr) qb.Cond { return qb.IsNull{Left: c, Negate: negate} })
+	f, model, err := readFieldOf(field)
+	if err != nil {
+		return Cond{err: err}
+	}
+
+	return onField(f, model, func(c qb.Expr) qb.Cond { return qb.IsNull{Left: c, Negate: negate} })
+}
+
+// unordered refuses an order comparison on a value inside a JSON column whose
+// Go type writes its own JSON: it is read as text, which orders "10" before
+// "9".
+func unordered(f *meta.Field, model *meta.Model) error {
+	if f.JSONPath == nil || !f.JSONPath.OwnJSON {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s.%s is %s, which writes its own JSON, so it compares as text: Eq, Ne and In work, ordering does not",
+		ErrJSONPath,
+		model.Type.Name(),
+		f.Name,
+		f.Type,
+	)
 }
 
 // membership is In or NotIn. A value stored as NULL means what it means to Eq
@@ -155,10 +189,12 @@ func nullCheck[V any](field *V, negate bool) Cond {
 // Ne does, and In and NotIn are each other's opposite under Not. With one, SQL's
 // NOT of either is already the other.
 func membership[V any](field *V, values []V, negate bool) Cond {
-	column, f, model, err := columnExpr(field)
+	f, model, err := valueOf(field)
 	if err != nil {
 		return Cond{err: err}
 	}
+
+	column := model.ColumnOf(f)
 
 	nodes := make([]qb.Expr, 0, len(values))
 	null := false
@@ -253,7 +289,7 @@ func Ne[V comparable](field *V, v V) Cond {
 // under Not. A column that can't keeps its plain = or <>, which allocates no
 // closure.
 func equality[V any](field *V, v V, ne bool) Cond {
-	f, model, err := fieldOf(field)
+	f, model, err := valueOf(field)
 	if err != nil {
 		return Cond{err: err}
 	}
@@ -316,7 +352,16 @@ func NotIn[V comparable](field *V, values ...V) Cond { return membership(field, 
 
 // Between matches rows where field is within low and high, inclusive.
 func Between[V any](field *V, low, high V) Cond {
-	return on(field, func(c qb.Expr) qb.Cond {
+	f, model, err := valueOf(field)
+	if err == nil {
+		err = unordered(f, model)
+	}
+
+	if err != nil {
+		return Cond{err: err}
+	}
+
+	return onField(f, model, func(c qb.Expr) qb.Cond {
 		return qb.Between{Left: c, Low: qb.Param{Value: low}, High: qb.Param{Value: high}}
 	})
 }
@@ -447,6 +492,7 @@ func Past[V any](field *V) Cond { return Col(field).LtExpr(SQL[V]("CURRENT_TIMES
 func Future[V any](field *V) Cond { return Col(field).GtExpr(SQL[V]("CURRENT_TIMESTAMP")) }
 
 // Today matches rows where a time column falls on the database's current date.
+// It returns ErrUnsupported on SQLite and SQL Server.
 func Today[V any](field *V) Cond {
 	c := SQLCond("CAST(? AS date) = CURRENT_DATE", Col(field))
 	c.node = needing(c.node, dialect.DateCast)
@@ -479,18 +525,22 @@ func IsNotNull[V any](field *V) Cond { return nullCheck(field, true) }
 
 // EqCol matches rows where two columns are equal.
 func EqCol[V comparable](a, b *V) Cond {
-	left, _, leftModel, err := columnExpr(a)
+	left, leftModel, err := valueOf(a)
 	if err != nil {
 		return Cond{err: err}
 	}
 
-	right, _, rightModel, err := columnExpr(b)
+	right, rightModel, err := valueOf(b)
 	if err != nil {
 		return Cond{err: err}
 	}
 
 	return Cond{
-		node: qb.Compare{Left: left, Op: qb.OpEq, Right: right},
+		node: qb.Compare{
+			Left:  leftModel.ColumnOf(left),
+			Op:    qb.OpEq,
+			Right: rightModel.ColumnOf(right),
+		},
 		refs: []*meta.Model{leftModel, rightModel},
 	}
 }

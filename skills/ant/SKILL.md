@@ -120,6 +120,45 @@ Mistakes the compiler can't see, which return an error when the query runs:
 Calls that take columns of mixed types take `ant.FieldRef`, made with
 `ant.F(&Users.Name)`.
 
+A field pointer reaches inside an `ant.JSON[T]` column through its `V`, and names
+the value at its `json` keys, read as its Go type on every database: numbers and
+times compare and sort as numbers and times. It works in conditions, `Col`,
+`OrderBy`, `GroupBy`, aggregates, `Pluck` and `Into`; it is never written, so
+`Set`, `Inc`, `Omit`, `ant.F` and `Configure` refuse it with `ant.ErrJSONPath`.
+A missing key and a JSON null are both `NULL`; `ant.JSONHas` asks if the key is
+there. A type that writes its own JSON (a decimal, a uuid) is text: `Eq` and `In`
+work, `Gt`/`Lt`/`Between` are refused. `After` cannot order by such a probe; `Page`
+and `Chunk` can. A json key with `<`, `>`, `&` or a leading `-` is refused. An object, array or map inside is for the JSON conditions and `IsNull`;
+read a map's key with `ant.JSONText`:
+
+```go
+type Meta struct {
+	Address struct {
+		City string `json:"city"`
+	} `json:"address"`
+	Level int      `json:"level"`
+	Tags  []string `json:"tags"`
+}
+
+type Account struct {
+	ID   int64
+	Meta ant.JSON[Meta]
+}
+
+var Accounts = ant.Fields[Account]()
+
+// accounts is a Table[Account] field of the database struct.
+func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
+	return ant.Pluck(ctx, accounts.Where(
+		ant.Eq(&Accounts.Meta.V.Address.City, "Riga"),
+		ant.Gt(&Accounts.Meta.V.Level, 10),
+		ant.JSONContains(&Accounts.Meta.V.Tags, []string{"vip"}),
+		ant.JSONHasKey(&Accounts.Meta, "address"),
+		ant.JSONLength(&Accounts.Meta.V.Tags).Gt(0),
+	).OrderBy(&Accounts.Meta.V.Level), &Accounts.Meta.V.Address.City)
+}
+```
+
 ## Models
 
 - Table names are the struct name in snake case, plural: `OrderItem` is
@@ -127,6 +166,10 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
   `media_ids`, `IPv4Address` is `ipv4_address`. A generic model drops the
   packages of its type arguments: `Revision[models.Order]` is
   `revision_orders`.
+  To prefix tables, pass `ant.WithNaming(ant.Naming{Table: func(_, defaultName string) string { return "tbl_" + defaultName }})`
+  to the first `ant.Open`. This maps `OrderItem` to `tbl_order_items`.
+  Both callbacks receive the Go name and its conventional database name.
+  For embedded fields, ant adds the embedded prefix after the column callback.
 - A field named `ID` is the primary key. A zero integer key means "generate one",
   and the database's key is copied back after an insert. A key of another type,
   such as `uuid.UUID` or `string`, is yours to fill: set it, generate it in
@@ -477,6 +520,10 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,
   `Exists` and the aggregates of a locked query run without the lock.
 - A transaction is one connection: use it from one goroutine at a time.
+- Interceptors see the whole top-level transaction: synthetic `BEGIN`, `COMMIT`
+  and `ROLLBACK` statements around its SQL, including a failed commit. Nested
+  transactions stay visible as their real savepoint statements. `UseTx` reports
+  only savepoints ant opens, not the outer transaction its caller owns.
 
 ## Errors
 
@@ -484,7 +531,7 @@ Match with `errors.Is` and `errors.As`, never by text or `==`. The common ones:
 `ErrNotFound` (returned as a `*ant.NotFoundError` naming the model and key, such
 as `ant: not found: User 42`), `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
 `ErrConcurrentUse`, `ErrUnsupported` (the database can't do it; ant refuses before
-sending SQL), `ErrNotProbe`, `ErrWrongModel`, `ErrKeyType`, `ErrNoForeignKey`,
+sending SQL), `ErrNotProbe`, `ErrWrongModel`, `ErrJSONPath`, `ErrKeyType`, `ErrNoForeignKey`,
 `ErrPaging` (a page number or size below 1, or a negative `Limit` or `Offset`: a
 client's mistake when it comes from a request), `ErrCursor`, and `ErrQueryInEach`.
 `ant.FailedSQL(err)` returns the statement behind an error, without values. A table
@@ -531,6 +578,10 @@ MySQL and MariaDB a file that changes tables runs without a transaction (`diff` 
 it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
 `migrate baseline <version>`, or undo what ran and run `migrate repair` to run it again. On SQLite most column changes rebuild the table; that long file is
 expected.
+
+When adopting a SQLite database, `drift` treats an `INTEGER PRIMARY KEY` that
+aliases the rowid as non-nullable. A model that expects `AUTOINCREMENT` still
+reports `add identity` if the table has a plain rowid key.
 
 ```bash
 go run ./cmd/migrate diff add_bio   # writes migrations/versions/0002_add_bio.up.sql
@@ -587,5 +638,10 @@ without a database.
 - If the project uses antvet, run it: `go vet -vettool=$(which antvet) ./...`. It
   catches wrong-model and non-probe pointers, wrong key types, changes saved
   through a context that did not load them, and columns of a raw PostgreSQL
-  `SELECT` in `ant.Raw` that no model maps. Install it with
-  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`.
+  `SELECT` in `ant.Raw` that no model maps. Add it to a module with
+  `go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`
+  and run `go vet -vettool="$(go tool -n antvet)" ./...` (Go 1.24+), or install
+  it with
+  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`. A
+  project whose `.golangci.yml` enables `antvet` runs it with its `custom-gcl`
+  (`./custom-gcl run ./...`) instead.

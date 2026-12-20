@@ -274,6 +274,11 @@ func DryRun[DB any](ctx context.Context, db *DB, fn func(tx *DB) error) ([]State
 		return nil, ErrNotOpen
 	}
 
+	t, err := parent.begin(ctx, txOptions{attempts: 1})
+	if err != nil {
+		return nil, err
+	}
+
 	recorded := &recording{}
 	s := *parent
 	s.settings.interceptors = append(
@@ -281,27 +286,37 @@ func DryRun[DB any](ctx context.Context, db *DB, fn func(tx *DB) error) ([]State
 		recorded,
 	)
 
-	t, err := s.begin(ctx, txOptions{attempts: 1})
-	if err != nil {
-		return nil, err
-	}
+	settled := false
 
-	defer func() { _ = t.rollback() }()
+	defer func() {
+		if !settled {
+			_ = t.rollback(ctx)
+		}
+	}()
 
 	tx, err := bindState[DB](s.child(t))
 	if err != nil {
-		return nil, err
+		settled = true
+		rollbackErr := t.rollback(ctx)
+
+		return recorded.statements, joinCleanup(err, rollbackErr)
 	}
 
 	if err := fn(tx); err != nil {
 		t.abort(ctx)
 
-		return recorded.statements, err
+		settled = true
+		rollbackErr := t.rollback(ctx)
+
+		return recorded.statements, joinCleanup(err, rollbackErr)
 	}
 
 	t.abort(ctx)
 
-	return recorded.statements, nil
+	settled = true
+	err = t.rollback(ctx)
+
+	return recorded.statements, err
 }
 
 // recording is the Interceptor behind DryRun.

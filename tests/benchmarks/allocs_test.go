@@ -27,20 +27,26 @@ func unconnected(t testing.TB) *AppDB {
 	return db
 }
 
-// skipUnderRace skips an allocation budget under the race detector, which
-// instruments the code and drops a random share of what goes back into a
-// sync.Pool, so that counts move from run to run. The jobs that run the tests
-// without it, as the database jobs in CI do, enforce the budgets.
-func skipUnderRace(t *testing.T) {
+// skipWhenInstrumented skips an allocation budget under the race detector,
+// which drops a random share of what goes back into a sync.Pool so that counts
+// move from run to run, and under coverage, whose counters change what the
+// compiler inlines and so what escapes. The jobs that run the tests with
+// neither, as the MySQL, MariaDB and SQL Server jobs in CI do, enforce the
+// budgets.
+func skipWhenInstrumented(t *testing.T) {
 	t.Helper()
 
 	if raceEnabled {
 		t.Skip("allocation counts are not stable under the race detector")
 	}
+
+	if testing.CoverMode() != "" {
+		t.Skip("allocation counts are not the real ones under coverage")
+	}
 }
 
 func TestAllocationBudgets(t *testing.T) {
-	skipUnderRace(t)
+	skipWhenInstrumented(t)
 
 	db := unconnected(t)
 

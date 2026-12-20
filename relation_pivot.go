@@ -2,7 +2,6 @@ package ant
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"reflect"
 	"slices"
@@ -285,7 +284,7 @@ func removeLinked(
 }
 
 // collectKey reads one column of keys, as collectKeys does.
-func collectKey(rows *sql.Rows, key *meta.Field) ([]any, error) {
+func collectKey(rows exec.Rows, key *meta.Field) ([]any, error) {
 	rowsOf, err := collectKeys(rows, key)
 
 	out := make([]any, len(rowsOf))

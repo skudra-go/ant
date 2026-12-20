@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/skudra-go/ant/qb"
+
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite" // driver "sqlite"
 )
@@ -38,4 +40,34 @@ func TestReadErrorIsNotJoinedToASucceededClose(t *testing.T) {
 		"got %T; the scan error should come back unjoined",
 		err,
 	)
+}
+
+// A statement names its table only when it reads or writes one (#433).
+func TestTableOf(t *testing.T) {
+	users := &qb.TableRef{Name: "users"}
+	posts := qb.Source{Table: &qb.TableRef{Name: "posts"}}
+
+	cases := []struct {
+		name string
+		stmt qb.Statement
+		want *qb.TableRef
+	}{
+		{"select", &qb.Select{From: qb.Source{Table: users}}, users},
+		{"insert", &qb.Insert{Table: users}, users},
+		{"update", &qb.Update{Table: users}, users},
+		{"delete", &qb.Delete{Table: users}, users},
+		{"merge", &qb.Merge{Table: users}, users},
+		{"join", &qb.Select{From: qb.Source{Table: users}, Joins: []qb.Join{{Source: posts}}}, nil},
+		{"set operation", &qb.Select{From: qb.Source{Table: users}, Sets: []qb.SetOp{{}}}, nil},
+		{
+			"common table expression",
+			&qb.Select{From: qb.Source{Table: users}, With: []qb.CTE{{}}},
+			nil,
+		},
+		{"subquery source", &qb.Select{From: qb.Source{Sub: &qb.Select{}}}, nil},
+	}
+
+	for _, c := range cases {
+		require.Same(t, c.want, tableOf(c.stmt), c.name)
+	}
 }

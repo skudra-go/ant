@@ -26,6 +26,12 @@ func Set[V any](field *V, v V) Assignment {
 		return Assignment{err: err}
 	}
 
+	// A bulk Update has no entity to run model rules on, so check the value
+	// against the declared integer width here as well (#473).
+	if verr := integerRangeError(model, f, reflect.ValueOf(v)); verr != nil {
+		return Assignment{err: verr}
+	}
+
 	return Assignment{node: qb.Assignment{Column: f.Column, Value: fieldParam(f, v)}, model: model}
 }
 
@@ -147,6 +153,10 @@ func Dec[V, N any](field *V, n N) Assignment { return step(field, "-", n) }
 // can hold NULL, which would otherwise stay NULL.
 func step[V, N any](field *V, op string, n N) Assignment {
 	col, f, model, err := columnExpr(field)
+	if err == nil {
+		err = notJSONPath(f, model)
+	}
+
 	if err != nil {
 		return Assignment{err: err}
 	}

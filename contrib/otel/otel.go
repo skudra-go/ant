@@ -5,13 +5,15 @@
 //		ant.WithInterceptor(otel.New(tracer, otel.WithDialect(mysql.Dialect))))
 //
 // Each statement becomes a span under the caller's, named after the kind of
-// statement, with its SQL in db.query.text. Values are never recorded, and a
+// statement, with its SQL in db.query.text, its operation in
+// db.operation.name, and the table ant built it for in db.collection.name. Values are never recorded, and a
 // failed span carries SafeErrorText rather than the driver's raw message,
 // which can quote a bound value; WithErrorValues opts into the full text.
 package otel
 
 import (
 	"context"
+	"strings"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
@@ -35,13 +37,15 @@ func (e safeError) Error() string { return e.text }
 type Tracer struct {
 	tracer      trace.Tracer
 	system      string
+	systemName  string
+	namespace   string
 	errorValues bool
 }
 
-// New returns an interceptor for tracer. Spans say db.system is postgresql
-// unless an option names the database.
+// New returns an interceptor for tracer. Spans say db.system and
+// db.system.name are postgresql unless an option names the database.
 func New(tracer trace.Tracer, options ...Option) *Tracer {
-	t := &Tracer{tracer: tracer, system: "postgresql"}
+	t := &Tracer{tracer: tracer, system: "postgresql", systemName: "postgresql"}
 
 	for _, o := range options {
 		o(t)
@@ -53,9 +57,10 @@ func New(tracer trace.Tracer, options ...Option) *Tracer {
 // Option configures a Tracer.
 type Option func(*Tracer)
 
-// WithDialect sets db.system from the dialect the context uses, in
-// OpenTelemetry's spelling: postgresql, mysql, mariadb, sqlite, or mssql. A
-// dialect ant does not ship gives its own name, and a nil one changes nothing.
+// WithDialect sets db.system and db.system.name from the dialect the context
+// uses, in OpenTelemetry's spelling: postgresql, mysql, mariadb, sqlite, and
+// mssql for db.system or microsoft.sql_server for db.system.name. A dialect ant
+// does not ship gives its own name, and a nil one changes nothing.
 //
 //	otel.New(tracer, otel.WithDialect(mysql.Dialect))
 func WithDialect(d dialect.Dialect) Option {
@@ -65,16 +70,41 @@ func WithDialect(d dialect.Dialect) Option {
 		}
 
 		name := d.Name()
+		t.system, t.systemName = name, name
+
 		if system, ok := systems[name]; ok {
-			name = system
+			t.system = system
 		}
 
-		t.system = name
+		if systemName, ok := systemNames[name]; ok {
+			t.systemName = systemName
+		}
 	}
 }
 
-// WithSystem sets db.system as given.
-func WithSystem(system string) Option { return func(t *Tracer) { t.system = system } }
+// WithSystem sets db.system as given, and db.system.name to the same name,
+// or to its stable spelling for a legacy one: microsoft.sql_server for mssql.
+func WithSystem(system string) Option {
+	return func(t *Tracer) {
+		t.system, t.systemName = system, system
+
+		if stable, ok := stableNames[system]; ok {
+			t.systemName = stable
+		}
+	}
+}
+
+// stableNames maps the db.system values OpenTelemetry renamed to their
+// db.system.name spelling.
+var stableNames = map[string]string{"mssql": "microsoft.sql_server"}
+
+// WithNamespace sets db.namespace, the name of the database the context is
+// connected to, which spans otherwise leave out.
+//
+//	otel.New(tracer, otel.WithNamespace("shop"))
+func WithNamespace(namespace string) Option {
+	return func(t *Tracer) { t.namespace = namespace }
+}
 
 // WithErrorValues records the driver's full error text in the span status and
 // exception event. By default the span gets only ant.SafeErrorText, because a
@@ -92,17 +122,47 @@ var systems = map[string]string{
 	"sqlserver": "mssql",
 }
 
+// systemNames maps ant's dialect names to OpenTelemetry's db.system.name values.
+var systemNames = map[string]string{
+	"postgres":  "postgresql",
+	"mysql":     "mysql",
+	"mariadb":   "mariadb",
+	"sqlite":    "sqlite",
+	"sqlserver": "microsoft.sql_server",
+}
+
 // Before implements ant.Interceptor.
 func (t *Tracer) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
 	name := metrics.Operation(s.SQL)
+
+	attributes := make([]attribute.KeyValue, 0, 6)
+	attributes = append(
+		attributes,
+		attribute.String("db.system", t.system),
+		attribute.String("db.system.name", t.systemName),
+		attribute.String("db.query.text", s.SQL),
+	)
+
+	if name != "query" {
+		attributes = append(
+			attributes,
+			attribute.String("db.operation.name", strings.ToUpper(name)),
+		)
+	}
+
+	if s.Table != "" {
+		attributes = append(attributes, attribute.String("db.collection.name", s.Table))
+	}
+
+	if t.namespace != "" {
+		attributes = append(attributes, attribute.String("db.namespace", t.namespace))
+	}
+
 	ctx, span := t.tracer.Start(
 		ctx,
 		"db."+name,
 		trace.WithSpanKind(trace.SpanKindClient),
-		trace.WithAttributes(
-			attribute.String("db.system", t.system),
-			attribute.String("db.query.text", s.SQL),
-		),
+		trace.WithAttributes(attributes...),
 	)
 
 	return context.WithValue(ctx, spanKey{}, span), nil

@@ -283,6 +283,14 @@ func (q *Query[T]) keyset() ([]sortColumn, error) {
 	var out []sortColumn
 
 	for _, o := range q.order {
+		if _, ok := o.Value.(qb.JSONValue); ok {
+			return nil, fmt.Errorf(
+				"%w: After seeks by columns, and a value inside a JSON column is none; "+
+					"order by a column, or page with Page or Chunk",
+				ErrJSONPath,
+			)
+		}
+
 		column, ok := o.Value.(qb.Column)
 		if !ok || column.Table != model.Table || model.Column(column.Name) == nil {
 			return nil, fmt.Errorf("%w: order by columns of the queried table", ErrCursor)

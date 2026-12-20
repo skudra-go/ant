@@ -24,14 +24,15 @@ type Expr[V any] struct {
 	nullable bool
 }
 
-// Col returns the expression for a column.
+// Col returns the expression for a column, or for a value inside an ant.JSON
+// column, as &Users.Meta.V.Address.City, read as its Go type (decision 217).
 func Col[V any](field *V) Expr[V] {
-	col, f, model, err := columnExpr(field)
+	f, model, err := valueOf(field)
 	if err != nil {
 		return Expr[V]{err: err}
 	}
 
-	return Expr[V]{node: col, refs: model.Self(), nullable: canBeNull(f)}
+	return Expr[V]{node: model.ColumnOf(f), refs: model.Self(), nullable: canBeNull(f)}
 }
 
 // SQL returns an expression from raw SQL. Each ? takes the next argument, and
@@ -308,10 +309,11 @@ func (s Sort) NullsLast() Sort {
 
 // Mapping sets one field of a projection, from Into or IntoExpr.
 type Mapping struct {
-	dst  *meta.Field
-	node qb.Expr
-	refs []*meta.Model
-	err  error
+	dst   *meta.Field
+	owner *meta.Model // dst's model, for the error when it is not the projected type
+	node  qb.Expr
+	refs  []*meta.Model
+	err   error
 }
 
 // Into maps a column to a field of the projected type. dst is a field of a
@@ -324,12 +326,17 @@ func IntoExpr[V any](dst *V, src Expr[V]) Mapping {
 		return Mapping{err: src.err}
 	}
 
-	f, _, err := fieldOf(dst)
+	f, owner, err := fieldOf(dst)
 	if err != nil {
 		return Mapping{err: err}
 	}
 
-	return Mapping{dst: f, node: src.node, refs: src.refs}
+	return Mapping{
+		dst:   f,
+		owner: owner,
+		node:  src.node,
+		refs:  src.refs,
+	}
 }
 
 // Number is a Go number type.
@@ -384,15 +391,23 @@ func aggregateRelated[O, R, V any](
 	conds []Cond,
 	wrap func(qb.Expr) qb.Expr,
 ) Expr[O] {
-	f, _, err := fieldOf(field)
+	f, _, err := readFieldOf(field)
 	if err != nil {
 		return Expr[O]{err: err}
 	}
 
 	return relatedExpr[O, R](rel, conds, func(*meta.Field) qb.Expr {
-		column := qb.Column{Alias: relatedAlias, Name: f.Column}
+		var value qb.Expr = qb.Column{Alias: relatedAlias, Name: f.Column}
 
-		return wrap(qb.Func{Name: name, Args: []qb.Expr{column}})
+		if j := f.JSONPath; j != nil {
+			value = qb.JSONValue{
+				Doc:  qb.Column{Alias: relatedAlias, Name: j.Column.Column},
+				Path: j.Keys,
+				As:   j.As,
+			}
+		}
+
+		return wrap(qb.Func{Name: name, Args: []qb.Expr{value}})
 	})
 }
 
@@ -548,6 +563,7 @@ func Collate[V any](field *V, collation string) Expr[V] {
 
 // DatePart extracts part of a date column, such as "year" or "month". The field
 // is a time of any Go type, as with Past.
+// It returns ErrUnsupported on databases other than PostgreSQL.
 func DatePart[V any](field *V, part string) Expr[float64] {
 	e := SQL[float64]("DATE_PART(?, ?)", part, Col(field))
 	e.node = needing(e.node, dialect.DatePart)

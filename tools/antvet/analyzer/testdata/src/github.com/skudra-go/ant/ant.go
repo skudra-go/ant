@@ -198,3 +198,12 @@ func WithNaming(naming Naming) Option { return nil }
 type ModelConvention struct{}
 
 func WithConvention(rule func(*ModelConvention)) Option { return nil }
+
+// JSON is a JSON column; a probe reaches inside it through V.
+type JSON[V any] struct{ V V }
+
+func JSONText[V any](field *V, path ...string) Expr[string] { return Expr[string]{} }
+func JSONContains[V any](field *V, value any) Cond          { return Cond{} }
+func JSONHasKey[V any](field *V, key string) Cond           { return Cond{} }
+func JSONHas[V any](field *V) Cond                          { return Cond{} }
+func JSONLength[V any](field *V) Expr[int]                  { return Expr[int]{} }

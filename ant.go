@@ -194,7 +194,7 @@ func Open[DB any](
 		options = append(slices.Clip(options), func(s *settings) { s.beginLocks = true })
 	}
 
-	db, err := wrap[DB](pool, pool, d, options)
+	db, err := wrap[DB](pool, exec.DB(pool), d, options)
 	if err != nil {
 		return nil, joinCleanup(err, pool.Close())
 	}
@@ -209,7 +209,7 @@ func Wrap[DB any](d dialect.Dialect, pool *sql.DB, options ...Option) (*DB, erro
 		return nil, noContext[DB]()
 	}
 
-	return wrap[DB](pool, pool, d, options)
+	return wrap[DB](pool, exec.DB(pool), d, options)
 }
 
 func wrap[DB any](
@@ -241,7 +241,7 @@ func wrap[DB any](
 	for _, replica := range s.settings.replicas {
 		s.replicas = append(
 			s.replicas,
-			exec.Wrap(replica, s.settings.interceptors, true, s.settings.detailed),
+			exec.Wrap(exec.DB(replica), s.settings.interceptors, true, s.settings.detailed),
 		)
 	}
 
@@ -311,7 +311,7 @@ func Session[DB any](db *DB, options ...Option) *DB {
 	for _, pool := range s.settings.replicas[len(parent.settings.replicas):] {
 		s.replicas = append(
 			s.replicas,
-			exec.Wrap(pool, s.settings.interceptors, true, s.settings.detailed),
+			exec.Wrap(exec.DB(pool), s.settings.interceptors, true, s.settings.detailed),
 		)
 	}
 

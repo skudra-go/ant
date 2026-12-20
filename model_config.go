@@ -76,7 +76,13 @@ func (m *Mixin) Eq(column string, value any) Cond {
 	f := m.model.Column(column)
 	if f == nil {
 		return Cond{
-			err: fmt.Errorf("%w: no column %s on %s", ErrNotColumn, column, m.model.Type.Name()),
+			err: fmt.Errorf(
+				"%w: no column %s on %s, so Mixin.Eq cannot use it; pass the database name of a column of %s",
+				ErrNotColumn,
+				column,
+				m.model.Type.Name(),
+				m.model.Type.Name(),
+			),
 		}
 	}
 

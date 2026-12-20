@@ -18,6 +18,7 @@ var Dialect dialect.Dialect = impl{}
 type impl struct{}
 
 var syntax = dialect.Syntax{
+	JSON: dialect.JSONSQLServer,
 	Missing: []dialect.Feature{
 		dialect.LateralJoin,
 		dialect.RowLocks,
@@ -50,6 +51,7 @@ var syntax = dialect.Syntax{
 	PlainValues:        true,
 	UntypedValues:      true,
 	NoEnumTypes:        true,
+	BindInt8AsInt64:    true,
 }
 
 func (impl) Name() string       { return "sqlserver" }
@@ -141,6 +143,20 @@ func state(err error) string {
 		return "23502"
 	case 1205:
 		return "40P01"
+	case 1222: // lock request timeout
+		return "55P03"
+	case 2628, 8152: // string or binary data would be truncated
+		return "22001"
+	case 220, 8115: // arithmetic overflow
+		return "22003"
+	case 241: // conversion failed for a date or time string
+		return "22007"
+	case 8134: // divide by zero
+		return "22012"
+	case 245, 8114: // a value that will not convert to the column's type
+		return "22018"
+	case 242: // a date or time value out of range
+		return "22008"
 	case 208: // invalid object name
 		return "42P01"
 	}
