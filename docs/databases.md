@@ -121,6 +121,8 @@ Error helpers mean the same everywhere. `ant.IsUniqueViolation` works on all fiv
 
 **Times.** SQLite stores times as text, and SQL Server's `DATETIME2` has no zone, so ant binds UTC on both to keep one clock, whatever holds the time: `*time.Time`, `sql.NullTime`, an `sql.Null` of a time, a pointer to one, or an interface holding one, types built on them such as `ant.DeletedAt`, and arguments of raw queries, each element of an `IN` list included. A `driver.Valuer` of your own is passed as it is, so have it give a time in UTC. MySQL's driver does the same. A time read back is held in UTC on every database, in each of those shapes, though pgx decodes `TIMESTAMPTZ` in the process's zone. `ant.Past` and `ant.Future` compare with the server's own clock, so run the server in UTC. On SQLite and MySQL, `CURRENT_TIMESTAMP` has whole seconds; on SQLite `Past` and `Future` use a clock with milliseconds. SQLite stores a time as text: ant writes it as `2006-01-02 15:04:05.999999999+00:00`, which `date()`, `julianday()` and `strftime()` read (decision 235).
 
+**Timestamp defaults on MySQL and MariaDB.** A `time.Time` column is `datetime(6)`. With `ant:"default=CURRENT_TIMESTAMP"`, ant writes `DEFAULT CURRENT_TIMESTAMP(6)` to match that precision. The same rule applies to a bare `NOW` and to `timestamp(n)` columns. An explicit precision in the default stays as written.
+
 **Text comparison.** Each database compares text by the column's collation, and the defaults differ, so the same `Eq`, `Like` and unique index match different rows. Measured on each server's default, with `José` and `ant` stored:
 
 | | `Eq(&Name, "jose")` finds `José` | `Eq(&Name, "ANT")` finds `ant` | `Like(&Name, "JOS%")` finds `José` | A unique `ant@x.io` refuses `ANT@x.io` |

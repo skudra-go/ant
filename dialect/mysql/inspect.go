@@ -573,6 +573,7 @@ func (p parts) Canonical(
 	for _, t := range out.Tables {
 		for _, c := range t.Columns {
 			c.Type = typeName(c.Type)
+			c.Default = timestampDefault(c.Type, c.Default)
 
 			if c.Identity {
 				c.Nullable = false
