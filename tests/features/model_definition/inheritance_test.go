@@ -159,7 +159,12 @@ func TestNamingStrategy(t *testing.T) {
 			strategy,
 		)
 		// Metadata is global, so the test leaves things as it found them.
-		plain, err := ant.Open[NamingDB](ctx, target.Dialect, target.DSN, ant.WithNaming(ant.Naming{}))
+		plain, err := ant.Open[NamingDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithNaming(ant.Naming{}),
+		)
 		require.NoError(t, err)
 		require.NoError(t, plain.Close())
 

@@ -154,20 +154,24 @@ const rangeWidthBareDDL = `CREATE TABLE IF NOT EXISTS range_width_bare (
 )`
 
 func TestIntegerOverflowUndeclaredColumnMapsToInvalid(t *testing.T) {
-	fixture.Postgres(t, "pgx's own encode error for a table made outside ant", func(t *testing.T, target fixture.Target) {
-		db := fixture.OpenWith[rangeWidthBareDB](t, target, rangeWidthBareDDL)
-		ctx := t.Context()
+	fixture.Postgres(
+		t,
+		"pgx's own encode error for a table made outside ant",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[rangeWidthBareDB](t, target, rangeWidthBareDDL)
+			ctx := t.Context()
 
-		err := db.Credits.Insert(ctx, &rangeWidthBare{ID: 1, Credit: 100000})
-		require.Equal(t, ant.KindInvalid, ant.KindOf(err))
-		require.Equal(t, "22003", ant.SQLState(err))
+			err := db.Credits.Insert(ctx, &rangeWidthBare{ID: 1, Credit: 100000})
+			require.Equal(t, ant.KindInvalid, ant.KindOf(err))
+			require.Equal(t, "22003", ant.SQLState(err))
 
-		// The driver error stays intact (Decision 45): this is a translation,
-		// not a wrap into a ValidationError.
-		var validation *ant.ValidationError
-		require.False(t, errors.As(err, &validation))
+			// The driver error stays intact (Decision 45): this is a translation,
+			// not a wrap into a ValidationError.
+			var validation *ant.ValidationError
+			require.False(t, errors.As(err, &validation))
 
-		// A value inside the column's width still writes.
-		require.NoError(t, db.Credits.Insert(ctx, &rangeWidthBare{ID: 2, Credit: 32767}))
-	})
+			// A value inside the column's width still writes.
+			require.NoError(t, db.Credits.Insert(ctx, &rangeWidthBare{ID: 2, Credit: 32767}))
+		},
+	)
 }
