@@ -204,7 +204,7 @@ func (o *Observed) before(
 	for i, in := range o.Interceptors {
 		next, err := in.Before(ctx, s)
 		if err != nil {
-			for _, earlier := range o.Interceptors[:i] {
+			for _, earlier := range slices.Backward(o.Interceptors[:i]) {
 				earlier.After(ctx, s, Outcome{Err: err})
 			}
 
