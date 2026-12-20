@@ -56,13 +56,6 @@ type Outcome struct {
 // rows the caller read from a query, and false for any other statement.
 func (o Outcome) Rows() (int64, bool) { return o.rows, o.counted }
 
-var writes = map[string]bool{
-	"insert": true,
-	"update": true,
-	"delete": true,
-	"merge":  true,
-}
-
 // Interceptor observes every statement a context runs, for logging, metrics,
 // and tracing. Before can replace the context, and stop the
 // statement by returning an error.
@@ -262,7 +255,8 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
-	if writes[Operation(s.SQL)] {
+	switch Operation(s.SQL) {
+	case "insert", "update", "delete", "merge":
 		if rows, err := result.RowsAffected(); err == nil {
 			outcome.rows, outcome.counted = rows, true
 		}
