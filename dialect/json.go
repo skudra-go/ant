@@ -246,8 +246,17 @@ func (r *renderer) sqliteJSONValue(v qb.JSONValue) {
 }
 
 // jsonOperand returns how a value compared with e is to be written, when e is
-// a value read from a JSON document whose database needs it: nil otherwise.
+// a JSON column or a value read from a JSON document, and its database needs it:
+// nil otherwise.
 func (r *renderer) jsonOperand(e qb.Expr) func(qb.Expr) qb.Expr {
+	if c, ok := e.(qb.Column); ok && c.JSON && r.s.JSON == JSONMySQL {
+		return asJSON
+	}
+
+	if row, ok := e.(qb.Row); ok && r.s.JSON == JSONMySQL {
+		return rowAsJSON(row)
+	}
+
 	v, ok := e.(qb.JSONValue)
 	if !ok {
 		return nil
@@ -267,6 +276,48 @@ func (r *renderer) jsonOperand(e qb.Expr) func(qb.Expr) qb.Expr {
 	}
 
 	return nil
+}
+
+// rowAsJSON is asJSON for the values of a row compared with left, beside each
+// column of left that holds JSON, and nil if none does.
+func rowAsJSON(left qb.Row) func(qb.Expr) qb.Expr {
+	holds := func(e qb.Expr) bool {
+		c, ok := e.(qb.Column)
+
+		return ok && c.JSON
+	}
+
+	if !slices.ContainsFunc(left.Values, holds) {
+		return nil
+	}
+
+	return func(e qb.Expr) qb.Expr {
+		row, ok := e.(qb.Row)
+		if !ok || len(row.Values) != len(left.Values) {
+			return e
+		}
+
+		out := qb.Row{Values: slices.Clone(row.Values)}
+
+		for i, column := range left.Values {
+			if holds(column) {
+				out.Values[i] = asJSON(out.Values[i])
+			}
+		}
+
+		return out
+	}
+}
+
+// asJSON writes a bound value as the JSON document it is the text of. MySQL
+// takes plain text beside a JSON column for a JSON string, which equals no
+// object or array, so a condition on one matched nothing (#545).
+func asJSON(e qb.Expr) qb.Expr {
+	if _, ok := qb.ParamOf(e); ok {
+		return qb.Cast{Value: e, Type: "JSON"}
+	}
+
+	return e
 }
 
 // boundAs returns what writes a bound value as f gives it, a secret one kept

@@ -8,6 +8,8 @@ import (
 	"database/sql/driver"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // TableRef names a table. Nodes share a pointer, so a name set by model
@@ -26,6 +28,10 @@ type Column struct {
 	Table *TableRef
 	Alias string
 	Name  string
+	// JSON says the column holds JSON where the database has a type for it.
+	// MySQL compares such a column with text as if the text were a JSON string,
+	// so the renderer casts what it is compared with.
+	JSON bool
 }
 
 // Param is a bound value. A statement can hold a *Param in place of a Param,
@@ -109,7 +115,11 @@ type Binary struct {
 }
 
 // Subquery is a parenthesized SELECT.
-type Subquery struct{ Select *Select }
+type Subquery struct {
+	Select *Select
+	// Relation is Exists.Relation, for the rows of a relation read as a value.
+	Relation bool
+}
 
 // When is one branch of a Case.
 type When struct {
@@ -222,6 +232,11 @@ type Exists struct {
 // condition from Build matches every row.
 type Lazy struct {
 	Build func(context.Context) (Cond, error)
+	// Key, if not nil, says which filter this is, with any comparable value. A
+	// Lazy met while the condition of one with the same Key is written matches
+	// every row: a filter that reads its own model, as one through a
+	// self-referencing relation does, would otherwise be built without end.
+	Key any
 }
 
 // And is true when every child is true.
@@ -282,9 +297,86 @@ func matchesNone(c Cond) bool {
 // Aliased returns c with columns of table qualified by alias instead, however
 // deep they sit in its expressions. It lets a subquery use its outer table's
 // conditions on a self-reference. A nested SELECT is left as it is, since its
-// columns belong to its own FROM.
+// columns belong to its own FROM, unless it reads the rows of a relation, which
+// correlates to the query around it. One of those that has the name alias
+// itself gets another, or the columns it takes from outside would read as its
+// own.
 func Aliased(c Cond, table *TableRef, alias string) Cond {
-	expr := func(e Expr) Expr { return aliasedExpr(e, table, alias) }
+	return requalify{table: table, to: alias}.cond(c)
+}
+
+// requalify moves columns to the qualifier to: those of table that have no alias
+// yet, or with no table, those qualified by from.
+type requalify struct {
+	table *TableRef
+	from  string
+	to    string
+}
+
+func (q requalify) matches(c Column) bool {
+	if q.table == nil {
+		return c.Alias == q.from
+	}
+
+	return c.Table == q.table && c.Alias == ""
+}
+
+// related returns a relation's subquery with the columns it takes from outside
+// moved.
+func (q requalify) related(s *Select) *Select {
+	if q.table == nil && s.From.Alias == q.from {
+		return s // it names its own table so, which hides the one outside
+	}
+
+	if s.From.Alias == q.to {
+		renamed := requalify{from: q.to, to: nextAlias(q.to)}
+		s = renamed.inside(s)
+		s.From.Alias = renamed.to
+	}
+
+	return q.inside(s)
+}
+
+// inside returns a copy of s with the columns its clauses name moved.
+func (q requalify) inside(s *Select) *Select {
+	out := *s
+	out.Where = q.conds(s.Where)
+
+	if s.Columns != nil {
+		out.Columns = make([]Selected, len(s.Columns))
+
+		for i, c := range s.Columns {
+			out.Columns[i] = Selected{Value: q.expr(c.Value), Alias: c.Alias}
+		}
+	}
+
+	if s.Joins != nil {
+		out.Joins = make([]Join, len(s.Joins))
+
+		for i, j := range s.Joins {
+			j.On = q.conds(j.On)
+			out.Joins[i] = j
+		}
+	}
+
+	return &out
+}
+
+// nextAlias returns the name a relation's subquery takes when alias, its own, is
+// taken by a query around it: alias_f1, then alias_f2. Renaming it meets any
+// subquery inside that has the new name, which is renamed in turn.
+func nextAlias(alias string) string {
+	if i := strings.LastIndex(alias, "_f"); i >= 0 {
+		if n, err := strconv.Atoi(alias[i+2:]); err == nil {
+			return alias[:i+2] + strconv.Itoa(n+1)
+		}
+	}
+
+	return alias + "_f1"
+}
+
+func (q requalify) cond(c Cond) Cond {
+	expr := q.expr
 
 	switch c := c.(type) {
 	case Compare:
@@ -296,32 +388,33 @@ func Aliased(c Cond, table *TableRef, alias string) Cond {
 			Escape:  c.Escape,
 		}
 	case In:
-		return In{expr(c.Left), aliasedExprs(c.Values, table, alias), c.Sub, c.Negate}
+		return In{expr(c.Left), q.exprs(c.Values), c.Sub, c.Negate}
 	case Between:
 		return Between{expr(c.Left), expr(c.Low), expr(c.High)}
 	case IsNull:
 		return IsNull{expr(c.Left), c.Negate}
 	case Fragment:
-		c.Args = aliasedExprs(c.Args, table, alias)
+		c.Args = q.exprs(c.Args)
 
 		return c
 	case Lazy:
 		return Lazy{
+			Key: c.Key,
 			Build: func(ctx context.Context) (Cond, error) {
 				built, err := c.Build(ctx)
 				if err != nil || built == nil {
 					return built, err
 				}
 
-				return Aliased(built, table, alias), nil
+				return q.cond(built), nil
 			},
 		}
 	case And:
-		return And{aliasedConds(c.Children, table, alias)}
+		return And{q.conds(c.Children)}
 	case Or:
-		return Or{aliasedConds(c.Children, table, alias)}
+		return Or{q.conds(c.Children)}
 	case Not:
-		return Not{Aliased(c.Child, table, alias)}
+		return Not{q.cond(c.Child)}
 	case JSONHasKey:
 		c.Doc = expr(c.Doc)
 
@@ -335,18 +428,15 @@ func Aliased(c Cond, table *TableRef, alias string) Cond {
 			return c
 		}
 
-		out := c
-		copied := *c.Select
-		copied.Where = aliasedConds(c.Select.Where, table, alias)
-		out.Select = &copied
+		c.Select = q.related(c.Select)
 
-		return out
+		return c
 	}
 
 	return c
 }
 
-func aliasedConds(in []Cond, table *TableRef, alias string) []Cond {
+func (q requalify) conds(in []Cond) []Cond {
 	if in == nil {
 		return nil
 	}
@@ -354,13 +444,13 @@ func aliasedConds(in []Cond, table *TableRef, alias string) []Cond {
 	out := make([]Cond, len(in))
 
 	for i, c := range in {
-		out[i] = Aliased(c, table, alias)
+		out[i] = q.cond(c)
 	}
 
 	return out
 }
 
-func aliasedExprs(in []Expr, table *TableRef, alias string) []Expr {
+func (q requalify) exprs(in []Expr) []Expr {
 	if in == nil {
 		return nil
 	}
@@ -368,28 +458,34 @@ func aliasedExprs(in []Expr, table *TableRef, alias string) []Expr {
 	out := make([]Expr, len(in))
 
 	for i, e := range in {
-		out[i] = aliasedExpr(e, table, alias)
+		out[i] = q.expr(e)
 	}
 
 	return out
 }
 
-func aliasedExpr(e Expr, table *TableRef, alias string) Expr {
-	expr := func(e Expr) Expr { return aliasedExpr(e, table, alias) }
+func (q requalify) expr(e Expr) Expr {
+	expr := q.expr
 
 	switch e := e.(type) {
 	case Column:
-		if e.Table == table && e.Alias == "" {
-			e.Alias = alias
+		if q.matches(e) {
+			e.Alias = q.to
+		}
+
+		return e
+	case Subquery:
+		if e.Relation {
+			e.Select = q.related(e.Select)
 		}
 
 		return e
 	case Func:
-		e.Args = aliasedExprs(e.Args, table, alias)
-		e.Filter = aliasedConds(e.Filter, table, alias)
+		e.Args = q.exprs(e.Args)
+		e.Filter = q.conds(e.Filter)
 
 		if e.Over != nil {
-			over := Window{PartitionBy: aliasedExprs(e.Over.PartitionBy, table, alias)}
+			over := Window{PartitionBy: q.exprs(e.Over.PartitionBy)}
 
 			for _, o := range e.Over.OrderBy {
 				o.Value = expr(o.Value)
@@ -401,7 +497,7 @@ func aliasedExpr(e Expr, table *TableRef, alias string) Expr {
 
 		return e
 	case Fragment:
-		e.Args = aliasedExprs(e.Args, table, alias)
+		e.Args = q.exprs(e.Args)
 
 		return e
 	case Binary:
@@ -412,7 +508,7 @@ func aliasedExpr(e Expr, table *TableRef, alias string) Expr {
 		whens := make([]When, len(e.Whens))
 
 		for i, w := range e.Whens {
-			whens[i] = When{Aliased(w.If, table, alias), expr(w.Then)}
+			whens[i] = When{q.cond(w.If), expr(w.Then)}
 		}
 
 		return Case{whens, expr(e.Else)}
@@ -421,7 +517,7 @@ func aliasedExpr(e Expr, table *TableRef, alias string) Expr {
 	case Cast:
 		return Cast{expr(e.Value), e.Type, e.Enum}
 	case Row:
-		return Row{aliasedExprs(e.Values, table, alias)}
+		return Row{q.exprs(e.Values)}
 	case JSONValue:
 		e.Doc = expr(e.Doc)
 

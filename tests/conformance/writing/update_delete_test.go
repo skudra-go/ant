@@ -129,9 +129,9 @@ func TestConformanceWritesReadingTheirTable(t *testing.T) {
 			t.Helper()
 
 			app := fixture.OpenApp(t, target)
-			_, err := app.Posts.Unfiltered().Delete(ctx)
+			_, err := app.Posts.AllRows().Delete(ctx)
 			require.NoError(t, err)
-			_, err = app.Users.Unfiltered().Delete(ctx)
+			_, err = app.Users.AllRows().Delete(ctx)
 			require.NoError(t, err)
 
 			users := fixture.SeedUsers(t, app, "alice", 30, "bob", 25, "carol", 35)

@@ -13,6 +13,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -114,6 +115,12 @@ func declarations(t *testing.T, root, pkg string) []string {
 					case *ast.TypeSpec:
 						if s.Name.IsExported() {
 							out = append(out, fmt.Sprintf("%s: type %s", name, render(s.Name)))
+
+							// The fields of the root's structs, which programs read and
+							// encode, with the JSON name a client sees.
+							if name == "ant" {
+								out = append(out, fields(s, render)...)
+							}
 						}
 					case *ast.ValueSpec:
 						for _, n := range s.Names {
@@ -128,6 +135,42 @@ func declarations(t *testing.T, root, pkg string) []string {
 	}
 
 	slices.Sort(out)
+
+	return out
+}
+
+// fields lists the exported fields of a struct type, with their json tags, so
+// that a change to what a program reads, or to what a client is sent, is a
+// change to the API.
+func fields(s *ast.TypeSpec, render func(any) string) []string {
+	body, ok := s.Type.(*ast.StructType)
+	if !ok {
+		return nil
+	}
+
+	var out []string
+
+	for _, f := range body.Fields.List {
+		tag := ""
+
+		if f.Tag != nil {
+			if name, ok := reflect.StructTag(strings.Trim(f.Tag.Value, "`")).Lookup("json"); ok {
+				tag = fmt.Sprintf(" json:%q", name)
+			}
+		}
+
+		for _, n := range f.Names {
+			if n.IsExported() {
+				out = append(out, fmt.Sprintf(
+					"ant: field %s.%s %s%s",
+					s.Name.Name,
+					n.Name,
+					render(f.Type),
+					tag,
+				))
+			}
+		}
+	}
 
 	return out
 }

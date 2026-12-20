@@ -42,8 +42,9 @@ func (f *Field) DriverOnly() bool { return f.driverOnly }
 //     a PostgreSQL interval, as well as from a count of nanoseconds;
 //   - net.IP, *net.IP and sql.Null[net.IP], from the text of an inet or cidr, as
 //     well as from its bytes;
-//   - a named byte slice, such as json.RawMessage, from NULL, which leaves it
-//     nil as it does a []byte, and from text;
+//   - a named byte slice, such as json.RawMessage, a pointer to one and
+//     sql.Null of one, from NULL, which leaves the slice nil as it does a
+//     []byte, and from text, as SQL Server gives an nvarchar column;
 //   - a float64, *float64 or sql.Null[float64], from the text of an interval, as
 //     its nanoseconds, as AVG of an interval column gives one;
 //   - a map with string keys, from JSON, its numbers in interfaces as
@@ -60,24 +61,27 @@ func ReaderFor(t reflect.Type) func(unsafe.Pointer) any {
 		return func(p unsafe.Pointer) any { return &bytesDest{t: t, p: p} }
 	case t.Kind() == reflect.Pointer && namedBytes(t.Elem()):
 		return func(p unsafe.Pointer) any { return &bytesPointerDest{t: t.Elem(), p: p} }
+	case nullOf(t, namedBytes):
+		return func(p unsafe.Pointer) any { return &bytesNullDest{t: t.Field(0).Type, p: p} }
 	case jsonMap(t):
 		return func(p unsafe.Pointer) any { return &mapDest{t: t, p: p} }
 	case namedBool(t):
 		return func(p unsafe.Pointer) any { return (*bool)(p) }
 	case t.Kind() == reflect.Pointer && namedBool(t.Elem()):
 		return func(p unsafe.Pointer) any { return (**bool)(p) }
-	case nullOfNamedBool(t):
+	case nullOf(t, namedBool):
 		return func(p unsafe.Pointer) any { return (*sql.Null[bool])(p) }
 	}
 
 	return nil
 }
 
-// nullOfNamedBool reports whether t is sql.Null of a named bool, which is laid
-// out as an sql.Null[bool].
-func nullOfNamedBool(t reflect.Type) bool {
+// nullOf reports whether t is sql.Null of a type that held accepts. One of a
+// named bool is laid out as an sql.Null[bool], and one of a named byte slice as
+// an sql.Null[[]byte].
+func nullOf(t reflect.Type, held func(reflect.Type) bool) bool {
 	return t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") &&
-		namedBool(t.Field(0).Type)
+		held(t.Field(0).Type)
 }
 
 // namedBool reports whether t is a named bool, such as type Active bool. It is
@@ -563,6 +567,26 @@ func (d *bytesPointerDest) Scan(src any) error {
 	}
 
 	*(*unsafe.Pointer)(d.p) = v.UnsafePointer()
+
+	return nil
+}
+
+// bytesNullDest reads an sql.Null at p of a named byte slice of type t.
+type bytesNullDest struct {
+	t reflect.Type
+	p unsafe.Pointer
+}
+
+// Scan implements sql.Scanner.
+func (d *bytesNullDest) Scan(src any) error {
+	dst := (*sql.Null[[]byte])(d.p)
+	*dst = sql.Null[[]byte]{}
+
+	if err := (&bytesDest{t: d.t, p: unsafe.Pointer(&dst.V)}).Scan(src); err != nil {
+		return err
+	}
+
+	dst.Valid = src != nil
 
 	return nil
 }

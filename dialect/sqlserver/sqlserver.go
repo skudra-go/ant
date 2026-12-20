@@ -58,6 +58,7 @@ var syntax = dialect.Syntax{
 	UntypedValues:   true,
 	NoEnumTypes:     true,
 	BindInt8AsInt64: true,
+	TypedBytes:      true,
 }
 
 func (impl) Name() string       { return "sqlserver" }

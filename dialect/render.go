@@ -112,6 +112,10 @@ type renderer struct {
 	replay    []built
 	recording bool
 
+	// applying holds the keys of the Lazy conditions being written, which those
+	// inside them may not start again.
+	applying []any
+
 	// grouped holds, while the select list, GROUP BY, HAVING and ORDER BY of a
 	// SELECT grouped by an expression are written, what makes each copy of that
 	// expression the same one to the database.
@@ -288,6 +292,10 @@ func boundValue(s *Syntax, v any) any {
 
 	if plain(v) {
 		return v
+	}
+
+	if s.TypedBytes {
+		v = typedBytes(v)
 	}
 
 	v = addressed(unnameSlice(v))
@@ -1945,7 +1953,11 @@ func (r *renderer) escape(c rune) {
 func (r *renderer) cond(c qb.Cond) {
 	switch c := c.(type) {
 	case qb.Compare:
-		if bind := r.jsonOperand(c.Left); bind != nil {
+		// LIKE reads a JSON column as text, and its pattern is no document.
+		_, column := c.Left.(qb.Column)
+		like := c.Op == qb.OpLike || c.Op == qb.OpILike
+
+		if bind := r.jsonOperand(c.Left); bind != nil && !(column && like) {
 			c.Right = bind(c.Right)
 		}
 
@@ -2017,6 +2029,18 @@ func (r *renderer) cond(c qb.Cond) {
 		r.fragment(c)
 		r.write(")")
 	case qb.Lazy:
+		if c.Key != nil {
+			if slices.Contains(r.applying, c.Key) {
+				r.write("1 = 1")
+
+				return
+			}
+
+			r.applying = append(r.applying, c.Key)
+
+			defer func() { r.applying = r.applying[:len(r.applying)-1] }()
+		}
+
 		built, err := r.build(c)
 
 		switch {

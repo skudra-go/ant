@@ -60,8 +60,8 @@ func TestConformanceAnttestLoadKeepsGeneratedKeysAhead(t *testing.T) {
 						app = anttest.Isolate(t, app)
 					} else {
 						t.Cleanup(func() {
-							_, _ = app.Posts.Unfiltered().Delete(context.Background())
-							_, _ = app.Users.Unfiltered().Delete(context.Background())
+							_, _ = app.Posts.AllRows().Delete(context.Background())
+							_, _ = app.Users.AllRows().Delete(context.Background())
 						})
 					}
 
