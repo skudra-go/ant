@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"unicode"
 
@@ -270,15 +271,49 @@ func identifier(s string) bool {
 	return true
 }
 
-// state translates SQLite's extended result codes, read through an interface so
-// that any driver exposing them works.
 func state(err error) string {
 	var e interface{ Code() int }
-	if !errors.As(err, &e) {
-		return ""
+	if errors.As(err, &e) {
+		return stateOfCode(e.Code(), err)
 	}
 
-	switch e.Code() {
+	if code, source := mattnErrorCode(err); source != nil {
+		return stateOfCode(code, source)
+	}
+
+	return ""
+}
+
+func mattnErrorCode(err error) (int, error) {
+	for err != nil {
+		value := reflect.Indirect(reflect.ValueOf(err))
+		if value.IsValid() && value.Kind() == reflect.Struct &&
+			value.Type().
+				PkgPath() ==
+				"github.com/mattn/go-sqlite3" && value.Type().Name() == "Error" {
+			if code := value.FieldByName("ExtendedCode"); code.CanInt() {
+				return int(code.Int()), err
+			}
+		}
+
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, inner := range joined.Unwrap() {
+				if code, source := mattnErrorCode(inner); source != nil {
+					return code, source
+				}
+			}
+
+			break
+		}
+
+		err = errors.Unwrap(err)
+	}
+
+	return 0, nil
+}
+
+func stateOfCode(code int, err error) string {
+	switch code {
 	case 1555, 2067: // primary key, unique
 		return "23505"
 	case 787:
