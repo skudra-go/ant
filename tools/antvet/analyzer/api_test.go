@@ -416,5 +416,6 @@ var unjudged = map[string]bool{
 	"Diagnose":     true, // DB handle *DB
 	"Session":      true, // DB handle *DB
 	"UseConn":      true, // DB handle *DB and a concrete *sql.Conn
+	"UseExecutor":  true, // DB handle *DB and an Executor interface
 	"UseTx":        true, // DB handle *DB and a concrete *sql.Tx
 }

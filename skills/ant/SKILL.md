@@ -541,6 +541,10 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   and `ROLLBACK` statements around its SQL, including a failed commit. Nested
   transactions stay visible as their real savepoint statements. `UseTx` reports
   only savepoints ant opens, not the outer transaction its caller owns.
+- A transaction another library began: `ant.UseTx(db, sqlTx)` joins a `*sql.Tx`,
+  and `ant.UseExecutor(db, handle)` joins a handle that only runs statements
+  (`ExecContext`, `QueryContext`), as frameworks give libraries in a transaction
+  callback. ant begins and commits nothing there; its owner ends it.
 
 ## Errors
 
