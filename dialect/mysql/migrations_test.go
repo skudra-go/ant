@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -46,6 +47,52 @@ func TestSplit(t *testing.T) {
 	require.Equal(t, "SELECT 1", got[3])
 }
 
+// A dump's version comment is a statement where the server runs it. One it skips
+// is not, as the server answers it with error 1065, and neither is a plain
+// comment, or a version comment in a string or in a line comment.
+func TestSplitVersionComments(t *testing.T) {
+	const (
+		neither = 0
+		my      = 1
+		maria   = 2
+		both    = my | maria
+	)
+
+	for statement, want := range map[string]int{
+		"/*! SELECT 1 */":                                  both,
+		"/*!50001 SELECT 1 */":                             both,
+		"/*!50699 SELECT 1 */":                             both,
+		"/*!50700 SELECT 1 */":                             my,
+		"/*!80013 SELECT 1 */":                             my,
+		"/*!99999 SELECT 1 */":                             neither,
+		"/*!100100 SELECT 1 */":                            maria,
+		"/*!999999 SELECT 1 */":                            neither,
+		"/*M! SELECT 1 */":                                 maria,
+		"/*M!50701 SELECT 1 */":                            maria,
+		"/*M!100100 SELECT 1 */":                           maria,
+		"/*M!999999\\- enable the sandbox */":              neither,
+		"/*!50001 */":                                      neither,
+		"/* SELECT 1 */":                                   neither,
+		"-- /*!50001 SELECT 1 */":                          neither,
+		"/*!50001 CREATE*/ /*!50001 VIEW v AS SELECT 1 */": both,
+		"SELECT '/*!999999 x*/'":                           both,
+	} {
+		for flag, of := range map[int]dialect.Dialect{my: Dialect, maria: MariaDB} {
+			d := migrations(t, of)
+
+			got := d.Runner.Split(d, statement+";\nSELECT 2;")
+
+			if want&flag == 0 {
+				require.Len(t, got, 1, "%s: %s", d.Name, statement)
+
+				continue
+			}
+
+			require.Equal(t, []string{statement, "SELECT 2"}, got, d.Name)
+		}
+	}
+}
+
 // A statement that changes a table commits the transaction it runs in, but a
 // temporary table's, and a row's change, do not.
 func TestImplicitCommit(t *testing.T) {
@@ -63,6 +110,8 @@ func TestImplicitCommit(t *testing.T) {
 		"-- CREATE TABLE\nDELETE FROM t":       false,
 		"SET FOREIGN_KEY_CHECKS = 0":           false,
 		"TRUNCATE TABLE t":                     true,
+		"/*!50001 CREATE VIEW v AS SELECT 1*/": true,
+		"/*!50001 SET sql_notes = 0*/":         false,
 		"CREATE PROCEDURE p() BEGIN SELECT 1;": true,
 	} {
 		require.Equal(t, want, d.Runner.ImplicitCommit(d, statement), statement)
