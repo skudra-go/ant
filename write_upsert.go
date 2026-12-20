@@ -258,9 +258,9 @@ func (c *Conflict) clause(
 func writeFilters(model *meta.Model) []qb.Cond {
 	var out []qb.Cond
 
-	for _, f := range model.Filters {
+	for i, f := range model.Filters {
 		if f.Name != meta.SoftDeleteFilter {
-			out = append(out, qb.Lazy{Build: f.Build})
+			out = append(out, qb.Lazy{Build: f.Build, Key: &model.Filters[i]})
 		}
 	}
 
