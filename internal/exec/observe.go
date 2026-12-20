@@ -53,12 +53,24 @@ type Outcome struct {
 }
 
 // Rows returns the number of rows the statement affected, or the rows the
-// caller read from it, and false when the statement has no count. A statement
-// run with ExecContext counts what the driver reports as affected; one run with
-// QueryContext counts the rows Next returned, including the rows written by an
-// INSERT with RETURNING or OUTPUT. Transaction controls, a statement an
-// interceptor refused, and a statement the database refused have no count.
+// caller read from it, and false when the statement has no count. An INSERT,
+// UPDATE, DELETE or MERGE run with ExecContext counts what the driver reports
+// as affected; a statement run with QueryContext counts the rows Next
+// returned, including the rows written by an INSERT with RETURNING or OUTPUT.
+// Other statements run with ExecContext, such as DDL, transaction controls, a
+// statement an interceptor refused, and a statement the database refused have
+// no count.
 func (o Outcome) Rows() (int64, bool) { return o.rows, o.counted }
+
+// writes are the operations whose affected rows ExecContext reports. Other
+// statements have no count: SQLite repeats the count of its last write after
+// DDL, and PostgreSQL counts a SELECT run with ExecContext.
+var writes = map[string]bool{
+	"insert": true,
+	"update": true,
+	"delete": true,
+	"merge":  true,
+}
 
 // Interceptor observes every statement a context runs, for logging, metrics,
 // and tracing. Before can replace the context, and stop the
@@ -259,8 +271,10 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
-	if rows, err := result.RowsAffected(); err == nil {
-		outcome.rows, outcome.counted = rows, true
+	if writes[Operation(s.SQL)] {
+		if rows, err := result.RowsAffected(); err == nil {
+			outcome.rows, outcome.counted = rows, true
+		}
 	}
 
 	emit(outcome)

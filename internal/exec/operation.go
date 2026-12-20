@@ -1,10 +1,10 @@
-package metrics
+package exec
 
 import "strings"
 
-// known are the operations ant generates. Every other statement is reported as
-// query, which bounds the number of metric series and span names.
-var known = map[string]bool{
+// knownOperations are the operations ant generates. Every other statement is
+// reported as query, which bounds the number of metric series and span names.
+var knownOperations = map[string]bool{
 	"select":    true,
 	"insert":    true,
 	"update":    true,
@@ -40,7 +40,7 @@ func Operation(text string) string {
 		word, _ = cutWord(text, skipLeading(text, end))
 	}
 
-	if !known[word] {
+	if !knownOperations[word] {
 		return "query"
 	}
 

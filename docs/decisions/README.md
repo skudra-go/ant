@@ -506,6 +506,7 @@ Before changing a file, read the decisions about it.
 | `internal/exec/exec.go` | [69](069-errors-carry-their-sql.md) [207](207-outcome-reported-when-rows-finish.md) |
 | `internal/exec/observe.go` | [46](046-interceptors.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/exec/observe_rows_test.go` | [207](207-outcome-reported-when-rows-finish.md) |
+| `internal/exec/operation.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/jsontext/jsontext.go` | [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `internal/liveschema/liveschema.go` | [174](174-drift-checks-the-views-that-view-models-read.md) |
 | `internal/meta/interval.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
@@ -528,7 +529,6 @@ Before changing a file, read the decisions about it.
 | `lifecycle_validate.go` | [240](240-bulk-writes-validate-by-default.md) |
 | `metrics/metrics.go` | [176](176-ants-structs-have-camelcase-json-keys.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `metrics/metrics_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
-| `metrics/operation.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `metrics/operation_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `migrate/cli.go` | [11](011-migration-model.md) [55](055-renames.md) [58](058-squashing-needs-no-coordination.md) [59](059-adopting-an-existing-database.md) [116](116-code-files-rerun-after-versioned-migrations.md) [117](117-the-migrate-program-takes-the-applications-options.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [129](129-status-check-fails-a-deploy-gate.md) [144](144-script-stops-before-a-go-migration.md) [172](172-an-enum-value-renames-in-place.md) [174](174-drift-checks-the-views-that-view-models-read.md) [184](184-the-migrate-commands-name-their-database.md) [194](194-migration-support-is-made-of-replaceable-parts.md) [261](261-up-refuses-tables-it-has-no-record-of.md) |
 | `migrate/config.go` | [11](011-migration-model.md) [60](060-one-program-two-jobs.md) [117](117-the-migrate-program-takes-the-applications-options.md) [177](177-drift-names-what-it-compared.md) [184](184-the-migrate-commands-name-their-database.md) [246](246-migrations-say-what-they-lock-and-do-not-queue.md) [261](261-up-refuses-tables-it-has-no-record-of.md) |

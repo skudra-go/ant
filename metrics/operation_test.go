@@ -202,6 +202,24 @@ func TestOperationRendered(t *testing.T) {
 	}
 }
 
+// operations are the values Operation documents.
+var operations = []string{
+	"select",
+	"insert",
+	"update",
+	"delete",
+	"merge",
+	"begin",
+	"commit",
+	"explain",
+	"truncate",
+	"savepoint",
+	"rollback",
+	"release",
+	"save",
+	"query",
+}
+
 // Operation never panics, and always returns a known operation or query.
 func FuzzOperation(f *testing.F) {
 	for _, seed := range []string{
@@ -216,7 +234,7 @@ func FuzzOperation(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, sql string) {
-		if got := Operation(sql); got != "query" && !known[got] {
+		if got := Operation(sql); !slices.Contains(operations, got) {
 			t.Fatalf("Operation(%q) = %q", sql, got)
 		}
 	})

@@ -431,6 +431,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Observers after commit
 - [x] Query interceptors: `ant.WithInterceptor(i)`
 - [x] Command interceptors, through `Before` and `After`
+- [x] Rows a statement affected or read, for interceptors: `Outcome.Rows()`
 - [x] `SaveChanges` interceptors for auditing: `ant.SaveInterceptor`
 - [x] Materialization interceptors: `AfterLoad`
 - [ ] Identity resolution interceptors
