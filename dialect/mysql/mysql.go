@@ -6,11 +6,13 @@ package mysql
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -33,6 +35,7 @@ var (
 func noLockOf(s dialect.Syntax) dialect.Syntax {
 	s.NoLockOf = true
 	s.Explain = "EXPLAIN FORMAT=JSON"
+	s.JSON = dialect.JSONMariaDB
 
 	return s
 }
@@ -45,6 +48,7 @@ func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
 	s.CastIntegers = true
+	s.JSON = dialect.JSONMySQL
 
 	return s
 }
@@ -77,6 +81,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		Functions:        map[string]string{"RANDOM": "RAND"},
 		NoArrayParams:    true,
 		PlainValues:      true,
+		BackslashEscapes: true,
 	}
 }
 
@@ -149,7 +154,54 @@ func (d impl) Render(stmt qb.Statement) (string, []any, error) {
 	return dialect.Render(d, stmt)
 }
 
-func init() { dialect.RegisterErrors(state) }
+func init() {
+	dialect.RegisterErrors(state)
+	dialect.RegisterViolations(violation)
+}
+
+// violation reads the constraint a statement broke from the driver's message,
+// which is the only place MySQL and MariaDB give it. Each number has a fixed
+// phrase before the name. The value a duplicate quotes comes before "for key",
+// so the name is read after the last one.
+func violation(err error) (dialect.Violation, bool) {
+	var e *mysql.MySQLError
+	if !errors.As(err, &e) {
+		return dialect.Violation{}, false
+	}
+
+	msg := e.Message
+
+	switch e.Number {
+	case 1062:
+		const marker = " for key '"
+
+		i := strings.LastIndex(msg, marker)
+		if i < 0 {
+			return dialect.Violation{}, true
+		}
+
+		name := strings.TrimSuffix(msg[i+len(marker):], "'")
+
+		// MySQL 8.0.19 and later write table.key; MariaDB writes key.
+		if _, key, ok := strings.Cut(name, "."); ok {
+			name = key
+		}
+
+		return dialect.Violation{Name: name}, true
+	case 1216, 1217, 1451, 1452, 4025:
+		return dialect.Violation{Name: errs.Quoted(msg, "CONSTRAINT `", "`")}, true
+	case 3819:
+		return dialect.Violation{Name: errs.Quoted(msg, "constraint '", "'")}, true
+	case 1048:
+		if column := errs.Quoted(msg, "Column '", "'"); column != "" {
+			return dialect.Violation{Columns: []string{column}}, true
+		}
+
+		return dialect.Violation{}, true
+	}
+
+	return dialect.Violation{}, false
+}
 
 // state translates the driver's error numbers. Its SQLSTATE is too coarse: 23000
 // covers every constraint.
@@ -168,12 +220,16 @@ func state(err error) string {
 		return "23502"
 	case 3819, 4025: // MySQL, MariaDB
 		return "23514"
-	case 1406: // data too long for column
+	case 1265, 1406: // data truncated or too long for column
 		return "22001"
 	case 1264: // out of range value
 		return "22003"
 	case 1292: // incorrect date/time value
 		return "22007"
+	case 1366, 1367: // incorrect value for column or type
+		return "22P02"
+	case 1205: // lock wait timeout
+		return "55P03"
 	case 1213:
 		return "40P01"
 	case 1146:

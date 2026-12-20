@@ -7,7 +7,7 @@ tags: [immutable-query, OrderBy, ThenBy, ErrThenWithoutOrder]
 issues: []
 related: []
 changed_by: []
-code: [query.go, builder.go]
+code: [query.go, query_builder.go]
 tests: [tests/features/querying/query_reuse_test.go, tests/features/querying/order_by_test.go]
 ---
 

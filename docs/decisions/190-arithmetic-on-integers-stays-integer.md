@@ -7,8 +7,8 @@ tags: [Div, Plus, Times, Sum, integer-division, DECIMAL, numeric, Expr]
 issues: [435, 436]
 related: [147]
 changed_by: []
-code: [expr.go, qb/qb.go, dialect/render.go, dialect/syntax.go, dialect/mysql/mysql.go, dialect/postgres/postgres.go]
-tests: [tests/integer_arithmetic_test.go, qb/aliased_test.go]
+code: [query_expr.go, qb/qb.go, dialect/render.go, dialect/syntax.go, dialect/mysql/mysql.go, dialect/postgres/postgres.go]
+tests: [tests/conformance/querying/integer_arithmetic_test.go, qb/aliased_test.go]
 ---
 
 # 190. Arithmetic on an integer Expr stays integer arithmetic

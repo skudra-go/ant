@@ -7,8 +7,8 @@ tags: [Open, ErrNoColumnType, driver, slice, map, struct, PlainValues, Table]
 issues: [300]
 related: [136]
 changed_by: []
-code: [schema.go, internal/meta/read.go, dialect/syntax.go, dialect/mysql/mysql.go, dialect/sqlite/sqlite.go, dialect/sqlserver/sqlserver.go]
-tests: [tests/plain_values_test.go]
+code: [model_schema.go, internal/meta/read.go, dialect/syntax.go, dialect/mysql/mysql.go, dialect/sqlite/sqlite.go, dialect/sqlserver/sqlserver.go]
+tests: [tests/conformance/model_definition/plain_values_test.go]
 ---
 
 # 152. Open refuses values the driver can't take

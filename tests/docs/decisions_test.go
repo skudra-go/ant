@@ -215,7 +215,7 @@ func parse(t *testing.T, file, text string) *decision {
 
 	d := &decision{file: file}
 
-	for _, line := range strings.Split(header, "\n") {
+	for line := range strings.SplitSeq(header, "\n") {
 		key, value, ok := strings.Cut(line, ": ")
 		require.True(t, ok, "%s: header line %q", file, line)
 
@@ -273,7 +273,7 @@ func list(t *testing.T, file, value string) []string {
 
 	var out []string
 
-	for _, item := range strings.Split(inner, ",") {
+	for item := range strings.SplitSeq(inner, ",") {
 		out = append(out, strings.TrimSpace(item))
 	}
 

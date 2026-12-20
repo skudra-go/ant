@@ -7,7 +7,7 @@ tags: [Eq, Ne, nil, IS-NULL, pointer]
 issues: []
 related: [95]
 changed_by: [146]
-code: [cond.go]
+code: [query_cond.go]
 tests: [tests/features/querying/eq_test.go, tests/features/querying/is_null_test.go, tests/features/querying/ne_test.go]
 ---
 

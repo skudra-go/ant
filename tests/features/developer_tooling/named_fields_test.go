@@ -114,9 +114,9 @@ func TestWrongModelNamesTheField(t *testing.T) {
 		})
 
 		t.Run("a link through another model's relation", func(t *testing.T) {
-			post := &fixture.Post{Base: ant.Base{ID: 1}}
+			post := &fixture.Post{ID: 1}
 			//antvet:ignore another model's relation, on purpose: the test checks the error
-			err := ant.Link(ctx, db, post, &Users.Posts, &fixture.Post{Base: ant.Base{ID: 2}})
+			err := ant.Link(ctx, db, post, &Users.Posts, &fixture.Post{ID: 2})
 			require.ErrorIs(t, err, ant.ErrWrongModel)
 			require.ErrorContains(t, err, "User.Posts is not a relation of Post")
 		})

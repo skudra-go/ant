@@ -7,7 +7,7 @@ tags: [assigned-twice, Upsert, Merge, UpdateMany, InsertFrom, DoUpdate, duplicat
 issues: []
 related: [80]
 changed_by: []
-code: [assign.go, upsert.go, merge.go]
+code: [write_assign.go, write_upsert.go, write_merge.go]
 tests: [tests/features/writing/upsert_test.go, tests/features/writing/update_test.go, tests/features/writing/merge_test.go]
 ---
 

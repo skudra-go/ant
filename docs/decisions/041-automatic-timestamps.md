@@ -7,7 +7,7 @@ tags: [timestamps, CreatedAt, UpdatedAt, utc, NoTimestamps, microseconds]
 issues: []
 related: [96, 111]
 changed_by: []
-code: [internal/meta/meta.go, unit.go, config.go]
+code: [internal/meta/meta.go, track_unit.go, model_config.go]
 tests: [tests/features/lifecycle/timestamps_test.go, tests/features/lifecycle/utc_test.go]
 ---
 

@@ -8,7 +8,7 @@ issues: [304]
 related: [52, 131]
 changed_by: []
 code: [schema/change.go, schema/script.go, dialect/postgres/ddl.go, dialect/mysql/ddl.go, dialect/sqlserver/ddl.go, dialect/sqlite/ddl.go]
-tests: [tests/features/migrations/unique_not_null_test.go, schema/script_304_test.go]
+tests: [tests/features/migrations/unique_not_null_test.go, schema/script_not_null_test.go]
 ---
 # 183. A new unique NOT NULL column is added NULL and filled before NOT NULL
 

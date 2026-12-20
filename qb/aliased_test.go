@@ -42,6 +42,18 @@ func TestAliasedReachesEveryNode(t *testing.T) {
 		"window and filter": func(c qb.Expr) qb.Cond {
 			return qb.Compare{Left: window(c), Right: param}
 		},
+		"json value": func(c qb.Expr) qb.Cond {
+			return qb.IsNull{Left: qb.JSONValue{Doc: c, Path: []string{"a"}}}
+		},
+		"json length": func(c qb.Expr) qb.Cond {
+			return qb.Compare{Left: qb.JSONLength{Doc: c}, Right: param}
+		},
+		"json has key": func(c qb.Expr) qb.Cond {
+			return qb.JSONHasKey{Doc: c, Key: "a"}
+		},
+		"json contains": func(c qb.Expr) qb.Cond {
+			return qb.JSONContains{Doc: c, Text: "1"}
+		},
 		"binary": func(c qb.Expr) qb.Cond {
 			return qb.Compare{Left: qb.Binary{Left: param, Op: "+", Right: c}, Right: param}
 		},
@@ -153,4 +165,48 @@ func TestAliasedKeepsIntegerArithmetic(t *testing.T) {
 		},
 		got.(qb.Compare).Left,
 	)
+}
+
+// Aliased keeps what a comparison says besides its expressions: a LIKE's
+// escape character and a decimal's cast.
+func TestAliasedKeepsCompareOptions(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	c := qb.Compare{
+		Left:    qb.Column{Table: table, Name: "title"},
+		Op:      qb.OpLike,
+		Right:   qb.Param{Value: "50!%"},
+		Decimal: true,
+		Escape:  '!',
+	}
+
+	got := qb.Aliased(c, table, "ant_related").(qb.Compare)
+	require.Equal(t, '!', got.Escape)
+	require.True(t, got.Decimal)
+	require.Equal(t, "ant_related", got.Left.(qb.Column).Alias)
+}
+
+// Aliased reaches into a relation Exists subquery so its outer correlation
+// follows the enclosing alias, while leaving a plain Exists untouched.
+func TestAliasedRelationExists(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	col := qb.Column{Table: table, Name: "title"}
+	where := []qb.Cond{qb.Compare{Left: col, Op: qb.OpEq, Right: qb.Param{Value: "hello"}}}
+
+	relation := qb.Aliased(
+		qb.Exists{Select: &qb.Select{Where: where}, Relation: true},
+		table,
+		"ant_related",
+	)
+
+	gotRel := relation.(qb.Exists).Select.Where[0].(qb.Compare).Left.(qb.Column)
+	require.Equal(t, qb.Column{Table: table, Alias: "ant_related", Name: "title"}, gotRel)
+
+	plain := qb.Aliased(
+		qb.Exists{Select: &qb.Select{Where: where}, Relation: false},
+		table,
+		"ant_related",
+	)
+
+	gotPlain := plain.(qb.Exists).Select.Where[0].(qb.Compare).Left.(qb.Column)
+	require.Equal(t, col, gotPlain)
 }

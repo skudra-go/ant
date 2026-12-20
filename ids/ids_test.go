@@ -36,7 +36,7 @@ type key [16]byte
 func TestUUIDv7(t *testing.T) {
 	var previous key
 
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		id := UUIDv7[key]()
 
 		if version := id[6] >> 4; version != 7 {

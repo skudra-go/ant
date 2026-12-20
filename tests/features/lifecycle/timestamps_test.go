@@ -149,8 +149,7 @@ func TestTimestamps(t *testing.T) {
 
 			tick()
 
-			input := Author{Name: "from the body"}
-			input.ID = loaded.ID
+			input := Author{ID: loaded.ID, Name: "from the body"}
 			*loaded = input
 
 			require.NoError(t, session.SaveChanges(ctx))

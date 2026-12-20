@@ -2,6 +2,7 @@ package meta
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -150,4 +151,53 @@ func splitJSONPath(path string) []string {
 	}
 
 	return append(out, path[start:])
+}
+
+// A tag name encoding/json reads as written is the key. One with a character
+// it reserves is refused, since encoding/json has read such a name more than
+// one way, and so is one it escapes or one that starts with -, which databases
+// read differently. The tags are built at run time: staticcheck reports
+// them in a struct literal, which is what makes them worth testing (#521).
+func TestJSONMemberTagNames(t *testing.T) {
+	member := func(tag string) (string, bool, error) {
+		sf := reflect.StructOf([]reflect.StructField{{
+			Name: "F",
+			Type: reflect.TypeFor[string](),
+			Tag:  reflect.StructTag(tag),
+		}}).Field(0)
+
+		key, _, written, err := jsonMember(sf)
+
+		return key, written, err
+	}
+
+	for tag, want := range map[string]string{
+		`json:"a b.c"`:      "a b.c",
+		`json:",omitempty"`: "F",
+	} {
+		key, written, err := member(tag)
+		if err != nil || !written || key != want {
+			t.Errorf("%s: got %q, %v, %v; want %q", tag, key, written, err, want)
+		}
+	}
+
+	for _, tag := range []string{
+		`json:"it's"`,
+		`json:"back\\slash"`,
+		`json:"-,"`,
+		`json:"-1"`,
+		`json:"a<b"`,
+		`json:"a>b"`,
+		`json:"a&b"`,
+		"json:\"a\u2028b\"",
+		"json:\"a\u2029b\"",
+	} {
+		if _, _, err := member(tag); err == nil {
+			t.Errorf("%s: no error", tag)
+		}
+	}
+
+	if _, written, _ := member(`json:"-"`); written {
+		t.Errorf(`json:"-" is written`)
+	}
 }

@@ -155,7 +155,12 @@ func TestFirstDayMistakesSayWhatToDo(t *testing.T) {
 				T ant.Table[Writer]
 			}],
 			ant.ErrNoForeignKey,
-			[]string{"Writer.Novels", "looked for Novel.WriterID", ".ForeignKey("},
+			[]string{
+				"Writer.Novels",
+				"looked for Novel.WriterID",
+				"b.HasMany(&...Novels).ForeignKey(&...Key)",
+				`b.ManyToMany(&...Novels).Through("table")`,
+			},
 		},
 		{
 			"a has-one whose key convention does not find",

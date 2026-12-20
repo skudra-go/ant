@@ -7,8 +7,8 @@ tags: [InsertMany, RETURNING, default, readonly, generated, read-back, MySQL]
 issues: [371]
 related: [38, 63, 75, 122]
 changed_by: []
-code: [upsert.go]
-tests: [tests/insertmany_readback_test.go]
+code: [write_upsert.go]
+tests: [tests/conformance/writing/insert_many_readback_test.go]
 ---
 
 # 186. InsertMany reads back what the database fills

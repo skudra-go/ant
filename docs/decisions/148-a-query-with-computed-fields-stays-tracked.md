@@ -7,8 +7,8 @@ tags: [With, computed, tracking, identity-map, Session, SaveChanges]
 issues: [295]
 related: [6, 112]
 changed_by: []
-code: [query.go, joined.go]
-tests: [tests/with_tracking_test.go]
+code: [query.go, relation_joined.go]
+tests: [tests/conformance/change_tracking/with_test.go]
 ---
 
 # 148. A query that fills computed fields stays tracked

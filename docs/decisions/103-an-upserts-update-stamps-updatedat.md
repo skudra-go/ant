@@ -7,8 +7,8 @@ tags: [Upsert, InsertMany, DoUpdate, UpdatedAt, on-conflict, excluded]
 issues: [84]
 related: [89]
 changed_by: []
-code: [upsert.go]
-tests: [tests/conformance_test.go, tests/features/writing/upsert_test.go, tests/features/lifecycle/upsert_version_test.go]
+code: [write_upsert.go]
+tests: [tests/conformance, tests/features/writing/upsert_test.go, tests/features/lifecycle/upsert_version_test.go]
 ---
 
 # 103. An upsert's update stamps UpdatedAt

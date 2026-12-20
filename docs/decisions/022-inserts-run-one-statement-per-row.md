@@ -7,7 +7,7 @@ tags: [Insert, transaction, generated-key, Batch, InsertMany]
 issues: []
 related: [63]
 changed_by: [63]
-code: [table.go, unit.go, upsert.go]
+code: [table.go, track_unit.go, write_upsert.go]
 tests: [tests/features/writing/insert_test.go, tests/features/writing/bulk_test.go]
 ---
 

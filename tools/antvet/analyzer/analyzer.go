@@ -22,8 +22,17 @@ import (
 const antPath = "github.com/skudra-go/ant"
 
 // Analyzer reports field pointers that are not probes, probes of the wrong model,
-// Find keys of the wrong type, and changes that a SaveChanges on another context
-// does not save. A comment //antvet:ignore at the end of a
+// Find keys of the wrong type, changes that a SaveChanges on another context
+// does not save, and columns that a constant PostgreSQL SELECT given to ant.Raw
+// or ant.FromRaw names on a model's table but no model maps, as in
+// "column emial is not in customers (Customer); did you mean Customer.Email
+// (email)?". It stays silent on SQL it cannot resolve for sure: a statement
+// that is not a constant or not a SELECT it reads, a table no model maps, a
+// column of a subquery, function or CTE, system columns, views and tables
+// ant's migrations leave alone, and every query of a module that calls
+// ant.WithNaming or ant.WithConvention (decision 221). A table that has columns
+// its model leaves out, in a database ant adopted, is still reported: the flag
+// -rawsql=false turns the raw SQL check off. A comment //antvet:ignore at the end of a
 // report's line, or on a line of its own above it, silences it, for code that is
 // wrong on purpose.
 var Analyzer = &analysis.Analyzer{
@@ -31,7 +40,7 @@ var Analyzer = &analysis.Analyzer{
 	Doc:       "check ant queries for what the compiler cannot see",
 	Requires:  []*analysis.Analyzer{inspect.Analyzer},
 	Run:       run,
-	FactTypes: []analysis.Fact{new(probeFact), new(keyFact)},
+	FactTypes: []analysis.Fact{new(probeFact), new(keyFact), new(tableFact), new(modelsFact)},
 }
 
 // keyFact records the primary key a model's Configure method sets, which
@@ -90,6 +99,12 @@ var fieldFuncs = map[string]fields{
 	"Between":       first,
 	"Like":          first,
 	"ILike":         first,
+	"Contains":      first,
+	"StartsWith":    first,
+	"EndsWith":      first,
+	"IContains":     first,
+	"IStartsWith":   first,
+	"IEndsWith":     first,
 	"IsNull":        first,
 	"IsNotNull":     first,
 	"Past":          first,
@@ -148,6 +163,11 @@ var fieldFuncs = map[string]fields{
 	"Toggle":        {3, 1},
 	"IsDirty":       {1, 1},
 	"Original":      {1, 1},
+	"JSONText":      first,
+	"JSONContains":  first,
+	"JSONHasKey":    first,
+	"JSONHas":       first,
+	"JSONLength":    first,
 }
 
 // fieldMethods lists the methods of ant's query builders whose first argument
@@ -248,6 +268,7 @@ func run(pass *analysis.Pass) (any, error) {
 	)
 
 	checkSessions(pass, in)
+	checkRawSQL(pass, in)
 
 	return nil, nil
 }
@@ -494,15 +515,57 @@ func findKeys(pass *analysis.Pass) {
 // whatever the builder is handed to, could be either, so the key is unknown then,
 // and checkFind leaves it alone.
 func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
+	var (
+		paths []string
+		sure  = true
+	)
+
+	run := builderRuns(pass, fn)
+
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if field, ok := setsKey(pass, call); ok {
+				paths = append(paths, field)
+				sure = sure && run.direct[call]
+			}
+		}
+
+		return true
+	})
+
+	switch {
+	case len(paths) == 0 && !run.escaped:
+		return "", false
+	case len(paths) == 1 && sure && !run.escaped && !run.returns:
+		return paths[0], true
+	}
+
+	return "", true
+}
+
+// builderRun is what a Configure method's body says of the calls on its
+// builder: which run every time, whether the builder escapes, and whether the
+// body may return before its end.
+type builderRun struct {
+	direct  map[ast.Node]bool
+	escaped bool
+	returns bool
+}
+
+// builderRuns reads a Configure method's body. A call runs every time if it
+// heads a statement of the body, or sits in such a statement's chain, as
+// b.Key(&C.Code).NotGenerated() does. The builder escapes if it is used other
+// than as a receiver or an argument to ant, as alias := b or a helper of one's
+// own, which could configure the model unseen. A return or a goto in the body,
+// not in a closure, may skip what comes after it.
+func builderRuns(pass *analysis.Pass, fn *ast.FuncDecl) builderRun {
 	var builder types.Object
 
 	if params := fn.Type.Params.List; len(params) > 0 && len(params[0].Names) > 0 {
 		builder = pass.TypesInfo.Defs[params[0].Names[0]]
 	}
 
-	// A call runs every time if it heads a statement of the body, or sits in
-	// such a statement's chain, as b.Key(&C.Code).NotGenerated() does.
-	direct := map[ast.Node]bool{}
+	run := builderRun{direct: map[ast.Node]bool{}}
 
 	for _, stmt := range fn.Body.List {
 		expr, ok := stmt.(*ast.ExprStmt)
@@ -516,7 +579,7 @@ func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
 				break
 			}
 
-			direct[call] = true
+			run.direct[call] = true
 
 			selector, ok := ast.Unparen(indexed(call.Fun)).(*ast.SelectorExpr)
 			if !ok {
@@ -527,8 +590,6 @@ func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
 		}
 	}
 
-	// The builder may be used as a receiver, or handed to ant. Anything else,
-	// such as alias := b or a helper of one's own, could set the key unseen.
 	allowed := map[*ast.Ident]bool{}
 
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -554,52 +615,29 @@ func configuredKey(pass *analysis.Pass, fn *ast.FuncDecl) (string, bool) {
 		return true
 	})
 
-	var (
-		paths   []string
-		sure    = true
-		escaped bool
-		returns bool
-	)
-
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.CallExpr:
-			if field, ok := setsKey(pass, n); ok {
-				paths = append(paths, field)
-				sure = sure && direct[n]
-			}
-		case *ast.Ident:
-			if builder != nil && pass.TypesInfo.Uses[n] == builder && !allowed[n] {
-				escaped = true
-			}
+		if id, ok := n.(*ast.Ident); ok && builder != nil &&
+			pass.TypesInfo.Uses[id] == builder && !allowed[id] {
+			run.escaped = true
 		}
 
 		return true
 	})
 
-	// A return or a goto in the body, not in a closure, may come before the key
-	// is set, and skip it.
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false
 		case *ast.ReturnStmt:
-			returns = true
+			run.returns = true
 		case *ast.BranchStmt:
-			returns = returns || n.Tok == token.GOTO
+			run.returns = run.returns || n.Tok == token.GOTO
 		}
 
 		return true
 	})
 
-	switch {
-	case len(paths) == 0 && !escaped:
-		return "", false
-	case len(paths) == 1 && sure && !escaped && !returns:
-		return paths[0], true
-	}
-
-	return "", true
+	return run
 }
 
 // isAntFunc reports whether call is to a function or method of ant.
@@ -994,14 +1032,129 @@ func (c *checker) checkProbes(call *ast.CallExpr) {
 	label, args := c.fieldArgs(call)
 
 	for _, arg := range args {
-		if _, model, known := c.probeOf(arg); known && model == "" {
-			c.pass.Reportf(
-				arg.Pos(),
-				"%s needs a field of a probe from ant.Fields, not of an ordinary variable",
-				label,
-			)
+		root, model, known := c.probeOf(arg)
+		if !known || model != "" {
+			continue
+		}
+
+		diagnostic := analysis.Diagnostic{
+			Pos: arg.Pos(),
+			End: arg.End(),
+			Message: label +
+				" needs a field of a probe from ant.Fields, not of an ordinary variable",
+		}
+
+		if edit, ok := c.probeEdit(root); ok {
+			diagnostic.SuggestedFixes = []analysis.SuggestedFix{{
+				Message:   "use the probe " + string(edit.NewText),
+				TextEdits: []analysis.TextEdit{edit},
+			}}
+		}
+
+		c.pass.Report(diagnostic)
+	}
+}
+
+// probeEdit returns the edit that replaces root, the variable a field pointer
+// is taken from, with a probe, when it is certain which: root is a variable of a
+// model T, or a pointer to one, and exactly one package-level probe of T is
+// visible at it, in this package or exported by one the file imports. It
+// never adds an import.
+func (c *checker) probeEdit(root ast.Expr) (analysis.TextEdit, bool) {
+	pass := c.pass
+
+	id, ok := root.(*ast.Ident)
+	if !ok {
+		return analysis.TextEdit{}, false
+	}
+
+	if _, ok := pass.TypesInfo.Uses[id].(*types.Var); !ok {
+		return analysis.TextEdit{}, false
+	}
+
+	model := pass.TypesInfo.TypeOf(id)
+	if elem := pointee(model); elem != nil {
+		model = elem
+	}
+
+	if named, ok := types.Unalias(model).(*types.Named); !ok || !isStruct(named) {
+		return analysis.TextEdit{}, false
+	}
+
+	probeType := types.NewPointer(model)
+	scope := pass.Pkg.Scope().Innermost(id.Pos())
+
+	// visible reports whether name means object at id, and is not shadowed.
+	visible := func(name string, object types.Object) bool {
+		_, found := scope.LookupParent(name, id.Pos())
+
+		return found == object
+	}
+
+	var spelled []string
+
+	for object := range c.locals {
+		if object.Parent() == pass.Pkg.Scope() &&
+			types.Identical(object.Type(), probeType) &&
+			visible(object.Name(), object) {
+			spelled = append(spelled, object.Name())
 		}
 	}
+
+	for _, file := range pass.Files {
+		if id.Pos() < file.FileStart || id.Pos() >= file.FileEnd {
+			continue
+		}
+
+		for _, spec := range file.Imports {
+			imported := importedBy(pass, spec)
+			if imported == nil || !visible(imported.Name(), imported) {
+				continue
+			}
+
+			scope := imported.Imported().Scope()
+
+			for _, name := range scope.Names() {
+				object, ok := scope.Lookup(name).(*types.Var)
+				if ok &&
+					object.Exported() &&
+					types.Identical(object.Type(), probeType) &&
+					pass.ImportObjectFact(object, new(probeFact)) {
+					spelled = append(spelled, imported.Name()+"."+name)
+				}
+			}
+		}
+	}
+
+	if len(spelled) != 1 {
+		return analysis.TextEdit{}, false
+	}
+
+	return analysis.TextEdit{
+		Pos:     id.Pos(),
+		End:     id.End(),
+		NewText: []byte(spelled[0]),
+	}, true
+}
+
+// importedBy returns the package name an import declares, or nil for a dot or
+// blank import, which a probe is not written through.
+func importedBy(pass *analysis.Pass, spec *ast.ImportSpec) *types.PkgName {
+	var object types.Object
+
+	if spec.Name != nil {
+		if spec.Name.Name == "." || spec.Name.Name == "_" {
+			return nil
+		}
+
+		object = pass.TypesInfo.Defs[spec.Name]
+	} else {
+		object = pass.TypesInfo.Implicits[spec]
+	}
+
+	name, _ := object.(*types.PkgName)
+
+	return name
 }
 
 // fieldArgs returns how reports name call, and those of its arguments that are
@@ -1129,8 +1282,8 @@ func generic(t types.Type) bool {
 			}
 		}
 	case *types.Union:
-		for i := range t.Len() {
-			if generic(t.Term(i).Type()) {
+		for term := range t.Terms() {
+			if generic(term.Type()) {
 				return true
 			}
 		}
@@ -1144,27 +1297,33 @@ func generic(t types.Type) bool {
 // singleModel lists conditions that name one column of the query's own model.
 // Those that compare two columns can refer to an outer query.
 var singleModel = map[string]bool{
-	"Eq":        true,
-	"Ne":        true,
-	"Gt":        true,
-	"Gte":       true,
-	"Lt":        true,
-	"Lte":       true,
-	"In":        true,
-	"NotIn":     true,
-	"Between":   true,
-	"Like":      true,
-	"ILike":     true,
-	"IsNull":    true,
-	"IsNotNull": true,
-	"Past":      true,
-	"Future":    true,
-	"Today":     true,
-	"InSub":     true,
-	"NotInSub":  true,
-	"AnyOf":     true,
-	"AllOf":     true,
-	"NoneOf":    true,
+	"Eq":          true,
+	"Ne":          true,
+	"Gt":          true,
+	"Gte":         true,
+	"Lt":          true,
+	"Lte":         true,
+	"In":          true,
+	"NotIn":       true,
+	"Between":     true,
+	"Like":        true,
+	"ILike":       true,
+	"Contains":    true,
+	"StartsWith":  true,
+	"EndsWith":    true,
+	"IContains":   true,
+	"IStartsWith": true,
+	"IEndsWith":   true,
+	"IsNull":      true,
+	"IsNotNull":   true,
+	"Past":        true,
+	"Future":      true,
+	"Today":       true,
+	"InSub":       true,
+	"NotInSub":    true,
+	"AnyOf":       true,
+	"AllOf":       true,
+	"NoneOf":      true,
 }
 
 // checkScope reports fields of models a query does not read: in its conditions,

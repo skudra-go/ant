@@ -123,6 +123,8 @@ func TestSpanName(t *testing.T) {
 		{"-- pick one\nSELECT 1", "db.select"},
 		{"WITH a AS (SELECT 1) SELECT * FROM a", "db.select"},
 		{"MERGE INTO t USING s ON 1 = 1", "db.merge"},
+		{"BEGIN", "db.begin"},
+		{"COMMIT", "db.commit"},
 		{"SAVEPOINT ant_sp_1", "db.savepoint"},
 		{"PRAGMA foreign_keys = ON", "db.query"},
 		{"   ", "db.query"},

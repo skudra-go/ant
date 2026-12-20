@@ -68,8 +68,6 @@ func cmpScore(a *Author, f func(int) bool) tri {
 	return truth(f(*a.Score))
 }
 
-func ptr[V any](v V) *V { return &v }
-
 // condition is one point on the condition axis: how to write it in ant, and
 // what it means.
 type condition struct {
@@ -119,7 +117,7 @@ func conditions() []condition {
 	score5 := atom(
 		"score=5",
 		func() ant.Cond {
-			return ant.Eq(&Authors.Score, ptr(5))
+			return ant.Eq(&Authors.Score, new(5))
 		},
 		func(a *Author) tri {
 			return cmpScore(a, func(v int) bool { return v == 5 })
@@ -272,7 +270,7 @@ func conditions() []condition {
 		atom(
 			"score<>5",
 			func() ant.Cond {
-				return ant.Ne(&Authors.Score, ptr(5))
+				return ant.Ne(&Authors.Score, new(5))
 			},
 			func(a *Author) tri {
 				return truth(a.Score == nil || *a.Score != 5)
@@ -281,7 +279,7 @@ func conditions() []condition {
 		atom(
 			"score not in 0,5",
 			func() ant.Cond {
-				return ant.NotIn(&Authors.Score, ptr(0), ptr(5))
+				return ant.NotIn(&Authors.Score, new(0), new(5))
 			},
 			func(a *Author) tri {
 				return truth(a.Score == nil || *a.Score != 0 && *a.Score != 5)
@@ -290,7 +288,7 @@ func conditions() []condition {
 		atom(
 			"Col(score).Ne(5)",
 			func() ant.Cond {
-				return ant.Col(&Authors.Score).Ne(ptr(5))
+				return ant.Col(&Authors.Score).Ne(new(5))
 			},
 			func(a *Author) tri {
 				return truth(a.Score == nil || *a.Score != 5)
@@ -308,7 +306,7 @@ func conditions() []condition {
 		atom(
 			"score in nil,5",
 			func() ant.Cond {
-				return ant.In(&Authors.Score, nil, ptr(5))
+				return ant.In(&Authors.Score, nil, new(5))
 			},
 			func(a *Author) tri {
 				return truth(a.Score == nil || *a.Score == 5)
@@ -317,7 +315,7 @@ func conditions() []condition {
 		atom(
 			"score not in nil,5",
 			func() ant.Cond {
-				return ant.NotIn(&Authors.Score, nil, ptr(5))
+				return ant.NotIn(&Authors.Score, nil, new(5))
 			},
 			func(a *Author) tri {
 				return truth(a.Score != nil && *a.Score != 5)
@@ -467,7 +465,7 @@ func conditions() []condition {
 		complement("not score in 0,5", atom(
 			"",
 			func() ant.Cond {
-				return ant.In(&Authors.Score, ptr(0), ptr(5))
+				return ant.In(&Authors.Score, new(0), new(5))
 			},
 			func(a *Author) tri {
 				return cmpScore(a, func(v int) bool { return v == 0 || v == 5 })

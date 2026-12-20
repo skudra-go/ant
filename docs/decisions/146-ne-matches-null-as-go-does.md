@@ -7,8 +7,8 @@ tags: [Ne, NotIn, Not, Eq, In, null, nullable, De-Morgan, Expr, sensitive]
 issues: [293]
 related: [7, 68, 95]
 changed_by: []
-code: [cond.go, expr.go]
-tests: [tests/null_equality_test.go, tests/matrix/dims_test.go, tests/features/developer_tooling/sensitive_test.go]
+code: [query_cond.go, query_expr.go]
+tests: [tests/conformance/querying/null_equality_test.go, tests/matrix/dims_test.go, tests/features/developer_tooling/sensitive_test.go]
 ---
 
 # 146. Ne, NotIn and Not of Eq match NULL, as Go's != does

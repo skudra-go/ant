@@ -22,13 +22,17 @@ func TestState(t *testing.T) {
 		1048: "23502",
 		4025: "23514",
 		1213: "40P01",
+		1205: "55P03", // lock wait timeout
 		1146: "42P01",
 		1020: "40001",
 		// Data exceptions are the request's fault, so they carry the class 22
 		// SQLSTATEs PostgreSQL gives and classify as KindInvalid (#449).
 		1406: "22001", // data too long
+		1265: "22001", // data truncated
 		1264: "22003", // out of range value
 		1292: "22007", // invalid datetime/date
+		1366: "22P02", // incorrect value for column
+		1367: "22P02", // illegal value for type
 		1064: "",
 	}
 
@@ -138,5 +142,62 @@ func TestOpenRefusesNonFixedUTCLocation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A violation's name is read after the message's fixed phrase, and a value
+// that holds the same phrase does not move it: the key comes last (#302).
+func TestViolation(t *testing.T) {
+	cases := []struct {
+		number  uint16
+		message string
+		want    dialect.Violation
+	}{
+		{
+			1062,
+			"Duplicate entry 'a' for key 'users.users_email_key'",
+			dialect.Violation{Name: "users_email_key"},
+		},
+		{
+			1062,
+			"Duplicate entry 'a' for key 'users_email_key'",
+			dialect.Violation{Name: "users_email_key"},
+		},
+		{
+			1062,
+			"Duplicate entry 'x' for key 'y' for key 'users.users_email_key'",
+			dialect.Violation{Name: "users_email_key"},
+		},
+		{
+			1452,
+			"Cannot add or update a child row: a foreign key constraint fails (`db`.`posts`, " +
+				"CONSTRAINT `posts_user_id_fkey` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`))",
+			dialect.Violation{Name: "posts_user_id_fkey"},
+		},
+		{
+			3819,
+			"Check constraint 'users_age_check' is violated.",
+			dialect.Violation{Name: "users_age_check"},
+		},
+		{
+			4025,
+			"CONSTRAINT `users_age_check` failed for `db`.`users`",
+			dialect.Violation{Name: "users_age_check"},
+		},
+		{1048, "Column 'email' cannot be null", dialect.Violation{Columns: []string{"email"}}},
+	}
+
+	for _, c := range cases {
+		got, ok := violation(
+			fmt.Errorf("wrapped: %w", &mysql.MySQLError{Number: c.number, Message: c.message}),
+		)
+		if !ok || got.Name != c.want.Name ||
+			strings.Join(got.Columns, ",") != strings.Join(c.want.Columns, ",") {
+			t.Errorf("%d %q: got %+v, %v; want %+v", c.number, c.message, got, ok, c.want)
+		}
+	}
+
+	if _, ok := violation(&mysql.MySQLError{Number: 1213, Message: "Deadlock found"}); ok {
+		t.Error("a deadlock is no violation")
 	}
 }

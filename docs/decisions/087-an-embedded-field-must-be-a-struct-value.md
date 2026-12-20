@@ -7,7 +7,7 @@ tags: [embedded, pointer, reflection, meta, model-error]
 issues: []
 related: []
 changed_by: []
-code: [internal/meta/meta.go, internal/scan/scan.go, raw.go]
+code: [internal/meta/meta.go, internal/scan/scan.go, query_raw.go]
 tests: [tests/features/model_definition/embedded_test.go, internal/meta/meta_test.go]
 ---
 

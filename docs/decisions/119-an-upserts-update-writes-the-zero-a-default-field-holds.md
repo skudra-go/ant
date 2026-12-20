@@ -7,8 +7,8 @@ tags: [upsert, default, InsertMany, WithConflict, drift, zero-value]
 issues: [142, 192]
 related: [90, 103]
 changed_by: []
-code: [upsert.go, migrate/operate.go, config.go]
-tests: [tests/conformance_test.go, tests/features/migrations/drift_test.go, tests/features/value_handling/probes/rows/probes_test.go]
+code: [write_upsert.go, migrate/operate.go, model_config.go]
+tests: [tests/conformance, tests/features/migrations/drift_test.go, tests/features/value_handling/probes/rows/probes_test.go]
 ---
 
 # 119. An upsert's update writes the zero a default field holds

@@ -2864,7 +2864,7 @@ func TestProbeDeterministic(t *testing.T) {
 
 		var first string
 
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			// A Diff that refuses is an outcome too, and must refuse the same
 			// way on every call, so a later call that fails is caught.
 			var got string

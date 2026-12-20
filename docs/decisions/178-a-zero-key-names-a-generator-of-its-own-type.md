@@ -7,8 +7,8 @@ tags: [ErrZeroKey, GenerateKey, ids.UUIDv7, ids.UUID, zero-value]
 issues: [354]
 related: [150, 168]
 changed_by: []
-code: [unit.go]
-tests: [tests/zero_key_test.go]
+code: [track_unit.go]
+tests: [tests/conformance/keys_and_identity/zero_key_test.go]
 ---
 
 # 178. A zero key names a generator of its own type

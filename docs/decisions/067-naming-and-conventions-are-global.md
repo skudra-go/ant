@@ -7,7 +7,7 @@ tags: [WithNaming, WithConvention, naming, global, Open, model-registry]
 issues: []
 related: []
 changed_by: []
-code: [conventions.go, internal/meta/meta.go, ant.go]
+code: [options_conventions.go, internal/meta/meta.go, ant.go]
 tests: [tests/features/model_definition/inheritance_test.go]
 ---
 

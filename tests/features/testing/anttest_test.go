@@ -164,3 +164,71 @@ func TestFactory(t *testing.T) {
 		})
 	})
 }
+
+// recorder is a test whose failures are kept, to check that one is reported.
+type recorder struct {
+	*testing.T
+	failures []string
+}
+
+func (r *recorder) Error(args ...any) { r.failures = append(r.failures, fmt.Sprint(args...)) }
+
+// Isolate fails a test whose reads look like N+1, which a small test database
+// otherwise hides until production. NoDiagnostics turns that off.
+func TestIsolateDiagnostics(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		ctx := t.Context()
+
+		t.Run("an N+1 read fails the test", func(t *testing.T) {
+			r := &recorder{T: t}
+			tx := anttest.Isolate(r, db)
+			user := Users.Create(t, &tx.Users)
+
+			for range ant.DefaultRepeatLimit + 1 {
+				_, err := tx.Users.Find(ctx, user.ID)
+				require.NoError(t, err)
+			}
+
+			require.Len(t, r.failures, 1)
+			require.Contains(t, r.failures[0], "N+1")
+			require.Contains(t, r.failures[0], "anttest.NoDiagnostics()")
+		})
+
+		t.Run("seeding in a loop does not", func(t *testing.T) {
+			r := &recorder{T: t}
+			tx := anttest.Isolate(r, db)
+
+			for range 3 * ant.DefaultRepeatLimit {
+				Users.Create(t, &tx.Users)
+			}
+
+			require.Empty(t, r.failures)
+		})
+
+		t.Run("NoDiagnostics turns it off", func(t *testing.T) {
+			r := &recorder{T: t}
+			tx := anttest.Isolate(r, db, anttest.NoDiagnostics())
+			user := Users.Create(t, &tx.Users)
+
+			for range ant.DefaultRepeatLimit + 1 {
+				_, err := tx.Users.Find(ctx, user.ID)
+				require.NoError(t, err)
+			}
+
+			require.Empty(t, r.failures)
+		})
+
+		t.Run("Diagnostics sets the limit", func(t *testing.T) {
+			r := &recorder{T: t}
+			tx := anttest.Isolate(r, db, anttest.Diagnostics(ant.Diagnostics{RepeatLimit: 2}))
+			user := Users.Create(t, &tx.Users)
+
+			for range 3 {
+				_, err := tx.Users.Find(ctx, user.ID)
+				require.NoError(t, err)
+			}
+
+			require.Len(t, r.failures, 1)
+		})
+	})
+}

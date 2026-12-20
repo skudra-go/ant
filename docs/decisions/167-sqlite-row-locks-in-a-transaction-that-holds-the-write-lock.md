@@ -7,8 +7,8 @@ tags: [sqlite, ForUpdate, ForShare, row locks, _txlock, transactions, dialect]
 issues: [313]
 related: [159]
 changed_by: []
-code: [run.go, tx.go, ant.go, options.go, dialect/dialect.go, dialect/sqlite/sqlite.go]
-tests: [tests/sqlite_locks_test.go, dialect/sqlite/sqlite_test.go]
+code: [exec.go, tx.go, ant.go, options.go, dialect/dialect.go, dialect/sqlite/sqlite.go]
+tests: [tests/conformance/querying/locks_sqlite_test.go, dialect/sqlite/sqlite_test.go]
 ---
 
 # 167. SQLite takes row locks as held in a transaction that holds the write lock

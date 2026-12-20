@@ -7,8 +7,8 @@ tags: [ManyToMany, join-table, pivot, Link, data-integrity, EnsureCreated, times
 issues: [296]
 related: [44, 41, 51]
 changed_by: []
-code: [schema.go, unit.go, pivot.go]
-tests: [tests/many_to_many_model_test.go, tests/features/relations/many_to_many_model_test.go, pivot_296_test.go]
+code: [model_schema.go, track_unit.go, relation_pivot.go]
+tests: [tests/conformance/relations/many_to_many_model_test.go, tests/features/relations/many_to_many_model_test.go, relation_pivot_internal_test.go]
 ---
 
 # 182. A modelled join table gets the pair unique key and full column writes

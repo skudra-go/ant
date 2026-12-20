@@ -256,8 +256,8 @@ func typeName(t string) string {
 		{"character varying(", "varchar("},
 		{"double precision", "double"},
 	} {
-		if strings.HasPrefix(t, alias[0]) {
-			t = alias[1] + strings.TrimPrefix(t, alias[0])
+		if rest, ok := strings.CutPrefix(t, alias[0]); ok {
+			t = alias[1] + rest
 		}
 	}
 

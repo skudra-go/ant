@@ -123,7 +123,7 @@ func assertDeferredWarning(t *testing.T, text string) {
 
 	var warningLine string
 
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if strings.Contains(line, "need distinct values for the unique column") {
 			warningLine = line
 		}
@@ -317,7 +317,7 @@ func TestNewTwoUniqueColumnsSQLiteRebuild(t *testing.T) {
 // row a distinct value, so the constant-zero deferral built for text-like
 // columns must not apply to generator zero values (#369 review). This generator
 // is PostgreSQL's; the constant-zero classifier itself is pinned in
-// schema/script_304_test.go.
+// schema/script_not_null_test.go.
 type UniqueUUIDV1 struct {
 	ID   int64
 	Name string
@@ -477,7 +477,7 @@ func TestNewUniqueTimeColumnOnRows(t *testing.T) {
 
 		var warningLine string
 
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			if strings.Contains(line, "need distinct values for the unique column seen") {
 				warningLine = line
 			}

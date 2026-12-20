@@ -7,7 +7,7 @@ tags: [IncludeJoined, LeftJoin, Select, nullableColumn, netip, arrays, Scanner]
 issues: [197]
 related: [25, 134]
 changed_by: []
-code: [projection.go, joined.go, internal/meta/read.go]
+code: [query_projection.go, relation_joined.go, internal/meta/read.go]
 tests: [tests/features/value_handling/native_types_test.go]
 ---
 

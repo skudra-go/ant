@@ -7,7 +7,7 @@ tags: [LastInsertId, mysql, mariadb, Upsert, on-duplicate-key, generated-keys]
 issues: []
 related: [63, 74]
 changed_by: []
-code: [upsert.go, unit.go, dialect/mysql/mysql.go]
+code: [write_upsert.go, track_unit.go, dialect/mysql/mysql.go]
 tests: [tests/features/writing/upsert_test.go, tests/matrix/matrix_test.go]
 ---
 

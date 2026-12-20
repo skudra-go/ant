@@ -7,8 +7,8 @@ tags: [version, optimistic-concurrency, ErrConcurrency, SaveChanges, Concurrency
 issues: [143]
 related: []
 changed_by: []
-code: [unit.go, entry.go, errors.go]
-tests: [tests/features/lifecycle/concurrency_test.go, tests/conformance_test.go]
+code: [track_unit.go, track_entry.go, errors.go]
+tests: [tests/features/lifecycle/concurrency_test.go, tests/conformance]
 ---
 
 # 110. A version the application sets is the one checked

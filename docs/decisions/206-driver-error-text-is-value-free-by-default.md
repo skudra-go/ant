@@ -7,8 +7,8 @@ tags: [Sensitive, logging, LogValues, otel, SQLState, redacted, errors]
 issues: [424]
 related: [68, 46, 45]
 changed_by: []
-code: [intercept.go, errors_kind.go, contrib/otel/otel.go]
-tests: [intercept_error_test.go, error_safe_driver_test.go, contrib/otel/error_redact_test.go, tests/features/developer_tooling/error_text_test.go]
+code: [tooling_intercept.go, errors_kind.go, contrib/otel/otel.go]
+tests: [tooling_intercept_internal_test.go, tests/conformance/developer_tooling/safe_error_text_test.go, contrib/otel/error_redact_test.go, tests/features/developer_tooling/error_text_test.go]
 ---
 
 # 206. Driver error text is value-free in logs and spans by default

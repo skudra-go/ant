@@ -8,7 +8,7 @@ issues: [317]
 related: [25, 84, 134, 145, 147]
 changed_by: []
 code: [internal/meta/read.go, internal/scan/scan.go]
-tests: [internal/meta/read_test.go, tests/any_column_test.go, tests/features/lifecycle/utc_test.go]
+tests: [internal/meta/read_test.go, tests/conformance/querying/any_column_test.go, tests/features/lifecycle/utc_test.go]
 ---
 
 # 160. SQLite time aggregates read the text their destination can hold

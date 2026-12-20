@@ -7,8 +7,8 @@ tags: [Upsert, InsertMany, InsertFrom, WithConflict, OnConflict, Discriminator, 
 issues: [391]
 related: [89, 91, 170]
 changed_by: []
-code: [upsert.go, config.go, internal/meta/meta.go]
-tests: [tests/discriminator_upsert_test.go]
+code: [write_upsert.go, model_config.go, internal/meta/meta.go]
+tests: [tests/conformance/writing/upsert_discriminator_test.go]
 ---
 
 # 204. An upsert on a discriminated model updates only its own kind's rows

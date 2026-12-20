@@ -7,7 +7,7 @@ tags: [All, []*T, identity-map, Each, Raw]
 issues: []
 related: [6]
 changed_by: []
-code: [query.go, raw.go, internal/track/track.go]
+code: [query.go, query_raw.go, internal/track/track.go]
 tests: [tests/features/change_tracking/identity_test.go, tests/features/querying/all_test.go, tests/features/querying/each_test.go]
 ---
 

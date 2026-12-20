@@ -7,8 +7,8 @@ tags: [ColumnType, uint64, uint, numeric, bigint, identity, keys, foreign keys, 
 issues: [206]
 related: [134, 135]
 changed_by: []
-code: [dialect/postgres/ddl.go, schema.go, internal/meta/meta.go, run.go, include.go, pivot.go]
-tests: [dialect/postgres/ddl_test.go, tests/features/value_handling/uint64_test.go, tests/features/migrations/uint64_test.go, tests/wide_keys_test.go, internal/meta/key_test.go]
+code: [dialect/postgres/ddl.go, model_schema.go, internal/meta/meta.go, exec.go, relation_include.go, relation_pivot.go]
+tests: [dialect/postgres/ddl_test.go, tests/features/value_handling/uint64_test.go, tests/features/migrations/uint64_test.go, tests/conformance/keys_and_identity/unsigned_keys_test.go, internal/meta/key_test.go]
 ---
 
 # 138. A uint64 column on PostgreSQL is numeric(20,0), and a uint64 key keeps its value

@@ -7,7 +7,7 @@ tags: [Merge, created-at, updated-at, version, Discriminator, generated-key]
 issues: []
 related: [80, 89]
 changed_by: []
-code: [merge.go]
+code: [write_merge.go]
 tests: [tests/features/writing/merge_test.go, tests/features/lifecycle/timestamps_test.go]
 ---
 

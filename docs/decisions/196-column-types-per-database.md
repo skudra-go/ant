@@ -8,7 +8,7 @@ issues: [373, 305]
 related: [194, 195, 138]
 changed_by: []
 code: [dialect/mysql/migrations.go, dialect/sqlite/migrations.go, dialect/sqlserver/migrations.go, schema/dialect.go, migrate/history.go]
-tests: [tests/migration_support_test.go, tests/features/migrations/native_types_test.go]
+tests: [tests/conformance/migrations/dialect_support_test.go, tests/features/migrations/native_types_test.go]
 ---
 
 # 196. Which column type each database gives a Go type

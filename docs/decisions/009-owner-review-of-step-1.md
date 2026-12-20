@@ -7,7 +7,7 @@ tags: [owner-review, Select, closure, step-1]
 issues: []
 related: [4, 5]
 changed_by: []
-code: [join.go]
+code: [query_join.go]
 tests: []
 ---
 

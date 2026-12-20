@@ -8,7 +8,7 @@ issues: [299]
 related: []
 changed_by: []
 code: [internal/meta/meta.go]
-tests: [json_test.go]
+tests: [tests/conformance/value_handling/json_test.go]
 ---
 
 # 151. DeletedAt is a time or null in JSON

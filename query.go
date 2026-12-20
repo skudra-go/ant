@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
 	"github.com/skudra-go/ant/qb"
@@ -33,7 +34,7 @@ type Query[T any] struct {
 }
 
 func newQuery[T any](s *state) *Query[T] {
-	return &Query[T]{builder: builder{state: s, sources: []source{sourceOf[T]()}}}
+	return &Query[T]{state: s, sources: []source{sourceOf[T]()}}
 }
 
 // next returns a copy of q for a builder method to add to. See builder.cloned
@@ -462,21 +463,22 @@ func (q *Query[T]) ready() error {
 		return err
 	}
 
-	what := q.fieldUsed(ref)
-	if what == "" {
-		what = q.chosen(ref)
+	used := q.fieldUsed(ref)
+	if used.name == "" {
+		used = q.chosen(ref)
 	}
 
-	return errors.Join(err, q.wrongModel(ref, what))
+	return errors.Join(err, q.wrongModel(ref, used))
 }
 
-// chosen returns the name of a field of m among the columns the query chose or
-// left out, or of a relation of m among those it includes, or "".
-func (q *Query[T]) chosen(m *meta.Model) string {
-	for _, fields := range [][]*meta.Field{q.selected, q.omitted} {
+// chosen returns a field of m among the columns the query chose or left out,
+// or a relation of m among those it includes, and the method that added it, or
+// the zero usage.
+func (q *Query[T]) chosen(m *meta.Model) usage {
+	for i, fields := range [][]*meta.Field{q.selected, q.omitted} {
 		for _, f := range fields {
 			if m.Has(f) {
-				return f.Name
+				return usage{name: f.Name, clause: [...]string{"Column", "Omit"}[i]}
 			}
 		}
 	}
@@ -485,27 +487,35 @@ func (q *Query[T]) chosen(m *meta.Model) string {
 		// The field With fills is kept by its column alone. It is m's when m
 		// maps a field to that column and no model the query reads from does.
 		if f := m.Column(c.Alias); f != nil && !q.maps(c.Alias) {
-			return f.Name
+			return usage{name: f.Name, clause: "With"}
 		}
 
 		if name := fieldRead(c.Value, m); name != "" {
-			return name
+			return usage{name: name, clause: "With"}
 		}
 	}
 
 	for _, inc := range q.includes {
 		if inc.relation.Owner == m {
-			return inc.relation.Name
+			return usage{
+				name:     inc.relation.Name,
+				clause:   "Include",
+				relation: true,
+			}
 		}
 	}
 
 	for _, inc := range q.inJoin {
 		if inc.relation.Owner == m {
-			return inc.relation.Name
+			return usage{
+				name:     inc.relation.Name,
+				clause:   "IncludeJoined",
+				relation: true,
+			}
 		}
 	}
 
-	return ""
+	return usage{}
 }
 
 // maps reports whether a model the query reads from maps a field to column.
@@ -529,7 +539,7 @@ func (q *Query[T]) readyToRead() error {
 
 // fetch runs stmt and returns entities with their includes loaded.
 func (q *Query[T]) fetch(ctx context.Context, stmt *qb.Select) ([]*T, error) {
-	return q.fetchWith(ctx, stmt.Limit, func(ctx context.Context) (*sql.Rows, error) {
+	return q.fetchWith(ctx, stmt.Limit, func(ctx context.Context) (exec.Rows, error) {
 		q.addJoined(stmt)
 
 		return q.query(ctx, stmt)
@@ -544,8 +554,8 @@ func (q *Query[T]) fetchSQL(
 	text string,
 	args []any,
 ) ([]*T, error) {
-	return q.fetchWith(ctx, limit, func(ctx context.Context) (*sql.Rows, error) {
-		return q.state.querySQL(ctx, text, args)
+	return q.fetchWith(ctx, limit, func(ctx context.Context) (exec.Rows, error) {
+		return q.state.querySQL(q.state.withTable(ctx, q.model().Table), text, args)
 	})
 }
 
@@ -581,7 +591,7 @@ func (q *Query[T]) read(
 func (q *Query[T]) fetchWith(
 	ctx context.Context,
 	limit *int,
-	query func(context.Context) (*sql.Rows, error),
+	query func(context.Context) (exec.Rows, error),
 ) ([]*T, error) {
 	ctx, release, err := q.state.claim(ctx, q.tracked())
 	if err != nil {
@@ -815,7 +825,11 @@ func (q *Query[T]) first(ctx context.Context, key *meta.Field, keyValue any) (*T
 	case err != nil:
 		return nil, err
 	case len(found) == 0:
-		return nil, ErrNotFound
+		if key == nil {
+			keyValue = nil
+		}
+
+		return nil, notFound(q.model(), keyValue)
 	}
 
 	return found[0], nil
@@ -834,7 +848,7 @@ func (q *Query[T]) Single(ctx context.Context) (*T, error) {
 	case err != nil:
 		return nil, err
 	case len(found) == 0:
-		return nil, ErrNotFound
+		return nil, notFound(q.model(), nil)
 	case len(found) > 1:
 		return nil, ErrMultipleRows
 	}
@@ -914,7 +928,11 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	rows, err := q.state.exec.QueryContext(ctx, syntax.ExplainCommand()+text, args...)
+	rows, err := q.state.exec.QueryContext(
+		q.state.withTable(ctx, tableOf(stmt)),
+		syntax.ExplainCommand()+text,
+		args...,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -928,7 +946,7 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 }
 
 // lastColumns reads the last column of each row as text.
-func lastColumns(rows *sql.Rows) (out []string, err error) {
+func lastColumns(rows exec.Rows) (out []string, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	columns, err := rows.Columns()
@@ -961,7 +979,7 @@ func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 		return nil, noKey(q.model())
 	}
 
-	if err := checkKey[K](field); err != nil {
+	if err := checkKey[K](q.model(), field); err != nil {
 		return nil, err
 	}
 
@@ -997,12 +1015,12 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 		}
 
 		var (
-			rows *sql.Rows
+			rows exec.Rows
 			err  error
 		)
 
 		if text, args, ok := q.cachedSQL(nil, nil, q.limit); ok {
-			rows, err = q.state.querySQL(ctx, text, args)
+			rows, err = q.state.querySQL(q.state.withTable(ctx, q.model().Table), text, args)
 		} else {
 			rows, err = q.query(ctx, q.statement(q.selection()))
 		}
@@ -1129,13 +1147,13 @@ func (q *Query[T]) update(a []Assignment) (*qb.Update, *Query[T], error) {
 		// Every join is in by now, so an assignment to another model's field is
 		// said here, where its field is still known, rather than by ready.
 		if _, ok := n.sourceFor(assignment.model); !ok {
-			what := ""
+			used := usage{clause: "Set"}
 
 			if f := assignment.model.Column(assignment.node.Column); f != nil {
-				what = f.Name
+				used.name = f.Name
 			}
 
-			n.fail(n.wrongModel(assignment.model, what))
+			n.fail(n.wrongModel(assignment.model, used))
 
 			continue
 		}
@@ -1541,7 +1559,11 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 
 	model := q.model()
 	if r.Owner != model {
-		out.fail(out.wrongModel(r.Owner, r.Name))
+		out.fail(out.wrongModel(r.Owner, usage{
+			name:     r.Name,
+			clause:   calledName(),
+			relation: true,
+		}))
 
 		return out
 	}

@@ -8,7 +8,7 @@ issues: [93, 95]
 related: [164]
 changed_by: []
 code: [dialect/render.go, dialect/syntax.go, dialect/sqlserver/sqlserver.go]
-tests: [tests/nested_order_test.go]
+tests: [tests/conformance/querying/order_by_test.go]
 ---
 
 # 165. SQL Server gets an ORDER BY only where it counts, and only from the select list under DISTINCT

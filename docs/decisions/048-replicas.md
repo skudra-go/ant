@@ -7,7 +7,7 @@ tags: [WithReplicas, replica, OnPrimary, WithStickyWrites, read-write-split]
 issues: []
 related: [61]
 changed_by: [187]
-code: [run.go, options.go, tx.go]
+code: [exec.go, options.go, tx.go]
 tests: [tests/features/transactions/replicas_test.go, tests/concurrency/callbacks_test.go]
 ---
 

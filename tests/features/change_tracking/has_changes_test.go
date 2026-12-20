@@ -115,7 +115,7 @@ func TestHasChanges(t *testing.T) {
 			}
 
 			userID := p.UserID
-			p.User = &User{Base: ant.Base{ID: other}}
+			p.User = &User{ID: other}
 
 			require.True(t, fixture.HasChanges(t, session))
 			require.Equal(t, userID, p.UserID, "HasChanges set the foreign key")

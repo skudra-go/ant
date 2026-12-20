@@ -7,7 +7,7 @@ tags: [json, Base, Page, CursorPage, Point, Partition, metrics, breaking]
 issues: [308]
 related: []
 changed_by: []
-code: [ant.go, paging.go, dialect/postgres/functions.go, dialect/postgres/partitions.go, metrics/metrics.go]
+code: [ant.go, query_paging.go, dialect/postgres/functions.go, dialect/postgres/partitions.go, metrics/metrics.go]
 tests: [tests/features/model_definition/json_keys_test.go]
 ---
 

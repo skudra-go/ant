@@ -49,7 +49,7 @@ var (
 type Target = testdb.Target
 
 // Each runs fn on PostgreSQL, because the features' tables are written in its
-// DDL. tests/conformance_test.go covers what differs on the other databases.
+// DDL. tests/conformance covers what differs on the other databases.
 func Each(t *testing.T, fn func(t *testing.T, target testdb.Target)) {
 	t.Helper()
 	testdb.ForOnly(t, []string{"postgres"}, fn)

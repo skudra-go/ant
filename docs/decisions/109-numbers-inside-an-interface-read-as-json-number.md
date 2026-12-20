@@ -7,8 +7,8 @@ tags: [json.Number, UseNumber, JSON, secure.Value, float64, snowflake]
 issues: [201]
 related: []
 changed_by: []
-code: [internal/jsontext/jsontext.go, json.go, secure/secure.go]
-tests: [json_test.go, tests/features/value_handling/json_test.go]
+code: [internal/jsontext/jsontext.go, value_json.go, secure/secure.go]
+tests: [tests/conformance/value_handling/json_test.go, tests/features/value_handling/json_test.go]
 ---
 
 # 109. Numbers inside an interface read as json.Number

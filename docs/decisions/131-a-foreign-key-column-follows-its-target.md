@@ -7,7 +7,7 @@ tags: [foreign-keys, uuid, Type, backfill, NOT NULL, SET NOT NULL]
 issues: [186, 187]
 related: [52, 54]
 changed_by: []
-code: [schema.go, schema/script.go, schema/change.go, dialect/postgres/ddl.go]
+code: [model_schema.go, schema/script.go, schema/change.go, dialect/postgres/ddl.go]
 tests: [tests/features/migrations/relations_test.go]
 ---
 # 131. A new foreign key column follows its target

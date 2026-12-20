@@ -8,7 +8,7 @@ issues: [110]
 related: [163]
 changed_by: []
 code: [query.go, dialect/syntax.go, dialect/mysql/mysql.go, dialect/sqlite/sqlite.go, dialect/sqlserver/sqlserver.go]
-tests: [tests/explain_test.go]
+tests: [tests/conformance/developer_tooling/explain_test.go]
 ---
 
 # 164. Explain reads each database's plan statement, and plans the statement All runs

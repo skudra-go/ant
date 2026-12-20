@@ -7,7 +7,7 @@ tags: [ValidationError, Field, json, Query.Check, Check, b.Validate, client, 422
 issues: [340]
 related: [143, 157, 176]
 changed_by: []
-code: [errors.go, hooks.go, query.go, internal/meta/meta.go]
+code: [errors.go, lifecycle_hooks.go, query.go, internal/meta/meta.go]
 tests: [internal/meta/json_path_test.go, tests/features/lifecycle/check_test.go, tests/features/lifecycle/validate_test.go]
 ---
 

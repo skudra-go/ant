@@ -7,8 +7,8 @@ tags: [ManyToMany, join-table, Toggle, Include, on-conflict, holdlock, for-updat
 issues: [89]
 related: [74, 75]
 changed_by: []
-code: [pivot.go, dialect/render.go, include.go]
-tests: [tests/features/relations/many_to_many_test.go, tests/conformance_test.go]
+code: [relation_pivot.go, dialect/render.go, relation_include.go]
+tests: [tests/features/relations/many_to_many_test.go, tests/conformance]
 ---
 
 # 44. Many-to-many

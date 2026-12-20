@@ -36,6 +36,24 @@ const (
 	DistinctNullsOrder Feature = "NULLS FIRST or NULLS LAST against the default order in a SELECT DISTINCT"
 )
 
+// JSONStyle is how a database reads inside a JSON document.
+type JSONStyle int
+
+// The ways of reading inside a JSON document.
+const (
+	// JSONOperators is PostgreSQL's ->, ->>, ?, @> and jsonb functions.
+	JSONOperators JSONStyle = iota
+	// JSONMySQL is MySQL's JSON_EXTRACT, JSON_VALUE ... RETURNING and
+	// JSON_CONTAINS, from 8.0.21.
+	JSONMySQL
+	// JSONMariaDB is MariaDB's JSON_EXTRACT, JSON_VALUE and JSON_CONTAINS.
+	JSONMariaDB
+	// JSONSQLite is SQLite's json_extract, json_type and json_each.
+	JSONSQLite
+	// JSONSQLServer is SQL Server's JSON_VALUE, JSON_QUERY and OPENJSON.
+	JSONSQLServer
+)
+
 // Syntax says where a dialect's SQL differs from what Render writes, which is
 // PostgreSQL's. The zero value changes nothing, so a dialect states only its
 // differences.
@@ -157,7 +175,13 @@ type Syntax struct {
 	// EXPLAIN QUERY PLAN. The plan's text is in the last column of each row it
 	// returns. Empty is EXPLAIN.
 	Explain string
+	// Truncate is the command put before a table name to empty it, such as
+	// DELETE FROM for SQLite, which has no TRUNCATE TABLE statement. Empty is
+	// TRUNCATE TABLE.
+	Truncate string
 
+	// JSON is how the database reads inside a JSON document.
+	JSON JSONStyle
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is
@@ -171,6 +195,23 @@ type Syntax struct {
 	// an enum in a column type of its own, as MySQL's ENUM, or as a string with
 	// a check, so a value assigns to the column as it is.
 	NoEnumTypes bool
+	// BackslashEscapes says a backslash inside a quoted string escapes the next
+	// character, in both '...' and "...", as MySQL and MariaDB read strings
+	// under the default sql_mode. Under NO_BACKSLASH_ESCAPES a backslash is an
+	// ordinary character. The client cannot see sql_mode, so ant assumes the
+	// default and misreads a string that ends in a backslash there (#480).
+	BackslashEscapes bool
+	// EStringBackslashEscapes says a backslash inside an E'...' or e'...'
+	// string escapes the next character, as PostgreSQL reads them. A plain
+	// '...' keeps the standard reading, where a backslash is an ordinary
+	// character.
+	EStringBackslashEscapes bool
+	// BindInt8AsInt64 rewrites a Go int8 bound value (and a named type whose
+	// kind is int8) to int64 before the driver sees it. go-mssqldb encodes a
+	// one-byte int as an unsigned tinyint byte, so a negative value wraps
+	// (-5 becomes 251) even though ant maps int8 to a signed smallint column.
+	// int16 and wider encode with a signed width and are unaffected.
+	BindInt8AsInt64 bool
 }
 
 // Lacks reports whether the database is missing f.
@@ -192,6 +233,15 @@ func (s *Syntax) ExplainCommand() string {
 	}
 
 	return s.Explain + " "
+}
+
+// TruncateCommand returns the command put before a table name to empty it.
+func (s *Syntax) TruncateCommand() string {
+	if s.Truncate == "" {
+		return "TRUNCATE TABLE "
+	}
+
+	return s.Truncate + " "
 }
 
 // SavepointCommands returns the commands that take a savepoint's name. An empty
@@ -250,4 +300,47 @@ func StateOf(err error) string {
 	}
 
 	return ""
+}
+
+// Violation is what a driver's error says about the constraint a statement
+// broke, without the values the database may quote in its message: the
+// constraint's or unique index's name, and the columns where the database
+// lists them instead of a name, or for a NOT NULL failure.
+type Violation struct {
+	Name    string
+	Columns []string
+}
+
+var (
+	violationsMu sync.RWMutex
+	violations   []func(error) (Violation, bool)
+)
+
+// RegisterViolations adds a function that reads a driver's error for the
+// constraint it broke. A dialect calls it when imported, beside
+// RegisterErrors, which is what lets ant.ConstraintName work everywhere.
+func RegisterViolations(read func(error) (Violation, bool)) {
+	violationsMu.Lock()
+	defer violationsMu.Unlock()
+
+	violations = append(violations, read)
+}
+
+// ViolationOf returns what a registered dialect finds in err about the
+// constraint it broke. ok is false if no dialect recognizes err.
+func ViolationOf(err error) (v Violation, ok bool) {
+	if err == nil {
+		return Violation{}, false
+	}
+
+	violationsMu.RLock()
+	defer violationsMu.RUnlock()
+
+	for _, read := range violations {
+		if v, ok := read(err); ok {
+			return v, true
+		}
+	}
+
+	return Violation{}, false
 }

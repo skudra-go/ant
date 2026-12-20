@@ -39,5 +39,18 @@ func TestRawFile(t *testing.T) {
 			_, err = query.Exec(ctx)
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
+
+		t.Run("a nil file system is reported at the terminal call", func(t *testing.T) {
+			var unset *embed.FS
+
+			for _, fsys := range []fs.FS{nil, unset} {
+				query := ant.RawFile[fixture.User](db, fsys, "testdata/adults.sql")
+				_, err := query.All(ctx)
+				require.ErrorIs(t, err, fs.ErrInvalid)
+				require.ErrorContains(t, err, "no file system")
+				_, err = query.Exec(ctx)
+				require.ErrorIs(t, err, fs.ErrInvalid)
+			}
+		})
 	})
 }

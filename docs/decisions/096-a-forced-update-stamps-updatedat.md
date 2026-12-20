@@ -7,8 +7,8 @@ tags: [MarkModified, TrackGraph, UpdatedAt, forced-update, SaveChanges]
 issues: [60]
 related: [89, 111]
 changed_by: []
-code: [unit.go, entry.go]
-tests: [tests/features/change_tracking/states_test.go, tests/features/lifecycle/timestamps_test.go, tests/conformance_test.go]
+code: [track_unit.go, track_entry.go]
+tests: [tests/features/change_tracking/states_test.go, tests/features/lifecycle/timestamps_test.go, tests/conformance]
 ---
 
 # 96. A forced update stamps UpdatedAt

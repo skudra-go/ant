@@ -7,7 +7,7 @@ tags: [subquery, outer-reference, probes, terminal-call, Where]
 issues: []
 related: [18]
 changed_by: []
-code: [builder.go, subquery.go, query.go]
+code: [query_builder.go, query_subquery.go, query.go]
 tests: [tests/features/querying/subquery_test.go]
 ---
 

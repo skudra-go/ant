@@ -7,8 +7,8 @@ tags: [Ordered, time, OrderBy, Gt, cmp-ordered]
 issues: []
 related: []
 changed_by: [145]
-code: [cond.go, query.go]
-tests: [ant_test.go]
+code: [query_cond.go, query.go]
+tests: [tests/conformance/developer_tooling/builder_errors_test.go]
 ---
 
 # 1. `ant.Ordered` replaces `cmp.Ordered`

@@ -7,8 +7,8 @@ tags: [Union, set-operations, derived-table, limit, offset, Chunk, ChunkByKey, P
 issues: [92]
 related: []
 changed_by: []
-code: [paging.go, subquery.go, query.go, dialect/render.go]
-tests: [tests/conformance_test.go]
+code: [query_paging.go, query_subquery.go, query.go, dialect/render.go]
+tests: [tests/conformance]
 ---
 
 # 81. A set operation's members keep their own paging

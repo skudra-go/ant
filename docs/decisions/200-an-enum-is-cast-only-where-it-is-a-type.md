@@ -7,8 +7,8 @@ tags: [Syntax.NoEnumTypes, Syntax.UntypedValues, qb.Cast, Case, SetExpr, InsertF
 issues: [305]
 related: [172, 196]
 changed_by: []
-code: [assign.go, qb/qb.go, dialect/render.go, dialect/syntax.go, subquery.go]
-tests: [dialect/enum_cast_test.go, tests/enum_case_test.go]
+code: [write_assign.go, qb/qb.go, dialect/render.go, dialect/syntax.go, query_subquery.go]
+tests: [dialect/enum_cast_test.go, tests/conformance/value_handling/enum_test.go]
 ---
 
 # 200. A value is cast to an enum only where the enum is a type of its own

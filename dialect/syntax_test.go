@@ -397,3 +397,13 @@ func TestLongInLists(t *testing.T) {
 		t.Errorf("sqlite: %d args", len(args))
 	}
 }
+
+func TestTruncateCommand(t *testing.T) {
+	if got := dialect.SyntaxOf(postgres.Dialect).TruncateCommand(); got != "TRUNCATE TABLE " {
+		t.Fatalf("postgres TruncateCommand = %q, want %q", got, "TRUNCATE TABLE ")
+	}
+
+	if got := dialect.SyntaxOf(sqlite.Dialect).TruncateCommand(); got != "DELETE FROM " {
+		t.Fatalf("sqlite TruncateCommand = %q, want %q", got, "DELETE FROM ")
+	}
+}

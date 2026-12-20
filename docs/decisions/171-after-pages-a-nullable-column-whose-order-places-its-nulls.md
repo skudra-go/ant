@@ -7,8 +7,8 @@ tags: [After, keyset, cursor, ErrCursor, NULL, NullsFirst, NullsLast, paging]
 issues: [307]
 related: [81, 143, 165]
 changed_by: []
-code: [paging.go]
-tests: [tests/keyset_nulls_test.go, tests/features/performance/paging_test.go]
+code: [query_paging.go]
+tests: [tests/conformance/performance/keyset_test.go, tests/features/performance/paging_test.go]
 ---
 
 # 171. After pages a column that can hold NULL once the order places its NULLs

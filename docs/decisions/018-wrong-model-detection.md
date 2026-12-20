@@ -7,8 +7,8 @@ tags: [ErrWrongModel, probes, Where, terminal-call]
 issues: []
 related: [4, 37]
 changed_by: []
-code: [builder.go, query.go, errors.go]
-tests: [ant_test.go, tests/features/querying/order_by_test.go, tests/features/querying/eq_col_test.go]
+code: [query_builder.go, query.go, errors.go]
+tests: [tests/conformance/developer_tooling/builder_errors_test.go, tests/features/querying/order_by_test.go, tests/features/querying/eq_col_test.go]
 ---
 
 # 18. Wrong-model detection

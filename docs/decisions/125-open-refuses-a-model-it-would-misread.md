@@ -7,7 +7,7 @@ tags: [Open, tags, ErrBadSchema, relations, embedded, ManyToMany, PivotColumns, 
 issues: [98, 99, 203, 204]
 related: [21, 87]
 changed_by: []
-code: [internal/meta/meta.go, schema.go, ant.go, internal/errs/errs.go]
+code: [internal/meta/meta.go, model_schema.go, ant.go, internal/errs/errs.go]
 tests: [tests/features/model_definition/refused_test.go, tests/features/relations/configuration_test.go]
 ---
 # 125. Open refuses a model it would misread

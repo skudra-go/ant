@@ -6,8 +6,8 @@ status: active
 tags: [Discriminator, table-splitting, b.Table, ErrBadSchema, Open, SchemaOf, Configure]
 issues: [202, 205]
 related: [54]
-changed_by: []
-code: [schema.go, ant.go, internal/meta/meta.go]
+changed_by: [214]
+code: [model_schema.go, ant.go, internal/meta/meta.go]
 tests: [tests/features/model_definition/table_groups_test.go, tests/features/model_definition/configure_test.go, tests/features/model_definition/inheritance_test.go, internal/meta/meta_test.go]
 ---
 
@@ -21,4 +21,4 @@ tests: [tests/features/model_definition/table_groups_test.go, tests/features/mod
 
 Sharing is always said: with `b.Table` (or a convention's `SetTable`) on at least one of the models, or with `b.Discriminator` on each. Two models that reach one table by the naming convention alone, as `billing.Account` and `auth.Account` both reach `accounts`, are refused when the context opens and when the schema is built, with both types named, since each would read the other's rows. Opening checks the context's `Table` fields, and building the schema also checks the models their relations reach.
 
-`Open`, `Wrap`, and `SchemaOf` find the context's tables in its embedded and named struct fields too, which is how a large application groups each domain's tables (#202). A `Table` in an unexported field, or under one, cannot be bound, and is `ErrBadSchema` at `Open` rather than "context is not open" at first use. Likewise a `Configure` method declared on a model that ant would not call, because it takes the builder by value, a builder of another model, more arguments, or returns something, is an error at `Open` rather than configuration that silently never applies (#205). One that the model gets from a struct it embeds is run as it always was.
+`Open`, `Wrap`, and `SchemaOf` find the context's tables in its embedded and named struct fields too, which is how a large application groups each domain's tables (#202). A `Table` in an unexported field, or under one, cannot be bound, and is `ErrBadSchema` at `Open` rather than "context is not open" at first use. Likewise a `Configure` method declared on a model that ant would not call, because it takes the builder by value, a builder of another model, more arguments, or returns something, is an error at `Open` rather than configuration that silently never applies (#205). One that the model gets from a struct it embeds is run as it always was. (Changed by decision 214: a base struct's `Configure` now runs on every model that embeds it, with its probes mapped to the model's fields.)

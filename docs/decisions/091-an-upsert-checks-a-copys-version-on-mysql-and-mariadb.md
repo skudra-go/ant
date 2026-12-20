@@ -7,8 +7,8 @@ tags: [Upsert, version, mysql, mariadb, on-duplicate-key, ErrConcurrency, optimi
 issues: []
 related: [80, 89]
 changed_by: []
-code: [upsert.go, dialect/render.go, dialect/syntax.go]
-tests: [tests/features/lifecycle/upsert_version_test.go, tests/conformance_test.go]
+code: [write_upsert.go, dialect/render.go, dialect/syntax.go]
+tests: [tests/features/lifecycle/upsert_version_test.go, tests/conformance]
 ---
 
 # 91. An upsert checks a copy's version on MySQL and MariaDB too

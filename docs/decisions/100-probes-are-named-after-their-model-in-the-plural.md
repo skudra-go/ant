@@ -7,8 +7,8 @@ tags: [probe, naming, Fields, convention, plural, tests]
 issues: []
 related: []
 changed_by: []
-code: [ant_test.go, example_test.go]
-tests: [example_test.go, ant_test.go]
+code: [tests/conformance/developer_tooling/builder_errors_test.go, example_test.go]
+tests: [example_test.go, tests/conformance/developer_tooling/builder_errors_test.go]
 ---
 
 # 100. Probes are named after their model, in the plural

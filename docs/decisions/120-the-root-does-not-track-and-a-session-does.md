@@ -7,7 +7,7 @@ tags: [WithTracking, Session, ErrNoTracking, root-context, unit-of-work]
 issues: [147, 148]
 related: [29, 61, 79]
 changed_by: []
-code: [ant.go, options.go, entry.go, graph.go, unit.go, errors.go]
+code: [ant.go, options.go, track_entry.go, track_graph.go, track_unit.go, errors.go]
 tests: [tests/features/change_tracking/sessions_test.go, tests/features/change_tracking/concurrent_use_test.go]
 ---
 

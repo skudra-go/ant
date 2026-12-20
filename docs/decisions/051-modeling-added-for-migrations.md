@@ -7,7 +7,7 @@ tags: [b.Column, b.Index, b.IndexExpr, b.Check, default, nullable, schema.Typed,
 issues: []
 related: [8, 52]
 changed_by: []
-code: [config.go, internal/meta/meta.go, schema.go, schema/schema.go]
+code: [model_config.go, internal/meta/meta.go, model_schema.go, schema/schema.go]
 tests: [tests/features/migrations/modeling_test.go, tests/features/migrations/models_test.go, tests/features/model_definition/nullable_test.go]
 ---
 

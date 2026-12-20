@@ -147,3 +147,81 @@ func TestSameTypeNameInTwoPackages(t *testing.T) {
 		require.Len(t, s.Tables, 1)
 	})
 }
+
+// Initialisms keep the shape Go gives them: a plural s or a version digit stays
+// with its initialism, and OAuth is one word (#207).
+type APIKey struct {
+	ID          int64
+	UserIDs     []byte
+	IPv4Address string
+	OAuthToken  string
+}
+
+// A generic model is named by its type and its type arguments, without their
+// packages: Revision[OrderItem] maps to revision_order_items (#207).
+type Revision[T any] struct {
+	ID    int64
+	Data  ant.JSON[T]
+	Notes []RevisionNote
+}
+
+// RevisionNote finds its owner by the same name: RevisionOrderItemID.
+type RevisionNote struct {
+	ID                  int64
+	RevisionOrderItemID int64
+	Text                string
+}
+
+type NamesDB struct {
+	ant.Context
+	Keys      ant.Table[APIKey]
+	Revisions ant.Table[Revision[OrderItem]]
+	Notes     ant.Table[RevisionNote]
+}
+
+func TestDefaultNames(t *testing.T) {
+	s, err := ant.SchemaOf[NamesDB](postgres.Dialect)
+	require.NoError(t, err)
+
+	columns := map[string][]string{}
+
+	for _, table := range s.Tables {
+		for _, c := range table.Columns {
+			columns[table.Name] = append(columns[table.Name], c.Name)
+		}
+	}
+
+	require.Equal(
+		t,
+		[]string{"id", "user_ids", "ipv4_address", "oauth_token"},
+		columns["api_keys"],
+	)
+
+	require.Equal(t, []string{"id", "data"}, columns["revision_order_items"])
+
+	require.Equal(
+		t,
+		[]string{"id", "revision_order_item_id", "text"},
+		columns["revision_notes"],
+	)
+
+	for _, table := range s.Tables {
+		if table.Name == "revision_notes" {
+			require.Len(t, table.ForeignKeys, 1)
+			require.Equal(t, "revision_order_items", table.ForeignKeys[0].RefTable)
+		}
+	}
+
+	// Raw maps columns to fields by these names, so a field such as UserIDs
+	// is filled rather than silently left empty.
+	fixture.RunWith(t, "SELECT 1", func(t *testing.T, db *NamesDB) {
+		key, err := ant.Raw[APIKey](
+			db,
+			`SELECT 1 AS id, 'x'::bytea AS user_ids, '10.0.0.1' AS ipv4_address, 't' AS oauth_token`,
+		).First(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, []byte("x"), key.UserIDs)
+		require.Equal(t, "10.0.0.1", key.IPv4Address)
+		require.Equal(t, "t", key.OAuthToken)
+	})
+}

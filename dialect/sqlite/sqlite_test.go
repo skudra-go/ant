@@ -271,3 +271,60 @@ func TestRenderDecimalComparedWithExpression(t *testing.T) {
 		t.Fatalf("got %s, want %s", sql, want)
 	}
 }
+
+// codeError is a driver error with SQLite's extended result code.
+type codeError struct {
+	code int
+	msg  string
+}
+
+func (e codeError) Error() string { return e.msg }
+func (e codeError) Code() int     { return e.code }
+
+// SQLite names a unique constraint only by its columns, and a CHECK with no
+// name only by its expression, which is no name (#302).
+func TestViolation(t *testing.T) {
+	cases := []struct {
+		err     codeError
+		name    string
+		columns string
+	}{
+		{
+			codeError{
+				2067,
+				"constraint failed: UNIQUE constraint failed: users.org, users.handle (2067)",
+			},
+			"",
+			"org,handle",
+		},
+		{codeError{1555, "UNIQUE constraint failed: users.id"}, "", "id"},
+		// A unique index on an expression is reported by its name.
+		{
+			codeError{
+				2067,
+				"constraint failed: UNIQUE constraint failed: index 'users_lower_email' (2067)",
+			},
+			"users_lower_email",
+			"",
+		},
+		{
+			codeError{1299, "constraint failed: NOT NULL constraint failed: users.nick (1299)"},
+			"",
+			"nick",
+		},
+		{
+			codeError{275, "constraint failed: CHECK constraint failed: users_age_check (275)"},
+			"users_age_check",
+			"",
+		},
+		{codeError{275, "constraint failed: CHECK constraint failed: age >= 0 (275)"}, "", ""},
+		{codeError{787, "constraint failed: FOREIGN KEY constraint failed (787)"}, "", ""},
+	}
+
+	for _, c := range cases {
+		got, ok := violation(c.err)
+		if !ok || got.Name != c.name || strings.Join(got.Columns, ",") != c.columns {
+			t.Errorf("%q: got %+v, %v", c.err.msg, got, ok)
+		}
+	}
+}

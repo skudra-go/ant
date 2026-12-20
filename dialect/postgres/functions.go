@@ -11,7 +11,8 @@ import (
 )
 
 // JSONText reads a value inside a JSON column as text, following path. A
-// missing value is NULL.
+// missing value is NULL. ant.JSONText does the same on every database, and a
+// probe such as &Users.Meta.V.Address.City reads a typed value (decision 218).
 func JSONText[V any](field *V, path ...string) ant.Expr[string] {
 	return ant.SQL[string]("? #>> ?::text[]", ant.Col(field), pathLiteral(path))
 }
@@ -47,7 +48,8 @@ func JSONSet[V any](field *V, value any, path ...string) ant.Expr[V] {
 	)
 }
 
-// JSONContains matches rows whose jsonb column contains value.
+// JSONContains matches rows whose jsonb column contains value. ant.JSONContains
+// does the same on every database.
 func JSONContains[V any](field *V, value any) ant.Cond {
 	text, err := json.Marshal(value)
 	if err != nil {
@@ -57,12 +59,16 @@ func JSONContains[V any](field *V, value any) ant.Cond {
 	return ant.SQLCond("? @> ?::jsonb", ant.Col(field), string(text))
 }
 
-// JSONHasKey matches rows whose jsonb column has key at the top level.
+// JSONHasKey matches rows whose jsonb column has key at the top level, or holds
+// an array with key as an element, as jsonb's ? does. ant.JSONHasKey matches
+// an object's key on every database.
 func JSONHasKey[V any](field *V, key string) ant.Cond {
 	return ant.SQLCond("jsonb_exists(?, ?)", ant.Col(field), key)
 }
 
-// JSONLength returns the number of elements in a jsonb array column.
+// JSONLength returns the number of elements in a jsonb array column, and fails
+// the statement for a row that holds anything else. ant.JSONLength gives NULL
+// for one, on every database.
 func JSONLength[V any](field *V) ant.Expr[int] {
 	return ant.SQL[int]("jsonb_array_length(?)", ant.Col(field))
 }

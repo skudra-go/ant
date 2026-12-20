@@ -7,8 +7,8 @@ tags: [Find, Delete, ForceDelete, DeleteReturning, Prune, Merge, identity map, t
 issues: [154]
 related: [6]
 changed_by: []
-code: [table.go, query.go, merge.go, internal/track/track.go]
-tests: [tests/bulk_delete_tracking_test.go]
+code: [table.go, query.go, write_merge.go, internal/track/track.go]
+tests: [tests/conformance/change_tracking/bulk_delete_test.go]
 ---
 
 # 166. Find reads the row of an instance tracked before a bulk delete

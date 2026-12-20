@@ -25,8 +25,8 @@ func (f *Field) InUTC(entity unsafe.Pointer) {
 // HoldsTime reports whether InUTC changes anything for this field.
 func (f *Field) HoldsTime() bool { return f.utc != nil }
 
-// utcMovers covers the time shapes a field can have. UnixTime is not here, as
-// its Scan makes a UTC time already.
+// utcMovers covers the time shapes a field can have. UnixTime and UnixMilli are
+// not here, as their Scan makes a UTC time already.
 var utcMovers = map[reflect.Type]func(unsafe.Pointer){
 	reflect.TypeFor[time.Time](): func(p unsafe.Pointer) { toUTC((*time.Time)(p)) },
 	reflect.TypeFor[*time.Time](): func(p unsafe.Pointer) {

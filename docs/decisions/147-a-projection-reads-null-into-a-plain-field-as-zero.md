@@ -7,8 +7,8 @@ tags: [Project, NULL, zero-value, LeftJoin, Max, aggregate, Nullable, sql.Null]
 issues: [164]
 related: [35, 136]
 changed_by: []
-code: [projection.go, internal/scan/scan.go, expr.go]
-tests: [tests/projection_null_test.go, tests/features/relations/project_test.go]
+code: [query_projection.go, internal/scan/scan.go, query_expr.go]
+tests: [tests/conformance/relations/project_test.go, tests/features/relations/project_test.go]
 ---
 
 # 147. A projection reads NULL into a plain field as its zero value

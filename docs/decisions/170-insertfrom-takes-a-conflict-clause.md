@@ -7,8 +7,8 @@ tags: [InsertFrom, WithConflict, OnConflict, DoUpdate, DoNothing, upsert, INSERT
 issues: [231]
 related: [38, 89]
 changed_by: [193]
-code: [upsert.go, dialect/render.go]
-tests: [tests/insert_from_conflict_test.go, dialect/insert_select_test.go, tests/features/writing/bulk_test.go]
+code: [write_upsert.go, dialect/render.go]
+tests: [tests/conformance/writing/insert_from_conflict_test.go, dialect/insert_select_test.go, tests/features/writing/bulk_test.go]
 ---
 
 # 170. InsertFrom takes a conflict clause, whose update overwrites only the mapped columns

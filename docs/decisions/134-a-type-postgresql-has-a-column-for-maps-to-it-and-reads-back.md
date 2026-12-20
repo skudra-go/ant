@@ -7,7 +7,7 @@ tags: [ColumnType, interval, inet, cidr, jsonb, numeric, arrays, time.Duration, 
 issues: [197]
 related: [25, 42, 84, 95, 109, 125]
 changed_by: []
-code: [dialect/postgres/ddl.go, internal/meta/read.go, internal/meta/interval.go, internal/scan/scan.go, schema.go, aggregate.go, dialect/bind.go, unit.go]
+code: [dialect/postgres/ddl.go, internal/meta/read.go, internal/meta/interval.go, internal/scan/scan.go, model_schema.go, query_aggregate.go, dialect/bind.go, track_unit.go]
 tests: [tests/features/value_handling/native_types_test.go, internal/meta/read_test.go, dialect/postgres/ddl_test.go, tests/features/value_handling/probes]
 ---
 

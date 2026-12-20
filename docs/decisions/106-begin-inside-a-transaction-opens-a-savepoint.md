@@ -8,7 +8,7 @@ issues: [72]
 related: []
 changed_by: []
 code: [tx.go]
-tests: [tests/features/transactions/tx_test.go, tests/tx_test.go, tests/concurrency/tx_test.go]
+tests: [tests/features/transactions/tx_test.go, tests/conformance/transactions/tx_test.go, tests/concurrency/tx_test.go]
 ---
 
 # 106. Begin inside a transaction opens a savepoint

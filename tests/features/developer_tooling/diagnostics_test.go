@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -266,5 +267,111 @@ func TestEvents(t *testing.T) {
 			require.Contains(t, log, "failed")
 			require.NoError(t, db.ClearTracked(ctx))
 		})
+	})
+}
+
+// The zero Diagnostics warns about N+1 reads past DefaultRepeatLimit, and a
+// negative RepeatLimit turns that off. Writes in a loop are not N+1 and never
+// count (#356).
+func TestDiagnosticsDefaults(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+
+		t.Run("the zero value warns past the default limit", func(t *testing.T) {
+			found := &alerts{}
+			db := fixture.Open[fixture.AppDB](
+				t,
+				target,
+				ant.WithDiagnostics(ant.Diagnostics{Alert: found.add}),
+			)
+			alice, _, _ := fixture.Seed(t, db)
+			scope := ant.Watch(ctx)
+
+			for range ant.DefaultRepeatLimit {
+				_, err := db.Users.Find(scope, alice.ID)
+				require.NoError(t, err)
+			}
+
+			require.Empty(t, found.kinds(), "at the limit")
+
+			_, err := db.Users.Find(scope, alice.ID)
+			require.NoError(t, err)
+			require.Equal(t, []string{"repeated"}, found.kinds(), "past it")
+			require.Contains(t, found.got[0].Message, "over 10 times")
+		})
+
+		t.Run("a negative limit is off", func(t *testing.T) {
+			found := &alerts{}
+			db := fixture.Open[fixture.AppDB](
+				t,
+				target,
+				ant.WithDiagnostics(ant.Diagnostics{RepeatLimit: -1, Alert: found.add}),
+			)
+			alice, err := db.Users.First(ctx)
+			require.NoError(t, err)
+
+			scope := ant.Watch(ctx)
+
+			for range 3 * ant.DefaultRepeatLimit {
+				_, err := db.Users.Find(scope, alice.ID)
+				require.NoError(t, err)
+			}
+
+			require.Empty(t, found.kinds())
+		})
+
+		t.Run("writes in a loop are not N+1", func(t *testing.T) {
+			found := &alerts{}
+			db := fixture.Open[fixture.AppDB](
+				t,
+				target,
+				ant.WithDiagnostics(ant.Diagnostics{RepeatLimit: 2, Alert: found.add}),
+			)
+
+			scope := ant.Watch(ctx)
+
+			for i := range 5 {
+				require.NoError(t, db.Users.Insert(scope, &fixture.User{
+					Name:  "loop",
+					Email: fmt.Sprintf("loop%d@example.com", i),
+				}))
+			}
+
+			require.Empty(t, found.kinds())
+		})
+	})
+}
+
+// Diagnose makes every statement of a context one scope, without Watch, which
+// suits a test: the whole test is the scope.
+func TestDiagnose(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+		db := fixture.Open[fixture.AppDB](t, target)
+		alice, _, _ := fixture.Seed(t, db)
+
+		found := &alerts{}
+		watched := ant.Diagnose(db, ant.Diagnostics{RepeatLimit: 2, Alert: found.add})
+
+		for range 3 {
+			_, err := watched.Users.Find(ctx, alice.ID)
+			require.NoError(t, err)
+		}
+
+		require.Equal(t, []string{"repeated"}, found.kinds())
+
+		for range 3 {
+			_, err := db.Users.Find(ctx, alice.ID)
+			require.NoError(t, err)
+		}
+
+		require.Len(t, found.kinds(), 1, "the context it came from does not count")
+
+		_, err := watched.Users.JoinMany(&Users.Posts).
+			JoinMany(&Users.Posts).
+			Select(func(*fixture.User, *fixture.Post, *fixture.Post) int { return 0 }).
+			All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"repeated", "cartesian"}, found.kinds())
 	})
 }

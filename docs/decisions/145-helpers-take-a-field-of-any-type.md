@@ -7,8 +7,8 @@ tags: [Ordered, Number, OrderBy, Gt, Between, Like, Inc, SumOf, MaxOf, Past, nul
 issues: [171, 174]
 related: [1, 35]
 changed_by: []
-code: [cond.go, expr.go, aggregate.go, assign.go, query.go, table.go, join.go, config.go, dialect/postgres/functions.go]
-tests: [tests/any_column_test.go, tests/features/querying/any_column_test.go]
+code: [query_cond.go, query_expr.go, query_aggregate.go, write_assign.go, query.go, table.go, query_join.go, model_config.go, dialect/postgres/functions.go]
+tests: [tests/conformance/querying/any_column_test.go, tests/features/querying/any_column_test.go]
 ---
 
 # 145. Helpers take a field of any type, and the database checks it

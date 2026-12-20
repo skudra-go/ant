@@ -7,8 +7,8 @@ tags: [Scanner, valuer, JSON, Array, converter, custom-types]
 issues: []
 related: []
 changed_by: []
-code: [json.go, dialect/postgres/functions.go]
-tests: [tests/features/model_definition/custom_types_test.go, tests/features/value_handling/json_test.go, json_test.go]
+code: [value_json.go, dialect/postgres/functions.go]
+tests: [tests/features/model_definition/custom_types_test.go, tests/features/value_handling/json_test.go, tests/conformance/value_handling/json_test.go]
 ---
 
 # 42. Converters are Scanner and Valuer

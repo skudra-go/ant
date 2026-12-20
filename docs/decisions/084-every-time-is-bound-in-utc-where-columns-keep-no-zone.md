@@ -8,7 +8,7 @@ issues: [218]
 related: [76]
 changed_by: []
 code: [dialect/bind.go, internal/meta/utc.go, internal/meta/meta.go, internal/scan/scan.go, dialect/render.go]
-tests: [dialect/utc_test.go, tests/conformance_test.go, tests/features/lifecycle/utc_test.go, internal/meta/meta_test.go]
+tests: [dialect/utc_test.go, tests/conformance, tests/features/lifecycle/utc_test.go, internal/meta/meta_test.go]
 ---
 
 # 84. Every time is bound in UTC where columns keep no zone

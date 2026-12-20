@@ -120,10 +120,56 @@ Mistakes the compiler can't see, which return an error when the query runs:
 Calls that take columns of mixed types take `ant.FieldRef`, made with
 `ant.F(&Users.Name)`.
 
+A field pointer reaches inside an `ant.JSON[T]` column through its `V`, and names
+the value at its `json` keys, read as its Go type on every database: numbers and
+times compare and sort as numbers and times. It works in conditions, `Col`,
+`OrderBy`, `GroupBy`, aggregates, `Pluck` and `Into`; it is never written, so
+`Set`, `Inc`, `Omit`, `ant.F` and `Configure` refuse it with `ant.ErrJSONPath`.
+A missing key and a JSON null are both `NULL`; `ant.JSONHas` asks if the key is
+there. A type that writes its own JSON (a decimal, a uuid) is text: `Eq` and `In`
+work, `Gt`/`Lt`/`Between` are refused. `After` cannot order by such a probe; `Page`
+and `Chunk` can. A json key with `<`, `>`, `&` or a leading `-` is refused. An object, array or map inside is for the JSON conditions and `IsNull`;
+read a map's key with `ant.JSONText`:
+
+```go
+type Meta struct {
+	Address struct {
+		City string `json:"city"`
+	} `json:"address"`
+	Level int      `json:"level"`
+	Tags  []string `json:"tags"`
+}
+
+type Account struct {
+	ID   int64
+	Meta ant.JSON[Meta]
+}
+
+var Accounts = ant.Fields[Account]()
+
+// accounts is a Table[Account] field of the database struct.
+func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
+	return ant.Pluck(ctx, accounts.Where(
+		ant.Eq(&Accounts.Meta.V.Address.City, "Riga"),
+		ant.Gt(&Accounts.Meta.V.Level, 10),
+		ant.JSONContains(&Accounts.Meta.V.Tags, []string{"vip"}),
+		ant.JSONHasKey(&Accounts.Meta, "address"),
+		ant.JSONLength(&Accounts.Meta.V.Tags).Gt(0),
+	).OrderBy(&Accounts.Meta.V.Level), &Accounts.Meta.V.Address.City)
+}
+```
+
 ## Models
 
 - Table names are the struct name in snake case, plural: `OrderItem` is
-  `order_items`. Columns are snake case: `UserID` is `user_id`.
+  `order_items`. Columns are snake case: `UserID` is `user_id`, `MediaIDs` is
+  `media_ids`, `IPv4Address` is `ipv4_address`. A generic model drops the
+  packages of its type arguments: `Revision[models.Order]` is
+  `revision_orders`.
+  To prefix tables, pass `ant.WithNaming(ant.Naming{Table: func(_, defaultName string) string { return "tbl_" + defaultName }})`
+  to the first `ant.Open`. This maps `OrderItem` to `tbl_order_items`.
+  Both callbacks receive the Go name and its conventional database name.
+  For embedded fields, ant adds the embedded prefix after the column callback.
 - A field named `ID` is the primary key. A zero integer key means "generate one",
   and the database's key is copied back after an insert. A key of another type,
   such as `uuid.UUID` or `string`, is yours to fill: set it, generate it in
@@ -132,7 +178,9 @@ Calls that take columns of mixed types take `ant.FieldRef`, made with
   `ant.ErrZeroKey`. For keys that sort by time, even within one millisecond,
   generate with `ids.UUIDv7[uuid.UUID]` (package `ant/ids`): a `uuid.UUID` key
   is a `uuid` column, while a `string` key, such as one `ids.UUID` fills, is a
-  `text` column.
+  `text` column. An app's own base struct, embedded in every model, can carry
+  the generator in its own `Configure(b *ant.ModelBuilder[Entity])`: it runs on
+  each model that embeds it, before the model's own `Configure`.
 - `time.Time` fields named `CreatedAt` and `UpdatedAt` are maintained by ant, on any
   model. `ant.Base` is just `ID`, `CreatedAt` and `UpdatedAt`. A zero `UpdatedAt`,
   as in a struct decoded from a request body, is stamped on every save.
@@ -212,7 +260,10 @@ Builder methods never return errors; the terminal call returns everything collec
 Conditions: `ant.Eq`, `Ne`, `Gt`, `Gte`, `Lt`, `Lte`, `Between`, `In`, `NotIn`,
 `Like`, `ILike`, `IsNull`, `IsNotNull`, `EqCol` (column to column), `And`, `Or`, `Not`,
 `InTuples`, `AnyOf`. Several conditions in one `Where`, or several `Where` calls, are
-joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing.
+joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing. For a
+search box, use `ant.Contains(&Users.Name, term)` (or `StartsWith`, `EndsWith`, and
+`IContains` to ignore case), never `ant.Like(field, "%"+term+"%")`: `Contains`
+matches the term as written, while `Like` reads a `%` or `_` in it as a wildcard.
 
 NULL reads as Go: `ant.Eq(&Users.Bio, nil)` is `IS NULL`, and on a nullable column
 `ant.Ne(&Users.Bio, &x)`, `NotIn` and `ant.Not(ant.Eq(...))` with a value also match
@@ -340,7 +391,11 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   the condition is on a unique column. In a transaction, a row another writer
   inserted first is read `FOR UPDATE`, so changing it next cannot deadlock.
 - Constraint errors are the same on every database: `ant.IsUniqueViolation(err)`,
-  `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`.
+  `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`. `ant.ConstraintName(err)`
+  says which constraint, such as `users_email_key`, so a handler can answer "email
+  already taken"; SQLite names no unique constraint, and `ant.ConstraintColumns(err)`
+  gives its columns there. Never show the driver's message to a client: it quotes
+  the row's values.
 - For a handler that maps errors to statuses, `ant.KindOf(err)` returns one of
   `ant.KindNotFound`, `ant.KindInvalid`, `ant.KindConflict`, `ant.KindRetry`,
   `ant.KindUnavailable`, `ant.KindCanceled` or `ant.KindInternal`, from the
@@ -356,6 +411,9 @@ case ant.KindCanceled: // the client stopped waiting
 default: // ant.KindInternal: log it as a server bug, 500
 }
 ```
+
+On MySQL and MariaDB, a lock wait timeout (1205) gives `ant.KindRetry`.
+`ant.IsRetryable` stays false, so `ant.Attempts` leaves the retry to the caller.
 
 ## Change tracking and sessions
 
@@ -462,13 +520,18 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,
   `Exists` and the aggregates of a locked query run without the lock.
 - A transaction is one connection: use it from one goroutine at a time.
+- Interceptors see the whole top-level transaction: synthetic `BEGIN`, `COMMIT`
+  and `ROLLBACK` statements around its SQL, including a failed commit. Nested
+  transactions stay visible as their real savepoint statements. `UseTx` reports
+  only savepoints ant opens, not the outer transaction its caller owns.
 
 ## Errors
 
-Match with `errors.Is` and `errors.As`, never by text. The common ones:
-`ErrNotFound`, `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
+Match with `errors.Is` and `errors.As`, never by text or `==`. The common ones:
+`ErrNotFound` (returned as a `*ant.NotFoundError` naming the model and key, such
+as `ant: not found: User 42`), `ErrMultipleRows`, `ErrNoCondition`, `ErrConcurrency`,
 `ErrConcurrentUse`, `ErrUnsupported` (the database can't do it; ant refuses before
-sending SQL), `ErrNotProbe`, `ErrWrongModel`, `ErrKeyType`, `ErrNoForeignKey`,
+sending SQL), `ErrNotProbe`, `ErrWrongModel`, `ErrJSONPath`, `ErrKeyType`, `ErrNoForeignKey`,
 `ErrPaging` (a page number or size below 1, or a negative `Limit` or `Offset`: a
 client's mistake when it comes from a request), `ErrCursor`, and `ErrQueryInEach`.
 `ant.FailedSQL(err)` returns the statement behind an error, without values. A table
@@ -513,8 +576,12 @@ migrations use the default names and types.
 What a database lacks, `diff` refuses with `schema.ErrUnsupported` and the reason. On
 MySQL and MariaDB a file that changes tables runs without a transaction (`diff` marks
 it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
-`migrate repair`. On SQLite most column changes rebuild the table; that long file is
+`migrate baseline <version>`, or undo what ran and run `migrate repair` to run it again. On SQLite most column changes rebuild the table; that long file is
 expected.
+
+When adopting a SQLite database, `drift` treats an `INTEGER PRIMARY KEY` that
+aliases the rowid as non-nullable. A model that expects `AUTOINCREMENT` still
+reports `add identity` if the table has a plain rowid key.
 
 ```bash
 go run ./cmd/migrate diff add_bio   # writes migrations/versions/0002_add_bio.up.sql
@@ -553,6 +620,10 @@ func TestSignup(t *testing.T) {
 }
 ```
 
+Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
+join of several one-to-many relations: load relations with `Include`, or pass
+`anttest.NoDiagnostics()` for a test that reads row by row on purpose.
+
 `anttest.NewFactory` builds valid entities, and `q.ToSQL()` returns a query's SQL
 without a database.
 
@@ -565,6 +636,12 @@ without a database.
 - Code inside `db.Tx` uses `tx`.
 - Names you weren't sure of were checked with `go doc` or the docs.
 - If the project uses antvet, run it: `go vet -vettool=$(which antvet) ./...`. It
-  catches wrong-model and non-probe pointers, wrong key types, and changes saved
-  through a context that did not load them. Install it with
-  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`.
+  catches wrong-model and non-probe pointers, wrong key types, changes saved
+  through a context that did not load them, and columns of a raw PostgreSQL
+  `SELECT` in `ant.Raw` that no model maps. Add it to a module with
+  `go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`
+  and run `go vet -vettool="$(go tool -n antvet)" ./...` (Go 1.24+), or install
+  it with
+  `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`. A
+  project whose `.golangci.yml` enables `antvet` runs it with its `custom-gcl`
+  (`./custom-gcl run ./...`) instead.
