@@ -544,3 +544,92 @@ func TestDeadlockEndsTx(t *testing.T) {
 		require.Equal(t, 2, fixture.CountRows(t, target.DB, "users"))
 	})
 }
+
+// A hook that holds the tracker can hand a nested Begin to another goroutine to
+// end. The rollback there does not share the hook's claim: the tracker changes
+// it takes back wait until the hook's operation releases the tracker (#576).
+func TestTxNestedBeginRollbackHandedOff(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openHandoffs(t, target)
+		child := &Handoff{Email: "child@x"}
+
+		err := db.Tx(ctx, func(tx *HandoffDB) error {
+			parent := &Handoff{
+				Email: "parent@x",
+				after: func(ctx context.Context) error {
+					nested, err := ant.Begin(ctx, tx)
+					if err != nil {
+						return err
+					}
+
+					if err := nested.Handoffs.Insert(ctx, child); err != nil {
+						return err
+					}
+
+					done := make(chan error)
+
+					go func() { done <- nested.Rollback() }()
+
+					if err := <-done; err != nil {
+						return err
+					}
+
+					require.NotZero(t, child.ID, "the hook still holds the tracker")
+
+					return nil
+				},
+			}
+
+			if err := tx.Handoffs.Insert(ctx, parent); err != nil {
+				return err
+			}
+
+			require.Zero(t, child.ID, "the release ran the rollback's undo")
+
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 1, fixture.CountRows(t, target.DB, "handoffs"))
+	})
+}
+
+// Handoff is a model whose AfterInsert runs after, when it is set.
+type Handoff struct {
+	ID    int64
+	Email string
+	after func(context.Context) error
+}
+
+func (h *Handoff) AfterInsert(ctx context.Context) error {
+	if h.after == nil {
+		return nil
+	}
+
+	return h.after(ctx)
+}
+
+// HandoffDB is a context with the handoffs table.
+type HandoffDB struct {
+	ant.Context
+	Handoffs ant.Table[Handoff]
+}
+
+func openHandoffs(t *testing.T, target testdb.Target) *HandoffDB {
+	t.Helper()
+	ctx := t.Context()
+
+	_, err := target.DB.ExecContext(
+		ctx,
+		`CREATE TABLE handoffs (id `+fixture.Serials[target.Name]+`, email VARCHAR(40) NOT NULL)`,
+	)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _, _ = target.DB.ExecContext(context.Background(), "DROP TABLE handoffs") })
+
+	db, err := ant.Open[HandoffDB](ctx, target.Dialect, target.DSN, ant.WithTracking(true))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+
+	return db
+}

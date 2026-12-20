@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
@@ -501,6 +502,72 @@ func TestTransactionInterceptors(t *testing.T) {
 				requests.requests,
 			)
 		})
+
+		for name, cancelled := range map[string]bool{
+			"a nested Begin passes its context to its savepoint":                  false,
+			"a nested Begin passes a cancelled context's values to its savepoint": true,
+		} {
+			t.Run(name, func(t *testing.T) {
+				requests := &requestLog{requests: map[string]any{}}
+				requestDB, err := ant.Open[fixture.AppDB](
+					ctx,
+					target.Dialect,
+					target.DSN,
+					ant.WithInterceptor(requests),
+				)
+				require.NoError(t, err)
+				t.Cleanup(func() { requestDB.Close() })
+
+				outer, err := ant.Begin(context.WithValue(ctx, requestKey{}, "req-1"), requestDB)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = outer.Rollback() })
+
+				nestedCtx, cancel := context.WithCancel(
+					context.WithValue(ctx, requestKey{}, "req-2"),
+				)
+				defer cancel()
+
+				released, err := ant.Begin(nestedCtx, outer)
+				require.NoError(t, err)
+
+				if cancelled {
+					cancel()
+				}
+
+				require.NoError(t, released.Commit())
+
+				returnedCtx, cancelReturned := context.WithCancel(
+					context.WithValue(ctx, requestKey{}, "req-3"),
+				)
+				defer cancelReturned()
+
+				returned, err := ant.Begin(returnedCtx, outer)
+				require.NoError(t, err)
+
+				if cancelled {
+					cancelReturned()
+				}
+
+				require.NoError(t, returned.Rollback())
+				require.NoError(t, outer.Commit())
+
+				save, back, release := dialect.SyntaxOf(target.Dialect).SavepointCommands()
+
+				expected := map[string]any{
+					"BEGIN":           "req-1",
+					save + "ant_sp_1": "req-2",
+					save + "ant_sp_2": "req-3",
+					back + "ant_sp_2": "req-3",
+					"COMMIT":          "req-1",
+				}
+
+				if release != "" {
+					expected[release+"ant_sp_1"] = "req-2"
+				}
+
+				require.Equal(t, expected, requests.requests)
+			})
+		}
 
 		t.Run("nested Tx is only a savepoint", func(t *testing.T) {
 			log.reset()
