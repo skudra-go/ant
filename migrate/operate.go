@@ -8,7 +8,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/internal/liveschema"
@@ -132,6 +131,8 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 			return err
 		}
 
+		e.clock.after(rows)
+
 		var unrecorded []Migration
 
 		for _, m := range c.versioned {
@@ -181,7 +182,7 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 				Key:       m.Version,
 				Name:      m.Name,
 				Checksum:  m.Checksum(),
-				AppliedAt: time.Now(),
+				AppliedAt: e.clock.next(),
 				Success:   true,
 			}
 

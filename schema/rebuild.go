@@ -16,7 +16,8 @@ type RebuildTable struct {
 	From, To *Table
 	// Fill holds the value each new column of To that existing rows need
 	// takes in the copied rows, by column: the backfill of a new NOT NULL
-	// column.
+	// column. For a column both have, it is what a row that holds NULL takes,
+	// as the column becomes NOT NULL.
 	Fill map[string]string
 	// Changes are the changes it stands for, in the plan's order.
 	Changes []Change
@@ -54,7 +55,7 @@ func (RebuildTable) DefersForeignKeys() bool { return true }
 
 // Copied returns the columns of To that take their values from From's rows,
 // each with the expression that reads it, in To's order: a column both have,
-// by name, and a new column that existing rows need a value in, from Fill. A
+// by name, with Fill in place of NULL if it has one, and a new column that existing rows need a value in, from Fill. A
 // generated column is left out, as the database computes it, and so is a new
 // column with a default, which fills it.
 func (c RebuildTable) Copied(d *Dialect) (columns, values []string) {
@@ -64,8 +65,14 @@ func (c RebuildTable) Copied(d *Dialect) (columns, values []string) {
 		}
 
 		if c.From.Column(col.Name) != nil {
+			value := d.Quote(col.Name)
+
+			if fill := c.Fill[col.Name]; fill != "" {
+				value = "COALESCE(" + value + ", " + fill + ")"
+			}
+
 			columns = append(columns, col.Name)
-			values = append(values, d.Quote(col.Name))
+			values = append(values, value)
 
 			continue
 		}
@@ -182,6 +189,10 @@ func Rebuild(p *Plan, changes []Change, inPlace func(Change) bool) []Change {
 
 		if add, ok := c.(AddColumn); ok && add.Backfill != "" {
 			r.Fill[add.Column.Name] = add.Backfill
+		}
+
+		if alter, ok := c.(AlterColumn); ok && alter.Fill != "" {
+			r.Fill[alter.To.Name] = alter.Fill
 		}
 
 		out[i] = r

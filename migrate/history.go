@@ -26,6 +26,37 @@ type record struct {
 	Error     string
 }
 
+// clock gives the records of one run their AppliedAt. Whether a file in code/ is
+// outdated is read from the order of those times, and a wall clock can be set
+// back, as NTP or a resumed virtual machine does, which made a file rerun with
+// nothing changed, or stay as it was after a migration dropped what it defines
+// (#556). So each time is later than every one recorded before it.
+type clock struct{ last time.Time }
+
+// after makes every time that follows later than those of rows.
+func (c *clock) after(rows []record) {
+	for _, r := range rows {
+		if r.AppliedAt.After(c.last) {
+			c.last = r.AppliedAt
+		}
+	}
+}
+
+// next returns the time, or the first moment after the last one recorded if the
+// clock says it is no later. A microsecond is the least that every database
+// keeps.
+func (c *clock) next() time.Time {
+	now := time.Now().Truncate(time.Microsecond)
+
+	if !now.After(c.last) {
+		now = c.last.Truncate(time.Microsecond).Add(time.Microsecond)
+	}
+
+	c.last = now
+
+	return now
+}
+
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }

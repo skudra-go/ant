@@ -83,6 +83,25 @@ func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
 // migration's SET lasts until the connection closes.
 func (parts) SessionReset(d *schema.Dialect) string { return "" }
 
+// LockTimeout sets how long a statement waits for a table's metadata lock, which
+// is a year by default, and for a row's. They are the session's, in whole
+// seconds, and go back to what they were.
+func (parts) LockTimeout(
+	d *schema.Dialect,
+	timeout time.Duration,
+	inTx bool,
+) (set, restore string) {
+	seconds := max(int64((timeout+time.Second-1)/time.Second), 1)
+
+	return fmt.Sprintf(
+			"SET @ant_lock_wait = @@SESSION.lock_wait_timeout, @ant_row_wait = @@SESSION.innodb_lock_wait_timeout, "+
+				"SESSION lock_wait_timeout = %d, SESSION innodb_lock_wait_timeout = %d",
+			seconds,
+			seconds,
+		),
+		"SET SESSION lock_wait_timeout = @ant_lock_wait, SESSION innodb_lock_wait_timeout = @ant_row_wait"
+}
+
 // Database returns the database the connection uses.
 func (p parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name sql.NullString

@@ -478,7 +478,9 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Team divergence detection for duplicate versions
 - [x] Reset local database: `migrate reset`
 - [x] Skip a migration through configuration
-- [x] Online index creation options: `.Concurrently()`
+- [x] Online index creation options: `.Concurrently()`, in a migration file of its own
+- [x] Limit how long a migration waits for a lock: `migrate up --lock-timeout`
+- [x] Warn about changes that keep a large table locked, on PostgreSQL
 - [ ] Instant column and DDL locking options on MySQL
   - Skipped: MySQL picks `INSTANT` or `INPLACE` itself where it can, and a migration that names an algorithm fails on a server that cannot use it. A hand-written migration can still add `ALGORITHM=INSTANT`.
 - [x] Seeding: `migrate.Seeder` and `go run ./cmd/migrate seed`
@@ -487,7 +489,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Data migrations in Go: `migrate.Register(version, fn)`
 - [x] Export generated SQL for use with other tools: `migrate script --plain`
 - [x] Rename without losing data: `diff --rename users.name=title`, an enum value too (`status.banned=blocked`), or a prompt in a terminal
-- [x] Fill existing rows when adding a `NOT NULL` column
+- [x] Fill existing rows when adding a `NOT NULL` column, or making one `NOT NULL` with a default
 - [x] Start from an existing database: `migrate adopt`, `migrate baseline`
 - [x] Accept the models with no migration: `migrate snapshot`
 - [x] Replaceable SQL generation: `migrate.Config{Render: fn}`

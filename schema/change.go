@@ -204,10 +204,13 @@ func (c RenameColumn) String() string {
 
 // AlterColumn changes a column from one definition to another. FromEnum says
 // From.Type is a native enum, which casts to another type only through text.
+// Fill is the expression that replaces NULL in existing rows of a column that
+// becomes NOT NULL, which Backfill takes from the column's default.
 type AlterColumn struct {
 	Table    Ref
 	From, To *Column
 	FromEnum bool
+	Fill     string
 }
 
 // Replaces reports whether the column is dropped and added again, which is how
@@ -233,6 +236,10 @@ func (c AlterColumn) String() string {
 			what,
 			map[bool]string{true: "allow NULL", false: "require a value"}[c.To.Nullable],
 		)
+	}
+
+	if c.Fill != "" {
+		what = append(what, fmt.Sprintf("fill NULL with %s", c.Fill))
 	}
 
 	if c.From.Default != c.To.Default {
@@ -321,7 +328,7 @@ func (c AlterColumn) Warning() string {
 		)
 	}
 
-	if c.From.Nullable && !c.To.Nullable {
+	if c.From.Nullable && !c.To.Nullable && c.Fill == "" {
 		out = append(
 			out,
 			fmt.Sprintf(

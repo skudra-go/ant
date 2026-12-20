@@ -414,6 +414,11 @@ func alterColumn(d *schema.Dialect, c schema.AlterColumn) []string {
 		if c.To.Nullable {
 			out = append(out, alter+" DROP NOT NULL")
 		} else {
+			// The default is of the new type, which the column has by now.
+			if c.Fill != "" {
+				out = append(out, d.FillNull(c.Table, c.To.Name, c.Fill))
+			}
+
 			out = append(out, alter+" SET NOT NULL")
 		}
 	}
@@ -648,7 +653,8 @@ func (parts) Statements(d *schema.Dialect, change schema.Change) ([]string, erro
 		out := "DROP INDEX "
 
 		if c.RunsOnline() {
-			out += "CONCURRENTLY "
+			// The file runs again from the start if it fails partway.
+			out += "CONCURRENTLY IF EXISTS "
 		}
 
 		return []string{out + indexRef(d, c.Table, c.Index.Name)}, nil

@@ -46,6 +46,9 @@ Running them (needs a database):
   up                     apply pending migrations, then changed repeatable ones
     --to <version>         stop after this version, which must exist
     --dry-run              print what would run, and change nothing
+    --lock-timeout <time>  how long a statement waits for a lock, such as 30s, and
+                           0 for no limit (then $ANT_LOCK_TIMEOUT, then
+                           Config.LockTimeout, then 5s in a transaction)
   status                 list every migration and whether it has run
     --check                fail if any is waiting, or up would refuse to run
   drift                  compare the live database with the migrations, and the
@@ -59,6 +62,7 @@ Running them (needs a database):
   reset                  delete everything in the database and apply all migrations
     --confirm <database>   skip the prompt, by naming the database
     --seed                 run seeders afterwards
+    --lock-timeout <time>  as for up
 
 Flags for commands that need a database:
   --dsn <dsn>            connection string (then $DATABASE_URL, then Config.DSN)
@@ -127,6 +131,7 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 		plain, showSQL     bool
 		fromSnapshot, seed bool
 		checkStatus        bool
+		lockTimeout        string
 	)
 	flags.StringVar(&dsn, "dsn", "", "")
 
@@ -138,6 +143,7 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 	case "up":
 		flags.StringVar(&to, "to", "", "")
 		flags.BoolVar(&dry, "dry-run", false, "")
+		flags.StringVar(&lockTimeout, "lock-timeout", "", "")
 	case "status":
 		flags.BoolVar(&checkStatus, "check", false, "")
 	case "drift":
@@ -152,6 +158,7 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 	case "reset":
 		flags.StringVar(&confirmName, "confirm", "", "")
 		flags.BoolVar(&seed, "seed", false, "")
+		flags.StringVar(&lockTimeout, "lock-timeout", "", "")
 	}
 
 	positional, err := parseFlags(flags, rest)
@@ -234,6 +241,12 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 	case "up", "status", "drift", "baseline", "repair", "seed", "reset", "db-show":
 	default:
 		return fmt.Errorf("unknown command %q. Run help for the list", command)
+	}
+
+	if command == "up" || command == "reset" {
+		if c.LockTimeout, err = readLockTimeout(lockTimeout, c.LockTimeout); err != nil {
+			return err
+		}
 	}
 
 	dsnSource := "--dsn"

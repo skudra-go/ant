@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -117,6 +118,47 @@ func TestRepeatableAfterVersioned(t *testing.T) {
 				require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
 			},
 		)
+	})
+}
+
+// Whether a file in code/ is outdated follows the order the migrations ran in,
+// whatever the clock said when they did (#556).
+func TestRepeatableOrderSurvivesTheClock(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		p.write("versions/0001_items.up.sql", "CREATE TABLE items (id int, name varchar(50));")
+		p.write("code/item_names.sql", p.view("item_names", "SELECT id, name FROM items"))
+		must[V1DB](p, "up")
+
+		ahead := func(version string) {
+			mark := p.migrations().Names.Placeholder
+			p.sql(
+				"UPDATE ant_migrations SET applied_at = "+mark(1)+" WHERE version = "+mark(2),
+				time.Now().UTC().Add(time.Hour),
+				version,
+			)
+		}
+
+		t.Run("a clock set back does not rerun a file for ever", func(t *testing.T) {
+			ahead("0001")
+			require.Contains(t, must[V1DB](p, "up"), "Applied item_names.sql")
+			require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
+		})
+
+		t.Run("nor hide a migration that ran after the file", func(t *testing.T) {
+			ahead("item_names.sql")
+			p.write("versions/0002_drop.up.sql", "DROP VIEW item_names;")
+			must[V1DB](p, "up", "--to", "0002")
+			require.Contains(t, must[V1DB](p, "status"), "outdated")
+			require.Contains(t, must[V1DB](p, "up"), "Applied item_names.sql")
+			require.NotEmpty(t, p.columns("item_names"))
+		})
+
+		t.Run("and baseline keeps the order too", func(t *testing.T) {
+			ahead("item_names.sql")
+			p.write("versions/0003_by_hand.up.sql", "SELECT 1;")
+			must[V1DB](p, "baseline", "0003")
+			require.Contains(t, must[V1DB](p, "status"), "outdated")
+		})
 	})
 }
 
