@@ -134,7 +134,8 @@ var fieldFuncs = map[string]fields{
 	"Avg":           first,
 	"Min":           first,
 	"Max":           first,
-	"CountOf":       first,
+	"CountNonNull":  first,
+	"CountOf":       {2, 1},
 	"Lower":         first,
 	"Upper":         first,
 	"Length":        first,
@@ -236,11 +237,12 @@ var updates = map[string]bool{
 // aggregates lists the functions that run a query, ctx and the query first,
 // and read a field of its model.
 var aggregates = map[string]bool{
-	"SumOf": true,
-	"AvgOf": true,
-	"MinOf": true,
-	"MaxOf": true,
-	"Pluck": true,
+	"CountOf": true,
+	"SumOf":   true,
+	"AvgOf":   true,
+	"MinOf":   true,
+	"MaxOf":   true,
+	"Pluck":   true,
 }
 
 func run(pass *analysis.Pass) (any, error) {

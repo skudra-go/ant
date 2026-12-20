@@ -120,13 +120,16 @@ func TestConformanceJoinAndProjectionTerminals(t *testing.T) {
 			return ant.Project[postsPerAuthor](
 				g,
 				ant.Into(&P.Name, &fixture.Users.Name),
-				ant.IntoExpr(&P.Posts, ant.CountOf(&fixture.Posts.ID)),
+				ant.IntoExpr(&P.Posts, ant.CountNonNull(&fixture.Posts.ID)),
 			)
 		}
 
 		// An aggregate with no GroupBy makes one row of all of them, even of none.
 		total := func(q ant.Selectable) *ant.Projection[joinTotal] {
-			return ant.Project[joinTotal](q, ant.IntoExpr(&T.N, ant.CountOf(&fixture.Posts.ID)))
+			return ant.Project[joinTotal](
+				q,
+				ant.IntoExpr(&T.N, ant.CountNonNull(&fixture.Posts.ID)),
+			)
 		}
 
 		byAuthor := app.Users.LeftJoinMany(&fixture.Users.Posts).GroupBy(&fixture.Users.Name)
@@ -194,7 +197,7 @@ func TestConformanceJoinAndProjectionTerminals(t *testing.T) {
 			},
 			{
 				"grouped having",
-				perAuthor(byAuthor.Having(ant.CountOf(&fixture.Posts.ID).Gt(1))),
+				perAuthor(byAuthor.Having(ant.CountNonNull(&fixture.Posts.ID).Gt(1))),
 				1,
 				true,
 			},

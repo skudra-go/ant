@@ -186,7 +186,7 @@ func TestHooks(t *testing.T) {
 		})
 
 		t.Run("bulk writes run none", func(t *testing.T) {
-			_, err := db.Members.Unfiltered().Update(ctx, ant.Set(&Members.Name, ""))
+			_, err := db.Members.AllRows().Update(ctx, ant.Set(&Members.Name, ""))
 			require.NoError(t, err)
 		})
 	})

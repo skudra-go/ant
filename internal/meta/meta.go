@@ -976,10 +976,11 @@ type ForeignKey struct {
 	NoIndex  bool
 }
 
-// Rule is a validation of one field. Check returns an error for a bad value.
+// Rule is a validation of one field. Check is given a pointer to a value of the
+// field's type, in an entity or on its own, and returns an error for a bad one.
 type Rule struct {
 	Field *Field
-	Check func(entity unsafe.Pointer) error
+	Check func(value unsafe.Pointer) error
 }
 
 // Validators returns the model's field rules.
