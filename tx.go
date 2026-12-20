@@ -500,12 +500,7 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 	t.stop = context.AfterFunc(ctx, func() {
 		defer close(t.stopped)
 
-		unclaimed := context.WithValue(
-			context.WithoutCancel(ctx),
-			claimed{s.tracker},
-			(*track.Claim)(nil),
-		)
-		_ = t.rollbackNow(unclaimed)
+		_ = t.rollbackNow(withoutClaims{context.WithoutCancel(ctx)})
 
 		t.giveBack()
 	})
@@ -1167,6 +1162,18 @@ func beginSavepoint[DB any](ctx context.Context, c *Context) (*DB, error) {
 	}
 
 	return tx, nil
+}
+
+// withoutClaims is a context.Context that hides the tracker claims of the context it
+// wraps, and passes its other values and its cancellation through.
+type withoutClaims struct{ context.Context }
+
+func (c withoutClaims) Value(key any) any {
+	if _, ok := key.(claimed); ok {
+		return nil
+	}
+
+	return c.Context.Value(key)
 }
 
 // UseTx returns a context bound to a transaction started outside ant, so that
