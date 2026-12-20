@@ -351,7 +351,7 @@ type Number interface {
 		~float32 | ~float64
 }
 
-func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(*meta.Field) qb.Expr) Expr[O] {
+func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(alias string) qb.Expr) Expr[O] {
 	r, link, err := linkOf[R](rel)
 	if err != nil {
 		return Expr[O]{err: err}
@@ -370,15 +370,15 @@ func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(*meta.Field) qb.E
 		return Expr[O]{err: err}
 	}
 
-	stmt.Columns = []qb.Selected{{Value: value(link.Foreign)}}
+	stmt.Columns = []qb.Selected{{Value: value(stmt.From.Alias)}}
 
-	return Expr[O]{node: qb.Subquery{Select: stmt}, refs: refs}
+	return Expr[O]{node: qb.Subquery{Select: stmt, Relation: true}, refs: refs}
 }
 
 // CountRelated counts the rows related through a one-to-many relation that
 // meet conds. Use it with Query.With or in a Mapping.
 func CountRelated[R any](rel *[]R, conds ...Cond) Expr[int64] {
-	return relatedExpr[int64, R](rel, conds, func(*meta.Field) qb.Expr {
+	return relatedExpr[int64, R](rel, conds, func(string) qb.Expr {
 		return qb.Func{Name: "COUNT", Args: []qb.Expr{qb.Star{}}}
 	})
 }
@@ -396,12 +396,12 @@ func aggregateRelated[O, R, V any](
 		return Expr[O]{err: err}
 	}
 
-	return relatedExpr[O, R](rel, conds, func(*meta.Field) qb.Expr {
-		var value qb.Expr = qb.Column{Alias: relatedAlias, Name: f.Column}
+	return relatedExpr[O, R](rel, conds, func(alias string) qb.Expr {
+		var value qb.Expr = qb.Column{Alias: alias, Name: f.Column}
 
 		if j := f.JSONPath; j != nil {
 			value = qb.JSONValue{
-				Doc:  qb.Column{Alias: relatedAlias, Name: j.Column.Column},
+				Doc:  qb.Column{Alias: alias, Name: j.Column.Column},
 				Path: j.Keys,
 				As:   j.As,
 			}
@@ -474,8 +474,10 @@ func Count() Expr[int64] {
 	return Expr[int64]{node: qb.Func{Name: "COUNT", Args: []qb.Expr{qb.Star{}}}}
 }
 
-// CountOf counts rows where field is not NULL.
-func CountOf[V any](field *V) Expr[int64] { return function[int64]("COUNT", false, Col(field)) }
+// CountNonNull counts rows where field is not NULL. CountOf runs it over a query.
+func CountNonNull[V any](field *V) Expr[int64] {
+	return function[int64]("COUNT", false, Col(field))
+}
 
 // CountDistinct counts the different non-NULL values of field.
 func CountDistinct[V any](

@@ -258,9 +258,9 @@ func (c *Conflict) clause(
 func writeFilters(model *meta.Model) []qb.Cond {
 	var out []qb.Cond
 
-	for _, f := range model.Filters {
+	for i, f := range model.Filters {
 		if f.Name != meta.SoftDeleteFilter {
-			out = append(out, qb.Lazy{Build: f.Build})
+			out = append(out, qb.Lazy{Build: f.Build, Key: &model.Filters[i]})
 		}
 	}
 
@@ -439,6 +439,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		return false, err
 	}
 
+	if err := validateSet(ctx, model, conflict.set); err != nil {
+		return false, err
+	}
+
 	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
 	if err != nil {
 		return false, err
@@ -449,8 +453,9 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// The hooks run in the write's transaction, the context's or the one ctx is
 	// bound to, and what they run with their ctx does too (#144). BeforeInsert
 	// runs in it as well, so what it writes is undone with the upsert. Outside a
-	// transaction, only an AfterInsert opens one: with Before hooks alone, one
-	// row opens none, as Insert does, and what BeforeInsert writes stands.
+	// transaction, only an AfterInsert or a read-back opens one: with Before hooks
+	// alone, one row opens none, as Insert does, and what BeforeInsert writes
+	// stands.
 	hooked := ctx.Value(skipHooks{}) == nil && hooksOf(model).writes()
 
 	n := &node{model: model, entity: unsafe.Pointer(e)}
@@ -460,10 +465,11 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// ErrNotFound, told apart from a hook's own ErrNotFound.
 	var checked, missed bool
 
-	// An AfterInsert error has to undo the write, which a transaction covers.
+	// An AfterInsert error has to undo the write, which a transaction covers, and
+	// so has an error of the SELECT that reads the row back (decision 252).
 	err = t.state.transactHooked(
 		ctx,
-		hooksOf(model).afterInsert,
+		hooksOf(model).afterInsert || !t.upsertReturns(),
 		hooked,
 		func(ctx context.Context, to exec.Executor) error {
 			if err := n.beforeInsert(ctx); err != nil {
@@ -613,6 +619,12 @@ func (t *Table[T]) guardSet(model *meta.Model, c *qb.Conflict) {
 	c.Where = nil
 }
 
+// upsertReturns reports whether an upsert returns the stored row itself, rather
+// than have a SELECT read it back.
+func (t *Table[T]) upsertReturns() bool {
+	return t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey
+}
+
 // upsertRows runs an upsert and returns the stored row, or ErrNotFound if it did
 // nothing. ON DUPLICATE KEY returns the old row even when it changed nothing, so
 // there, as with no RETURNING at all, the row count decides, and the row is read
@@ -626,7 +638,7 @@ func (t *Table[T]) upsertRows(
 	e unsafe.Pointer,
 	checked bool,
 ) (exec.Rows, error) {
-	if t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey {
+	if t.upsertReturns() {
 		stmt.Returning = storedColumns(model)
 
 		return t.state.queryOn(ctx, to, stmt)
@@ -717,8 +729,11 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 
 // InsertMany writes many rows quickly, in multi-row statements inside one
 // transaction, and returns how many were inserted. Unlike Insert, it ignores
-// relations, runs no hooks and does not track the rows, so a column a
-// BeforeInsert hook would set, such as a tenant, must be set on each row. What
+// relations, runs no hooks but Validate and does not track the rows, so a column
+// a BeforeInsert hook would set, such as a tenant, must be set on each row. Every
+// row is checked against the model's rules, and by its Validate method, before
+// any is sent: one bad row stops them all, with an error that says which it is.
+// WithoutValidation skips that. What
 // the database fills is read back into the structs, as Insert does: generated
 // keys, columns with a default a row leaves zero, and read-only columns. Rows
 // whose key the database fills from a default go in one at a time, since
@@ -770,6 +785,17 @@ func (t *Table[T]) InsertMany(
 		if _, err := o.conflict.clause(model, time.Time{}, nil, nil); err != nil {
 			return 0, err
 		}
+
+		if err := validateSet(ctx, model, o.conflict.set); err != nil {
+			return 0, err
+		}
+	}
+
+	// A conflict's update can write the zero an insert leaves to a default, so
+	// there the zero is checked too, as Upsert does.
+	insert := o.conflict == nil || o.conflict.nothing
+	if err := validateMany(ctx, t.state, model, entities, nil, insert); err != nil {
+		return 0, err
 	}
 
 	for _, e := range entities {
@@ -1430,6 +1456,10 @@ func (t *Table[T]) InsertFrom(
 			return 0, err
 		}
 
+		if err := validateSet(ctx, model, o.conflict.set); err != nil {
+			return 0, err
+		}
+
 		t.guardSet(model, clause)
 		stmt.Conflict = clause
 	}
@@ -1535,6 +1565,10 @@ func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, boo
 // As a bulk Update does, it moves the version on, sets UpdatedAt unless a field
 // names it, and skips rows the model's filters leave out, such as soft-deleted
 // ones. The entities themselves are not changed.
+//
+// Every entity is checked before any is written: the rules of the named columns,
+// then its Validate method, which sees the whole entity, so give it whole ones or
+// skip the checks with WithoutValidation. One bad entity stops them all.
 func (t *Table[T]) UpdateMany(
 	ctx context.Context,
 	entities []*T,
@@ -1552,7 +1586,7 @@ func (t *Table[T]) UpdateMany(
 		)
 	}
 
-	columns := make([]string, 0, len(fields))
+	columns, named := make([]string, 0, len(fields)), make([]*meta.Field, 0, len(fields))
 
 	for _, ref := range fields {
 		if err := ref.fault(); err != nil {
@@ -1563,7 +1597,7 @@ func (t *Table[T]) UpdateMany(
 			return 0, wrongField(ref.field, ref.model, model)
 		}
 
-		columns = append(columns, ref.field.Column)
+		columns, named = append(columns, ref.field.Column), append(named, ref.field)
 	}
 
 	if err := managedColumns(model, columns, nil); err != nil {
@@ -1576,6 +1610,10 @@ func (t *Table[T]) UpdateMany(
 
 	if slices.Contains(entities, nil) {
 		return 0, ErrNilEntity
+	}
+
+	if err := validateMany(ctx, t.state, model, entities, named, false); err != nil {
+		return 0, err
 	}
 
 	var kept []qb.Assignment

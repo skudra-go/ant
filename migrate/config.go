@@ -108,6 +108,15 @@ type Config struct {
 	// NoLock turns off the migration lock, for connection poolers that break
 	// session locks. Then only one migrator must run at a time.
 	NoLock bool
+	// LockTimeout is how long a statement of a migration waits for a lock. While
+	// it waits, every later query of the table waits behind it, so up gives up
+	// and can be run again. Zero means DefaultLockTimeout for a migration in a
+	// transaction, which rolls back whole, and no limit for one outside, which
+	// would stop partway. Any other value is for both, and a negative one means
+	// no limit. The --lock-timeout flag comes first and the ANT_LOCK_TIMEOUT
+	// variable second, where 0 means no limit. SQLite has its own, the
+	// busy_timeout in the DSN.
+	LockTimeout time.Duration
 	// SeedHooks runs model hooks while seeding. They are off by default, since
 	// hooks usually send mail or write audit rows.
 	SeedHooks bool
@@ -120,6 +129,10 @@ type Config struct {
 
 	resolved bool
 }
+
+// DefaultLockTimeout is how long a statement of a migration that runs in a
+// transaction waits for a lock, unless Config.LockTimeout says otherwise.
+const DefaultLockTimeout = 5 * time.Second
 
 // Applied describes a migration that just ran.
 type Applied struct {

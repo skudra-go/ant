@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // ErrUnsupported reports a dialect with no migration support, one without the
@@ -133,7 +134,7 @@ type DDL interface {
 	Prepare(d *Dialect, p *Plan) ([]Change, error)
 	// Statements returns the SQL for one change, without terminators. A change
 	// the database cannot make is an error that says so, and one that is only a
-	// warning, such as ReorderEnum, has no statements.
+	// warning, such as Repartition, has no statements.
 	Statements(d *Dialect, c Change) ([]string, error)
 }
 
@@ -222,6 +223,51 @@ type Runner interface {
 	Wipe(ctx context.Context, d *Dialect, q Querier, schemas []string) ([]string, error)
 }
 
+// LockWarner is implemented by a DDL that knows which changes keep others from a
+// table while they run, as building an index does on PostgreSQL. It is apart
+// from DDL so that a dialect without it still compiles.
+type LockWarner interface {
+	// LockWarning says what waits while the change runs, and how to avoid that
+	// on a large table, or is "".
+	LockWarning(d *Dialect, c Change) string
+}
+
+// LockTimeouter is implemented by a Runner that can limit how long a statement
+// waits for a lock. While a change waits, so does every later query of its
+// table, behind it, so up gives up rather than keep an application waiting. It
+// is apart from Runner so that a dialect without it still compiles.
+type LockTimeouter interface {
+	// LockTimeout returns the statement that sets the limit on a connection,
+	// and the one that takes it off again, which is "" if the transaction's end
+	// does. With inTx, set runs first in the transaction, and restore once it
+	// has ended.
+	LockTimeout(d *Dialect, timeout time.Duration, inTx bool) (set, restore string)
+}
+
+// Warning returns what could go wrong with a change: its own warning, and what
+// the DDL knows of the locks it takes.
+func (d *Dialect) Warning(c Change) string {
+	out := c.Warning()
+
+	if w, ok := d.DDL.(LockWarner); ok {
+		if locks := w.LockWarning(d, c); locks != "" {
+			out = strings.TrimSpace(out + " " + upperFirst(locks, out == ""))
+		}
+	}
+
+	return out
+}
+
+// upperFirst starts a sentence that follows another with a capital letter. A
+// warning that stands alone follows "WARNING:", so it starts with a small one.
+func upperFirst(s string, alone bool) string {
+	if alone {
+		return s
+	}
+
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
 // ExternalType is a type that columns use and the schema does not create.
 type ExternalType struct {
 	// Name is the type as the columns name it, without an array's brackets.
@@ -249,6 +295,15 @@ type TableSummary struct {
 	Name string
 	Rows int64
 	Size string
+}
+
+// FillNull returns the statement that gives every row of table that holds NULL
+// in column the value of an SQL expression, for a column that becomes NOT NULL.
+func (d *Dialect) FillNull(table Ref, column, value string) string {
+	name := d.Quote(column)
+
+	return "UPDATE " + d.Table(table) + " SET " + name + " = " + value +
+		" WHERE " + name + " IS NULL"
 }
 
 // Provider is implemented by a dialect.Dialect that has migration support. It

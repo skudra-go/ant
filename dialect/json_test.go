@@ -191,6 +191,20 @@ func TestRenderJSONContains(t *testing.T) {
 	}
 }
 
+// A place inside an array is reached on SQL Server by a path made of OPENJSON's
+// key, whose own collation conflicts with the document's when both meet in one
+// function, so the key takes the database's.
+func TestRenderJSONContainsInsideAnArrayOnSQLServer(t *testing.T) {
+	got, _ := jsonWhere(t, jsonDialects["sqlserver"], qb.JSONContains{
+		Doc:   qb.Column{Table: &qb.TableRef{Name: "users"}, Name: "meta"},
+		Text:  `[{"b": ["x"]}]`,
+		Value: []any{map[string]any{"b": []any{"x"}}},
+	})
+
+	require.Contains(t, got, "ant_json1.[key] COLLATE DATABASE_DEFAULT, ']'")
+	require.NotContains(t, got, ".[key], ")
+}
+
 // An unsigned integer is read as a type that holds every uint64, and one past
 // the largest int64, which database/sql binds on no driver of SQLite or SQL
 // Server, is bound as the value each compares it with; a time on MySQL and
@@ -240,5 +254,47 @@ func TestRenderJSONUnsignedAndTimeOperands(t *testing.T) {
 			qb.Compare{Left: at, Op: qb.OpEq, Right: qb.Param{Value: qb.Secret{V: time.Time{}}}},
 		)
 		require.Equal(t, []any{qb.Secret{V: "0001-01-01 00:00:00"}}, args, name)
+	}
+}
+
+// MySQL compares a JSON column with a document, not with the text of one, which
+// it takes for a JSON string (#545). LIKE reads the column as text, and the
+// other databases compare what they store.
+func TestRenderJSONColumnCondition(t *testing.T) {
+	meta := qb.Column{Table: &qb.TableRef{Name: "users"}, Name: "meta", JSON: true}
+	id := qb.Column{Table: &qb.TableRef{Name: "users"}, Name: "id"}
+	doc := qb.Param{Value: "{}"}
+
+	for want, c := range map[string]qb.Cond{
+		"`users`.`meta` = CAST(? AS JSON)": qb.Compare{
+			Left:  meta,
+			Op:    qb.OpEq,
+			Right: doc,
+		},
+		"`users`.`meta` = `users`.`meta`": qb.Compare{
+			Left:  meta,
+			Op:    qb.OpEq,
+			Right: meta,
+		},
+		"`users`.`meta` LIKE ?": qb.Compare{
+			Left:  meta,
+			Op:    qb.OpLike,
+			Right: doc,
+		},
+		"`users`.`meta` IN (CAST(? AS JSON), CAST(? AS JSON))": qb.In{
+			Left:   meta,
+			Values: []qb.Expr{doc, &qb.Param{Value: "[]"}},
+		},
+		"(`users`.`id`, `users`.`meta`) IN ((?, CAST(? AS JSON)))": qb.In{
+			Left:   qb.Row{Values: []qb.Expr{id, meta}},
+			Values: []qb.Expr{qb.Row{Values: []qb.Expr{qb.Param{Value: 1}, doc}}},
+		},
+		"`users`.`id` = ?": qb.Compare{Left: id, Op: qb.OpEq, Right: doc},
+	} {
+		got, _ := jsonWhere(t, mysql.Dialect, c)
+		require.Equal(t, want, got)
+
+		got, _ = jsonWhere(t, mysql.MariaDB, c)
+		require.NotContains(t, got, "CAST")
 	}
 }

@@ -260,6 +260,17 @@ func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, 
 	return readAggregate[V](rows)
 }
 
+// CountOf returns the number of matching rows where field is not NULL, where
+// Query.Count counts them all. Limit, Offset, and Distinct are honored, as with
+// SumOf.
+//
+// The helpers named Of run the query: CountOf, SumOf, AvgOf, MinOf and MaxOf.
+// CountNonNull, Sum, Avg, Min and Max are the expressions, for a projection, a
+// Having or an ordering.
+func CountOf[T, V any](ctx context.Context, q *Query[T], field *V) (int64, error) {
+	return aggregateOf(ctx, q, CountNonNull(field))
+}
+
 // SumOf adds up a column over matching rows, giving the zero value of V if
 // there are none or all are NULL: 0 for a number, nil for a pointer. The column
 // is of any type the database adds up, such as a number, a decimal, or a

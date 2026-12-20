@@ -237,7 +237,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Column-level projection API that prunes the `SELECT` list: `ant.Into`, `ant.IntoExpr`
 - [x] Omit columns: `q.Omit(&Users.Bio)`
 - [x] Distinct: `q.Distinct()`
-- [x] Aggregates: `q.Count(ctx)`, `ant.SumOf(ctx, q, &Posts.Views)`, `AvgOf`, `MinOf`, `MaxOf`
+- [x] Aggregates: `q.Count(ctx)`, `ant.SumOf(ctx, q, &Posts.Views)`, `AvgOf`, `MinOf`, `MaxOf`, and `CountOf` for the rows with a value
 - [x] Exists: `q.Exists(ctx)`, `q.DoesNotExist(ctx)`
 - [x] Single column values: `ant.Pluck(ctx, q, &Users.Name)`
 - [x] Group by: `q.GroupBy(&Posts.UserID)`, `ant.Then(g, &Posts.Kind)`, `q.GroupByExpr(e)`
@@ -298,7 +298,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Bulk update: `q.Update(ctx, ant.Set(&Posts.Published, true))`
 - [x] Bulk delete: `q.Delete(ctx)`
 - [x] Rows affected returned from bulk operations
-- [x] Block update and delete with no condition: `ant.ErrNoCondition`, overridden by `q.Unfiltered()`
+- [x] Block update and delete with no condition: `ant.ErrNoCondition`, overridden by `q.AllRows()`
 - [x] Delete by primary key: `db.Users.DeleteByID(ctx, id)`
 - [x] Refresh a loaded entity: `db.Users.Reload(ctx, u)`
 - [x] Graph insert: `db.Users.Insert(ctx, alice)` inserts `alice.Posts`
@@ -422,7 +422,8 @@ The work keeps to these. A change that breaks one needs a decision.
   - Skipped: This is how Eloquent presets values on a new model. In Go it is a constructor function.
 - [x] Model hooks: optional `BeforeInsert`, `AfterInsert`, `BeforeUpdate`, `AfterUpdate`, `BeforeDelete`, `AfterDelete`, `AfterLoad`
 - [x] Hook context and error cancellation
-- [x] Validation hook: optional `Validate(ctx) error`, run on every insert and update
+- [x] Validation hook: optional `Validate(ctx) error`, run on every insert and update of entities, `InsertMany` and `UpdateMany` included
+- [x] Skip validation and keep the hooks: `ant.WithoutValidation(ctx)`
 - [x] Hook after eager loading: optional `AfterInclude`
 - [x] Skip hooks: `ant.WithoutHooks(ctx)`
 - [x] Observers: `ant.Observe(db, ant.Observer[User]{...})`
@@ -478,7 +479,9 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Team divergence detection for duplicate versions
 - [x] Reset local database: `migrate reset`
 - [x] Skip a migration through configuration
-- [x] Online index creation options: `.Concurrently()`
+- [x] Online index creation options: `.Concurrently()`, in a migration file of its own
+- [x] Limit how long a migration waits for a lock: `migrate up --lock-timeout`
+- [x] Warn about changes that keep a large table locked, on PostgreSQL
 - [ ] Instant column and DDL locking options on MySQL
   - Skipped: MySQL picks `INSTANT` or `INPLACE` itself where it can, and a migration that names an algorithm fails on a server that cannot use it. A hand-written migration can still add `ALGORITHM=INSTANT`.
 - [x] Seeding: `migrate.Seeder` and `go run ./cmd/migrate seed`
@@ -487,7 +490,8 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Data migrations in Go: `migrate.Register(version, fn)`
 - [x] Export generated SQL for use with other tools: `migrate script --plain`
 - [x] Rename without losing data: `diff --rename users.name=title`, an enum value too (`status.banned=blocked`), or a prompt in a terminal
-- [x] Fill existing rows when adding a `NOT NULL` column
+- [x] Remove or reorder the values of a PostgreSQL enum, by making its type again
+- [x] Fill existing rows when adding a `NOT NULL` column, or making one `NOT NULL` with a default
 - [x] Start from an existing database: `migrate adopt`, `migrate baseline`
 - [x] Accept the models with no migration: `migrate snapshot`
 - [x] Replaceable SQL generation: `migrate.Config{Render: fn}`

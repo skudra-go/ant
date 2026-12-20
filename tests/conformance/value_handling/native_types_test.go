@@ -25,7 +25,13 @@ type Span struct {
 	Hop     net.IP
 }
 
-func (Span) Configure(b *ant.ModelBuilder[Span]) { b.Table("spans") }
+func (Span) Configure(b *ant.ModelBuilder[Span]) {
+	b.Table("spans")
+
+	// Bytes in every database: SQL Server keeps a json.RawMessage in text unless
+	// its column says otherwise.
+	b.Column(&Spans.Payload).Type("VARBINARY(64)")
+}
 
 // Tracer has a span or none, for the outer join.
 type Tracer struct {

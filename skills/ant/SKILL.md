@@ -280,6 +280,11 @@ matches nothing, as in SQL: only `Eq`, `Ne` and `In` turn nil into `IS NULL`.
 `ant.Inc(&Posts.Votes, 1)` on a `Votes *int` counts a NULL from 0, and
 `SumOf` over no rows returns the zero value (nil for a pointer field).
 
+The helpers named `Of` run a query: `ant.SumOf(ctx, q, &Orders.Total)`, and `AvgOf`,
+`MinOf`, `MaxOf` and `CountOf`, which counts the rows where the column is not NULL.
+`Sum`, `Avg`, `Min`, `Max` and `CountNonNull` are the expressions, for a projection or
+a `Having`.
+
 On PostgreSQL, `postgres.Match(&Posts.Title, "english", query)` converts a text
 column with `to_tsvector`, writing the configuration into the SQL, so an index on
 `to_tsvector('english', title)` serves it. For a stored `tsvector` column, use
@@ -381,8 +386,8 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   inserts every row.
 
 - `Update` and `Delete` hang off a query, not the table: `db.Users.Where(...).Update`.
-  With no condition they return `ant.ErrNoCondition`; `db.Users.Unfiltered()` opts out
-  on purpose. One assignment per field: `Set` and `Inc` on the same field is an error.
+  With no condition they return `ant.ErrNoCondition`, as `Merge` does; `db.Users.AllRows()` opts out
+  on purpose, and keeps the model's filters, which `IgnoreFilters` lifts. One assignment per field: `Set` and `Inc` on the same field is an error.
 - `Insert` also inserts the new entities a struct points at, parents first, and fills
   in foreign keys. `InsertOnly` leaves relations alone. `InsertMany` is for
   thousands of rows.
@@ -393,6 +398,11 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   the relations, not the rest. Decoded into a tracked entity loaded with its posts,
   `"Posts": []` deletes them at `SaveChanges`.
 - Bulk `Update` and `Delete` run no hooks and don't change tracked structs.
+- Every write checks the model's rules (`b.Validate`) first and sends nothing if one
+  fails. `Update` checks the values given with `ant.Set`, but has no entity for the
+  `Validate` method. `UpdateMany` checks the columns it names and then runs `Validate`
+  on each entity, so give it whole ones. `ant.WithoutValidation(ctx)` opts out, for a
+  backfill, and keeps the hooks; `ant.WithoutHooks(ctx)` skips both.
 - `FirstOrCreate(ctx, entity, conds...)` reads or inserts, safely under races when
   the condition is on a unique column. In a transaction, a row another writer
   inserted first is read `FOR UPDATE`, so changing it next cannot deadlock.
@@ -454,8 +464,8 @@ err = session.SaveChanges(ctx)
   `ant.Attach`, `ant.MarkModified`, `ant.Remove` and `ant.TrackGraph` return
   `ant.ErrNoTracking`. `ant.WithTracking(true)` on `Open` makes the root track,
   for a script that does one thing at a time.
-- Close only the root from `Open`. A session needs no closing; closing it closes the
-  shared pool.
+- Close only the root from `Open`. A session or a transaction needs no closing, and
+  its `Close` does nothing.
 - `ant.Add(ctx, session, entity)` queues an insert and `ant.Remove(ctx, session, entity)` a
   delete, for the next `SaveChanges`.
 - **On a loaded relation, the slice is the truth.** Removing a post from
@@ -604,6 +614,14 @@ pass it as `migrate.Config{DSN: appDSN}`. A non-empty `--dsn` wins, followed by
 and pgx they also show the server address. `up --dry-run` keeps its existing
 output. Call `migrate.Up(ctx, db, config)` at startup to use the application's
 existing connection.
+
+`up` gives up on a lock after 5 seconds in a transaction, and the migration rolls back:
+run it again, or pass `--lock-timeout 1m` (`0` for no limit). `diff` writes an index with
+`.Concurrently()` in a second file, and a new enum value the same change uses in a first
+one, so review every file it lists. A nullable column that becomes required needs a
+`.Default(...)` for its NULL rows, or the migration fails on them. Removing a value from
+a PostgreSQL enum rebuilds its type, and fails while a row holds the value: add an
+`UPDATE` above the rebuild.
 
 After changing a model, run `diff` and show the user the SQL; don't hand-write the
 migration it would generate. `db.EnsureCreated(ctx)` creates tables straight from the

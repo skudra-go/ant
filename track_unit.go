@@ -1207,6 +1207,26 @@ func (u *unit) writes() int {
 	return count
 }
 
+// readsBack reports whether a row the unit writes is read back by a statement of
+// its own: an insert where there is no RETURNING, for what LastInsertId does not
+// give, and an update of a row with fields the database fills on every write.
+func (u *unit) readsBack() bool {
+	return slices.ContainsFunc(u.order, func(n *node) bool {
+		switch {
+		case n.remove:
+			return false
+		case !n.insert:
+			return len(filledOnWrite(n)) > 0
+		case u.s.dialect.SupportsReturning() || len(n.model.Keys) == 0:
+			return false
+		}
+
+		return slices.ContainsFunc(databaseFills(n.model, n.entity), func(f *meta.Field) bool {
+			return f != n.model.Key() || !f.Generated
+		})
+	})
+}
+
 // writesAnything reports whether running the unit would write a row, which
 // HasChanges asks. writes counts each node with a foreign key to set, which
 // suits choosing a transaction; here a key that already holds its parent's does
@@ -1263,7 +1283,9 @@ func (u *unit) run(ctx context.Context) error {
 
 	// Inside a transaction, even one write goes in a savepoint, so a failed
 	// save leaves the transaction usable, to be retried as SaveChanges promises.
-	several := count > 1 || u.hooked() || u.s.tx != nil
+	// Outside one, a write that a SELECT reads back is two statements, and if the
+	// second fails, the first must not stay (decision 252).
+	several := count > 1 || u.hooked() || u.s.tx != nil || u.readsBack()
 
 	// With no transaction, each statement stands once it runs.
 	standing := u.s.tx == nil && (!several || !u.s.settings.autoTx)

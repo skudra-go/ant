@@ -23,8 +23,19 @@ const DeferForeignKeys = "-- ant:defer-foreign-keys"
 // column has in a struct that was loaded before the column existed. An enum,
 // whose zero value Go would not store, gets its first value that the plan can
 // use.
+//
+// It fills AlterColumn.Fill too, with the default of a column that becomes NOT
+// NULL: the model says what a row with no value holds, so the rows that hold
+// NULL take it, where the change failed on them before (#462).
 func Backfill(d *Dialect, p *Plan) {
 	for i, c := range p.Changes {
+		if alter, ok := c.(AlterColumn); ok {
+			alter.Fill = nullFill(p, alter)
+			p.Changes[i] = alter
+
+			continue
+		}
+
 		add, ok := c.(AddColumn)
 		if !ok || add.Column.Nullable || add.Column.Default != "" || add.Column.Identity ||
 			add.Column.Generated != "" {
@@ -77,6 +88,39 @@ func Backfill(d *Dialect, p *Plan) {
 
 		p.Changes[i] = add
 	}
+}
+
+// nullFill returns what replaces NULL in the rows of a column that becomes NOT
+// NULL: its default, or "" if it has none, or if the database computes the
+// column. One value for every row breaks a column that is unique on its own, so
+// that one keeps its warning, as a new column does (#304).
+func nullFill(p *Plan, c AlterColumn) string {
+	if !c.From.Nullable || c.To.Nullable || c.To.Default == "" || c.To.Identity ||
+		c.To.Generated != "" {
+		return ""
+	}
+
+	if t := p.To().Table(c.Table); t != nil && constantZeroFill(c.To.Type) &&
+		uniqueAlone(t, c.To.Name) {
+		return ""
+	}
+
+	return c.To.Default
+}
+
+// uniqueAlone reports whether t keeps column unique on its own, with its
+// primary key, a unique constraint, or a unique index over every row.
+func uniqueAlone(t *Table, column string) bool {
+	alone := func(columns []string) bool { return len(columns) == 1 && columns[0] == column }
+
+	if t.PrimaryKey != nil && alone(t.PrimaryKey.Columns) {
+		return true
+	}
+
+	return slices.ContainsFunc(t.Uniques, func(k *Key) bool { return alone(k.Columns) }) ||
+		slices.ContainsFunc(t.Indexes, func(i *Index) bool {
+			return i.Unique && i.Where == "" && len(i.Parts) == 1 && i.Parts[0].Column == column
+		})
 }
 
 // referenced returns the table a foreign key the plan adds on add's column
@@ -197,6 +241,7 @@ func Script(d *Dialect, p *Plan) (string, error) {
 	var body strings.Builder
 
 	online, commits, defers := false, false, false
+	alone := true // every change runs online
 
 	for _, c := range changes {
 		if err := CheckNames(d, c); err != nil {
@@ -208,8 +253,10 @@ func Script(d *Dialect, p *Plan) (string, error) {
 			return "", err
 		}
 
-		if o, ok := c.(Online); ok && o.RunsOnline() {
+		if runsOnline(c) {
 			online = true
+		} else {
+			alone = false
 		}
 
 		if f, ok := c.(Deferring); ok && f.DefersForeignKeys() {
@@ -218,7 +265,7 @@ func Script(d *Dialect, p *Plan) (string, error) {
 
 		body.WriteByte('\n')
 
-		if w := c.Warning(); w != "" {
+		if w := d.Warning(c); w != "" {
 			fmt.Fprintf(&body, "-- WARNING: %s\n", Comment(w))
 		}
 
@@ -242,9 +289,15 @@ func Script(d *Dialect, p *Plan) (string, error) {
 			"-- WARNING: a statement below cannot run in a transaction, so this file runs without one.\n",
 		)
 
-		b.WriteString(
-			"-- If it fails partway, finish it by hand. Consider keeping such statements in a file of their own.\n",
-		)
+		if alone {
+			b.WriteString(
+				"-- If it fails partway, fix the cause, then run repair and up: it can run again from the start.\n",
+			)
+		} else {
+			b.WriteString(
+				"-- If it fails partway, finish it by hand. Consider keeping such statements in a file of their own.\n",
+			)
+		}
 	case commits:
 		b.WriteString(NoTransaction + "\n")
 
@@ -280,7 +333,7 @@ func Script(d *Dialect, p *Plan) (string, error) {
 		)
 
 		if hint.Enum != "" {
-			b.WriteString("-- replacing the added value below with:\n")
+			b.WriteString("-- replacing the rebuild of the enum below with:\n")
 		} else {
 			b.WriteString("-- replacing the drop and add below with:\n")
 		}

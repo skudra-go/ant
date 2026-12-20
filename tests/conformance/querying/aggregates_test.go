@@ -28,7 +28,7 @@ func TestConformanceAggregates(t *testing.T) {
 			ant.IntoExpr(&R.Adults, ant.Count().Filter(ant.Gte(&fixture.Users.Age, 30))),
 			ant.IntoExpr(
 				&R.Young,
-				ant.CountOf(&fixture.Users.Age).Filter(ant.Lt(&fixture.Users.Age, 30)),
+				ant.CountNonNull(&fixture.Users.Age).Filter(ant.Lt(&fixture.Users.Age, 30)),
 			),
 		).All(ctx)
 		require.NoError(t, err)
@@ -145,6 +145,18 @@ func TestConformanceAggregatesOverPage(t *testing.T) {
 		none, err := ant.MinOf(ctx, byAge.Offset(10), &fixture.Users.Age)
 		require.NoError(t, err)
 		require.Zero(t, none, "MinOf past the last row")
+
+		some, err := ant.CountOf(ctx, byAge.Limit(2), &fixture.Users.Age)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, some, "CountOf with Limit")
+
+		kinds, err := ant.CountOf(
+			ctx,
+			app.Users.Column(&fixture.Users.Age).Distinct(),
+			&fixture.Users.Age,
+		)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, kinds, "CountOf with Distinct")
 
 		distinct, err := ant.SumOf(
 			ctx,

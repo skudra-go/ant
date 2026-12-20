@@ -1,5 +1,6 @@
-# Codecov settings. CI uploads one profile per job (flags postgres and sqlite)
-# and one per nested module; Codecov merges them for the commit.
+# Codecov settings. CI uploads the profiles of each database under its
+# name (postgres, sqlite, mysql, mariadb, sqlserver) and one per nested module;
+# Codecov merges them for the commit.
 ignore:
   - tools/compare
   - internal/testdb
@@ -29,6 +30,12 @@ flag_management:
     - name: postgres
       carryforward: true
     - name: sqlite
+      carryforward: true
+    - name: mysql
+      carryforward: true
+    - name: mariadb
+      carryforward: true
+    - name: sqlserver
       carryforward: true
     - name: antvet
       carryforward: true

@@ -80,6 +80,11 @@ func (t *tool) plan(ctx context.Context, renames []string) (*schema.Plan, *schem
 
 // compose names a new migration.
 func (t *tool) compose(c *catalog, name, text string) (Migration, error) {
+	return t.composeAt(c, name, text, time.Now())
+}
+
+// composeAt is compose for a file written at a given time, which a name may say.
+func (t *tool) composeAt(c *catalog, name, text string, now time.Time) (Migration, error) {
 	cleaned := slug(name)
 	if cleaned == "" {
 		return Migration{}, fmt.Errorf(
@@ -88,7 +93,7 @@ func (t *tool) compose(c *catalog, name, text string) (Migration, error) {
 		)
 	}
 
-	file := t.config.Name(Next{Version: nextVersion(c.versioned), Name: cleaned, Time: time.Now()})
+	file := t.config.Name(Next{Version: nextVersion(c.versioned), Name: cleaned, Time: now})
 
 	version, label, ok := t.config.Parse(file)
 	if !ok {
@@ -147,54 +152,164 @@ func (t *tool) diff(ctx context.Context, name string, renames []string, empty, d
 		return err
 	}
 
-	text, err := t.config.Render(plan, t.d)
-	if err != nil {
-		return err
-	}
-
-	m, err := t.compose(c, name, text)
+	files, err := t.files(c, name, plan)
 	if err != nil {
 		return err
 	}
 
 	if dry {
-		fmt.Fprint(t.config.Out, text)
+		for i, f := range files {
+			if len(files) > 1 {
+				fmt.Fprintf(t.config.Out, "-- File %d of %d: %s\n", i+1, len(files), f.File)
+			}
+
+			fmt.Fprint(t.config.Out, f.SQL)
+
+			if i < len(files)-1 {
+				fmt.Fprintln(t.config.Out)
+			}
+		}
 
 		return nil
 	}
 
-	target.Latest = m.ID()
+	target.Latest = files[len(files)-1].ID()
 
 	data, err := target.Encode()
 	if err != nil {
 		return err
 	}
 
-	if err := store.Save(ctx, m); err != nil {
-		return err
+	for _, f := range files {
+		if err := store.Save(ctx, f.Migration); err != nil {
+			return err
+		}
 	}
 
 	if err := store.SaveSnapshot(ctx, data); err != nil {
 		return err
 	}
 
-	t.say("Wrote %s", t.location(m))
+	for _, f := range files {
+		t.say("Wrote %s", t.location(f.Migration))
 
-	for _, change := range plan.Changes {
-		t.say("  %s", change)
+		for _, change := range f.plan.Changes {
+			t.say("  %s", change)
+		}
 	}
 
-	for _, warning := range plan.Warnings() {
-		t.say("Warning: %s", warning)
+	for _, f := range files {
+		for _, change := range f.plan.Changes {
+			if warning := t.d.Warning(change); warning != "" {
+				t.say("Warning: %s", warning)
+			}
+		}
+
+		for _, hint := range f.plan.Hints {
+			t.say("Possible rename: %s. The file says how to keep the data.", hint)
+		}
 	}
 
-	for _, hint := range plan.Hints {
-		t.say("Possible rename: %s. The file says how to keep the data.", hint)
+	if len(files) > 1 {
+		t.say(
+			"Some of these cannot run in one transaction with the rest, so they have files of their own.",
+		)
+
+		t.say("Review them, then apply them with: up")
+
+		return nil
 	}
 
 	t.say("Review it, then apply it with: up")
 
 	return nil
+}
+
+// planned is a migration to write, and the changes it makes.
+type planned struct {
+	Migration
+
+	plan *schema.Plan
+}
+
+// files writes a plan as the migrations it needs: one, unless some of its
+// changes refuse the transaction the others need.
+func (t *tool) files(c *catalog, name string, plan *schema.Plan) ([]planned, error) {
+	parts, err := plan.Split(t.d)
+	if err != nil {
+		return nil, err
+	}
+
+	out, err := t.render(c, name, parts)
+	if err != nil {
+		return nil, err
+	}
+
+	for i := 1; i < len(out); i++ {
+		// Config.Name gave the files no order of their own, as one that names
+		// them by the day does, so they stay together.
+		if compareVersions(out[i].Version, out[i-1].Version) <= 0 {
+			return t.render(c, name, []*schema.Plan{plan})
+		}
+	}
+
+	return out, nil
+}
+
+// render writes each part of a plan as a migration, one after the other.
+func (t *tool) render(c *catalog, name string, parts []*schema.Plan) ([]planned, error) {
+	now := time.Now()
+
+	var out []planned
+
+	for i, part := range parts {
+		text, err := t.config.Render(part, t.d)
+		if err != nil {
+			return nil, err
+		}
+
+		// A name by time needs a time of its own for each file.
+		m, err := t.composeAt(
+			c,
+			partName(name, parts, i),
+			text,
+			now.Add(time.Duration(i)*time.Second),
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, planned{Migration: m, plan: part})
+
+		next := *c
+		next.versioned = append(slices.Clone(c.versioned), m)
+		c = &next
+	}
+
+	return out, nil
+}
+
+// partName names file i of the parts of a plan: the main one has the name
+// given, and the others say what they are for.
+func partName(name string, parts []*schema.Plan, i int) string {
+	switch {
+	case len(parts) == 1:
+		return name
+	case parts[i].Online():
+		return name + "_indexes"
+	case i == 0 && addsValue(parts[i]):
+		return name + "_values"
+	}
+
+	return name
+}
+
+func addsValue(p *schema.Plan) bool {
+	return slices.ContainsFunc(p.Changes, func(c schema.Change) bool {
+		_, ok := c.(schema.AddEnumValue)
+
+		return ok
+	})
 }
 
 // nothingToRun moves the snapshot alone, and reports true, for a plan whose

@@ -1192,13 +1192,41 @@ func TestTypeChanges(t *testing.T) {
 	require.True(t, plan.Online(), "a value is usable once committed")
 	require.Contains(t, strings.Join(plan.Warnings(), " "), "uses the new value ok")
 
-	plan, err = schema.Diff(mood("sad", "happy", "ok"), mood("sad", "ok", "happy"))
-	require.NoError(t, err)
+	rebuild := []string{
+		`ALTER TYPE "mood" RENAME TO "ant_old_mood"`,
+		`CREATE TYPE "mood" AS ENUM ('sad', 'ok', 'happy')`,
+		`ALTER TABLE "t" ALTER COLUMN "m" DROP DEFAULT`,
+		`ALTER TABLE "t" ALTER COLUMN "m" TYPE mood USING "m"::text::mood`,
+		`ALTER TABLE "t" ALTER COLUMN "m" SET DEFAULT 'sad'`,
+		`DROP TYPE "ant_old_mood"`,
+	}
+
+	require.Equal(
+		t,
+		rebuild,
+		run(t, mood("sad", "happy", "ok"), mood("sad", "ok", "happy")),
+		"another order",
+	)
+
+	require.Equal(
+		t,
+		rebuild,
+		run(t, mood("sad", "happy", "bored"), mood("sad", "ok", "happy")),
+		"a value gone and one added",
+	)
+
+	list := func(values ...string) *schema.Schema {
+		s := mood(values...)
+		s.Tables[0].Columns[0] = &schema.Column{Name: "m", Type: "mood[]"}
+
+		return s
+	}
 
 	require.Contains(
 		t,
-		strings.Join(plan.Warnings(), " "),
-		"cannot reorder the values of enum mood",
+		run(t, list("sad", "happy"), list("sad")),
+		`ALTER TABLE "t" ALTER COLUMN "m" TYPE mood[] USING "m"::text[]::mood[]`,
+		"an array of it",
 	)
 
 	seq := func(start, increment int64) *schema.Schema {

@@ -344,6 +344,49 @@ func foreignKey(d *schema.Dialect, ref schema.Ref, k *schema.ForeignKey) string 
 	return out
 }
 
+// rebuildEnum makes an enum's type again under its own name, moves the columns
+// over through text, and drops the old type. A value the new type lacks fails
+// there, with the value named, and the transaction rolls back. A default is of
+// the old type, so it goes, and comes back unless the plan changes it after.
+func rebuildEnum(d *schema.Dialect, c schema.RebuildEnum) ([]string, error) {
+	old := d.Quote("ant_old_" + c.Enum.Name)
+
+	create, err := d.Statements(schema.CreateEnum{Enum: c.Enum})
+	if err != nil {
+		return nil, err
+	}
+
+	out := append(
+		[]string{"ALTER TYPE " + d.Quote(c.Enum.Name) + " RENAME TO " + old},
+		create...,
+	)
+
+	for _, use := range c.Columns {
+		alter := "ALTER TABLE " + d.Table(use.Table) + " ALTER COLUMN " + d.Quote(use.From.Name)
+
+		if use.From.Default != "" {
+			out = append(out, alter+" DROP DEFAULT")
+		}
+
+		text := "::text"
+
+		if strings.HasSuffix(use.From.Type, "[]") {
+			text = "::text[]"
+		}
+
+		out = append(
+			out,
+			alter+" TYPE "+use.From.Type+" USING "+d.Quote(use.From.Name)+text+"::"+use.From.Type,
+		)
+
+		if use.From.Default != "" && use.From.Default == use.To.Default {
+			out = append(out, alter+" SET DEFAULT "+use.From.Default)
+		}
+	}
+
+	return append(out, "DROP TYPE "+old), nil
+}
+
 func alterColumn(d *schema.Dialect, c schema.AlterColumn) []string {
 	alter := "ALTER TABLE " + d.Table(c.Table) + " ALTER COLUMN " + d.Quote(c.To.Name)
 	// SET EXPRESSION needs PostgreSQL 17, so the column is replaced, and the plan
@@ -414,6 +457,11 @@ func alterColumn(d *schema.Dialect, c schema.AlterColumn) []string {
 		if c.To.Nullable {
 			out = append(out, alter+" DROP NOT NULL")
 		} else {
+			// The default is of the new type, which the column has by now.
+			if c.Fill != "" {
+				out = append(out, d.FillNull(c.Table, c.To.Name, c.Fill))
+			}
+
 			out = append(out, alter+" SET NOT NULL")
 		}
 	}
@@ -648,7 +696,8 @@ func (parts) Statements(d *schema.Dialect, change schema.Change) ([]string, erro
 		out := "DROP INDEX "
 
 		if c.RunsOnline() {
-			out += "CONCURRENTLY "
+			// The file runs again from the start if it fails partway.
+			out += "CONCURRENTLY IF EXISTS "
 		}
 
 		return []string{out + indexRef(d, c.Table, c.Index.Name)}, nil
@@ -688,6 +737,8 @@ func (parts) Statements(d *schema.Dialect, change schema.Change) ([]string, erro
 				c.To,
 			),
 		}, nil
+	case schema.RebuildEnum:
+		return rebuildEnum(d, c)
 	case schema.RemoveEnumValue, schema.ReorderEnum, schema.Repartition:
 		return nil, nil // only a warning: see the change
 	case schema.AlterSequence:

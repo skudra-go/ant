@@ -1257,8 +1257,8 @@ func RefusesInvalidUTF8[V any](t *testing.T, v V, sqlType string) {
 }
 
 // knownProbes are probes that fail for a reason docs/databases.md gives, a limit
-// of a driver or of the standard library that ant does not work around, or an
-// open issue, by test name. ANT_RUN_KNOWN=1 runs them, to see whether that has
+// of a driver or of the standard library that ant does not work around, by test
+// name. ANT_RUN_KNOWN=1 runs them, to see whether that has
 // changed.
 var knownProbes = []struct {
 	pattern *regexp.Regexp
@@ -1269,26 +1269,12 @@ var knownProbes = []struct {
 		regexp.MustCompile(`^TestProbeNullTypes/sql\.Null\[uint64\]_high_bit/`),
 		"a database/sql limit",
 	},
-	// A condition on a JSON column binds text, which MySQL compares as a JSON
-	// string.
+	// SQL Server compares binary values without their trailing zero bytes.
 	{
 		regexp.MustCompile(
-			`^TestProbe(JSON|Bytes)/[^/]+/(crud|pointers)/mysql/(eq|in|update|conditions)$`,
+			`^TestProbeBytes/\[\]byte_\(nil_is_NULL,_empty_is_empty\)/pointers/sqlserver/conditions$`,
 		),
-		"#545",
-	},
-	// A nil binary value binds as an nvarchar NULL, which SQL Server will not
-	// put in a varbinary column.
-	{
-		regexp.MustCompile(
-			`^TestProbe(Bytes/(\[\]byte_\(nil|named_\[\]byte)[^/]*|JSON/ant\.Gob\[[^/]*)` +
-				`/(pointers|pointers_tracked)/sqlserver$`,
-		),
-		"#546",
-	},
-	{
-		regexp.MustCompile(`^TestProbeBytes/json\.RawMessage_[^/]*/[^/]+/sqlserver$`),
-		"#546",
+		"how SQL Server compares binary values",
 	},
 }
 
