@@ -191,6 +191,20 @@ func TestRenderJSONContains(t *testing.T) {
 	}
 }
 
+// A place inside an array is reached on SQL Server by a path made of OPENJSON's
+// key, whose own collation conflicts with the document's when both meet in one
+// function, so the key takes the database's.
+func TestRenderJSONContainsInsideAnArrayOnSQLServer(t *testing.T) {
+	got, _ := jsonWhere(t, jsonDialects["sqlserver"], qb.JSONContains{
+		Doc:   qb.Column{Table: &qb.TableRef{Name: "users"}, Name: "meta"},
+		Text:  `[{"b": ["x"]}]`,
+		Value: []any{map[string]any{"b": []any{"x"}}},
+	})
+
+	require.Contains(t, got, "ant_json1.[key] COLLATE DATABASE_DEFAULT, ']'")
+	require.NotContains(t, got, ".[key], ")
+}
+
 // An unsigned integer is read as a type that holds every uint64, and one past
 // the largest int64, which database/sql binds on no driver of SQLite or SQL
 // Server, is bound as the value each compares it with; a time on MySQL and

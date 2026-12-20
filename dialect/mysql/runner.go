@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	driver "github.com/go-sql-driver/mysql"
@@ -83,6 +85,25 @@ func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
 // migration's SET lasts until the connection closes.
 func (parts) SessionReset(d *schema.Dialect) string { return "" }
 
+// LockTimeout sets how long a statement waits for a table's metadata lock, which
+// is a year by default, and for a row's. They are the session's, in whole
+// seconds, and go back to what they were.
+func (parts) LockTimeout(
+	d *schema.Dialect,
+	timeout time.Duration,
+	inTx bool,
+) (set, restore string) {
+	seconds := max(int64((timeout+time.Second-1)/time.Second), 1)
+
+	return fmt.Sprintf(
+			"SET @ant_lock_wait = @@SESSION.lock_wait_timeout, @ant_row_wait = @@SESSION.innodb_lock_wait_timeout, "+
+				"SESSION lock_wait_timeout = %d, SESSION innodb_lock_wait_timeout = %d",
+			seconds,
+			seconds,
+		),
+		"SET SESSION lock_wait_timeout = @ant_lock_wait, SESSION innodb_lock_wait_timeout = @ant_row_wait"
+}
+
 // Database returns the database the connection uses.
 func (p parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name sql.NullString
@@ -102,18 +123,41 @@ func (p parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier
 // Wipe drops each named schema, which MySQL calls a database, and makes it
 // again. The default one is the connection's own, which it keeps: its tables,
 // views, routines and events are dropped one by one, with foreign key checks
-// off, and then as they were. The statements must run in order on q's
-// connection, as the setting is the session's.
+// off, and then as they were. That is so when it is named as well, since a
+// connection whose database is dropped has none after it. The checks are off
+// for the other schemas too, as a key can point from one into another. The
+// statements must run in order on q's connection, as the setting is the
+// session's.
 func (p parts) Wipe(
 	ctx context.Context,
 	d *schema.Dialect,
 	q schema.Querier,
 	schemas []string,
 ) ([]string, error) {
-	var out []string
+	var (
+		checks     int64
+		current    sql.NullString
+		ignoreCase bool
+	)
+
+	err := queryRow(
+		ctx,
+		q,
+		[]any{&checks, &current, &ignoreCase},
+		"SELECT @@foreign_key_checks, DATABASE(), @@lower_case_table_names <> 0",
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	out := []string{"SET FOREIGN_KEY_CHECKS = 0"}
+	wiped := false
 
 	for _, name := range schemas {
-		if name != "" {
+		own := name == "" || current.Valid &&
+			(name == current.String || ignoreCase && strings.EqualFold(name, current.String))
+
+		if !own {
 			out = append(
 				out,
 				"DROP SCHEMA IF EXISTS "+d.Quote(name),
@@ -123,6 +167,12 @@ func (p parts) Wipe(
 			continue
 		}
 
+		if wiped {
+			continue
+		}
+
+		wiped = true
+
 		statements, err := p.wipeCurrent(ctx, d, q)
 		if err != nil {
 			return nil, err
@@ -131,7 +181,7 @@ func (p parts) Wipe(
 		out = append(out, statements...)
 	}
 
-	return out, nil
+	return append(out, fmt.Sprintf("SET FOREIGN_KEY_CHECKS = %d", checks)), nil
 }
 
 func (p parts) wipeCurrent(
@@ -139,11 +189,6 @@ func (p parts) wipeCurrent(
 	d *schema.Dialect,
 	q schema.Querier,
 ) ([]string, error) {
-	var checks int64
-	if err := queryRow(ctx, q, []any{&checks}, "SELECT @@foreign_key_checks"); err != nil {
-		return nil, err
-	}
-
 	rows, err := q.QueryContext(ctx, `
 		SELECT 'table', table_name, table_type FROM information_schema.tables
 		WHERE table_schema = DATABASE()
@@ -187,12 +232,7 @@ func (p parts) wipeCurrent(
 		return nil, err
 	}
 
-	out := []string{"SET FOREIGN_KEY_CHECKS = 0"}
-	out = append(out, views...)
-	out = append(out, tables...)
-	out = append(out, others...)
-
-	return append(out, fmt.Sprintf("SET FOREIGN_KEY_CHECKS = %d", checks)), nil
+	return slices.Concat(views, tables, others), nil
 }
 
 func queryRow(ctx context.Context, q schema.Querier, into []any, query string, args ...any) error {

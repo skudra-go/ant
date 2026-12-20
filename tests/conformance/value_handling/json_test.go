@@ -91,6 +91,45 @@ func TestJSONScanRefusesWhatUnmarshalRefuses(t *testing.T) {
 	})
 }
 
+// JSON and Gob hold nothing after a NULL or a failed scan, rather than the value
+// of the row before, and refuse what they cannot store.
+func TestStoredValuesScanAndRefuse(t *testing.T) {
+	j := ant.JSON[[]int]{V: []int{1}}
+	require.NoError(t, j.Scan(nil))
+	require.Nil(t, j.V)
+
+	j.V = []int{1}
+	require.ErrorContains(t, j.Scan(int64(7)), "cannot scan int64 into JSON")
+	require.Nil(t, j.V)
+
+	_, err := ant.JSON[string]{V: "a\xff"}.Value()
+	require.Error(t, err)
+
+	_, err = ant.JSON[func()]{V: func() {}}.Value()
+	require.Error(t, err)
+
+	g := ant.Gob[map[string]int]{V: map[string]int{"a": 1}}
+	stored, err := g.Value()
+	require.NoError(t, err)
+
+	var read ant.Gob[map[string]int]
+	require.NoError(t, read.Scan(stored))
+	require.Equal(t, g, read)
+
+	require.Error(t, read.Scan([]byte("not gob")))
+	require.Nil(t, read.V)
+
+	read = g
+	require.ErrorContains(t, read.Scan("text"), "cannot scan string into Gob")
+	require.Nil(t, read.V)
+
+	require.NoError(t, g.Scan(nil))
+	require.Nil(t, g.V)
+
+	_, err = ant.Gob[func()]{V: func() {}}.Value()
+	require.Error(t, err)
+}
+
 // ant.DeletedAt reads and writes JSON as a *time.Time does: null for a live row,
 // and the time for a deleted one. It still reads the {"V","Valid"} object it was
 // written as before (#299).

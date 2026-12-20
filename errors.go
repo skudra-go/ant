@@ -65,7 +65,8 @@ var (
 	// ErrNilEntity reports a nil pointer passed to a write.
 	ErrNilEntity = errors.New("ant: entity is nil")
 	// ErrNoCondition reports a bulk write with no condition. Call AllRows
-	// to affect every row on purpose.
+	// to affect every row on purpose. Merge returns it for a matched clause that
+	// nothing narrows.
 	ErrNoCondition = errors.New("ant: bulk write has no condition")
 	// ErrNoAssignment reports an Update with nothing to set.
 	ErrNoAssignment = errors.New("ant: update has no assignments")

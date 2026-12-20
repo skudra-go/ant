@@ -17,8 +17,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -37,10 +39,24 @@ func (m mode) check() bool {
 }
 
 func main() {
-	list := flag.Bool("l", false, "list files that need formatting, and change nothing")
-	diff := flag.Bool("d", false, "print the changes as a unified diff, and change nothing")
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	flag.Parse()
+// run is the command, and returns its exit status: 0 when there is nothing left
+// to do, 1 when -l or -d found something, and 2 on an error.
+func run(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("antfmt", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+
+	list := flags.Bool("l", false, "list files that need formatting, and change nothing")
+	diff := flags.Bool("d", false, "print the changes as a unified diff, and change nothing")
+
+	switch err := flags.Parse(args); {
+	case errors.Is(err, flag.ErrHelp):
+		return 0
+	case err != nil:
+		return 2
+	}
 
 	m := mode{
 		list:     *list,
@@ -50,7 +66,7 @@ func main() {
 
 	changed := 0
 
-	for _, root := range flag.Args() {
+	for _, root := range flags.Args() {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			switch {
 			case err != nil:
@@ -61,7 +77,7 @@ func main() {
 				return nil
 			}
 
-			differs, err := process(path, m)
+			differs, err := process(stdout, path, m)
 			if err != nil {
 				return fmt.Errorf("%s: %w", path, err)
 			}
@@ -73,20 +89,23 @@ func main() {
 			return nil
 		})
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
+			fmt.Fprintln(stderr, err)
+
+			return 2
 		}
 	}
 
 	if m.check() && changed > 0 {
 		fmt.Fprintf(
-			os.Stderr,
+			stderr,
 			"antfmt: %d file(s) need formatting. Run `make fmt`, then commit the result.\n",
 			changed,
 		)
 
-		os.Exit(1)
+		return 1
 	}
+
+	return 0
 }
 
 func skipped(path, root string) bool {
@@ -95,7 +114,7 @@ func skipped(path, root string) bool {
 	return path != root && (name == "testdata" || name == "vendor" || strings.HasPrefix(name, "."))
 }
 
-func process(path string, m mode) (bool, error) {
+func process(stdout io.Writer, path string, m mode) (bool, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
@@ -115,17 +134,17 @@ func process(path string, m mode) (bool, error) {
 	}
 
 	if m.list {
-		fmt.Println(path)
+		fmt.Fprintln(stdout, path)
 	}
 
 	text, hunks := unified(path, src, out)
 
 	if m.diff {
-		fmt.Print(text)
+		fmt.Fprint(stdout, text)
 	}
 
 	if m.annotate {
-		annotate(path, hunks)
+		annotate(stdout, path, hunks)
 	}
 
 	return true, nil
@@ -133,7 +152,7 @@ func process(path string, m mode) (bool, error) {
 
 // annotate reports each hunk as a GitHub Actions error on its first changed line,
 // so the pull request shows it beside the code.
-func annotate(path string, hunks []hunk) {
+func annotate(stdout io.Writer, path string, hunks []hunk) {
 	name := path
 
 	if root := os.Getenv("GITHUB_WORKSPACE"); root != "" {
@@ -163,7 +182,8 @@ func annotate(path string, hunks []hunk) {
 
 		msg := "Not formatted the way `make fmt` formats it. Run `make fmt`.\nExpected:\n" +
 			strings.Join(added, "\n")
-		fmt.Printf(
+		fmt.Fprintf(
+			stdout,
 			"::error file=%s,line=%d,title=Needs formatting::%s\n",
 			name,
 			line,

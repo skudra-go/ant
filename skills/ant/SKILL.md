@@ -386,7 +386,7 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   inserts every row.
 
 - `Update` and `Delete` hang off a query, not the table: `db.Users.Where(...).Update`.
-  With no condition they return `ant.ErrNoCondition`; `db.Users.AllRows()` opts out
+  With no condition they return `ant.ErrNoCondition`, as `Merge` does; `db.Users.AllRows()` opts out
   on purpose, and keeps the model's filters, which `IgnoreFilters` lifts. One assignment per field: `Set` and `Inc` on the same field is an error.
 - `Insert` also inserts the new entities a struct points at, parents first, and fills
   in foreign keys. `InsertOnly` leaves relations alone. `InsertMany` is for
@@ -614,6 +614,14 @@ pass it as `migrate.Config{DSN: appDSN}`. A non-empty `--dsn` wins, followed by
 and pgx they also show the server address. `up --dry-run` keeps its existing
 output. Call `migrate.Up(ctx, db, config)` at startup to use the application's
 existing connection.
+
+`up` gives up on a lock after 5 seconds in a transaction, and the migration rolls back:
+run it again, or pass `--lock-timeout 1m` (`0` for no limit). `diff` writes an index with
+`.Concurrently()` in a second file, and a new enum value the same change uses in a first
+one, so review every file it lists. A nullable column that becomes required needs a
+`.Default(...)` for its NULL rows, or the migration fails on them. Removing a value from
+a PostgreSQL enum rebuilds its type, and fails while a row holds the value: add an
+`UPDATE` above the rebuild.
 
 After changing a model, run `diff` and show the user the SQL; don't hand-write the
 migration it would generate. `db.EnsureCreated(ctx)` creates tables straight from the

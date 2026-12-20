@@ -239,3 +239,86 @@ func TestValueKeepsLargeIntegers(t *testing.T) {
 		t.Fatalf("decoded %v (%T), want %v", got, got, big)
 	}
 }
+
+// What is not a value this package sealed is an error, and the value that was
+// there before the scan is gone.
+func TestScanRefusesWhatItDidNotSeal(t *testing.T) {
+	if err := SetKeys("a", map[string][]byte{"a": bytes.Repeat([]byte{1}, 32)}); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, c := range map[string]struct {
+		src  any
+		want string
+	}{
+		"plain text":      {"hello", "not in secure form"},
+		"plain bytes":     {[]byte("hello"), "not in secure form"},
+		"an unknown key":  {"b:AAAA", ErrUnknownKey.Error()},
+		"not base64":      {"a:***", "illegal base64"},
+		"no room for one": {"a:AAAA", "too short"},
+		"a number":        {int64(7), "cannot scan int64"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := New("before")
+
+			err := v.Scan(c.src)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("error %v, want %q", err, c.want)
+			}
+
+			if v.V != "" {
+				t.Errorf("kept %q", v.V)
+			}
+		})
+	}
+
+	v := New("before")
+	if err := v.Scan(nil); err != nil || v.V != "" {
+		t.Errorf("NULL: %q, %v", v.V, err)
+	}
+}
+
+// With no keys, nothing is written in the clear, and nothing is read.
+func TestNoKeys(t *testing.T) {
+	was := keyring.Swap(nil)
+
+	t.Cleanup(func() { keyring.Store(was) })
+
+	if out, err := New("secret").Value(); out != nil || !errors.Is(err, ErrNoKeys) {
+		t.Errorf("wrote %v, %v", out, err)
+	}
+
+	var v Value[string]
+	if err := v.Scan("a:AAAA"); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("read %q, %v", v.V, err)
+	}
+}
+
+// A value that cannot be sealed as it is stops the write.
+func TestValueRefusesWhatItCannotKeep(t *testing.T) {
+	if err := SetKeys("a", map[string][]byte{"a": bytes.Repeat([]byte{1}, 32)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := New("a\xff").Value(); err == nil {
+		t.Errorf("text that is not UTF-8 gave %v", out)
+	}
+
+	if out, err := New(func() {}).Value(); err == nil {
+		t.Errorf("a function gave %v", out)
+	}
+}
+
+func TestColumnType(t *testing.T) {
+	for dialect, want := range map[string]string{
+		"postgres":  "text",
+		"mysql":     "text",
+		"mariadb":   "text",
+		"sqlite":    "text",
+		"sqlserver": "nvarchar(max)",
+	} {
+		if got := (Value[int]{}).ColumnType(dialect); got != want {
+			t.Errorf("%s: %s", dialect, got)
+		}
+	}
+}

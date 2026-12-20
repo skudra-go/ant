@@ -214,7 +214,8 @@ func TestStatementTableOfReadBack(t *testing.T) {
 		want := []string{"INSERT conf_stamped"}
 
 		if !target.Dialect.SupportsReturning() {
-			want = append(want, "SELECT conf_stamped")
+			// The two are one transaction (decision 252).
+			want = []string{"BEGIN ", "INSERT conf_stamped", "SELECT conf_stamped", "COMMIT "}
 		}
 
 		require.Equal(t, want, log.take())

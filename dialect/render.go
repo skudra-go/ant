@@ -3,7 +3,6 @@ package dialect
 import (
 	"bytes"
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"maps"
 	"math"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/skudra-go/ant/internal/errs"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -2161,11 +2161,9 @@ func arrayOf(values []qb.Expr) (any, bool) {
 			return nil, false
 		}
 
-		if valuer, ok := v.(driver.Valuer); ok {
-			var err error
-			if v, err = valuer.Value(); err != nil {
-				return nil, false
-			}
+		v, err := valuer.Of(v)
+		if err != nil {
+			return nil, false
 		}
 
 		rv := reflect.ValueOf(v)

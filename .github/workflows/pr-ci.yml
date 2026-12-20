@@ -455,7 +455,16 @@ jobs:
             tests=$(make -s dialect-tests | grep -vxF "$matrix" | tr '\n' ' ')
           fi
 
-          make "$TARGET" TESTS="$tests" TESTFLAGS=-failfast
+          make "$TARGET" TESTS="$tests" TESTFLAGS=-failfast COVER=1
+      # Both shards of a dialect upload under its flag, and Codecov merges them.
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.txt
+          flags: ${{ matrix.dialect }}
+          fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6

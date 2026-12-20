@@ -3,14 +3,15 @@ package ant
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 	"unsafe"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -27,6 +28,9 @@ type Merger[T any] struct {
 // 15. Matched clauses see only the rows T's queries see: its global filters, its
 // discriminator and its soft delete apply, so a soft-deleted or other kind's row
 // that matches is left as it is, and not inserted again either.
+//
+// A matched clause needs a condition that can exclude rows, in on or in its
+// WhenMatchedIf, or Exec returns ErrNoCondition.
 //
 //	ant.Merge(&db.Stock, db.Staged.Query(), ant.EqCol(&Stock.SKU, &Staged.SKU)).
 //		WhenMatchedIf(ant.Eq(&Staged.Count, 0)).Delete().
@@ -182,7 +186,19 @@ func (m *Merger[T]) Exec(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 
+	if model.ReadOnly {
+		return 0, fmt.Errorf("%w: %s", ErrReadOnly, model.Type.Name())
+	}
+
 	for _, a := range stmt.Actions {
+		if a.Matched && matchAll(stmt.On) && matchAll(a.If) {
+			return 0, fmt.Errorf(
+				"%w: Merge would change every row of %s: give Merge or WhenMatchedIf one",
+				ErrNoCondition,
+				model.Type.Name(),
+			)
+		}
+
 		if err := validateSet(ctx, model, a.Set); err != nil {
 			return 0, err
 		}
@@ -204,6 +220,11 @@ func (m *Merger[T]) Exec(ctx context.Context) (int64, error) {
 	}
 
 	return n, err
+}
+
+// matchAll reports whether none of conds can leave a row out.
+func matchAll(conds []qb.Cond) bool {
+	return !slices.ContainsFunc(conds, func(c qb.Cond) bool { return !qb.MatchesAll(c) })
 }
 
 // filteredMatches keeps the matched clauses to the rows the model's queries
@@ -428,14 +449,13 @@ func PrepareBulk[T any](h Handle, entities []*T) (*BulkRows, error) {
 		row := make([]any, len(fields))
 
 		for i, f := range fields {
-			value := f.Value(n.entity).Interface()
-			if valuer, ok := value.(driver.Valuer); ok {
-				if value, err = valuer.Value(); err != nil {
-					return nil, err
-				}
-			}
+			// What Insert binds, with a value that converts itself converted, as a
+			// loader outside database/sql may not ask it.
+			bound := dialect.Arg(s.dialect, f.Bound(f.Value(n.entity).Interface()))
 
-			row[i] = value
+			if row[i], err = valuer.Of(bound); err != nil {
+				return nil, err
+			}
 		}
 
 		out.Rows = append(out.Rows, row)

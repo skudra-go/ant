@@ -269,3 +269,29 @@ func TestSQLServerScriptRunsTwice(t *testing.T) {
 		})
 	})
 }
+
+// SQL Server's tools read GO as the end of a batch, which a view and a procedure
+// must start. Such a file ran as one string in its transaction, GO and all
+// (#565).
+func TestSQLServerRunsBatchesInATransaction(t *testing.T) {
+	eachSQLServer(t, func(t *testing.T, p *project) {
+		p.write(
+			"versions/0001_init.up.sql",
+			"SET ANSI_NULLS ON\r\nGO\r\nCREATE TABLE orders (id bigint PRIMARY KEY, total decimal(10,2) NOT NULL);\r\n"+
+				"GO\r\nCREATE VIEW big_orders AS SELECT id, total FROM orders WHERE total > 100;\r\nGO\r\n",
+		)
+
+		must[V1DB](p, "up")
+		require.NotEmpty(t, p.columns("big_orders"))
+
+		p.write(
+			"versions/0002_more.up.sql",
+			"CREATE TABLE more (id int)\ngo\n-- a batch of its own\nINSERT INTO more (nope) VALUES (1)\nGO\n",
+		)
+
+		_, err := run[V1DB](p, "up")
+		require.ErrorContains(t, err, "0002_more failed and was rolled back, at line 4")
+		require.ErrorContains(t, err, "4 | INSERT INTO more (nope) VALUES (1)")
+		require.Empty(t, p.columns("more"))
+	})
+}
