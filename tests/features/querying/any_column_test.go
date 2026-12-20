@@ -42,7 +42,9 @@ func TestHelpersTakeAnyColumn(t *testing.T) {
 		votes INT NULL,
 		ref UUID NOT NULL,
 		amount NUMERIC(12,2) NOT NULL)`
-	fixture.RunWith(t, ddl, func(t *testing.T, db *TaskDB) {
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[TaskDB](t, target, ddl)
 		ctx := t.Context()
 		overdue := time.Now().Add(-time.Hour)
 		nick := "Ann"
@@ -80,12 +82,20 @@ func TestHelpersTakeAnyColumn(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 1, voted)
 
-		named, err := db.Tasks.Where(
-			ant.Collate(&Tasks.Nick, "C").Eq(&nick),
-			postgres.Match(&Tasks.Nick, "simple", "ann"),
-		).
-			Count(ctx)
-		require.NoError(t, err)
-		require.EqualValues(t, 1, named)
+		t.Run("Collate and full-text Match", func(t *testing.T) {
+			if target.Name != "postgres" {
+				t.Skip(
+					"only on postgres: the C collation and full-text search (docs/databases.md, Types)",
+				)
+			}
+
+			named, err := db.Tasks.Where(
+				ant.Collate(&Tasks.Nick, "C").Eq(&nick),
+				postgres.Match(&Tasks.Nick, "simple", "ann"),
+			).
+				Count(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, named)
+		})
 	})
 }

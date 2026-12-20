@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -77,6 +78,66 @@ func TestSQLiteRebuildsATable(t *testing.T) {
 		p.sql(
 			`INSERT INTO accounts (created_at, updated_at, display_name, email, age) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'Bo', 'ada@example.com', 1)`,
 		)
+	})
+}
+
+// A rebuild makes the table again from the models, so a trigger or an index
+// made by hand would be gone, and drift would not see it. The file stops
+// before the old table is dropped, and keeps every row, until it drops them
+// first and makes them again after the rebuild (#470).
+func TestSQLiteRebuildKeepsWhatModelsDoNotDescribe(t *testing.T) {
+	eachSQLite(t, func(t *testing.T, p *project) {
+		must[V3DB](p, "diff", "start")
+		must[V3DB](p, "up")
+
+		p.sql(
+			`INSERT INTO accounts (created_at, updated_at, display_name, email, age) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'Ada', 'ada@example.com', 36)`,
+		)
+
+		trigger := `CREATE TRIGGER accounts_ai AFTER INSERT ON accounts BEGIN UPDATE accounts SET display_name = upper(NEW.display_name) WHERE id = NEW.id; END`
+		p.sql(trigger)
+		p.sql(`CREATE INDEX accounts_name_lower ON accounts (lower(display_name))`)
+
+		must[V4DB](p, "diff", "emails_repeat")
+
+		out, err := run[V4DB](p, "up")
+		require.Error(t, err, out)
+		require.ErrorContains(t, err, "the rebuilt table would lose a trigger")
+		require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM accounts"))
+
+		require.Equal(
+			t,
+			2,
+			scalar[int](
+				p,
+				"SELECT count(*) FROM sqlite_master WHERE name IN ('accounts_ai', 'accounts_name_lower')",
+			),
+			"nothing was dropped",
+		)
+
+		// Dropped before the rebuild and made again after it, both stay.
+		text := p.read("versions/0002_emails_repeat.up.sql")
+		rebuild := strings.Index(text, "-- SQLite's ALTER TABLE cannot make this change")
+		require.Positive(t, rebuild)
+
+		p.write(
+			"versions/0002_emails_repeat.up.sql",
+			text[:rebuild]+"DROP TRIGGER accounts_ai;\nDROP INDEX accounts_name_lower;\n"+text[rebuild:]+
+				"\n"+trigger+";\nCREATE INDEX accounts_name_lower ON accounts (lower(display_name));\n",
+		)
+
+		must[V4DB](p, "up")
+
+		require.Equal(
+			t,
+			2,
+			scalar[int](
+				p,
+				"SELECT count(*) FROM sqlite_master WHERE name IN ('accounts_ai', 'accounts_name_lower')",
+			),
+		)
+
+		require.Equal(t, "Ada", scalar[string](p, "SELECT display_name FROM accounts"))
 	})
 }
 

@@ -344,6 +344,37 @@ func TestConformanceLockWithJoinedInclude(t *testing.T) {
 			_, err = app.Posts.Where().ForUpdate().NoWait().All(ctx)
 			require.Error(t, err, "the post is locked")
 
+			// "Row is busy" is one code on every database, so a job queue can
+			// skip it: MySQL said 3572 and MariaDB 1205, with no SQLSTATE (#437).
+			require.Equal(t, "55P03", ant.SQLState(err), "%v", err)
+			require.Equal(t, ant.KindRetry, ant.KindOf(err))
+
+			return nil
+		}))
+	})
+}
+
+// A job queue reads a busy row with NoWait, and tells it from a real failure by
+// its SQLSTATE, the same one on every database that has NoWait (#437).
+func TestConformanceNoWaitOnALockedRow(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if !fixture.Has(target, dialect.RowLocks) {
+			t.Skip("no row locks on " + target.Name)
+		}
+
+		app := fixture.OpenAndSeed(t, target)
+		ctx := t.Context()
+		bob := app.Users.Where(ant.Eq(&fixture.Users.Name, "bob"))
+
+		require.NoError(t, app.Tx(ctx, func(tx *fixture.AppDB) error {
+			_, err := tx.Users.Where(ant.Eq(&fixture.Users.Name, "bob")).ForUpdate().First(ctx)
+			require.NoError(t, err)
+
+			_, busy := bob.ForUpdate().NoWait().First(ctx)
+			require.Error(t, busy)
+			require.Equal(t, "55P03", ant.SQLState(busy), "%v", busy)
+			require.Equal(t, ant.KindRetry, ant.KindOf(busy))
+
 			return nil
 		}))
 	})

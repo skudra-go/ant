@@ -149,17 +149,24 @@ func TestNamingStrategy(t *testing.T) {
 
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := context.Background()
-		_, err := target.DB.ExecContext(
-			ctx,
+
+		db := fixture.OpenWith[NamingDB](
+			t,
+			target,
 			`CREATE TABLE tbl_renameds (
 				row_id BIGSERIAL PRIMARY KEY, col_full_name TEXT NOT NULL, addr_col_zip_code TEXT NOT NULL
 			)`,
+			strategy,
+		)
+		// Metadata is global, so the test leaves things as it found them.
+		plain, err := ant.Open[NamingDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithNaming(ant.Naming{}),
 		)
 		require.NoError(t, err)
-		db := fixture.Open[NamingDB](t, target, strategy)
-		// Metadata is global, so the test leaves things as it found them.
-		_, err = ant.Open[NamingDB](ctx, target.Dialect, target.DSN, ant.WithNaming(ant.Naming{}))
-		require.NoError(t, err)
+		require.NoError(t, plain.Close())
 
 		row := &Renamed{FullName: "x"}
 		row.Address.ZipCode = "01234"
@@ -211,14 +218,17 @@ func TestBulkConvention(t *testing.T) {
 			opened = true
 		}
 
-		_, err := target.DB.ExecContext(
-			t.Context(),
+		fixture.OpenWith[ConventionDB](
+			t,
+			target,
 			`CREATE TABLE lengthies (id BIGSERIAL PRIMARY KEY, name VARCHAR(100), note TEXT)`,
+			ant.WithConvention(rule),
 		)
-		require.NoError(t, err)
-		fixture.Open[ConventionDB](t, target, ant.WithConvention(rule))
+
 		require.True(t, opened)
 
+		// SchemaOf needs no connection, so PostgreSQL's types are read on every
+		// database.
 		s, err := ant.SchemaOf[ConventionDB](postgres.Dialect)
 		require.NoError(t, err)
 

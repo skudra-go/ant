@@ -18,7 +18,7 @@ func TestRawExec(t *testing.T) {
 		t.Run("returns the rows affected", func(t *testing.T) {
 			n, err := ant.Raw[any](
 				db,
-				`UPDATE users SET age = age + 1 WHERE age > $1`,
+				`UPDATE users SET age = age + 1 WHERE age > ?`,
 				18,
 			).Exec(ctx)
 			require.NoError(t, err)

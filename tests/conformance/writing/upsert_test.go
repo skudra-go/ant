@@ -65,6 +65,31 @@ func TestConformanceUpsert(t *testing.T) {
 }
 
 // Defaulted has columns the database fills when the entity leaves them zero.
+// An upsert whose conflict is on the generated key, of an entity that has none
+// yet, inserts the row and reads it back. MySQL and MariaDB read it back by the
+// conflict's columns, and so by a key of zero, and reported that nothing was
+// written, with no hooks run, though the row was in.
+func TestConformanceUpsertOnAZeroGeneratedKey(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if !fixture.Has(target, dialect.OnConflict) {
+			t.Skipf("%s has no upsert", target.Name)
+		}
+
+		app := fixture.OpenApp(t, target)
+		ctx := t.Context()
+
+		user := &fixture.User{Name: "new", Email: "new@x", Age: 1}
+		wrote, err := app.Users.Upsert(ctx, user, ant.OnConflict(&fixture.Users.ID))
+		require.NoError(t, err)
+		require.True(t, wrote)
+		require.NotZero(t, user.ID)
+
+		stored, err := app.Users.NoTracking().Find(ctx, user.ID)
+		require.NoError(t, err)
+		require.Equal(t, "new@x", stored.Email)
+	})
+}
+
 type Defaulted struct {
 	ID    int64
 	Email string
@@ -323,5 +348,80 @@ func TestConformanceUpsertUpdatedAt(t *testing.T) {
 		_, err = app.Users.Upsert(ctx, own, byEmail.DoUpdate(ant.F(&fixture.Users.UpdatedAt)))
 		require.NoError(t, err)
 		require.Equal(t, mine, stored(), "a clause that assigns UpdatedAt keeps its value")
+	})
+}
+
+// SoftProduct is soft-deleted, and unique by SKU.
+type SoftProduct struct {
+	ID        int64
+	SKU       string `ant:"unique"`
+	Status    string
+	DeletedAt ant.DeletedAt
+}
+
+var SoftProducts = ant.Fields[SoftProduct]()
+
+type SoftProductDB struct {
+	ant.Context
+	Products ant.Table[SoftProduct]
+}
+
+// An upsert's default update leaves DeletedAt as it is, so a product deleted in
+// the shop stays deleted when the next feed upserts it; naming DeletedAt in
+// DoUpdate restores it on purpose (#380).
+func TestConformanceUpsertKeepsASoftDelete(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if !fixture.Has(target, dialect.OnConflict) &&
+			!dialect.SyntaxOf(target.Dialect).DuplicateKey {
+			t.Skip("no conflict target on " + target.Name)
+		}
+
+		ctx := t.Context()
+
+		db, err := ant.Open[SoftProductDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		mug := &SoftProduct{SKU: "MUG-1", Status: "old"}
+		require.NoError(t, db.Products.Insert(ctx, mug))
+
+		_, err = db.Products.Where(ant.Eq(&SoftProducts.SKU, "MUG-1")).Delete(ctx)
+		require.NoError(t, err)
+
+		_, err = db.Products.Upsert(
+			ctx,
+			&SoftProduct{SKU: "MUG-1", Status: "in stock"},
+			ant.OnConflict(&SoftProducts.SKU),
+		)
+		require.NoError(t, err)
+
+		count, err := db.Products.Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, count, "still deleted")
+
+		_, err = db.Products.InsertMany(
+			ctx,
+			[]*SoftProduct{{SKU: "MUG-1", Status: "again"}},
+			ant.WithConflict(ant.OnConflict(&SoftProducts.SKU)),
+		)
+		require.NoError(t, err)
+
+		count, err = db.Products.Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, count, "InsertMany keeps it deleted too")
+
+		_, err = db.Products.Upsert(
+			ctx,
+			&SoftProduct{SKU: "MUG-1", Status: "back"},
+			ant.OnConflict(&SoftProducts.SKU).
+				DoUpdate(ant.F(&SoftProducts.Status), ant.F(&SoftProducts.DeletedAt)),
+		)
+		require.NoError(t, err)
+
+		back, err := db.Products.Where(ant.Eq(&SoftProducts.SKU, "MUG-1")).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "back", back.Status)
 	})
 }

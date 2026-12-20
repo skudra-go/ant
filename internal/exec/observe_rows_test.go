@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -39,6 +40,8 @@ func (f *fakeRows) Columns() ([]string, error) {
 
 	return f.columns, f.columnsErr
 }
+
+func (f *fakeRows) ColumnTypes() ([]*sql.ColumnType, error) { return nil, f.columnsErr }
 
 // A Columns failure (e.g. the rows were closed before introspection) must be
 // captured so closing the wrapper still delivers it to After exactly once.

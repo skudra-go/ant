@@ -308,3 +308,35 @@ func TestConformanceUnixMilli(t *testing.T) {
 		require.EqualValues(t, 2, older, "compares as an integer")
 	})
 }
+
+// On SQLite a time is stored as text that SQLite's own date functions read, so
+// raw SQL over it and Past, which compares with CURRENT_TIMESTAMP, find the row.
+// Before, the driver wrote Go's time.String, and date() gave NULL (#216).
+func TestConformanceSQLiteTimesReadBySQLite(t *testing.T) {
+	testdb.ForOnly(t, []string{"sqlite"}, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenApp(t, target)
+		ctx := t.Context()
+
+		u := &fixture.User{Name: "t", Email: "t@x"}
+		require.NoError(t, app.Users.Insert(ctx, u))
+
+		today, err := ant.Raw[int64](
+			app,
+			"SELECT COUNT(*) FROM users WHERE date(created_at) = date('now')",
+		).First(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, *today)
+
+		past, err := app.Users.Where(ant.Past(&fixture.Users.CreatedAt)).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, past)
+
+		stored, err := app.Users.Find(ctx, u.ID)
+		require.NoError(t, err)
+		require.WithinDuration(t, time.Now(), stored.CreatedAt, 2*time.Minute)
+
+		n, err := app.Users.Where(ant.Eq(&fixture.Users.CreatedAt, stored.CreatedAt)).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n, "a time read back matches itself")
+	})
+}

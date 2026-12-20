@@ -263,7 +263,14 @@ func TestMissingFolder(t *testing.T) {
 		} {
 			_, err := run[V1DB](p, command...)
 			require.ErrorIs(t, err, fs.ErrNotExist, command)
-			require.ErrorContains(t, err, "no migrations folder at "+p.dir+"/versions", command)
+
+			require.ErrorContains(
+				t,
+				err,
+				"no migrations folder at "+filepath.Join(p.dir, "versions"),
+				command,
+			)
+
 			require.ErrorContains(t, err, "working directory", command)
 		}
 

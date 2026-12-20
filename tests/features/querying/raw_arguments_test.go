@@ -22,7 +22,9 @@ type CampaignStatus string
 
 // Raw SQL can use ? instead of $1, and a slice fills an IN list.
 func TestRawArguments(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
+
 		fixture.Seed(t, db)
 		ctx := t.Context()
 		ages := []int{17, 30}
@@ -82,6 +84,12 @@ func TestRawArguments(t *testing.T) {
 		})
 
 		t.Run("outside IN, a slice is one array value", func(t *testing.T) {
+			if target.Name != "postgres" {
+				t.Skip(
+					"only on postgres: ANY with a slice is one array, which only pgx converts (docs/databases.md, Values the drivers cannot take)",
+				)
+			}
+
 			got, err := ant.Raw[string](
 				db,
 				`SELECT name FROM users WHERE age = ANY($1) ORDER BY name`,
@@ -100,6 +108,12 @@ func TestRawArguments(t *testing.T) {
 		})
 
 		t.Run("a slice of a named type is one array value", func(t *testing.T) {
+			if target.Name != "postgres" {
+				t.Skip(
+					"only on postgres: ANY with a slice is one array, which only pgx converts (docs/databases.md, Values the drivers cannot take)",
+				)
+			}
+
 			got, err := ant.Raw[string](
 				db,
 				`SELECT name FROM users WHERE name = ANY(?) ORDER BY name`,
@@ -110,6 +124,12 @@ func TestRawArguments(t *testing.T) {
 		})
 
 		t.Run("a slice of a named type bound to an enum array", func(t *testing.T) {
+			if target.Name != "postgres" {
+				t.Skip(
+					"only on postgres: enum types and array parameters, which only PostgreSQL has (docs/databases.md, Values the drivers cannot take)",
+				)
+			}
+
 			for _, ddl := range []string{
 				`CREATE TYPE campaign_status AS ENUM ('draft', 'live')`,
 				`CREATE TEMP TABLE campaigns (status campaign_status NOT NULL)`,
@@ -141,6 +161,12 @@ func TestRawArguments(t *testing.T) {
 		})
 
 		t.Run("the jsonb ? operator still works", func(t *testing.T) {
+			if target.Name != "postgres" {
+				t.Skip(
+					"only on postgres: the jsonb type and its ? operator (docs/databases.md, Values the drivers cannot take)",
+				)
+			}
+
 			got, err := ant.Raw[bool](db, `SELECT '{"a": 1}'::jsonb ? $1`, "a").First(ctx)
 			require.NoError(t, err)
 			require.True(t, *got)

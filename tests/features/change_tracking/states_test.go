@@ -246,7 +246,8 @@ func TestRetryAfterFailure(t *testing.T) {
 		require.NoError(t, ant.Add(ctx, session, first))
 		require.NoError(t, ant.Add(ctx, session, clash))
 
-		require.ErrorContains(t, session.SaveChanges(ctx), "duplicate key")
+		err := session.SaveChanges(ctx)
+		require.True(t, ant.IsUniqueViolation(err), "got %v", err)
 		require.Zero(t, first.ID, "keys from the rolled back insert are cleared")
 
 		clash.Email = "fixed@example.com"

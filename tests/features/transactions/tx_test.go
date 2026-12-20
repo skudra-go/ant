@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -33,7 +35,8 @@ var errStop = errors.New("stop")
 
 // Tx commits if the function returns nil, and rolls back otherwise.
 func TestTx(t *testing.T) {
-	fixture.RunTracked(t, func(t *testing.T, db *AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[AppDB](t, target, ant.WithTracking(true))
 		ctx := t.Context()
 
 		t.Run("commit", func(t *testing.T) {
@@ -78,7 +81,12 @@ func TestTx(t *testing.T) {
 			err := db.Tx(ctx, func(tx *AppDB) error {
 				require.NoError(t, tx.Users.Insert(ctx, user("inner")))
 				require.Equal(t, 3, count(t, tx))
-				require.Equal(t, 2, count(t, db), "outside it, nothing shows yet")
+
+				// SQL Server's READ COMMITTED waits for an uncommitted row's lock
+				// where the others read past it, so this read would never return.
+				if target.Name != "sqlserver" {
+					require.Equal(t, 2, count(t, db), "outside it, nothing shows yet")
+				}
 
 				return errStop
 			})
@@ -208,7 +216,13 @@ func TestTx(t *testing.T) {
 			require.ErrorIs(t, err, ant.ErrTxType)
 		})
 
-		t.Run("options", func(t *testing.T) {
+		t.Run("ReadOnly refuses a write", func(t *testing.T) {
+			if target.Name == "sqlite" {
+				t.Skip(
+					"sqlite's driver begins a read-only transaction as any other (docs/databases.md)",
+				)
+			}
+
 			err := db.Tx(
 				ctx,
 				func(tx *AppDB) error {
@@ -216,14 +230,25 @@ func TestTx(t *testing.T) {
 				},
 				ant.ReadOnly(),
 			)
-			require.ErrorContains(t, err, "read-only")
+			require.Error(t, err)
 
-			err = db.Tx(
+			// SQL Server's driver refuses the transaction itself when it begins.
+			if target.Name != "sqlserver" {
+				require.Equal(t, ant.KindUnavailable, ant.KindOf(err), "got %v", err)
+			}
+		})
+
+		t.Run("Isolation sets the level", func(t *testing.T) {
+			err := db.Tx(
 				ctx,
 				func(tx *AppDB) error {
-					level, err := ant.Raw[string](tx, `SHOW transaction_isolation`).First(ctx)
+					// InnoDB lists a transaction once it has read a table.
+					_, err := tx.Users.Count(ctx)
 					require.NoError(t, err)
-					require.Equal(t, "serializable", *level)
+
+					level, err := ant.Raw[string](tx, isolationLevel[target.Name]).First(ctx)
+					require.NoError(t, err)
+					require.Equal(t, "serializable", strings.ToLower(*level))
 
 					return nil
 				},
@@ -232,6 +257,20 @@ func TestTx(t *testing.T) {
 			require.NoError(t, err)
 		})
 	})
+}
+
+// isolationLevel is, for each database, the query for the isolation level of the
+// transaction it runs in.
+const mysqlIsolation = `SELECT trx_isolation_level FROM information_schema.innodb_trx
+	WHERE trx_mysql_thread_id = CONNECTION_ID()`
+
+var isolationLevel = map[string]string{
+	"postgres": `SHOW transaction_isolation`,
+	"mysql":    mysqlIsolation,
+	"mariadb":  mysqlIsolation,
+	"sqlite":   `SELECT CASE WHEN (SELECT * FROM pragma_read_uncommitted) THEN 'read uncommitted' ELSE 'serializable' END`,
+	"sqlserver": `SELECT CASE transaction_isolation_level WHEN 4 THEN 'serializable' ELSE 'other' END
+		FROM sys.dm_exec_sessions WHERE session_id = @@SPID`,
 }
 
 // A Tx inside a Tx is a savepoint, so only the inner part rolls back.
@@ -300,10 +339,13 @@ func TestNestedTx(t *testing.T) {
 // disappears once the caller is already in a transaction is worse than an
 // error, because the write it was meant to stop goes through.
 func TestNestedTxOptions(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[AppDB](t, target)
 		ctx := t.Context()
 
 		t.Run("ReadOnly on a nested Tx still blocks a write", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.ReadOnlyInTx)
+
 			err := db.Tx(ctx, func(outer *AppDB) error {
 				return outer.Tx(
 					ctx,
@@ -317,6 +359,8 @@ func TestNestedTxOptions(t *testing.T) {
 		})
 
 		t.Run("the outer Tx writes again once the nested ReadOnly ends", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.ReadOnlyInTx)
+
 			err := db.Tx(ctx, func(outer *AppDB) error {
 				err := outer.Tx(
 					ctx,
@@ -351,7 +395,8 @@ func TestNestedTxOptions(t *testing.T) {
 
 // Begin hands you the transaction to end yourself.
 func TestBegin(t *testing.T) {
-	fixture.RunTracked(t, func(t *testing.T, db *AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[AppDB](t, target, ant.WithTracking(true))
 		ctx := t.Context()
 
 		t.Run("commit", func(t *testing.T) {

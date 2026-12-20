@@ -409,22 +409,33 @@ func TestUTCTimesAreNotCopied(t *testing.T) {
 		Columns: []qb.Selected{{Value: qb.Param{Value: at}}, {Value: qb.Param{Value: local}}},
 	}
 
-	for _, d := range []dialect.Dialect{sqlite.Dialect, sqlserver.Dialect} {
-		_, args, err := d.Render(stmt)
-		if err != nil {
-			t.Fatal(err)
-		}
+	_, args, err := sqlserver.Dialect.Render(stmt)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-		for i, a := range args {
-			got, ok := a.(time.Time)
-			if !ok || got != at || got.Location() != time.UTC {
-				t.Errorf("%s bound value %d as %v", d.Name(), i, a)
-			}
+	for i, a := range args {
+		got, ok := a.(time.Time)
+		if !ok || got != at || got.Location() != time.UTC {
+			t.Errorf("sqlserver bound value %d as %v", i, a)
+		}
+	}
+
+	// SQLite binds both as the same text, in UTC, which its date functions
+	// read (#216).
+	_, args, err = sqlite.Dialect.Render(stmt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, a := range args {
+		if a != "2026-01-02 03:04:05.000006+00:00" {
+			t.Errorf("sqlite bound value %d as %#v", i, a)
 		}
 	}
 
 	// Elsewhere a time keeps its zone.
-	_, args, err := postgres.Dialect.Render(stmt)
+	_, args, err = postgres.Dialect.Render(stmt)
 	if err != nil {
 		t.Fatal(err)
 	}

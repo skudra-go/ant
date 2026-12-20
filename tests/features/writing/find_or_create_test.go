@@ -45,7 +45,12 @@ func TestFirstOrCreate(t *testing.T) {
 
 			mismatch := ant.Eq(&Users.Name, "not there")
 			_, _, err = db.Users.FirstOrCreate(ctx, user(), mismatch)
-			require.ErrorContains(t, err, "duplicate key", "the conflict is not a matching row")
+			require.True(
+				t,
+				ant.IsUniqueViolation(err),
+				"the conflict is not a matching row: %v",
+				err,
+			)
 		})
 
 		t.Run("inside a transaction", func(t *testing.T) {

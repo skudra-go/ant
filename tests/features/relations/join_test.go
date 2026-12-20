@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -145,7 +146,9 @@ func TestJoin(t *testing.T) {
 
 // JoinOn joins on any condition, with no relation needed.
 func TestJoinOn(t *testing.T) {
-	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.Open[fixture.AppDB](t, target)
+
 		seed(t, db)
 		ctx := t.Context()
 		sameUser := ant.EqCol(&Users.ID, &Posts.UserID)
@@ -195,6 +198,8 @@ func TestJoinOn(t *testing.T) {
 		})
 
 		t.Run("full", func(t *testing.T) {
+			fixture.Lacks(t, target, dialect.FullJoin)
+
 			got, err := db.Users.FullJoinOn[Post](
 				sameUser,
 				ant.Eq(&Users.Name, "Bob"),

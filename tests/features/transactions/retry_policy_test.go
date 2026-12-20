@@ -29,21 +29,21 @@ func TestRetryPolicy(t *testing.T) {
 
 		for range 8 {
 			wg.Go(func() {
-				errs <- db.Tx(ctx, func(tx *AppDB) error {
-					if _, err := ant.Raw[any](tx, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE").Exec(ctx); err != nil {
+				errs <- db.Tx(
+					ctx,
+					func(tx *AppDB) error {
+						stored, err := tx.Users.Find(ctx, alice.ID)
+						if err != nil {
+							return err
+						}
+
+						_, err = tx.Users.Where(ant.Eq(&Users.ID, alice.ID)).
+							Update(ctx, ant.Set(&Users.Age, stored.Age+1))
+
 						return err
-					}
-
-					stored, err := tx.Users.Find(ctx, alice.ID)
-					if err != nil {
-						return err
-					}
-
-					_, err = tx.Users.Where(ant.Eq(&Users.ID, alice.ID)).
-						Update(ctx, ant.Set(&Users.Age, stored.Age+1))
-
-					return err
-				})
+					},
+					ant.Isolation(sql.LevelSerializable),
+				)
 			})
 		}
 
@@ -86,16 +86,30 @@ func TestRetryPolicyWithTxOptions(t *testing.T) {
 
 		require.Equal(t, 4, runs())
 		require.Equal(t, 4, runs(ant.Isolation(sql.LevelSerializable)))
-		require.Equal(t, 4, runs(ant.ReadOnly()))
-		require.Equal(t, 4, runs(ant.ReadOnly(), ant.Isolation(sql.LevelRepeatableRead)))
 		require.Equal(t, 2, runs(ant.Attempts(2)))
-		require.Equal(t, 2, runs(ant.Attempts(2), ant.ReadOnly()))
+
+		// The SQL Server driver refuses a read-only transaction at BEGIN, so f
+		// never runs there.
+		readOnly := target.Name != "sqlserver"
+
+		if readOnly {
+			require.Equal(t, 4, runs(ant.ReadOnly()))
+			require.Equal(t, 4, runs(ant.ReadOnly(), ant.Isolation(sql.LevelRepeatableRead)))
+			require.Equal(t, 2, runs(ant.Attempts(2), ant.ReadOnly()))
+		}
+
 		require.Equal(t, 1, runs(ant.Attempts(1)), "one call can opt out")
 		require.Equal(t, 1, runs(ant.Attempts(0)), "f always runs")
 
 		plain := fixture.Open[AppDB](t, target)
 
 		n := 0
+
+		var options []ant.TxOption
+
+		if readOnly {
+			options = append(options, ant.ReadOnly())
+		}
 
 		require.Error(t, plain.Tx(
 			ctx,
@@ -104,7 +118,7 @@ func TestRetryPolicyWithTxOptions(t *testing.T) {
 
 				return conflict{}
 			},
-			ant.ReadOnly(),
+			options...,
 		))
 
 		require.Equal(t, 1, n, "no policy, no retry")

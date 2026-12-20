@@ -285,7 +285,7 @@ func (target *Target) ownDatabase(t *testing.T, admin *sql.DB) *sql.DB {
 		target.DSN = cfg.FormatDSN()
 	}
 
-	if _, err := admin.ExecContext(t.Context(), "CREATE DATABASE "+database); err != nil {
+	if err := createDatabase(t.Context(), admin, database); err != nil {
 		t.Fatalf("create database (the user needs the right to): %v", err)
 	}
 
@@ -308,6 +308,27 @@ func (target *Target) ResetSchema(t *testing.T) {
 	for _, stmt := range schema(target.Name) {
 		if _, err := target.DB.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatalf("reset schema: %s: %v", stmt, err)
+		}
+	}
+}
+
+// createDatabase creates database. SQL Server copies its model database for each
+// one, holding an exclusive lock on model while it does, so a CREATE DATABASE
+// beside another, from a parallel test or package, fails with error 1807. That
+// one is tried again, for up to a minute.
+func createDatabase(ctx context.Context, admin *sql.DB, database string) error {
+	deadline := time.Now().Add(time.Minute)
+
+	for {
+		_, err := admin.ExecContext(ctx, "CREATE DATABASE "+database)
+		if err == nil || !strings.Contains(err.Error(), "(1807)") || time.Now().After(deadline) {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }

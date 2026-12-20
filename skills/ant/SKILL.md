@@ -374,6 +374,12 @@ err = db.Users.DeleteByID(ctx, alice.ID)
 wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
 ```
 
+- An upsert leaves a soft-deleted row deleted; name `DeletedAt` in `DoUpdate` to bring
+  it back. `Merge` sees only the rows the model's queries see, and its `Delete` is a
+  soft delete for a model with `DeletedAt`.
+- `InsertFrom` and `Merge` need a `GenerateKey` key mapped, since one statement
+  inserts every row.
+
 - `Update` and `Delete` hang off a query, not the table: `db.Users.Where(...).Update`.
   With no condition they return `ant.ErrNoCondition`; `db.Users.Unfiltered()` opts out
   on purpose. One assignment per field: `Set` and `Inc` on the same field is an error.
@@ -514,7 +520,8 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   transaction what it changes.
 - Options go after the function: `ant.Isolation(sql.LevelSerializable)`,
   `ant.ReadOnly()`, `ant.Attempts(3)` to rerun after a deadlock or serialization
-  failure.
+  failure. Before a rerun, an entity loaded before the transaction gets back the
+  values it had.
 - `ForUpdate()` on a query locks the rows it reads. SQL Server returns
   `ant.ErrUnsupported`, and so does SQLite, except in a writable transaction on a
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,

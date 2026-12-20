@@ -54,6 +54,16 @@ var (
 	Docs     = ant.Fields[Doc]()
 )
 
+// onlyPostgres skips the subtest on the other databases, for what only
+// dialect/postgres has (docs/databases.md, Types).
+func onlyPostgres(t *testing.T, target fixture.Target, reason string) {
+	t.Helper()
+
+	if target.Name != "postgres" {
+		t.Skipf("only on postgres: %s (docs/databases.md)", reason)
+	}
+}
+
 const typesDDL = `
 	CREATE TABLE blobs (id BIGSERIAL PRIMARY KEY, data BYTEA NOT NULL);
 	CREATE TABLE stampeds (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL);
@@ -63,7 +73,8 @@ const typesDDL = `
 func TestStoredTypes(t *testing.T) {
 	fixture.Serial(t) // secure.SetKeys is process-wide
 
-	fixture.RunTrackedWith(t, typesDDL, func(t *testing.T, db *TypesDB) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[TypesDB](t, target, typesDDL, ant.WithTracking(true))
 		ctx := t.Context()
 
 		t.Run("gob", func(t *testing.T) {
@@ -104,6 +115,8 @@ func TestStoredTypes(t *testing.T) {
 		})
 
 		t.Run("JSONSet updates inside a document", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			row := &Doc{
 				Meta: ant.JSON[map[string]any]{V: map[string]any{"keep": true, "level": 1.0}},
 			}
@@ -119,6 +132,8 @@ func TestStoredTypes(t *testing.T) {
 		})
 
 		t.Run("a number inside an any keeps its digits", func(t *testing.T) {
+			onlyPostgres(t, target, "dialect/postgres's JSON functions")
+
 			_, err := ant.Raw[any](
 				db,
 				`INSERT INTO docs (meta) VALUES ('{"note": "a", "order_id": 9007199254740993}')`,
@@ -136,7 +151,7 @@ func TestStoredTypes(t *testing.T) {
 
 			stored, err := ant.Raw[string](
 				db,
-				"SELECT meta->>'order_id' FROM docs WHERE id = $1",
+				"SELECT meta->>'order_id' FROM docs WHERE id = ?",
 				doc.ID,
 			).
 				First(ctx)
@@ -205,7 +220,9 @@ type PlaceDB struct {
 
 func TestPoints(t *testing.T) {
 	const ddl = `CREATE TABLE places (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, at POINT NOT NULL)`
-	fixture.RunWith(t, ddl, func(t *testing.T, db *PlaceDB) {
+
+	fixture.Postgres(t, "POINT is PostgreSQL's type", func(t *testing.T, target fixture.Target) {
+		db := fixture.OpenWith[PlaceDB](t, target, ddl)
 		ctx := t.Context()
 		require.NoError(t, db.Places.Insert(ctx,
 			&Place{Name: "near", At: postgres.Point{X: 1, Y: 1}},
@@ -227,16 +244,21 @@ func TestPoints(t *testing.T) {
 
 // A key with a comma stays one key, whatever a path comes from.
 func TestJSONPathsAreQuoted(t *testing.T) {
-	fixture.RunTrackedWith(t, typesDDL, func(t *testing.T, db *TypesDB) {
-		ctx := t.Context()
-		row := &Doc{Meta: ant.JSON[map[string]any]{V: map[string]any{"a,b": "found"}}}
-		require.NoError(t, db.Docs.Insert(ctx, row))
+	fixture.Postgres(
+		t,
+		"dialect/postgres's JSON functions",
+		func(t *testing.T, target fixture.Target) {
+			db := fixture.OpenWith[TypesDB](t, target, typesDDL, ant.WithTracking(true))
+			ctx := t.Context()
+			row := &Doc{Meta: ant.JSON[map[string]any]{V: map[string]any{"a,b": "found"}}}
+			require.NoError(t, db.Docs.Insert(ctx, row))
 
-		value, err := ant.Project[DocValue](db.Docs.Query(),
-			ant.IntoExpr(&DocValues.Value, postgres.JSONText(&Docs.Meta, "a,b"))).First(ctx)
-		require.NoError(t, err)
-		require.Equal(t, "found", value.Value)
-	})
+			value, err := ant.Project[DocValue](db.Docs.Query(),
+				ant.IntoExpr(&DocValues.Value, postgres.JSONText(&Docs.Meta, "a,b"))).First(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "found", value.Value)
+		},
+	)
 }
 
 // DocValue is one value read from a document.
@@ -270,7 +292,7 @@ func TestVectors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "[1,2.5,3]", text)
 
-	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+	fixture.Postgres(t, "pgvector is PostgreSQL's", func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
 		if _, err := target.DB.ExecContext(
 			ctx,

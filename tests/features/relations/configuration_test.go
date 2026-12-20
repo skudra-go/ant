@@ -14,7 +14,7 @@ import (
 // points at something other than the primary key.
 type Author struct {
 	ID     int64
-	Handle string
+	Handle string   `ant:"unique"`
 	Books  []Volume // Volume has no AuthorID, so this needs configuring
 	Quotes []Quote  // joined on Handle, not ID
 }
