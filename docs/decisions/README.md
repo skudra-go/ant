@@ -170,7 +170,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | # | Decision | Status | Tags |
 |---|---|---|---|
 | [22](022-inserts-run-one-statement-per-row.md) | Inserts run one statement per row | amended by [63](063-savechanges-batches-inserts.md) | `Insert` `transaction` `generated-key` `Batch` `InsertMany` |
-| [23](023-guarding-bulk-writes.md) | Guarding bulk writes | amended by [241](241-a-name-says-what-it-lifts-runs-and-closes.md) | `ErrNoCondition` `Unfiltered` `Update` `Delete` `bulk-write` `guard` |
+| [23](023-guarding-bulk-writes.md) | Guarding bulk writes | amended by [241](241-a-name-says-what-it-lifts-runs-and-closes.md), [254](254-merge-has-the-guards-of-other-bulk-writes.md) | `ErrNoCondition` `Unfiltered` `Update` `Delete` `bulk-write` `guard` |
 | [38](038-bulk-writes.md) | Bulk writes | active | `bulk-write` `Update` `Delete` `subquery` `FromCTE` `InsertMany` `SQL-Server` `MySQL-1093` |
 | [63](063-savechanges-batches-inserts.md) | SaveChanges batches inserts | active | `SaveChanges` `batch-insert` `insertBatchLimit` `hooks` `Touch` `WithoutAutoTx` |
 | [75](075-generated-values-without-returning.md) | Generated values without RETURNING | active | `LastInsertId` `mysql` `mariadb` `Upsert` `on-duplicate-key` `generated-keys` |
@@ -191,6 +191,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) | Upsert and Merge keep soft deletes, and Merge keeps to its model's rows | active | `Upsert` `InsertMany` `WithConflict` `Merge` `DeletedAt` `soft-delete` `Discriminator` `filters` |
 | [240](240-bulk-writes-validate-by-default.md) | Bulk writes validate by default | active | `Validate` `b.Validate` `WithoutValidation` `WithoutHooks` `Update` `UpdateMany` `InsertMany` `Set` `Conflict` `Merge` `ValidationError` `breaking` |
 | [252](252-a-write-and-its-read-back-are-one-transaction.md) | A write and the SELECT that reads it back are one transaction | active | `transaction` `read-back` `RETURNING` `upsert` `readonly` `default` `mysql` `autotx` |
+| [254](254-merge-has-the-guards-of-other-bulk-writes.md) | Merge has the guards of other bulk writes | active | `Merge` `ErrNoCondition` `ErrReadOnly` `bulk-write` `guard` |
 
 #### Change tracking
 
@@ -637,7 +638,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/writing/insert_from_conflict_test.go` | [170](170-insertfrom-takes-a-conflict-clause.md) |
 | `tests/conformance/writing/insert_from_stamps_test.go` | [193](193-insertfrom-fills-maintained-columns.md) |
 | `tests/conformance/writing/insert_many_readback_test.go` | [186](186-insertmany-reads-back-what-the-database-fills.md) |
-| `tests/conformance/writing/merge_test.go` | [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) |
+| `tests/conformance/writing/merge_test.go` | [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md) |
 | `tests/conformance/writing/readback_test.go` | [122](122-what-the-database-fills-is-read-back-by-key.md) |
 | `tests/conformance/writing/upsert_discriminator_test.go` | [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) [208](208-writes-by-key-carry-the-models-filters.md) |
 | `tests/conformance/writing/upsert_partial_index_test.go` | [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) |
@@ -814,7 +815,7 @@ Before changing a file, read the decisions about it.
 | `value_json.go` | [42](042-converters-are-scanner-and-valuer.md) [95](095-in-means-eq-and-other-value-rules.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `value_json_query.go` | [218](218-json-conditions-work-on-every-database.md) |
 | `write_assign.go` | [89](089-one-column-one-value.md) [145](145-helpers-take-a-field-of-any-type.md) [200](200-an-enum-is-cast-only-where-it-is-a-type.md) [217](217-a-probe-reaches-inside-a-json-column.md) |
-| `write_merge.go` | [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [193](193-insertfrom-fills-maintained-columns.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [240](240-bulk-writes-validate-by-default.md) [243](243-a-filter-may-read-through-relations.md) |
+| `write_merge.go` | [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [193](193-insertfrom-fills-maintained-columns.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [240](240-bulk-writes-validate-by-default.md) [243](243-a-filter-may-read-through-relations.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md) |
 | `write_upsert.go` | [22](022-inserts-run-one-statement-per-row.md) [38](038-bulk-writes.md) [47](047-hooks-run-inside-the-write.md) [63](063-savechanges-batches-inserts.md) [75](075-generated-values-without-returning.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [102](102-updatemany-keeps-what-a-bulk-update-keeps.md) [103](103-an-upserts-update-stamps-updatedat.md) [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md) [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [154](154-the-ctx-carries-the-transaction.md) [170](170-insertfrom-takes-a-conflict-clause.md) [186](186-insertmany-reads-back-what-the-database-fills.md) [187](187-reads-that-serve-a-write-use-the-primary.md) [193](193-insertfrom-fills-maintained-columns.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) [208](208-writes-by-key-carry-the-models-filters.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [240](240-bulk-writes-validate-by-default.md) [243](243-a-filter-may-read-through-relations.md) [252](252-a-write-and-its-read-back-are-one-transaction.md) |
 
 ### By tag
@@ -849,7 +850,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Begin`: [106](106-begin-inside-a-transaction-opens-a-savepoint.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md)
 - `bigint`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md)
 - `breaking`: [176](176-ants-structs-have-camelcase-json-keys.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md) [240](240-bulk-writes-validate-by-default.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md)
-- `bulk-write`: [23](023-guarding-bulk-writes.md) [38](038-bulk-writes.md)
+- `bulk-write`: [23](023-guarding-bulk-writes.md) [38](038-bulk-writes.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `change-tracking`: [92](092-tracked-values-compare-as-stored.md) [93](093-tracking-follows-what-a-save-wrote.md)
 - `check`: [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [130](130-partitioning-is-part-of-the-table.md)
 - `CheckDSN`: [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [192](192-mysql-data-source-locations-use-a-fixed-utc-clock.md)
@@ -898,6 +899,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ErrConcurrency`: [31](031-failed-saves.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [208](208-writes-by-key-carry-the-models-filters.md)
 - `ErrCursor`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
 - `ErrNoColumnType`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [152](152-open-refuses-values-the-driver-cannot-take.md)
+- `ErrNoCondition`: [23](023-guarding-bulk-writes.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `ErrNotProbe`: [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `error`: [162](162-a-failed-migration-names-its-statement.md) [177](177-drift-names-what-it-compared.md) [207](207-outcome-reported-when-rows-finish.md)
 - `errors`: [143](143-paging-arguments-out-of-range-are-errpaging.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md)
@@ -931,6 +933,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `go-vet`: [4](004-conditions-are-not-tied-to-a-model.md) [83](083-antvet-judges-only-what-it-can-see.md)
 - `golangci-lint`: [191](191-ci-runs-vet-before-the-rest.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
 - `Gt`: [1](001-ant-ordered-replaces-cmp-ordered.md) [145](145-helpers-take-a-field-of-any-type.md)
+- `guard`: [23](023-guarding-bulk-writes.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `Guarded`: [198](198-mysql-ddl-files-run-without-a-transaction.md) [199](199-sql-server-defaults-dependents-and-identity.md)
 - `Has`: [65](065-scoped-relations-use-the-same-filter-path.md) [225](225-relation-subqueries-alias-by-depth.md) [243](243-a-filter-may-read-through-relations.md)
 - `HasOne`: [149](149-a-has-one-pointer-is-the-truth-about-its-row.md) [225](225-relation-subqueries-alias-by-depth.md) [243](243-a-filter-may-read-through-relations.md)
@@ -971,7 +974,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ManyToMany`: [44](044-many-to-many.md) [125](125-open-refuses-a-model-it-would-misread.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)
 - `mariadb`: [13](013-mariadb-shares-the-mysql-package.md) [75](075-generated-values-without-returning.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [164](164-explain-reads-each-databases-plan-statement.md) [192](192-mysql-data-source-locations-use-a-fixed-utc-clock.md) [195](195-migrations-run-on-every-database.md) [198](198-mysql-ddl-files-run-without-a-transaction.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md)
 - `MaxOf`: [145](145-helpers-take-a-field-of-any-type.md) [160](160-sqlite-time-aggregates-read-text.md)
-- `Merge`: [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [240](240-bulk-writes-validate-by-default.md)
+- `Merge`: [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [240](240-bulk-writes-validate-by-default.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `meta`: [87](087-an-embedded-field-must-be-a-struct-value.md) [185](185-an-unexported-embedded-struct-promotes-its-exported-fields.md)
 - `metrics`: [176](176-ants-structs-have-camelcase-json-keys.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md)
 - `migrate`: [11](011-migration-model.md) [50](050-three-layers-for-migrations.md) [60](060-one-program-two-jobs.md) [113](113-a-missing-versions-folder-is-an-error.md) [184](184-the-migrate-commands-name-their-database.md)

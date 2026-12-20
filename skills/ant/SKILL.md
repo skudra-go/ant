@@ -386,7 +386,7 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   inserts every row.
 
 - `Update` and `Delete` hang off a query, not the table: `db.Users.Where(...).Update`.
-  With no condition they return `ant.ErrNoCondition`; `db.Users.AllRows()` opts out
+  With no condition they return `ant.ErrNoCondition`, as `Merge` does; `db.Users.AllRows()` opts out
   on purpose, and keeps the model's filters, which `IgnoreFilters` lifts. One assignment per field: `Set` and `Inc` on the same field is an error.
 - `Insert` also inserts the new entities a struct points at, parents first, and fills
   in foreign keys. `InsertOnly` leaves relations alone. `InsertMany` is for

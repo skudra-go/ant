@@ -91,3 +91,28 @@ func TestCopyStoresWhatInsertStores(t *testing.T) {
 		require.Contains(t, stored[0], "A|")
 	})
 }
+
+// Parcels that set the key on some rows only are refused: COPY takes one list
+// of columns, so the others would load a zero key.
+func TestPrepareBulkRefusesMixedRows(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db, err := ant.Open[ParcelDB](t.Context(), target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		_, err = ant.PrepareBulk(db, []*Parcel{{ID: 7}, {}})
+		require.ErrorContains(t, err, "bulk load needs ID set on every row or none")
+
+		_, err = ant.PrepareBulk(db, []*Parcel{{}, nil})
+		require.ErrorIs(t, err, ant.ErrNilEntity)
+
+		none, err := ant.PrepareBulk(db, []*Parcel{{}, {}})
+		require.NoError(t, err)
+		require.NotContains(t, none.Columns, "id")
+
+		all, err := ant.PrepareBulk(db, []*Parcel{{ID: 7}, {ID: 8}})
+		require.NoError(t, err)
+		require.Equal(t, "id", all.Columns[0])
+		require.EqualValues(t, 7, all.Rows[0][0])
+	})
+}

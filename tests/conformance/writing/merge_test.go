@@ -106,6 +106,7 @@ type MergeFiltersDB struct {
 	Dogs     ant.Table[MergeDog]
 	Cats     ant.Table[MergeCat]
 	Products ant.Table[MergeProduct]
+	Labels   ant.Table[MergeLabel]
 }
 
 // openMergeFilters makes the tables and opens a context over them, or skips
@@ -235,5 +236,106 @@ func TestConformanceMergeKeepsSoftDeletes(t *testing.T) {
 		count, err := db.Products.Count(ctx)
 		require.NoError(t, err)
 		require.Zero(t, count)
+	})
+}
+
+// MergeLabel reads the products' table, and may not write it.
+type MergeLabel struct {
+	ID  int64
+	SKU string
+}
+
+func (MergeLabel) Configure(b *ant.ModelBuilder[MergeLabel]) {
+	b.View("merge_products")
+}
+
+// MergeLabels is MergeLabel's probe.
+var MergeLabels = ant.Fields[MergeLabel]()
+
+// A merge that cannot be right is refused before it runs, as every other write
+// in bulk is: one into a read-only model, and one whose matched clause nothing
+// narrows, which would change or delete every row the model's queries see.
+func TestConformanceMergeRefusals(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db := openMergeFilters(t, target)
+		ctx := t.Context()
+
+		require.NoError(t, db.Products.Insert(
+			ctx,
+			&MergeProduct{SKU: "MUG-1", Status: "old"},
+			&MergeProduct{SKU: "CUP-1", Status: "old"},
+		))
+
+		source := ant.Values(db, fixture.Wanted{Name: "MUG-1", Rank: 1})
+		sameSKU := ant.EqCol(&MergeProducts.SKU, &fixture.Wanteds.Name)
+		rename := ant.Set(&MergeProducts.Status, "new")
+
+		refused := []struct {
+			name string
+			run  func() (int64, error)
+			want error
+			text string
+		}{
+			{name: "a read-only model", want: ant.ErrReadOnly, run: func() (int64, error) {
+				return ant.Merge(&db.Labels, source, ant.EqCol(&MergeLabels.SKU, &fixture.Wanteds.Name)).
+					WhenMatched(ant.Set(&MergeLabels.SKU, "x")).
+					Exec(ctx)
+			}},
+			{name: "no condition, with a delete", want: ant.ErrNoCondition, run: func() (int64, error) {
+				return ant.Merge(&db.Products, source).WhenMatched().Delete().Exec(ctx)
+			}},
+			{name: "a condition every row meets", want: ant.ErrNoCondition, run: func() (int64, error) {
+				return ant.Merge(&db.Products, source, ant.And(), ant.NotIn(&MergeProducts.ID)).
+					WhenMatchedIf(ant.And(), rename).
+					Exec(ctx)
+			}},
+			{name: "a second clause nothing narrows", want: ant.ErrNoCondition, run: func() (int64, error) {
+				return ant.Merge(&db.Products, source).
+					WhenMatchedIf(sameSKU, rename).
+					WhenMatched().
+					Delete().
+					Exec(ctx)
+			}},
+			{name: "itself as the source", text: "a source other than MergeProduct", run: func() (int64, error) {
+				return ant.Merge(&db.Products, db.Products.Query(), sameSKU).WhenMatched(rename).Exec(ctx)
+			}},
+			{name: "a source that failed", want: ant.ErrThenWithoutOrder, run: func() (int64, error) {
+				return ant.Merge(&db.Products, source.ThenBy(&fixture.Wanteds.Rank), sameSKU).
+					WhenMatched(rename).
+					Exec(ctx)
+			}},
+			{name: "a condition that is no column", want: ant.ErrNotProbe, run: func() (int64, error) {
+				return ant.Merge(&db.Products, source, ant.Eq(new(string), "x")).WhenMatched(rename).Exec(ctx)
+			}},
+			{name: "a mapping that is no column", want: ant.ErrNotProbe, run: func() (int64, error) {
+				return ant.Merge(&db.Products, source, sameSKU).
+					WhenNotMatched(ant.Into(&MergeProducts.SKU, new(string))).
+					Exec(ctx)
+			}},
+		}
+
+		for _, r := range refused {
+			t.Run(r.name, func(t *testing.T) {
+				n, err := r.run()
+				require.Error(t, err)
+				require.Zero(t, n)
+
+				if r.want != nil {
+					require.ErrorIs(t, err, r.want)
+				}
+
+				require.ErrorContains(t, err, r.text)
+
+				old, err := db.Products.Where(ant.Eq(&MergeProducts.Status, "old")).Count(ctx)
+				require.NoError(t, err)
+				require.EqualValues(t, 2, old, "nothing changed")
+			})
+		}
+
+		t.Run("a clause with a condition of its own runs", func(t *testing.T) {
+			n, err := ant.Merge(&db.Products, source).WhenMatchedIf(sameSKU, rename).Exec(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
+		})
 	})
 }
