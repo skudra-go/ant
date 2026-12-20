@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"database/sql"
 	"encoding"
 	"encoding/json"
 	"fmt"
@@ -164,6 +165,67 @@ func (j *jsonRange) field(keys []string, names string, t reflect.Type) *Field {
 			OwnJSON: ownJSON(t),
 		},
 	}
+}
+
+// jsonColumn reports whether MySQL stores t as json: a json.RawMessage, a map
+// with string keys, or a type whose ColumnType says so, as ant.JSON's does. It
+// looks through what makes a column nullable.
+func jsonColumn(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		if t = t.Elem(); t.Name() != "" && t.Kind() == reflect.Pointer {
+			return false // a pointer type of its own may point to itself
+		}
+	}
+
+	if t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") {
+		f, _ := t.FieldByName("V")
+
+		return jsonColumn(f.Type)
+	}
+
+	if typed, ok := reflect.New(t).Interface().(interface{ ColumnType(dialect string) string }); ok {
+		return strings.EqualFold(typed.ColumnType("mysql"), "json")
+	}
+
+	return t == reflect.TypeFor[json.RawMessage]() ||
+		t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+}
+
+// Bound returns v, a value of f, as it is to be bound: a json.RawMessage in a
+// column whose type f names as binary is plain bytes there. SQL Server keeps one
+// in text otherwise, as migrations declare it, and takes no text in a binary
+// column.
+func (f *Field) Bound(v any) any {
+	if f.Storage.Type == "" {
+		return v
+	}
+
+	var raw json.RawMessage
+
+	switch v := v.(type) {
+	case json.RawMessage:
+		raw = v
+	case *json.RawMessage:
+		if v != nil {
+			raw = *v
+		}
+	case sql.Null[json.RawMessage]:
+		if v.Valid {
+			raw = v.V
+		}
+	default:
+		return v
+	}
+
+	declared := strings.ToLower(f.Storage.Type)
+
+	for _, name := range []string{"binary", "blob", "bytea"} {
+		if strings.Contains(declared, name) {
+			return []byte(raw)
+		}
+	}
+
+	return v
 }
 
 var (

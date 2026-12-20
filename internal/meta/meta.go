@@ -86,6 +86,8 @@ type Field struct {
 	pointer func(unsafe.Pointer) any
 	// json is the value of an ant.JSON column, for resolving probes into it.
 	json *jsonRange
+	// jsonType means MySQL stores Type as json unless Storage names a type.
+	jsonType bool
 	// utc moves a scanned value of the field to UTC, nil if it holds no time.
 	utc func(unsafe.Pointer)
 	// read makes the Scanner the field is read through, nil for none (see
@@ -1481,7 +1483,17 @@ func (m *Model) SetKey(fields ...*Field) {
 
 // Col returns the AST column for f.
 func (m *Model) Col(f *Field) qb.Column {
-	return qb.Column{Table: m.Table, Name: f.Column}
+	return qb.Column{Table: m.Table, Name: f.Column, JSON: f.storesJSON()}
+}
+
+// storesJSON reports whether migrations give f a json column on MySQL: by the
+// type it names, or else by its Go type.
+func (f *Field) storesJSON() bool {
+	if f.Storage.Type != "" {
+		return strings.EqualFold(f.Storage.Type, "json")
+	}
+
+	return f.jsonType
 }
 
 // ColumnOf returns the AST column for f as an expression, made once for the
@@ -1988,6 +2000,7 @@ func walk(m *Model, t reflect.Type, offset uintptr, prefix, columnPrefix, jsonPr
 			Version:    tag.version,
 			Storage:    Storage{Default: tag.defaultSQL},
 			Indirect:   Indirect(sf.Type),
+			jsonType:   jsonColumn(sf.Type),
 			pointer:    pointerTo(sf.Type),
 			key:        keyReader(sf.Type),
 			intKey:     intKeyReader(sf.Type),
