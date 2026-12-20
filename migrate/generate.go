@@ -481,14 +481,25 @@ func withoutRoles(d *schema.Dialect, text string) (string, int) {
 // withoutDrops removes the statements that drop tables, views or databases. A
 // baseline runs on databases that already have the schema, so a DROP would empty
 // their tables: mysqldump and mariadb-dump write one before each table unless
-// told not to. It returns how many it removed.
+// told not to. A DROP the script repeats stays: those dumps make a placeholder
+// for each view first, and drop that one to make the view. It returns how many
+// it removed.
 func withoutDrops(d *schema.Dialect, text string) (string, int) {
+	seen := map[string]bool{}
+
 	return withoutStatements(d, text, func(statement string) bool {
 		upper := strings.ToUpper(statement)
 
-		return strings.HasPrefix(upper, "DROP TABLE ") ||
-			strings.HasPrefix(upper, "DROP VIEW ") ||
-			strings.HasPrefix(upper, "DROP DATABASE ")
+		if !strings.HasPrefix(upper, "DROP TABLE ") &&
+			!strings.HasPrefix(upper, "DROP VIEW ") &&
+			!strings.HasPrefix(upper, "DROP DATABASE ") {
+			return false
+		}
+
+		repeated := seen[statement]
+		seen[statement] = true
+
+		return !repeated
 	})
 }
 
@@ -518,12 +529,13 @@ func withoutStatements(d *schema.Dialect, text string, match func(string) bool) 
 		first := 0
 		offset := 0
 
-		for first < len(lines)-1 && isCommentLine(lines[first]) {
+		for first < len(lines)-1 && isCommentOrBlank(lines[first]) {
 			offset += len(lines[first]) + 1
 			first++
 		}
 
-		if !match(strings.Join(strings.Fields(strings.Join(lines[first:], " ")), " ")) {
+		said := unwrapped(strings.Join(lines[first:], "\n"))
+		if !match(strings.Join(strings.Fields(said), " ")) {
 			continue
 		}
 
@@ -560,11 +572,45 @@ func withoutStatements(d *schema.Dialect, text string, match func(string) bool) 
 	return b.String(), len(cuts)
 }
 
-// isCommentLine reports whether a line of a script is only a comment.
-func isCommentLine(line string) bool {
+// unwrapped returns what a statement says past the comments before it, and
+// out of MySQL's version comment, whose text the server runs, such as
+// /*!50001 DROP VIEW v*/. Split leaves out the ones no server runs but
+// /*!999999, with which mariadb-dump starts its first statement.
+func unwrapped(statement string) string {
+	for {
+		statement = strings.TrimSpace(statement)
+
+		if line, after, more := strings.Cut(statement, "\n"); more && isCommentOrBlank(line) {
+			statement = after
+
+			continue
+		}
+
+		inside, commented := strings.CutPrefix(statement, "/*")
+		if !commented {
+			return statement
+		}
+
+		comment, rest, closed := strings.Cut(inside, "*/")
+		if !closed {
+			return statement
+		}
+
+		version, runs := strings.CutPrefix(strings.TrimPrefix(comment, "M"), "!")
+		if runs && !strings.HasPrefix(version, "999999") {
+			return strings.TrimSpace(strings.TrimLeft(version, "0123456789") + rest)
+		}
+
+		statement = rest
+	}
+}
+
+// isCommentOrBlank reports whether a line of a script says nothing: it is blank,
+// or only a comment.
+func isCommentOrBlank(line string) bool {
 	line = strings.TrimSpace(line)
 
-	return strings.HasPrefix(line, "--") || strings.HasPrefix(line, "#")
+	return line == "" || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "#")
 }
 
 // skipBlanks returns the index after the spaces and tabs from i, and after the

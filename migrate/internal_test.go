@@ -8,8 +8,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/postgres"
+	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -86,24 +89,99 @@ func TestWithoutMetaCommands(t *testing.T) {
 	)
 }
 
-// mysqldump writes a DROP before each table unless told not to; a baseline that
-// kept it would empty the tables of a database that already has the schema.
+// A dump that drops what it makes would empty the tables of a database that
+// already has the schema, so the baseline goes without those statements (#469).
 func TestWithoutDrops(t *testing.T) {
-	d, err := schema.Of(mysql.Dialect)
+	for name, c := range map[string]struct {
+		dialect dialect.Dialect
+		text    string
+		want    string
+		removed int
+	}{
+		"mysqldump": {
+			mysql.Dialect,
+			"--\n-- Temporary view structure for view `v`\n--\n\n" +
+				"DROP TABLE IF EXISTS `v`;\n/*!50001 DROP VIEW IF EXISTS `v`*/;\n" +
+				"/*!50001 CREATE VIEW `v` AS SELECT \n 1 AS `id`*/;\n" +
+				"DROP TABLE IF EXISTS `customers`;\nCREATE TABLE `customers` (`id` int);\n" +
+				"/*!50003 DROP FUNCTION IF EXISTS `f` */;\n" +
+				"/*!50001 DROP VIEW IF EXISTS `v`*/;\n" +
+				"/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50001 VIEW `v` AS select 1 AS `id` */;\n",
+			"--\n-- Temporary view structure for view `v`\n--\n\n" +
+				"/*!50001 CREATE VIEW `v` AS SELECT \n 1 AS `id`*/;\n" +
+				"CREATE TABLE `customers` (`id` int);\n" +
+				"/*!50003 DROP FUNCTION IF EXISTS `f` */;\n" +
+				"/*!50001 DROP VIEW IF EXISTS `v`*/;\n" +
+				"/*!50001 CREATE ALGORITHM=UNDEFINED */\n/*!50001 VIEW `v` AS select 1 AS `id` */;\n",
+			3,
+		},
+		"several lines, a string and a comment": {
+			mysql.Dialect,
+			"SELECT 'DROP TABLE x';\n-- dropped together\nDROP TABLE IF EXISTS `a`,\n  `b`;\n" +
+				"/* old */ DROP TABLE c;\n/*!50001 DROP TABLE d*/;\nSELECT 1;\n",
+			"SELECT 'DROP TABLE x';\n-- dropped together\nSELECT 1;\n",
+			3,
+		},
+		"mariadb-dump": {
+			mysql.MariaDB,
+			"/*M!999999\\- enable the sandbox mode */ \n-- MariaDB dump\n\n" +
+				"DROP TABLE IF EXISTS `a`;\nCREATE TABLE `a` (`id` int);\n/*M!100100 DROP TABLE b*/;\n",
+			"CREATE TABLE `a` (`id` int);\n",
+			2,
+		},
+		"a routine's body": {
+			mysql.Dialect,
+			"CREATE PROCEDURE p()\nBEGIN\n  DROP TABLE IF EXISTS scratch;\nEND;\n",
+			"CREATE PROCEDURE p()\nBEGIN\n  DROP TABLE IF EXISTS scratch;\nEND;\n",
+			0,
+		},
+		"pg_dump --clean --if-exists": {
+			postgres.Dialect,
+			"DROP VIEW IF EXISTS public.v;\nDROP TABLE IF EXISTS public.a;\nCREATE TABLE public.a (id int);\n",
+			"CREATE TABLE public.a (id int);\n",
+			2,
+		},
+		"SQL Server with GO": {
+			sqlserver.Dialect,
+			"DROP TABLE [dbo].[a]\nGO\nCREATE TABLE [dbo].[a] (id int)\nGO\n",
+			"GO\nCREATE TABLE [dbo].[a] (id int)\nGO\n",
+			1,
+		},
+		"SQLite, CRLF": {
+			sqlite.Dialect,
+			"DROP TABLE a;\r\nCREATE TABLE a (id int);\r\n",
+			"CREATE TABLE a (id int);\r\n",
+			1,
+		},
+		"a comment that never ends": {
+			postgres.Dialect,
+			"SELECT 1;\n/* DROP TABLE a;",
+			"SELECT 1;\n/* DROP TABLE a;",
+			0,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, err := schema.Of(c.dialect)
+			require.NoError(t, err)
+
+			got, removed := withoutDrops(d, c.text)
+			require.Equal(t, c.want, got)
+			require.Equal(t, c.removed, removed)
+		})
+	}
+}
+
+// A statement about roles goes whole when it spans lines.
+func TestWithoutRolesOverLines(t *testing.T) {
+	d, err := schema.Of(postgres.Dialect)
 	require.NoError(t, err)
 
-	text := "DROP TABLE IF EXISTS `customers`;\nCREATE TABLE `customers` (`id` int);\n" +
-		"DROP VIEW IF EXISTS `v`;\nSELECT 'DROP TABLE x';\n" +
-		"-- dropped together\nDROP TABLE IF EXISTS `a`,\n  `b`;\n"
-
-	got, removed := withoutDrops(d, text)
-	require.Equal(t, 3, removed)
-
-	require.Equal(
-		t,
-		"CREATE TABLE `customers` (`id` int);\nSELECT 'DROP TABLE x';\n-- dropped together\n",
-		got,
+	got, removed := withoutRoles(
+		d,
+		"CREATE TABLE a (id int);\nGRANT SELECT,\n  INSERT ON a\n  TO reader;\nALTER TABLE a\n  OWNER TO admin;\n",
 	)
+	require.Equal(t, "CREATE TABLE a (id int);\n", got)
+	require.Equal(t, 2, removed)
 }
 
 // In a terminal, diff asks about each possible rename, and a yes keeps the data.
