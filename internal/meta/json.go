@@ -166,6 +166,30 @@ func (j *jsonRange) field(keys []string, names string, t reflect.Type) *Field {
 	}
 }
 
+// jsonColumn reports whether MySQL stores t as json: a json.RawMessage, a map
+// with string keys, or a type whose ColumnType says so, as ant.JSON's does. It
+// looks through what makes a column nullable.
+func jsonColumn(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		if t = t.Elem(); t.Name() != "" && t.Kind() == reflect.Pointer {
+			return false // a pointer type of its own may point to itself
+		}
+	}
+
+	if t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") {
+		f, _ := t.FieldByName("V")
+
+		return jsonColumn(f.Type)
+	}
+
+	if typed, ok := reflect.New(t).Interface().(interface{ ColumnType(dialect string) string }); ok {
+		return strings.EqualFold(typed.ColumnType("mysql"), "json")
+	}
+
+	return t == reflect.TypeFor[json.RawMessage]() ||
+		t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+}
+
 var (
 	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
 	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
