@@ -73,9 +73,8 @@ func openCounted(
 	return app
 }
 
-// The INSERTs of an InsertMany count the rows they wrote on every database:
-// with RETURNING or OUTPUT the rows are read back, and on MySQL, which inserts
-// one row per statement, the driver reports them (#598).
+// The INSERTs of an InsertMany count the rows they wrote, also on MySQL, which
+// inserts one row per statement (#598).
 func TestConformanceOutcomeRowsOfInsertMany(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
@@ -107,9 +106,8 @@ func TestConformanceOutcomeRowsOfInsertMany(t *testing.T) {
 	})
 }
 
-// Only INSERT, UPDATE, DELETE and MERGE report affected rows. SQLite repeats
-// the count of its last write after CREATE TABLE, and PostgreSQL counts a
-// SELECT run with Exec (#598).
+// DDL and a SELECT run with Exec have no count, though SQLite and PostgreSQL
+// report one (#598).
 func TestConformanceOutcomeRowsOnlyForWrites(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
@@ -137,8 +135,7 @@ func TestConformanceOutcomeRowsOnlyForWrites(t *testing.T) {
 	})
 }
 
-// A statement an interceptor refuses has no count for the interceptors before
-// it.
+// A refused statement has no count.
 func TestConformanceOutcomeRowsOfARefusedStatement(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		first := &counts{}

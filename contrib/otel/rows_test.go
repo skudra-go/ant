@@ -14,8 +14,8 @@ import (
 	"github.com/skudra-go/ant/dialect/sqlite"
 )
 
-// threeRows is a database/sql driver whose every write affects three rows and
-// whose every query returns three rows.
+// threeRows is a database/sql driver where every statement affects or returns
+// three rows.
 type threeRows struct{}
 
 func (threeRows) Open(string) (driver.Conn, error) { return threeRowsConn{}, nil }
@@ -63,8 +63,7 @@ func (r *threeRowsRows) Next(dest []driver.Value) error {
 
 func init() { sql.Register("otel-three-rows", threeRows{}) }
 
-// A SELECT's span carries the rows it returned; a write's span carries no count,
-// because OpenTelemetry has no attribute for affected rows.
+// Only a SELECT's span carries db.response.returned_rows.
 func TestReturnedRows(t *testing.T) {
 	ctx := t.Context()
 	recorder := tracetest.NewSpanRecorder()

@@ -170,9 +170,7 @@ func (t *Tracer) Before(ctx context.Context, s *ant.Statement) (context.Context,
 	return context.WithValue(ctx, spanKey{}, span), nil
 }
 
-// After implements ant.Interceptor. A SELECT with a row count sets
-// db.response.returned_rows to the rows the caller read. Other statements set
-// no count, because OpenTelemetry has no attribute for affected rows.
+// After implements ant.Interceptor.
 func (t *Tracer) After(ctx context.Context, s *ant.Statement, o ant.Outcome) {
 	span, ok := ctx.Value(spanKey{}).(trace.Span)
 	if !ok {

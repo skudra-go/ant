@@ -52,19 +52,10 @@ type Outcome struct {
 	counted  bool
 }
 
-// Rows returns the number of rows the statement affected, or the rows the
-// caller read from it, and false when the statement has no count. An INSERT,
-// UPDATE, DELETE or MERGE run with ExecContext counts what the driver reports
-// as affected; a statement run with QueryContext counts the rows Next
-// returned, including the rows written by an INSERT with RETURNING or OUTPUT.
-// Other statements run with ExecContext, such as DDL, transaction controls, a
-// statement an interceptor refused, and a statement the database refused have
-// no count.
+// Rows returns the rows an INSERT, UPDATE, DELETE or MERGE affected, or the
+// rows the caller read from a query, and false for any other statement.
 func (o Outcome) Rows() (int64, bool) { return o.rows, o.counted }
 
-// writes are the operations whose affected rows ExecContext reports. Other
-// statements have no count: SQLite repeats the count of its last write after
-// DDL, and PostgreSQL counts a SELECT run with ExecContext.
 var writes = map[string]bool{
 	"insert": true,
 	"update": true,

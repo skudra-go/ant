@@ -16,8 +16,7 @@ type Statement = exec.Statement
 
 // Outcome is what happened to a statement. For a query, Duration runs until the
 // database answers; the final After is delivered when the rows close, and Err
-// includes an error found while reading them. Rows returns the rows the
-// statement affected or the caller read.
+// includes an error found while reading them.
 type Outcome = exec.Outcome
 
 // Interceptor observes every statement a context runs, for logging, metrics,

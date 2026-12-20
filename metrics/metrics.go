@@ -91,15 +91,9 @@ func (m *Metrics) Before(ctx context.Context, _ *ant.Statement) (context.Context
 // number of series small.
 func kind(text string) string { return strings.ToUpper(Operation(text)) }
 
-// Operation returns the lowercase operation a statement performs: select,
-// insert, update, delete, merge, begin, commit, explain, truncate, savepoint,
-// rollback, release or save. It reads the statement's first word, after any
-// whitespace, comments and opening parentheses. A WITH statement is named
+// Operation returns the lowercase operation a statement performs, such as
+// select or insert, or query when it cannot tell. A WITH statement is named
 // after the statement its common table expressions feed.
-//
-// Any other statement, and any statement Operation cannot read with certainty,
-// is reported as query. The result therefore has a small, fixed set of values,
-// which suits metric labels and span names.
 func Operation(text string) string { return exec.Operation(text) }
 
 // After implements ant.Interceptor.

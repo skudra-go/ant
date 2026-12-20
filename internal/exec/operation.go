@@ -2,8 +2,6 @@ package exec
 
 import "strings"
 
-// knownOperations are the operations ant generates. Every other statement is
-// reported as query, which bounds the number of metric series and span names.
 var knownOperations = map[string]bool{
 	"select":    true,
 	"insert":    true,
@@ -20,15 +18,7 @@ var knownOperations = map[string]bool{
 	"save":      true,
 }
 
-// Operation returns the lowercase operation a statement performs: select,
-// insert, update, delete, merge, begin, commit, explain, truncate, savepoint,
-// rollback, release or save. It reads the statement's first word, after any
-// whitespace, comments and opening parentheses. A WITH statement is named after the statement its common table
-// expressions feed.
-//
-// Any other statement, and any statement Operation cannot read with certainty,
-// is reported as query. The result therefore has a small, fixed set of values,
-// which suits metric labels and span names.
+// Operation implements metrics.Operation.
 func Operation(text string) string {
 	word, next := cutWord(text, skipLeading(text, 0))
 	if word == "with" {

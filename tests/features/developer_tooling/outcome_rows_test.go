@@ -9,8 +9,7 @@ import (
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
-// Outcome.Rows tells an interceptor how many rows a statement changed or the
-// caller read, and says when a statement has no count, such as BEGIN.
+// Outcome.Rows tells an interceptor how many rows a statement changed or read.
 func TestOutcomeRows(t *testing.T) {
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		ctx := t.Context()
