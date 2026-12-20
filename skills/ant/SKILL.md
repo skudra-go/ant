@@ -651,7 +651,8 @@ func TestSignup(t *testing.T) {
 
 Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
 join of several one-to-many relations: load relations with `Include`, or pass
-`anttest.NoDiagnostics()` for a test that reads row by row on purpose.
+`anttest.NoDiagnostics()` for a test that reads row by row on purpose. Each
+`ant.Session` counts by itself, so a test may send many requests.
 
 `anttest.NewFactory` builds valid entities, and `q.ToSQL()` returns a query's SQL
 without a database.
