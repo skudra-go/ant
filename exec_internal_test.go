@@ -107,6 +107,24 @@ func TestTableOf(t *testing.T) {
 			},
 			nil,
 		},
+		{
+			"exists over a join of a derived table",
+			&qb.Select{
+				Columns: []qb.Selected{{
+					Value: qb.Exists{
+						Select: &qb.Select{
+							From: qb.Source{
+								Sub: &qb.Select{
+									From: qb.Source{Table: users},
+								},
+							},
+							Joins: []qb.Join{{Source: posts}},
+						},
+					},
+				}},
+			},
+			nil,
+		},
 	}
 
 	for _, c := range cases {
