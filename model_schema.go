@@ -771,6 +771,31 @@ func cascades(a meta.Action) bool {
 	return a == Cascade || a == SetNull
 }
 
+// shareTable reports whether two models are of one table, as a model and itself
+// are, and the kinds that share a table.
+func shareTable(a, b *meta.Model) bool {
+	return a.Table.Schema == b.Table.Schema && a.Table.Name == b.Table.Name
+}
+
+// selfAction refuses a key from t to itself that writes the rows it refers from,
+// on SQL Server, which fails its CREATE TABLE with error 1785 (#465).
+func (b *schemaBuilder) selfAction(
+	t *schema.Table,
+	onDelete, onUpdate meta.Action,
+	columns ...string,
+) error {
+	if b.d.Name != "sqlserver" || !cascades(onDelete) && !cascades(onUpdate) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s.%s refers to its own table with an ON DELETE or ON UPDATE action of CASCADE or SET NULL, which SQL Server refuses: use NoAction, and clear the children in code or with a trigger",
+		ErrBadSchema,
+		t.Name,
+		strings.Join(columns, ", "),
+	)
+}
+
 func actionSQL(a meta.Action) string {
 	switch a {
 	case Cascade:
@@ -939,16 +964,10 @@ func (b *schemaBuilder) foreignKeys() error {
 			)
 		}
 
-		// SQL Server refuses a cascading or NULL-setting key that can reach its own
-		// table, which a key from a table to itself always can (#465).
-		if b.d.Name == "sqlserver" && key.child == key.parent &&
-			(cascades(key.onDelete) || cascades(key.onUpdate)) {
-			return fmt.Errorf(
-				"%w: %s.%s refers to its own table with an ON DELETE or ON UPDATE action of CASCADE or SET NULL, which SQL Server refuses: use NoAction, and clear the children in code or with a trigger",
-				ErrBadSchema,
-				t.Name,
-				column.Name,
-			)
+		if shareTable(key.child, key.parent) {
+			if err := b.selfAction(t, key.onDelete, key.onUpdate, column.Name); err != nil {
+				return err
+			}
 		}
 
 		typeAsTarget(column, key.column, key.ref, parent)
@@ -1011,6 +1030,12 @@ func (b *schemaBuilder) constraints(models []*meta.Model) error {
 
 				if column := t.Column(columns[i]); column != nil {
 					typeAsTarget(column, key.Columns[i], key.Refs[i], b.owner[key.Target])
+				}
+			}
+
+			if shareTable(key.Target, m) {
+				if err := b.selfAction(t, key.OnDelete, key.OnUpdate, columns...); err != nil {
+					return err
 				}
 			}
 
@@ -1213,6 +1238,15 @@ func (b *schemaBuilder) pivot(m *meta.Model, r *meta.Relation, link meta.Link) e
 
 	if m.Unmanaged || link.Target.Unmanaged || b.owner[m] == nil || b.owner[link.Target] == nil {
 		return nil
+	}
+
+	if b.d.Name == "sqlserver" && shareTable(m, link.Target) {
+		return fmt.Errorf(
+			"%w: %s joins %s to itself, so deleting one row would cascade to it along both keys, which SQL Server refuses: make the join table a model of its own, with OnDelete(ant.NoAction) on at least one key",
+			ErrBadSchema,
+			ref.Name,
+			m.Table.Name,
+		)
 	}
 
 	t := &schema.Table{Schema: ref.Schema, Name: ref.Name}
