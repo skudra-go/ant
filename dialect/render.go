@@ -290,6 +290,10 @@ func boundValue(s *Syntax, v any) any {
 		return v
 	}
 
+	if s.TypedBytes {
+		v = typedBytes(v)
+	}
+
 	v = addressed(unnameSlice(v))
 
 	if s.UTCTimes {
@@ -1945,7 +1949,11 @@ func (r *renderer) escape(c rune) {
 func (r *renderer) cond(c qb.Cond) {
 	switch c := c.(type) {
 	case qb.Compare:
-		if bind := r.jsonOperand(c.Left); bind != nil {
+		// LIKE reads a JSON column as text, and its pattern is no document.
+		_, column := c.Left.(qb.Column)
+		like := c.Op == qb.OpLike || c.Op == qb.OpILike
+
+		if bind := r.jsonOperand(c.Left); bind != nil && !(column && like) {
 			c.Right = bind(c.Right)
 		}
 

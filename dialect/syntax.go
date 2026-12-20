@@ -242,6 +242,13 @@ type Syntax struct {
 	// (-5 becomes 251) even though ant maps int8 to a signed smallint column.
 	// int16 and wider encode with a signed width and are unaffected.
 	BindInt8AsInt64 bool
+	// TypedBytes binds a value whose Go type is bytes as what its column holds.
+	// go-mssqldb sends bytes as varbinary and a NULL of no type as nvarchar, and
+	// SQL Server reads varbinary put in an nvarchar column as UTF-16, so a
+	// json.RawMessage came back as other characters, and refuses nvarchar in a
+	// varbinary column, NULL or not (error 257). So text goes as a string, and a
+	// NULL for a binary column as a binary one.
+	TypedBytes bool
 }
 
 // Lacks reports whether the database is missing f.

@@ -26,6 +26,10 @@ type Column struct {
 	Table *TableRef
 	Alias string
 	Name  string
+	// JSON says the column holds JSON where the database has a type for it.
+	// MySQL compares such a column with text as if the text were a JSON string,
+	// so the renderer casts what it is compared with.
+	JSON bool
 }
 
 // Param is a bound value. A statement can hold a *Param in place of a Param,
