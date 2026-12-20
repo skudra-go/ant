@@ -94,6 +94,19 @@ func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
 // the pool resets it.
 func (parts) SessionReset(d *schema.Dialect) string { return "" }
 
+// LockTimeout sets LOCK_TIMEOUT, which is the session's and outlives a
+// transaction. It goes back to the server's default, which is no limit.
+func (parts) LockTimeout(
+	d *schema.Dialect,
+	timeout time.Duration,
+	inTx bool,
+) (set, restore string) {
+	return fmt.Sprintf(
+		"SET LOCK_TIMEOUT %d",
+		max(timeout.Milliseconds(), 1),
+	), "SET LOCK_TIMEOUT -1"
+}
+
 // Database returns the database the connection uses.
 func (parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name string

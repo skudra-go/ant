@@ -615,6 +615,12 @@ and pgx they also show the server address. `up --dry-run` keeps its existing
 output. Call `migrate.Up(ctx, db, config)` at startup to use the application's
 existing connection.
 
+`up` gives up on a lock after 5 seconds in a transaction, and the migration rolls back:
+run it again, or pass `--lock-timeout 1m` (`0` for no limit). `diff` writes an index with
+`.Concurrently()` in a second file, and a new enum value the same change uses in a first
+one, so review every file it lists. A nullable column that becomes required needs a
+`.Default(...)` for its NULL rows, or the migration fails on them.
+
 After changing a model, run `diff` and show the user the SQL; don't hand-write the
 migration it would generate. `db.EnsureCreated(ctx)` creates tables straight from the
 structs, for experiments and tests only.

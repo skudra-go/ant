@@ -59,6 +59,7 @@ type engine struct {
 	bind       func(tx *sql.Tx) (any, error)
 	plain      any
 	seeders    []seeder
+	clock      clock
 	output     sync.Mutex // the lock timer can print alongside the main path
 }
 
@@ -439,6 +440,8 @@ func (e *engine) up(ctx context.Context, to string) error {
 			return err
 		}
 
+		e.clock.after(rows)
+
 		entries := e.entries(c, rows)
 		if err := e.validate(entries, rows); err != nil {
 			return err
@@ -513,7 +516,7 @@ func (e *engine) absorb(ctx context.Context, conn *sql.Conn, m Migration) error 
 		Key:       m.key(),
 		Name:      m.Name,
 		Checksum:  m.Checksum(),
-		AppliedAt: time.Now(),
+		AppliedAt: e.clock.next(),
 		Success:   true,
 	})
 }
@@ -567,23 +570,33 @@ func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err er
 	}
 
 	started := time.Now()
+
 	r := record{
 		Kind:      m.Kind,
 		Key:       m.key(),
 		Name:      m.Name,
 		Checksum:  m.Checksum(),
-		AppliedAt: started,
+		AppliedAt: e.clock.next(),
 		Success:   true,
 	}
 
+	release, err := e.limitLocks(ctx, conn, plain)
+	if err != nil {
+		return err
+	}
+
 	if plain {
-		err = e.applyPlain(ctx, conn, m, &r, check)
+		err = e.applyPlain(ctx, conn, m, &r, started, check)
 	} else {
-		err = e.applyInTx(ctx, conn, m, &r, check)
+		err = e.applyInTx(ctx, conn, m, &r, started, check)
+	}
+
+	if restored := release(); err == nil {
+		err = restored
 	}
 
 	if err != nil {
-		return err
+		return e.lockAdvice(err, !plain)
 	}
 
 	e.say("Applied %s (%s)", m.ID(), r.Duration.Round(time.Millisecond))
@@ -611,6 +624,7 @@ func (e *engine) applyInTx(
 	conn *sql.Conn,
 	m Migration,
 	r *record,
+	started time.Time,
 	check func(context.Context, schema.Querier) error,
 ) error {
 	tx, err := conn.BeginTx(ctx, nil)
@@ -618,6 +632,12 @@ func (e *engine) applyInTx(
 		return err
 	}
 	defer tx.Rollback()
+
+	if set, _ := e.lockTimeout(true); set != "" {
+		if _, err := tx.ExecContext(ctx, set); err != nil {
+			return fmt.Errorf("ant: set the lock timeout: %w", err)
+		}
+	}
 
 	if err := e.ran(ctx, tx, m); err != nil {
 		return e.explain(m, err, "failed and was rolled back")
@@ -631,7 +651,7 @@ func (e *engine) applyInTx(
 		return err
 	}
 
-	r.Duration = time.Since(r.AppliedAt)
+	r.Duration = time.Since(started)
 
 	if err := e.history.write(ctx, tx, *r); err != nil {
 		return fmt.Errorf("ant: record %s: %w", m.ID(), err)
@@ -654,12 +674,13 @@ func (e *engine) applyPlain(
 	conn *sql.Conn,
 	m Migration,
 	r *record,
+	started time.Time,
 	check func(context.Context, schema.Querier) error,
 ) error {
-	started := *r
-	started.Success, started.Error = false, unfinished
+	running := *r
+	running.Success, running.Error = false, unfinished
 
-	if err := e.history.writeAlone(ctx, conn, started); err != nil {
+	if err := e.history.writeAlone(ctx, conn, running); err != nil {
 		return fmt.Errorf("ant: record %s: %w", m.ID(), err)
 	}
 
@@ -685,7 +706,7 @@ func (e *engine) applyPlain(
 		)
 	}
 
-	r.Duration = time.Since(r.AppliedAt)
+	r.Duration = time.Since(started)
 	// The context may be why it failed, and these must still run.
 	calm := context.WithoutCancel(ctx)
 	if err := e.resetSession(calm, conn); err != nil {

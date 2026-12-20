@@ -860,6 +860,7 @@ metrics: type Option
 metrics: type Sample
 migrate: const Absorbed
 migrate: const Changed
+migrate: const DefaultLockTimeout
 migrate: const Done
 migrate: const Failed
 migrate: const Late
@@ -1054,6 +1055,7 @@ schema: func (c Repartition) String() string
 schema: func (c Repartition) Warning() string
 schema: func (c SetColumnComment) String() string
 schema: func (c SetTableComment) String() string
+schema: func (d *Dialect) FillNull(table Ref, column, value string) string
 schema: func (d *Dialect) List(names []string) string
 schema: func (d *Dialect) Literal(value any) string
 schema: func (d *Dialect) MaxIdentifier() int
@@ -1061,12 +1063,14 @@ schema: func (d *Dialect) Need(what string, parts ...Part) error
 schema: func (d *Dialect) Quote(name string) string
 schema: func (d *Dialect) Statements(c Change) ([]string, error)
 schema: func (d *Dialect) Table(ref Ref) string
+schema: func (d *Dialect) Warning(c Change) string
 schema: func (h Hint) Change() Change
 schema: func (h Hint) Flag() string
 schema: func (h Hint) String() string
 schema: func (p *Plan) Empty() bool
 schema: func (p *Plan) From() *Schema
 schema: func (p *Plan) Online() bool
+schema: func (p *Plan) Split(d *Dialect) ([]*Plan, error)
 schema: func (p *Plan) To() *Schema
 schema: func (p *Plan) Warnings() []string
 schema: func (r Ref) String() string
@@ -1135,6 +1139,8 @@ schema: type Index
 schema: type IndexPart
 schema: type Inspector
 schema: type Key
+schema: type LockTimeouter
+schema: type LockWarner
 schema: type MoveTable
 schema: type Names
 schema: type Online

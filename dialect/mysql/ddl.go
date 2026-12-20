@@ -294,7 +294,28 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 	case schema.RenameColumn:
 		return alter(c.Table, "RENAME COLUMN "+d.Quote(c.From)+" TO "+d.Quote(c.To)), nil
 	case schema.AlterColumn:
-		return alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To)), nil
+		modify := alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To))
+
+		if c.Fill == "" {
+			return modify, nil
+		}
+
+		fill := d.FillNull(c.Table, c.To.Name, defaultValue(c.To.Type, c.Fill))
+
+		if c.From.Type == c.To.Type && c.From.Generated == "" {
+			return append([]string{fill}, modify...), nil
+		}
+
+		// The default is of the new type, and a generated column takes no
+		// value, so the column changes first and refuses NULL last.
+		open := *c.To
+		open.Nullable = true
+
+		return slices.Concat(
+			alter(c.Table, "MODIFY COLUMN "+p.column(d, &open)),
+			[]string{fill},
+			modify,
+		), nil
 	case modifyColumn:
 		return alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To)), nil
 	case schema.AddPrimaryKey:
