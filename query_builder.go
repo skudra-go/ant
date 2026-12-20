@@ -449,12 +449,13 @@ func (b *builder) filters(s source) []qb.Cond {
 func modelFilters(s source, ignored []string) []qb.Cond {
 	var out []qb.Cond
 
-	for _, f := range s.model.Filters {
+	for i, f := range s.model.Filters {
 		if slices.Contains(ignored, f.Name) {
 			continue
 		}
 
 		out = append(out, qb.Lazy{
+			Key: &s.model.Filters[i],
 			Build: func(ctx context.Context) (qb.Cond, error) {
 				c, err := f.Build(ctx)
 				if err != nil || c == nil || s.alias == "" {

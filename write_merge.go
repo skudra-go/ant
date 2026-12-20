@@ -222,8 +222,8 @@ func filteredMatches(model *meta.Model, actions []qb.MergeAction, now time.Time)
 
 		a.If = slices.Clip(a.If)
 
-		for _, f := range model.Filters {
-			a.If = append(a.If, qb.Lazy{Build: f.Build})
+		for at, f := range model.Filters {
+			a.If = append(a.If, qb.Lazy{Build: f.Build, Key: &model.Filters[at]})
 		}
 
 		if soft := model.SoftDelete; soft != nil && a.Delete {

@@ -112,6 +112,10 @@ type renderer struct {
 	replay    []built
 	recording bool
 
+	// applying holds the keys of the Lazy conditions being written, which those
+	// inside them may not start again.
+	applying []any
+
 	// grouped holds, while the select list, GROUP BY, HAVING and ORDER BY of a
 	// SELECT grouped by an expression are written, what makes each copy of that
 	// expression the same one to the database.
@@ -2025,6 +2029,18 @@ func (r *renderer) cond(c qb.Cond) {
 		r.fragment(c)
 		r.write(")")
 	case qb.Lazy:
+		if c.Key != nil {
+			if slices.Contains(r.applying, c.Key) {
+				r.write("1 = 1")
+
+				return
+			}
+
+			r.applying = append(r.applying, c.Key)
+
+			defer func() { r.applying = r.applying[:len(r.applying)-1] }()
+		}
+
 		built, err := r.build(c)
 
 		switch {
