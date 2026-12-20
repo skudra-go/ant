@@ -135,12 +135,18 @@ func TestGlobalFilters(t *testing.T) {
 		})
 
 		t.Run("bulk writes are filtered", func(t *testing.T) {
-			n, err := db.Docs.Unfiltered().Update(one, ant.Set(&Docs.Title, "ONE"))
+			n, err := db.Docs.AllRows().Update(one, ant.Set(&Docs.Title, "ONE"))
 			require.NoError(t, err)
 			require.EqualValues(t, 1, n)
 			n, err = db.Docs.Where(ant.Eq(&Docs.Title, "two")).Delete(one)
 			require.NoError(t, err)
 			require.Zero(t, n)
+		})
+
+		t.Run("Unfiltered is the old name of AllRows, and lifts no filter", func(t *testing.T) {
+			n, err := oldAllRows(db).Count(one)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
 		})
 
 		t.Run("a filter's error stops the query", func(t *testing.T) {
@@ -162,6 +168,11 @@ func TestGlobalFilters(t *testing.T) {
 		})
 	})
 }
+
+// oldAllRows starts a query by the old name of AllRows, on a table and a query.
+//
+// Deprecated: it calls what is deprecated, to hold that it still works.
+func oldAllRows(db *DocsDB) *ant.Query[Doc] { return db.Docs.Unfiltered().Unfiltered() }
 
 // A scope is a named, reusable piece of a query.
 func Adults(q *ant.Query[fixture.User]) *ant.Query[fixture.User] {

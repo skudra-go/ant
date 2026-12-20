@@ -474,8 +474,10 @@ func Count() Expr[int64] {
 	return Expr[int64]{node: qb.Func{Name: "COUNT", Args: []qb.Expr{qb.Star{}}}}
 }
 
-// CountOf counts rows where field is not NULL.
-func CountOf[V any](field *V) Expr[int64] { return function[int64]("COUNT", false, Col(field)) }
+// CountNonNull counts rows where field is not NULL. CountOf runs it over a query.
+func CountNonNull[V any](field *V) Expr[int64] {
+	return function[int64]("COUNT", false, Col(field))
+}
 
 // CountDistinct counts the different non-NULL values of field.
 func CountDistinct[V any](

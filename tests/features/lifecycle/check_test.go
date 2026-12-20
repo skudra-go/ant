@@ -76,7 +76,7 @@ func TestCheckNamesEveryFailingRow(t *testing.T) {
 ant: SignupKey.email: must be an email address`)
 
 		// Nothing was written, so fixing the rows makes the check pass.
-		_, err = db.SignupKeys.Unfiltered().Update(
+		_, err = db.SignupKeys.AllRows().Update(
 			ant.WithoutHooks(ctx),
 			ant.Set(&SignupKeys.Full, "Someone"),
 			ant.Set(&SignupKeys.Mail, "s@example.com"),

@@ -388,8 +388,14 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 // Where starts a query with conditions.
 func (t *Table[T]) Where(c ...Cond) *Query[T] { return t.query().Where(c...) }
 
-// Unfiltered starts a query whose Update or Delete affects every row.
-func (t *Table[T]) Unfiltered() *Query[T] { return t.query().Unfiltered() }
+// AllRows starts a query whose Update or Delete affects every row the model's
+// filters let it see.
+func (t *Table[T]) AllRows() *Query[T] { return t.query().AllRows() }
+
+// Unfiltered is AllRows. It never lifted the model's filters.
+//
+// Deprecated: Use AllRows, or IgnoreFilters to lift the model's filters.
+func (t *Table[T]) Unfiltered() *Query[T] { return t.query().AllRows() }
 
 // OrderBy starts a query ordered by field, ascending.
 func (t *Table[T]) OrderBy[V any](field *V) *Query[T] { return t.query().OrderBy(field) }

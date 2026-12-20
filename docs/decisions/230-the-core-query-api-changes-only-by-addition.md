@@ -2,11 +2,11 @@
 id: 230
 title: "The core query API changes only by addition"
 area: queries
-status: active
+status: amended
 tags: [api, compatibility, stability, deprecated, semver, api.txt]
 issues: []
 related: []
-changed_by: []
+changed_by: [242]
 code: [docs/api.txt]
 tests: [tests/api/core_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/api/core_test.go]
 # 230. The core query API changes only by addition
 
 **In short:** From v0.9.0 on, the 93 declarations in `tests/api/testdata/core.txt` (the core query API) are never removed or changed in a 0.x or 1.x release. They only gain additions, and a test fails when a line goes.
+
+> **Amended.** Decision 242 completes the list before v0.9.0, to 134 declarations, with the types, constructors, errors and struct fields the first ones need.
 
 ## Decision
 
