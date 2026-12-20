@@ -1,4 +1,4 @@
-package example // want package:"models .*User=users Post=posts .*"
+package example
 
 import (
 	"context"
@@ -97,7 +97,7 @@ func (Branchy) Configure(b *ant.ModelBuilder[Branchy]) {
 }
 
 // Helped has its key set by a function given the builder.
-type Helped struct { // want Helped:"key " Helped:"table unknown"
+type Helped struct { // want Helped:"key "
 	ID   int64
 	Code string
 }
@@ -141,7 +141,7 @@ func (Early) Configure(b *ant.ModelBuilder[Early]) {
 }
 
 // Jumpy may jump past its key.
-type Jumpy struct { // want Jumpy:"key " Jumpy:"table unknown"
+type Jumpy struct { // want Jumpy:"key "
 	ID   int64
 	Code string
 }
@@ -169,7 +169,7 @@ func (Expressed) Configure(b *ant.ModelBuilder[Expressed]) {
 }
 
 // Aliased hands its builder on under another name.
-type Aliased struct { // want Aliased:"key " Aliased:"table unknown"
+type Aliased struct { // want Aliased:"key "
 	ID   int64
 	Code string
 }
@@ -182,7 +182,7 @@ func (Aliased) Configure(b *ant.ModelBuilder[Aliased]) {
 func keyOnAliased(b *ant.ModelBuilder[Aliased]) { b.Key(&Al.Code) }
 
 // Captured takes its key setter as a method value, which could run anywhere.
-type Captured struct { // want Captured:"key " Captured:"table unknown"
+type Captured struct { // want Captured:"key "
 	ID   int64
 	Code string
 }

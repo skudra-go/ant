@@ -661,9 +661,8 @@ without a database.
 - Code inside `db.Tx` uses `tx`.
 - Names you weren't sure of were checked with `go doc` or the docs.
 - If the project uses antvet, run it: `go vet -vettool=$(which antvet) ./...`. It
-  catches wrong-model and non-probe pointers, wrong key types, changes saved
-  through a context that did not load them, and columns of a raw PostgreSQL
-  `SELECT` in `ant.Raw` that no model maps. Add it to a module with
+  catches wrong-model and non-probe pointers, wrong key types, and changes
+  saved through a context that did not load them. Add it to a module with
   `go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`
   and run `go vet -vettool="$(go tool -n antvet)" ./...` (Go 1.24+), or install
   it with
