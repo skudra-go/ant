@@ -490,6 +490,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Data migrations in Go: `migrate.Register(version, fn)`
 - [x] Export generated SQL for use with other tools: `migrate script --plain`
 - [x] Rename without losing data: `diff --rename users.name=title`, an enum value too (`status.banned=blocked`), or a prompt in a terminal
+- [x] Remove or reorder the values of a PostgreSQL enum, by making its type again
 - [x] Fill existing rows when adding a `NOT NULL` column, or making one `NOT NULL` with a default
 - [x] Start from an existing database: `migrate adopt`, `migrate baseline`
 - [x] Accept the models with no migration: `migrate snapshot`

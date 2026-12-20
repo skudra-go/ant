@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -532,7 +533,8 @@ func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err er
 		statements = e.d.Runner.Split(e.d, m.SQL)
 		if len(statements) == 0 {
 			return fmt.Errorf(
-				"%w: %s has no statements. Write it, or delete the file",
+				"%w: %s has no statements. Write them, or put SELECT 1; in it if there is nothing to run. "+
+					"To delete the file, put back the snapshot it replaced too, from git",
 				ErrBadMigration,
 				m.ID(),
 			)
@@ -723,15 +725,15 @@ func (e *engine) applyPlain(
 	return e.history.writeAlone(calm, conn, *r)
 }
 
-// statements runs a file's statements one at a time on conn, with no
+// statements runs a file's statements one at a time on x, a connection or a
 // transaction, and names the one that fails.
-func (e *engine) statements(ctx context.Context, conn *sql.Conn, m Migration) error {
+func (e *engine) statements(ctx context.Context, x execer, m Migration) error {
 	split := e.d.Runner.Split(e.d, m.SQL)
 
 	lines, ok := splitWithLines(split, m.SQL)
 	if !ok {
 		for _, statement := range split {
-			if _, err := conn.ExecContext(ctx, statement); err != nil {
+			if _, err := x.ExecContext(ctx, statement); err != nil {
 				return fmt.Errorf("%w\n\nThe statement was:\n%s", err, statement)
 			}
 		}
@@ -740,7 +742,7 @@ func (e *engine) statements(ctx context.Context, conn *sql.Conn, m Migration) er
 	}
 
 	for _, s := range lines {
-		if _, err := conn.ExecContext(ctx, s.text); err != nil {
+		if _, err := x.ExecContext(ctx, s.text); err != nil {
 			return &statementError{
 				line:    s.line,
 				skipped: s.skipped,
@@ -764,11 +766,18 @@ func (e *engine) resetSession(ctx context.Context, x execer) error {
 	return err
 }
 
-func (e *engine) run(ctx context.Context, tx *sql.Tx, m Migration) error {
+// ran runs a migration inside tx, a file one statement at a time. PostgreSQL runs
+// a whole file as one string, but a failure then says nothing about which
+// statement it was unless the driver sends a position, which DDL and constraint
+// errors do not (#303). SQL Server cannot run a file with GO in it as one string
+// at all, as GO is no SQL (#565). It is one round trip per statement instead of
+// one per file, which a large data migration notices.
+//
+// A file that ends its own transaction never gets here: checkBody has refused it
+// before the transaction began.
+func (e *engine) ran(ctx context.Context, tx *sql.Tx, m Migration) error {
 	if m.run == nil {
-		_, err := tx.ExecContext(ctx, m.SQL)
-
-		return err
+		return e.statements(ctx, tx, m)
 	}
 
 	db, err := e.bind(tx)
@@ -777,39 +786,6 @@ func (e *engine) run(ctx context.Context, tx *sql.Tx, m Migration) error {
 	}
 
 	return m.run(ctx, db, tx)
-}
-
-// ran runs a file's statements one at a time inside tx. PostgreSQL runs a whole
-// file as one string, but a failure then says nothing about which statement it
-// was unless the driver sends a position, which DDL and constraint errors do not
-// (#303). Running them one by one, in the same transaction, lets the failing
-// statement and its line be named. It is one round trip per statement instead of
-// one per file, which a large data migration notices.
-//
-// A file that ends its own transaction never gets here: checkBody has refused it
-// before the transaction began.
-func (e *engine) ran(ctx context.Context, tx *sql.Tx, m Migration) error {
-	if m.run != nil || m.noTransaction {
-		return e.run(ctx, tx, m)
-	}
-
-	lines, ok := splitWithLines(e.d.Runner.Split(e.d, m.SQL), m.SQL)
-	if !ok || len(lines) == 0 {
-		return e.run(ctx, tx, m)
-	}
-
-	for _, s := range lines {
-		if _, err := tx.ExecContext(ctx, s.text); err != nil {
-			return &statementError{
-				line:    s.line,
-				skipped: s.skipped,
-				text:    s.text,
-				err:     err,
-			}
-		}
-	}
-
-	return nil
 }
 
 // statementError is a statement that failed, with where it starts in the file.
@@ -843,8 +819,8 @@ func (e *statementError) lineOf(offset int) int {
 // splitWithLines matches each statement Split returns back to the line it starts
 // on, by finding it in the script in order. Split keeps the comments before a
 // statement with it, so the line is the first that carries code, not the first
-// comment. A statement Split rebuilt so that it is not a substring of the script
-// leaves ok false, and the caller runs the file whole, as before.
+// comment. A statement Split rebuilt, so that it is not a substring of the
+// script, leaves ok false, and the statements run with no lines to name.
 func splitWithLines(statements []string, script string) ([]splitLine, bool) {
 	out := make([]splitLine, 0, len(statements))
 
@@ -873,7 +849,8 @@ func splitWithLines(statements []string, script string) ([]splitLine, bool) {
 // findStatement returns where the statement starts in script at or after from.
 //
 // A statement starts where the one before it ended: at the top of the file, or
-// after the semicolon that closed the previous statement. A match anywhere else,
+// after the semicolon, or the line of its client's own, that closed the previous
+// statement. A match anywhere else,
 // as inside a comment that quotes the statement, is another occurrence, and the
 // search moves past it rather than taking it, so a comment above cannot claim the
 // statement's line.
@@ -895,9 +872,14 @@ func findStatement(script, statement string, from int) (int, bool) {
 	return 0, false
 }
 
+// clientLine is a line that ends a statement and is not SQL: GO, which SQL
+// Server's tools read, with a count or a comment after it if any, and
+// DELIMITER, which MySQL's does.
+var clientLine = regexp.MustCompile(`(?i)^\s*(GO(\s+\d+)?\s*(--.*|/\*.*)?|DELIMITER\s+\S+)\s*$`)
+
 // beginsStatement reports whether i is where a statement starts: at the top of
-// the script, or after the semicolon that ended the one before, with only
-// whitespace or a comment between.
+// the script, or after the semicolon or the client's line that ended the one
+// before, with only whitespace between.
 func beginsStatement(script string, i int) bool {
 	if i == 0 {
 		return true
@@ -910,7 +892,12 @@ func beginsStatement(script string, i int) bool {
 		case ';':
 			return true
 		default:
-			return false
+			// The last line above that holds anything, if i is not on it.
+			end := j + strings.IndexByte(script[j:i]+"\n", '\n')
+
+			return end < i && clientLine.MatchString(
+				strings.TrimRight(script[strings.LastIndexByte(script[:j], '\n')+1:end], "\r"),
+			)
 		}
 	}
 

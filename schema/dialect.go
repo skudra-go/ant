@@ -134,7 +134,7 @@ type DDL interface {
 	Prepare(d *Dialect, p *Plan) ([]Change, error)
 	// Statements returns the SQL for one change, without terminators. A change
 	// the database cannot make is an error that says so, and one that is only a
-	// warning, such as ReorderEnum, has no statements.
+	// warning, such as Repartition, has no statements.
 	Statements(d *Dialect, c Change) ([]string, error)
 }
 

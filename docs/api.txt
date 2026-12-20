@@ -1039,6 +1039,8 @@ schema: func (c DropSequence) String() string
 schema: func (c DropTable) String() string
 schema: func (c DropTable) Warning() string
 schema: func (c MoveTable) String() string
+schema: func (c RebuildEnum) String() string
+schema: func (c RebuildEnum) Warning() string
 schema: func (c RebuildTable) Copied(d *Dialect) (columns, values []string)
 schema: func (c RebuildTable) String() string
 schema: func (c RebuildTable) Warning() string
@@ -1130,6 +1132,7 @@ schema: type DropSequence
 schema: type DropTable
 schema: type Enum
 schema: type EnumColumn
+schema: type EnumUse
 schema: type ExternalType
 schema: type Facets
 schema: type Failure
@@ -1149,6 +1152,7 @@ schema: type Partition
 schema: type Plan
 schema: type Provider
 schema: type Querier
+schema: type RebuildEnum
 schema: type RebuildTable
 schema: type Ref
 schema: type RemoveEnumValue

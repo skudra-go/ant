@@ -333,7 +333,7 @@ func Script(d *Dialect, p *Plan) (string, error) {
 		)
 
 		if hint.Enum != "" {
-			b.WriteString("-- replacing the added value below with:\n")
+			b.WriteString("-- replacing the rebuild of the enum below with:\n")
 		} else {
 			b.WriteString("-- replacing the drop and add below with:\n")
 		}

@@ -324,7 +324,8 @@ func (parts) Statements(d *schema.Dialect, change schema.Change) ([]string, erro
 		return nil, unsupported(
 			"partitions, so table " + c.Table.String() + " cannot be partitioned",
 		)
-	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.DropEnum:
+	case schema.CreateEnum, schema.AddEnumValue, schema.RenameEnumValue, schema.RebuildEnum,
+		schema.DropEnum:
 		return nil, unsupported("enum types: an enum is text with a CHECK")
 	case schema.CreateSequence, schema.AlterSequence, schema.DropSequence:
 		return nil, unsupported("sequences")
