@@ -19,6 +19,8 @@ import (
 	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
 
+// TestCancelledRollbackDoesNotShareAnotherTrackersClaim verifies that the
+// cancellation watcher cannot reuse another session's tracker claim (#580).
 func TestCancelledRollbackDoesNotShareAnotherTrackersClaim(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		db := fixture.OpenApp(t, target)
