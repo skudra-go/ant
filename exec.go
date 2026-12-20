@@ -92,7 +92,11 @@ func (s *state) withTable(ctx context.Context, table *qb.TableRef) context.Conte
 func tableOf(stmt qb.Statement) *qb.TableRef {
 	switch st := stmt.(type) {
 	case *qb.Select:
-		if len(st.With) > 0 || len(st.Joins) > 0 || len(st.Sets) > 0 {
+		combinesSources := len(st.With) > 0 ||
+			len(st.Joins) > 0 ||
+			len(st.Sets) > 0
+
+		if combinesSources {
 			return nil
 		}
 
@@ -100,20 +104,26 @@ func tableOf(stmt qb.Statement) *qb.TableRef {
 			return st.From.Table
 		}
 
-		if len(st.Columns) == 1 {
-			if exists, ok := st.Columns[0].Value.(qb.Exists); ok {
-				// Exists reads its rows from a derived table where Distinct
-				// or GroupBy decide the rows an Offset skips, so follow the
-				// subquery source to the table under it.
-				for inner := exists.Select; inner != nil; inner = inner.From.Sub {
-					if table := tableOf(inner); table != nil {
-						return table
-					}
+		if len(st.Columns) != 1 {
+			return nil
+		}
 
-					if len(inner.With) > 0 || len(inner.Joins) > 0 || len(inner.Sets) > 0 {
-						return nil
-					}
-				}
+		exists, ok := st.Columns[0].Value.(qb.Exists)
+		if !ok {
+			return nil
+		}
+
+		for subquery := exists.Select; subquery != nil; subquery = subquery.From.Sub {
+			if tableUnder := tableOf(subquery); tableUnder != nil {
+				return tableUnder
+			}
+
+			subqueryCombinesSources := len(subquery.With) > 0 ||
+				len(subquery.Joins) > 0 ||
+				len(subquery.Sets) > 0
+
+			if subqueryCombinesSources {
+				return nil
 			}
 		}
 
