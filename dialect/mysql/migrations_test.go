@@ -203,6 +203,25 @@ func TestCreateTable(t *testing.T) {
 	}
 }
 
+// Only a bare timestamp default takes the column's fractional precision (#566).
+func TestTimestampDefaultPrecision(t *testing.T) {
+	d := migrations(t, Dialect)
+	model := people()
+	model.Tables[0].Columns = append(
+		model.Tables[0].Columns,
+		&schema.Column{Name: "created", Type: "datetime(6)", Default: "CURRENT_TIMESTAMP"},
+		&schema.Column{Name: "recorded", Type: "timestamp(3)", Default: "current_timestamp"},
+		&schema.Column{Name: "sent", Type: "datetime", Default: "CURRENT_TIMESTAMP"},
+		&schema.Column{Name: "updated", Type: "datetime(4)", Default: "NOW"},
+	)
+
+	out := script(t, d, nil, model)
+	require.Contains(t, out, "`created` datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),")
+	require.Contains(t, out, "`recorded` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),")
+	require.Contains(t, out, "`sent` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,")
+	require.Contains(t, out, "`updated` datetime(4) NOT NULL DEFAULT CURRENT_TIMESTAMP(4),")
+}
+
 // A file with only rows to change keeps its transaction, as nothing in it
 // commits.
 func TestDataKeepsTransaction(t *testing.T) {
