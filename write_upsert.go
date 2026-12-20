@@ -453,8 +453,9 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// The hooks run in the write's transaction, the context's or the one ctx is
 	// bound to, and what they run with their ctx does too (#144). BeforeInsert
 	// runs in it as well, so what it writes is undone with the upsert. Outside a
-	// transaction, only an AfterInsert opens one: with Before hooks alone, one
-	// row opens none, as Insert does, and what BeforeInsert writes stands.
+	// transaction, only an AfterInsert or a read-back opens one: with Before hooks
+	// alone, one row opens none, as Insert does, and what BeforeInsert writes
+	// stands.
 	hooked := ctx.Value(skipHooks{}) == nil && hooksOf(model).writes()
 
 	n := &node{model: model, entity: unsafe.Pointer(e)}
@@ -464,10 +465,11 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// ErrNotFound, told apart from a hook's own ErrNotFound.
 	var checked, missed bool
 
-	// An AfterInsert error has to undo the write, which a transaction covers.
+	// An AfterInsert error has to undo the write, which a transaction covers, and
+	// so has an error of the SELECT that reads the row back (decision 252).
 	err = t.state.transactHooked(
 		ctx,
-		hooksOf(model).afterInsert,
+		hooksOf(model).afterInsert || !t.upsertReturns(),
 		hooked,
 		func(ctx context.Context, to exec.Executor) error {
 			if err := n.beforeInsert(ctx); err != nil {
@@ -617,6 +619,12 @@ func (t *Table[T]) guardSet(model *meta.Model, c *qb.Conflict) {
 	c.Where = nil
 }
 
+// upsertReturns reports whether an upsert returns the stored row itself, rather
+// than have a SELECT read it back.
+func (t *Table[T]) upsertReturns() bool {
+	return t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey
+}
+
 // upsertRows runs an upsert and returns the stored row, or ErrNotFound if it did
 // nothing. ON DUPLICATE KEY returns the old row even when it changed nothing, so
 // there, as with no RETURNING at all, the row count decides, and the row is read
@@ -630,7 +638,7 @@ func (t *Table[T]) upsertRows(
 	e unsafe.Pointer,
 	checked bool,
 ) (exec.Rows, error) {
-	if t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey {
+	if t.upsertReturns() {
 		stmt.Returning = storedColumns(model)
 
 		return t.state.queryOn(ctx, to, stmt)
