@@ -19,6 +19,8 @@ tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migration
 
 **Defaults.** A default in SQL Server is a constraint with a name, and a default made without one gets a name SQL Server makes up. A migration that changes a default finds it by its table and column in `sys.default_constraints` and drops it with dynamic SQL, then adds the new one with `ALTER TABLE ... ADD DEFAULT (x) FOR col`. Naming the defaults ant makes was rejected: a database made by hand, or by another tool, has system names, and its first migration would fail.
 
+**A default on a new nullable column** reaches the rows the table holds, as `ADD ... NULL DEFAULT (x) WITH VALUES`. Without it SQL Server leaves them NULL, where the other four databases fill them, so one model would give other data there. The migration property test (#613) found it.
+
 **A column's dependents.** SQL Server cannot change a column's type, nullability or collation while an index, key or check uses it (error 5074). `Prepare` drops them before the table's first such change and makes them again after its last: foreign keys in other tables that point at the column, the table's own foreign keys, indexes, uniques, checks that mention the column, and the primary key. Whatever the plan already drops or makes is left to it.
 
 **Identity.** SQL Server cannot add IDENTITY to a column, or take it away. Writing a copy into a new column was rejected, as it changes the column's position and every foreign key that points at it; a warning was rejected, as drift would then report the difference forever. The DDL refuses with `ErrUnsupported`, and the error says to make a new column, copy the values into it and drop the old one, by hand.

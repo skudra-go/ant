@@ -255,3 +255,52 @@ func TestGuarded(t *testing.T) {
 
 	require.Len(t, d.Runner.Split(d, text+";\nSELECT 1"), 2)
 }
+
+// The rows a table holds take the default of a column added to it, as they do on
+// the other databases, whether the column stays nullable or not.
+func TestAddedColumnFillsRowsWithItsDefault(t *testing.T) {
+	d := migrations(t)
+	users := schema.Ref{Name: "users"}
+
+	for name, c := range map[string]struct {
+		column schema.Column
+		owner  *schema.Ref
+		want   string
+	}{
+		"nullable": {
+			schema.Column{
+				Name:     "n",
+				Type:     "int",
+				Nullable: true,
+				Default:  "2",
+			},
+			nil,
+			"ALTER TABLE [users] ADD [n] int NULL DEFAULT (2) WITH VALUES",
+		},
+		"not null": {
+			schema.Column{Name: "n", Type: "int", Default: "2"},
+			nil,
+			"ALTER TABLE [users] ADD [n] int NOT NULL DEFAULT (2)",
+		},
+		"nullable with no default": {
+			schema.Column{Name: "n", Type: "int", Nullable: true},
+			nil,
+			"ALTER TABLE [users] ADD [n] int NULL",
+		},
+		"not null after its rows are filled": {
+			schema.Column{Name: "n", Type: "int", Default: "2"},
+			&schema.Ref{Name: "teams"},
+			"ALTER TABLE [users] ADD [n] int NULL DEFAULT (2) WITH VALUES",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := parts{}.addColumn(d, schema.AddColumn{
+				Table:      users,
+				Column:     &c.column,
+				References: c.owner,
+			})
+
+			require.Equal(t, c.want, got[0])
+		})
+	}
+}

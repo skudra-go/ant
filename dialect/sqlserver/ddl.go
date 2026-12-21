@@ -584,13 +584,13 @@ func (p parts) addColumn(d *schema.Dialect, c schema.AddColumn) []string {
 		open.Nullable = true
 
 		return []string{
-			add + column(d, &open),
+			add + addedColumn(d, &open),
 			"ALTER TABLE " + d.Table(c.Table) + " ALTER COLUMN " + definition(d, c.Column),
 		}
 	}
 
 	if c.Backfill == "" {
-		return []string{add + column(d, c.Column)}
+		return []string{add + addedColumn(d, c.Column)}
 	}
 
 	// The default fills existing rows, then goes, so the column ends up as the
@@ -624,7 +624,7 @@ func (p parts) alterColumn(d *schema.Dialect, c schema.AlterColumn) ([]string, e
 	case c.Replaces():
 		return []string{
 			"ALTER TABLE " + table + " DROP COLUMN " + d.Quote(c.From.Name),
-			"ALTER TABLE " + table + " ADD " + column(d, c.To),
+			"ALTER TABLE " + table + " ADD " + addedColumn(d, c.To),
 		}, nil
 	case c.From.Generated != "":
 		// A computed column becomes a plain one through a new column that takes
@@ -735,6 +735,19 @@ func column(d *schema.Dialect, c *schema.Column) string {
 	}
 
 	return b.String()
+}
+
+// addedColumn is column for one added to a table that may hold rows. SQL Server
+// leaves a nullable column NULL in them whatever its default, unless told to use
+// it, as every other database does.
+func addedColumn(d *schema.Dialect, c *schema.Column) string {
+	out := column(d, c)
+
+	if c.Nullable && c.Default != "" && c.Generated == "" && !c.Identity {
+		out += " WITH VALUES"
+	}
+
+	return out
 }
 
 // defaultValue writes a default in parentheses, and a bit's true or false as

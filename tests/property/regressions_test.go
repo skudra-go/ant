@@ -134,6 +134,18 @@ func TestMigrationRegressions(t *testing.T) {
 				{Op: migrateNow},
 			},
 		},
+		{
+			// SQL Server left the old rows NULL, where the others gave them the
+			// default.
+			"a nullable column with a default on a table with rows",
+			[]edit{
+				{Op: addTable},
+				{Op: migrateNow},
+				{Op: insert},
+				{Op: addColumn, B: kindFloat, C: 6},
+				{Op: migrateNow},
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) { migrateThrough(t, c.edits) })
 	}
