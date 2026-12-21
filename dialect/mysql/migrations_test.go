@@ -608,9 +608,13 @@ func TestKeyLengths(t *testing.T) {
 		mariadb string
 	}{
 		"an index on text": {
-			schema:  withKey("text", "", nil, index("slug")),
+			schema: withKey("text", "", nil, index("slug")),
+			mysql:  "only a prefix of a text column",
+		},
+		"an index on text and another column": {
+			schema:  withKey("text", "", nil, index("slug", "place")),
 			mysql:   "only a prefix of a text column",
-			mariadb: "only a prefix of a text column",
+			mariadb: "at most 3072 bytes",
 		},
 		"a unique text": {
 			schema: withKey("longtext", "", unique("slug"), nil),

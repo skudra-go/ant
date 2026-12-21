@@ -3,6 +3,7 @@ package migrations
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
@@ -308,6 +309,20 @@ func TestMySQLRefusesTheKeysTheServerDoes(t *testing.T) {
 					Parts: []schema.IndexPart{{Column: "c"}, {Column: "e"}},
 				}},
 			},
+			"an index on text and a varchar": {
+				Columns: []*schema.Column{
+					{Name: "c", Type: "text"},
+					{Name: "e", Type: "varchar(10)"},
+				},
+				Indexes: []*schema.Index{{
+					Name:  "k",
+					Parts: []schema.IndexPart{{Column: "c"}, {Column: "e"}},
+				}},
+			},
+			"a primary key on varchar(1000)": {
+				Columns:    []*schema.Column{{Name: "c", Type: "varchar(1000)"}},
+				PrimaryKey: &schema.Key{Name: "k", Columns: []string{"c"}},
+			},
 			"an index on varchar(768)": {
 				Columns: []*schema.Column{{Name: "c", Type: "varchar(768)"}},
 				Indexes: []*schema.Index{{Name: "k", Parts: []schema.IndexPart{{Column: "c"}}}},
@@ -336,7 +351,7 @@ func TestMySQLRefusesTheKeysTheServerDoes(t *testing.T) {
 
 			p.sql("DROP TABLE IF EXISTS keyed")
 
-			require.Equal(
+			assert.Equal(
 				t,
 				failed != nil,
 				refused != nil,

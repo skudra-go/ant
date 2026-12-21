@@ -27,8 +27,8 @@ const (
 // 1071). DDL here runs outside a transaction, so up failed after it had made the
 // table, and left it without the key (#476).
 //
-// MariaDB keeps a unique key of any length as a hash, and cuts a plain index to
-// the length it can keep.
+// MariaDB keeps a unique key of any length as a hash, and cuts a column of a plain
+// index, a text one too, to the length it can keep.
 func (p parts) keyLengths(changes []schema.Change, to *schema.Schema) error {
 	var problems []error
 
@@ -126,6 +126,10 @@ func (p parts) keyLength(
 		}
 
 		size, whole := keyBytes(c)
+		if !whole && p.maria && kind == plainKey {
+			size, whole = maxKeyBytes, true
+		}
+
 		if !whole {
 			return fmt.Errorf(
 				"%w: %s keeps only a prefix of a %s column in a key, so %s cannot be on %s.%s: "+
