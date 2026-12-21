@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant/migrate"
-	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
 // locking are the databases where a session that only read a table keeps others
@@ -41,10 +40,6 @@ func (p *project) hold() func() {
 // A change that waits for a lock keeps every later query of the table waiting
 // behind it, so up gives up, and says what to change (#184).
 func TestLockTimeout(t *testing.T) {
-	// It holds a transaction open, which a CREATE INDEX CONCURRENTLY in any other
-	// test would wait behind.
-	fixture.Serial(t)
-
 	eachOf(t, locking, func(t *testing.T, p *project) {
 		p.config.HistoryTable = "timeout_history"
 		p.write("versions/0001_items.up.sql", "CREATE TABLE items (id int);")
@@ -72,10 +67,6 @@ func TestLockTimeout(t *testing.T) {
 }
 
 func TestLockTimeoutByDefault(t *testing.T) {
-	// It holds a transaction open, which a CREATE INDEX CONCURRENTLY in any other
-	// test would wait behind.
-	fixture.Serial(t)
-
 	eachOf(t, []string{"postgres", "sqlserver"}, func(t *testing.T, p *project) {
 		p.config.HistoryTable = "default_timeout_history"
 		p.write("versions/0001_items.up.sql", "CREATE TABLE items (id int);")
