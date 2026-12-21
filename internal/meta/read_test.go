@@ -193,6 +193,9 @@ func TestReadDuration(t *testing.T) {
 	_, err = scan[time.Duration](t, "infinity")
 	require.ErrorContains(t, err, "does not fit a time.Duration")
 
+	_, err = scan[time.Duration](t, "- 0")
+	require.Error(t, err, "a minus on its own is no interval (#615)")
+
 	p, err := scan[*time.Duration](t, "01:00:00")
 	require.NoError(t, err)
 	require.Equal(t, time.Hour, *p)

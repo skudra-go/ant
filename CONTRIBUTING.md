@@ -67,6 +67,13 @@ make db-down                   # stop the databases and discard their data
 
 Database tests run in parallel, eight at a time per package (`PARALLEL=8`). Each test gets a database of its own: a temporary file on SQLite, a schema on PostgreSQL, and a database on MySQL, MariaDB and SQL Server, so their users need the right to create databases (the defaults connect as `root` and `sa`). A test that changes something the whole process shares, such as an environment variable, `slog`'s default logger, `secure.SetKeys`, `WithNaming` or `WithConvention`, calls `testdb.Serial(t)` (`fixture.Serial(t)` in `tests/features`) before it reaches the database. Go runs those first, one at a time, then the parallel ones.
 
+`tests/property` takes random steps with the change tracker and with migrations, and compares the database with a plain Go model after each. A failure prints the fewest steps that still fail, as a Go test: add it to `regressions_test.go` with the fix. Each pull request runs a few seeds, and the nightly workflow many, from a new first seed each night, along with the fuzz tests. To run more yourself, or a seed the nightly run reported:
+
+```sh
+ANT_TEST_DATABASES=sqlite ANT_PROPERTY_RUNS=2000 ANT_PROPERTY_SEED=5000 go test ./tests/property -count=1
+go test ./dialect -run '^$' -fuzz '^FuzzBind$' -fuzztime 2m
+```
+
 ## What a change needs
 
 - A test that fails without it, in the place [AGENTS.md](AGENTS.md#tests) names: an example under [`tests/features/`](tests/features/) for each new feature, and edge cases and what differs between databases under [`tests/conformance/`](tests/conformance/), in the folder of the same section.
@@ -83,6 +90,7 @@ A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub re
 1. Tag and push ant's `vX.Y.Z`.
 2. In a pull request, set the `github.com/skudra-go/ant` require of `contrib/otel/go.mod` to `vX.Y.Z` (the `replace` stays, for working in this repository), and run its tests.
 3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet` and `tools/antfmt` do not import ant, so they can be tagged at once. A `tools/antvet/vX.Y.Z` tag is also what users pin antvet's GitHub Action (`skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z`) and golangci-lint plugin to.
+4. In a pull request, run `go run ./tests/upgrade/write vX.Y.Z` and commit `tests/upgrade/testdata`: the migrations the release writes, which `tests/upgrade` checks that later changes leave clean. Never write them again to make that test pass.
 
 ## Conduct and security
 

@@ -1,0 +1,140 @@
+package property
+
+import "testing"
+
+// What TestTrackerMatchesAModel found, cut down. Each lost a change, failed a
+// save that should pass, or sent a statement with nothing to write.
+func TestTrackerRegressions(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		steps []step
+	}{
+		{
+			// An inserted entity's empty relation was not known, so what went into
+			// it later was sent by every save, and taking it out was not seen.
+			"link after insert",
+			[]step{{Op: addOwner}, {Op: save}, {Op: link}, {Op: save}, {Op: unlink}, {Op: save}},
+		},
+		{
+			"child after insert",
+			[]step{{Op: addOwner}, {Op: save}, {Op: addItem}, {Op: save}, {Op: removeItem}, {Op: save}},
+		},
+		{
+			// Only the parent declares the relation, and was deleted first, which
+			// took the child along before its own DELETE.
+			"child and parent removed",
+			[]step{{Op: addOwner, A: 2}, {Op: save}, {Op: removeItem}, {Op: removeOwner}, {Op: save}},
+		},
+		{
+			// The child was ordered by the parent it moved to, not its row's.
+			"child moved, both parents removed",
+			[]step{
+				{Op: addOwner, A: 2},
+				{Op: addOwner, A: 2},
+				{Op: save},
+				{Op: moveItem, B: 1, C: 1},
+				{Op: removeOwner},
+				{Op: removeOwner},
+			},
+		},
+		{
+			// It stayed with the parent it left.
+			"child moved to a removed parent",
+			[]step{
+				{Op: addOwner},
+				{Op: addNote},
+				{Op: addOwner},
+				{Op: save},
+				{Op: moveNote, C: 1},
+				{Op: removeOwner, A: 1},
+			},
+		},
+		{
+			// The slice shifted over the removed child, whose entry the rollback
+			// then did not track again.
+			"removal rolled back",
+			[]step{
+				{Op: addOwner, A: 3},
+				{Op: save},
+				{Op: removeItem},
+				{Op: rollback, Body: []step{{Op: save}}},
+			},
+		},
+		{
+			// The elements kept the keys of rows the rollback took back.
+			"append, then rollback",
+			[]step{
+				{Op: addOwner, A: 2},
+				{Op: rollback, Body: []step{{Op: save}, {Op: addItem}}},
+			},
+		},
+		{
+			"reorder, then rollback",
+			[]step{
+				{Op: addOwner, A: 3},
+				{Op: rollback, Body: []step{{Op: save}, {Op: shuffle, B: 1}}},
+			},
+		},
+		{
+			"append, then retry",
+			[]step{
+				{Op: addOwner, A: 2},
+				{Op: addNote},
+				{Op: retry, Body: []step{{Op: save}, {Op: addNote}, {Op: save}}},
+			},
+		},
+		{
+			// The entry of the removed note went to the new one, as the cleared
+			// memory of the first and the second both had no key.
+			"new child in the memory of a removed one",
+			[]step{
+				{Op: addOwner},
+				{Op: addNote},
+				{Op: addOwner},
+				{Op: save},
+				{Op: load},
+				{Op: removeNote},
+				{Op: addNote},
+				{Op: moveNote, C: 1},
+			},
+		},
+		{
+			// The child kept the key of the new parent the rollback took back, and
+			// the next save wrote it as the application's own.
+			"moved to a new parent and back, over a rollback",
+			[]step{
+				{Op: addOwner},
+				{Op: addNote},
+				{Op: save},
+				{Op: addOwner},
+				{Op: moveNote, C: 1},
+				{Op: rollback, Body: []step{{Op: save}, {Op: moveNote, A: 1}}},
+			},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) { replay(t, c.steps) })
+	}
+}
+
+// Edits that once broke a migration, each cut down from a random run.
+func TestMigrationRegressions(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		edits []edit
+	}{
+		{
+			// Old rows took an empty text, which the check that keeps an enum's
+			// values refuses.
+			"a required enum column on a table with rows",
+			[]edit{
+				{Op: addTable},
+				{Op: migrateNow},
+				{Op: insert},
+				{Op: addColumn, B: kindEnum, C: 1},
+				{Op: migrateNow},
+			},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) { migrateThrough(t, c.edits) })
+	}
+}

@@ -163,6 +163,11 @@ func parseWordInterval(s string) (interval, error) {
 	if !anyUnit(fields) && len(fields) > 1 && fields[0][0] == '-' && !anySign(fields[1:]) {
 		negative = !negative
 		fields[0] = fields[0][1:]
+
+		// A minus on its own signs nothing.
+		if fields[0] == "" {
+			return out, errSyntax
+		}
 	}
 
 	for i := 0; i < len(fields); i++ {

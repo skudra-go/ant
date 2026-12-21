@@ -806,6 +806,8 @@ Before changing a file, read the decisions about it.
 | `tests/matrix/matrix_test.go` | [38](038-bulk-writes.md) [49](049-postgresql-first.md) [74](074-dialects-state-their-differences.md) [75](075-generated-values-without-returning.md) [86](086-combinations-are-tested-against-an-oracle.md) |
 | `tests/matrix/sql_test.go` | [86](086-combinations-are-tested-against-an-oracle.md) |
 | `tests/matrix/testdata/sqlserver.sql` | [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) |
+| `tests/property/regressions_test.go` | [93](093-tracking-follows-what-a-save-wrote.md) |
+| `tests/property/tracker_test.go` | [93](093-tracking-follows-what-a-save-wrote.md) |
 | `tooling_diagnostics.go` | [70](070-dryrun-really-runs.md) [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) |
 | `tooling_intercept.go` | [46](046-interceptors.md) [206](206-driver-error-text-is-value-free-by-default.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tooling_intercept_internal_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |

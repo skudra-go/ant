@@ -1,0 +1,96 @@
+name: Nightly
+
+# The random tests, for longer than a pull request can wait: tests/property on
+# every database, from a new first seed each night, and each fuzz test. A failure
+# prints its seed, or the input, and the fewest steps that still fail.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: First seed, to run a failed night again.
+        default: ""
+      runs:
+        description: Seeds for each property test.
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  property:
+    name: property (${{ matrix.database }})
+    # A fork has no use for it every night.
+    if: github.event_name != 'schedule' || github.repository == 'skudra-go/ant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - database: sqlite
+            runs: 4000
+          - database: postgres
+            runs: 1000
+          - database: mysql
+            runs: 200
+          - database: mariadb
+            runs: 200
+          - database: sqlserver
+            runs: 200
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          key: nightly
+      - if: matrix.database != 'sqlite'
+        run: make db-up DATABASES=${{ matrix.database }}
+      - shell: bash
+        env:
+          ANT_TEST_DATABASES: ${{ matrix.database }}
+          RUNS: ${{ inputs.runs || matrix.runs }}
+          SEED: ${{ inputs.seed }}
+        run: |
+          export ANT_PROPERTY_RUNS=$RUNS
+          # Nights far enough apart that no two take the same seeds.
+          export ANT_PROPERTY_SEED=${SEED:-$((GITHUB_RUN_NUMBER * 100000))}
+          echo "Seeds from $ANT_PROPERTY_SEED, $ANT_PROPERTY_RUNS of them" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          go test ./tests/property -count=1 -v -timeout 80m
+
+  fuzz:
+    name: ${{ matrix.test }}
+    if: github.event_name != 'schedule' || github.repository == 'skudra-go/ant'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - test: FuzzBind
+            package: ./dialect
+          - test: FuzzCommentsStayComments
+            package: ./dialect
+          - test: FuzzQuotingRoundTrips
+            package: ./dialect
+          - test: FuzzScan
+            package: ./internal/scan
+          - test: FuzzOperation
+            package: ./metrics
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+        with:
+          key: nightly
+      - run: go test ${{ matrix.package }} -run '^$' -fuzz '^${{ matrix.test }}$' -fuzztime 5m
+      # The input that failed, to add to the seeds of the test.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.test }}
+          path: "**/testdata/fuzz/"
+          if-no-files-found: ignore

@@ -248,6 +248,21 @@ type Syntax struct {
 	// '...' keeps the standard reading, where a backslash is an ordinary
 	// character.
 	EStringBackslashEscapes bool
+	// BacktickNames says `...` quotes a name, as on MySQL, MariaDB and SQLite,
+	// so raw SQL is not searched for arguments inside one.
+	BacktickNames bool
+	// BracketNames is the same for [...], as on SQL Server and SQLite. Elsewhere
+	// a bracket is an array's, and holds arguments.
+	BracketNames bool
+	// NestedComments says a /* inside a comment opens another, as on PostgreSQL
+	// and SQL Server.
+	NestedComments bool
+	// HashComments says # starts a comment that ends with the line, and that --
+	// does only with a space after it, as on MySQL and MariaDB, where 5--1 is 6.
+	HashComments bool
+	// NoDollarQuotes says $tag$...$tag$ is not a string, as anywhere but on
+	// PostgreSQL.
+	NoDollarQuotes bool
 	// BindInt8AsInt64 rewrites a Go int8 bound value (and a named type whose
 	// kind is int8) to int64 before the driver sees it. go-mssqldb encodes a
 	// one-byte int as an unsigned tinyint byte, so a negative value wraps

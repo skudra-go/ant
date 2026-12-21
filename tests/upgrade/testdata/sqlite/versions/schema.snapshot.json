@@ -1,0 +1,315 @@
+{
+  "format": 1,
+  "dialect": "sqlite",
+  "latest": "0001_start",
+  "tables": [
+    {
+      "name": "labels",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "text",
+          "type": "varchar(50)"
+        }
+      ],
+      "primaryKey": {
+        "name": "labels_pkey",
+        "columns": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "products",
+      "columns": [
+        {
+          "name": "id",
+          "type": "integer",
+          "identity": true
+        },
+        {
+          "name": "shop_id",
+          "type": "integer"
+        },
+        {
+          "name": "title",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "price",
+          "type": "integer"
+        }
+      ],
+      "primaryKey": {
+        "name": "products_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "products_price",
+          "expr": "price >= 0"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "products_shop_id_title_idx",
+          "parts": [
+            {
+              "column": "shop_id"
+            },
+            {
+              "column": "title"
+            }
+          ],
+          "unique": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "products_shop_id_fkey",
+          "columns": [
+            "shop_id"
+          ],
+          "refTable": "shops",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "shop_labels",
+      "columns": [
+        {
+          "name": "shop_id",
+          "type": "integer"
+        },
+        {
+          "name": "label_id",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "shop_labels_pkey",
+        "columns": [
+          "shop_id",
+          "label_id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "shop_labels_label_id_idx",
+          "parts": [
+            {
+              "column": "label_id"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "shop_labels_label_id_fkey",
+          "columns": [
+            "label_id"
+          ],
+          "refTable": "labels",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        },
+        {
+          "name": "shop_labels_shop_id_fkey",
+          "columns": [
+            "shop_id"
+          ],
+          "refTable": "shops",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "shops",
+      "columns": [
+        {
+          "name": "id",
+          "type": "integer",
+          "identity": true
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "code",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "motto",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "open",
+          "type": "boolean"
+        },
+        {
+          "name": "small",
+          "type": "integer"
+        },
+        {
+          "name": "medium",
+          "type": "integer"
+        },
+        {
+          "name": "big",
+          "type": "integer"
+        },
+        {
+          "name": "rate",
+          "type": "real"
+        },
+        {
+          "name": "score",
+          "type": "real"
+        },
+        {
+          "name": "turnover",
+          "type": "numeric(12,2)"
+        },
+        {
+          "name": "photo",
+          "type": "blob",
+          "nullable": true
+        },
+        {
+          "name": "settings",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tags",
+          "type": "text"
+        },
+        {
+          "name": "since",
+          "type": "datetime"
+        },
+        {
+          "name": "closed",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "timeout",
+          "type": "integer"
+        },
+        {
+          "name": "token",
+          "type": "text"
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "default": "'new'"
+        },
+        {
+          "name": "visits",
+          "type": "integer",
+          "default": "0"
+        },
+        {
+          "name": "version",
+          "type": "integer"
+        },
+        {
+          "name": "deleted_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "shops_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "shops_name_key",
+          "columns": [
+            "name"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "shops_status_check",
+          "expr": "\"status\" IN ('new', 'open', 'it''s shut')"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "shops_code_open_idx",
+          "parts": [
+            {
+              "column": "code"
+            },
+            {
+              "column": "open"
+            }
+          ]
+        },
+        {
+          "name": "shops_since_idx",
+          "parts": [
+            {
+              "column": "since"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "visits",
+      "columns": [
+        {
+          "name": "shop_id",
+          "type": "integer"
+        },
+        {
+          "name": "day",
+          "type": "datetime"
+        },
+        {
+          "name": "count",
+          "type": "integer"
+        }
+      ],
+      "primaryKey": {
+        "name": "visits_pkey",
+        "columns": [
+          "shop_id",
+          "day"
+        ]
+      }
+    }
+  ]
+}

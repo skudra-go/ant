@@ -91,6 +91,9 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		NoArrayParams:       true,
 		PlainValues:         true,
 		BackslashEscapes:    true,
+		BacktickNames:       true,
+		HashComments:        true,
+		NoDollarQuotes:      true,
 	}
 }
 

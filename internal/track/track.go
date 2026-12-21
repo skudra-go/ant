@@ -47,7 +47,10 @@ type Entry struct {
 	// element says the entity lives in a relation slice, as Copy tracks it, so
 	// that an append can move it with the slice.
 	element bool
-	seq     uint64
+	// Complete says a save inserted the entity with its relations, so those the
+	// tracker does not know in Members were empty, rather than never loaded.
+	Complete bool
+	seq      uint64
 	// pending holds the writes a transaction may yet take back. Most entries
 	// are only ever read, so it is made when the first write is recorded.
 	pending *histories
@@ -198,6 +201,18 @@ func (e *Entry) OriginalKey() (any, bool) {
 	}
 
 	return e.Model.SnapshotLayout().Key(e.Model, e.snapshot)
+}
+
+// OriginalKeyOf returns the value f was loaded or last saved with, as Field.Key
+// gives it: the row a foreign key refers to until the next save. It is false if
+// there is none, or f is computed.
+func (e *Entry) OriginalKeyOf(f *meta.Field) (any, bool) {
+	layout := e.Model.SnapshotLayout()
+	if e.snapshot == nil || !layout.Holds(f) {
+		return nil, false
+	}
+
+	return f.KeyAt(layout.At(e.snapshot, f))
 }
 
 // Scratch returns a private copy of the entity as it was loaded or last saved,
@@ -1328,8 +1343,9 @@ func (t *Tracker) forget(e *Entry) {
 	}
 }
 
-// Restore tracks an entry again, undoing Forget, unless another entry has taken
-// its address since.
+// Restore tracks an entry again, undoing Forget. Where another entry has taken
+// its address since, as when its slice shifted, it is tracked at a private copy
+// of its row, so that a removal the rollback took back is still pending.
 func (t *Tracker) Restore(e *Entry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1340,7 +1356,11 @@ func (t *Tracker) Restore(e *Entry) {
 // restore is Restore, with the tracker locked.
 func (t *Tracker) restore(e *Entry) {
 	if other, ok := t.entries[e.Entity]; ok && other != e {
-		return
+		if e.snapshot == nil {
+			return
+		}
+
+		e.Entity = e.Scratch()
 	}
 
 	t.entries[e.Entity] = e

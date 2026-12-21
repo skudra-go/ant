@@ -15,7 +15,11 @@ type impl struct{}
 // syntax is the standard one except for two things: a division of integers,
 // where the sum of a bigint is a numeric that / divides exactly, and E'...'
 // strings, where a backslash escapes the next character.
-var syntax = dialect.Syntax{IntegerDiv: "div", EStringBackslashEscapes: true}
+var syntax = dialect.Syntax{
+	IntegerDiv:              "div",
+	EStringBackslashEscapes: true,
+	NestedComments:          true,
+}
 
 func (impl) Syntax() *dialect.Syntax { return &syntax }
 

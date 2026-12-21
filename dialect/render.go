@@ -759,7 +759,7 @@ func (r *renderer) fragment(f qb.Fragment) {
 		r.maybe = true
 	}
 
-	esc := escapesFor(r.d)
+	esc := lexis(r.d)
 
 	// With arguments, each ? outside a quoted region takes one, and the counts
 	// must match: a ? left over would reach the database as a syntax error far
@@ -800,7 +800,7 @@ func (r *renderer) fragment(f qb.Fragment) {
 }
 
 // fragmentMarks counts the ? marks of raw SQL outside quoted regions.
-func fragmentMarks(text string, esc stringEscapes) int {
+func fragmentMarks(text string, esc *Syntax) int {
 	n := 0
 
 	for i := 0; i < len(text); {

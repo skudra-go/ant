@@ -675,6 +675,13 @@ func (b *schemaBuilder) column(m *meta.Model, f *meta.Field) (*schema.Column, er
 
 	c.Fill = zeroFill(b.d, valueType, c.Type)
 
+	// Where a check keeps the enum's values, the empty text the column type gives
+	// breaks it, so old rows take the first value, as an enum type's do.
+	if e := storage.Enum; e != nil && len(e.Values) > 0 && storage.Type == e.Name &&
+		b.d.Types.Enum(b.d, f.Column, &schema.Enum{Name: e.Name, Values: e.Values}).Check != "" {
+		c.Fill = b.d.Literal(e.Values[0])
+	}
+
 	return c, nil
 }
 

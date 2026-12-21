@@ -18,7 +18,10 @@ var Dialect dialect.Dialect = impl{}
 type impl struct{}
 
 var syntax = dialect.Syntax{
-	JSON: dialect.JSONSQLServer,
+	JSON:           dialect.JSONSQLServer,
+	BracketNames:   true,
+	NestedComments: true,
+	NoDollarQuotes: true,
 	Missing: []dialect.Feature{
 		dialect.LateralJoin,
 		dialect.RowLocks,

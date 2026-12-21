@@ -577,7 +577,7 @@ func pointee(t reflect.Type) reflect.Type {
 
 func bindNamed(d Dialect, query string, named map[string]any) (string, []any, error) {
 	b := &binder{d: d}
-	esc := escapesFor(d)
+	esc := lexis(d)
 	used := map[string]string{}
 
 	for i := 0; i < len(query); {
@@ -629,7 +629,7 @@ func numbered(d Dialect) bool { return d.Placeholder(1) != d.Placeholder(2) }
 
 func bindMarks(d Dialect, query string, args []any) (string, []any, error) {
 	b := &binder{d: d}
-	esc := escapesFor(d)
+	esc := lexis(d)
 
 	for i := 0; i < len(query); {
 		if end := skipQuoted(query, i, esc); end > i {
@@ -660,7 +660,7 @@ func usesQuestionMarks(d Dialect, query string, args int) bool {
 		return false
 	}
 
-	esc := escapesFor(d)
+	esc := lexis(d)
 	marks := 0
 
 	for i := 0; i < len(query); {
@@ -863,76 +863,54 @@ func isNameByte(c byte, first bool) bool {
 	return letter || !first && '0' <= c && c <= '9'
 }
 
-// stringEscapes says when a backslash inside a quoted literal escapes the next
-// character while scanning raw SQL.
-type stringEscapes uint8
-
-const (
-	noBackslashEscapes stringEscapes = iota
-	// backslashInQuotes treats a backslash as an escape inside '...' and "...",
-	// as MySQL and MariaDB do with the default sql_mode. Under
-	// NO_BACKSLASH_ESCAPES, SELECT 'C:\', @a bound before and now fails with
-	// does not use argument "a". That is a documented limit.
-	backslashInQuotes
-	// backslashInEStrings treats a backslash as an escape inside E'...' and
-	// e'...' strings (PostgreSQL).
-	backslashInEStrings
-)
-
-func escapesFor(d Dialect) stringEscapes {
+// lexis says how a database reads raw SQL's quotes and comments.
+func lexis(d Dialect) *Syntax {
 	if d == nil {
-		return noBackslashEscapes
+		return &Syntax{}
 	}
 
-	s := SyntaxOf(d)
-
-	switch {
-	case s.BackslashEscapes:
-		return backslashInQuotes
-	case s.EStringBackslashEscapes:
-		return backslashInEStrings
-	default:
-		return noBackslashEscapes
-	}
+	return SyntaxOf(d)
 }
 
-// skipQuoted returns the end of the quoted region starting at i, or i if none
-// starts there.
-func skipQuoted(q string, i int, esc stringEscapes) int {
+// skipQuoted returns the end of the quoted region or comment that starts at i,
+// or i if none does. One that never ends goes to the end of q.
+//
+// A backslash escapes the next character as Syntax says. Under MySQL's
+// NO_BACKSLASH_ESCAPES, SELECT 'C:\', @a fails with does not use argument "a",
+// which is a documented limit.
+func skipQuoted(q string, i int, s *Syntax) int {
 	rest := q[i:]
 
-	switch {
-	case rest[0] == '\'', rest[0] == '"':
-		backslash := esc == backslashInQuotes ||
-			esc == backslashInEStrings && rest[0] == '\'' && eStringPrefix(q, i)
-
-		for j := 1; j < len(rest); j++ {
-			switch {
-			case backslash && rest[j] == '\\':
-				j++
-			case rest[j] == rest[0] && j+1 < len(rest) && rest[j+1] == rest[0]:
-				j++
-			case rest[j] == rest[0]:
-				return i + j + 1
-			}
-		}
-
-		return len(q)
-	case strings.HasPrefix(rest, "--"):
+	switch c := rest[0]; {
+	case c == '\'':
+		return i + quotedEnd(rest, c, s.BackslashEscapes ||
+			s.EStringBackslashEscapes && eStringPrefix(q, i))
+	case c == '"':
+		return i + quotedEnd(rest, c, s.BackslashEscapes)
+	case c == '`' && s.BacktickNames:
+		return i + quotedEnd(rest, c, false)
+	case c == '[' && s.BracketNames:
+		return i + quotedEnd(rest, ']', false)
+	case c == '#' && s.HashComments,
+		strings.HasPrefix(rest, "--") && (!s.HashComments || len(rest) == 2 || rest[2] <= ' '):
 		if end := strings.IndexByte(rest, '\n'); end >= 0 {
 			return i + end
 		}
 
 		return len(q)
 	case strings.HasPrefix(rest, "/*"):
-		if end := strings.Index(rest, "*/"); end >= 0 {
-			return i + end + 2
+		return i + commentEnd(rest, s.NestedComments)
+	case strings.HasPrefix(rest, "@@"):
+		// An operator, or a variable of the server's, as @@ROWCOUNT is.
+		end := 2
+		for end < len(rest) && isNameByte(rest[end], end == 2) {
+			end++
 		}
 
-		return len(q)
-	case rest[0] == '$':
+		return i + end
+	case c == '$' && !s.NoDollarQuotes && (i == 0 || !nameEnds(q[i-1])):
 		tag := 1
-		for tag < len(rest) && isNameByte(rest[tag], tag == 1) {
+		for tag < len(rest) && (isNameByte(rest[tag], tag == 1) || rest[tag] >= 0x80) {
 			tag++
 		}
 
@@ -950,6 +928,50 @@ func skipQuoted(q string, i int, esc stringEscapes) int {
 
 	return i
 }
+
+// quotedEnd returns where a region that starts q ends: past its closing quote,
+// which written twice stands for itself.
+func quotedEnd(q string, closing byte, backslash bool) int {
+	for j := 1; j < len(q); j++ {
+		switch {
+		case backslash && q[j] == '\\':
+			j++
+		case q[j] != closing:
+		case j+1 < len(q) && q[j+1] == closing:
+			j++
+		default:
+			return j + 1
+		}
+	}
+
+	return len(q)
+}
+
+// commentEnd returns where the comment that starts q ends.
+func commentEnd(q string, nested bool) int {
+	depth := 1
+
+	for j := 2; j < len(q)-1; j++ {
+		switch {
+		case q[j] == '*' && q[j+1] == '/':
+			depth--
+			j++
+
+			if depth == 0 {
+				return j + 1
+			}
+		case nested && q[j] == '/' && q[j+1] == '*':
+			depth++
+			j++
+		}
+	}
+
+	return len(q)
+}
+
+// nameEnds reports whether a $ after c goes on with a name rather than starting
+// a dollar quote, as in a$b$c.
+func nameEnds(c byte) bool { return isNameByte(c, false) || c >= 0x80 || c == '$' }
 
 // eStringPrefix reports whether the quote at i follows a standalone E or e.
 // The byte before the E must be ASCII, not a dollar sign and not a name byte,

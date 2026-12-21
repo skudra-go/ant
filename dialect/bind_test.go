@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/skudra-go/ant/dialect"
@@ -550,6 +551,81 @@ func TestBindStringEscapes(t *testing.T) {
 
 			if got != c.want || !reflect.DeepEqual(args, []any{30}) {
 				t.Errorf("got %q %v, want %q [30]", got, args, c.want)
+			}
+		})
+	}
+}
+
+// Each database has quotes and comments of its own, and what looks like an
+// argument inside one stays as it is. Elsewhere the same characters mean
+// something else, and arguments in them are bound (#615).
+func TestBindQuotesOfEachDatabase(t *testing.T) {
+	cases := []struct {
+		name string
+		d    dialect.Dialect
+		in   string
+		want string
+	}{
+		{"mysql backticks", mysql.Dialect, "SELECT `it's @a`, @a", "SELECT `it's @a`, ?"},
+		{"mariadb backticks", mysql.MariaDB, "SELECT `a``@a`, @a", "SELECT `a``@a`, ?"},
+		{"sqlite backticks", sqlite.Dialect, "SELECT `@a`, @a", "SELECT `@a`, ?"},
+		{"sqlite brackets", sqlite.Dialect, "SELECT [it's @a], @a", "SELECT [it's @a], ?"},
+		{"sqlserver brackets", sqlserver.Dialect, "SELECT [x]]@a], @a", "SELECT [x]]@a], @p1"},
+		{"postgres array index", postgres.Dialect, "SELECT tags[@a]", "SELECT tags[$1]"},
+		{
+			"postgres nested comment",
+			postgres.Dialect,
+			"/* a /* b */ @a */ SELECT @a",
+			"/* a /* b */ @a */ SELECT $1",
+		},
+		{
+			"sqlserver nested comment",
+			sqlserver.Dialect,
+			"/* a /* b */ @a */ SELECT @a",
+			"/* a /* b */ @a */ SELECT @p1",
+		},
+		{
+			"mysql comments do not nest",
+			mysql.Dialect,
+			"/* a /* b */ SELECT @a",
+			"/* a /* b */ SELECT ?",
+		},
+		{"a comment is not closed by its own star", sqlite.Dialect, "/*/ @a */ @a", "/*/ @a */ ?"},
+		{"mysql hash comment", mysql.Dialect, "SELECT 1 # @a\n+ @a", "SELECT 1 # @a\n+ ?"},
+		{"postgres hash operator", postgres.Dialect, "SELECT 5 # @a", "SELECT 5 # $1"},
+		{"mysql minus a negative", mysql.Dialect, "SELECT 5--@a", "SELECT 5--?"},
+		{"mysql dash comment", mysql.Dialect, "SELECT 1 -- @a\n+ @a", "SELECT 1 -- @a\n+ ?"},
+		{"postgres dash comment", postgres.Dialect, "SELECT 1 --@a\n+ @a", "SELECT 1 --@a\n+ $1"},
+		{
+			"sqlserver variable",
+			sqlserver.Dialect,
+			"SELECT @@ROWCOUNT, @a",
+			"SELECT @@ROWCOUNT, @p1",
+		},
+		{"dollars in a name", postgres.Dialect, "SELECT a$b$, @a, c$b$", "SELECT a$b$, $1, c$b$"},
+		{"mysql has no dollar quotes", mysql.Dialect, "SELECT $$, @a, $$", "SELECT $$, ?, $$"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, bound, err := dialect.Bind(c.d, c.in, []any{sql.Named("a", 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got != c.want || !reflect.DeepEqual(bound, []any{1}) {
+				t.Errorf("got %q %v, want %q [1]", got, bound, c.want)
+			}
+
+			// The same with a question mark for the argument.
+			got, bound, err = dialect.Bind(c.d, strings.ReplaceAll(c.in, "@a", "?"), []any{1})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if want := strings.ReplaceAll(c.want, "@a", "?"); got != want ||
+				!reflect.DeepEqual(bound, []any{1}) {
+				t.Errorf("with a mark, got %q %v, want %q [1]", got, bound, want)
 			}
 		})
 	}
