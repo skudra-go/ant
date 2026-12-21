@@ -1488,8 +1488,11 @@ func (t *Table[T]) InsertFrom(
 // not show it, and the row stays locked until the transaction ends: with FOR
 // UPDATE on PostgreSQL, ready to change, and with a shared lock on MySQL and
 // MariaDB. There, two transactions that lost the same race and then both change
-// the row deadlock, and one gets an error IsRetryable accepts. Its reads go to the primary, never to a replica, which
-// may not hold the row yet. The bool reports whether e was created.
+// the row deadlock, and one gets an error IsRetryable accepts. MariaDB's
+// snapshot isolation gives such an error to every transaction that loses the
+// race, so run it with Attempts. Its reads go to the primary, never to a
+// replica, which may not hold the row yet. The bool reports whether e was
+// created.
 func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, bool, error) {
 	if e == nil {
 		return nil, false, ErrNilEntity

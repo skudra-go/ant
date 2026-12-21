@@ -412,11 +412,16 @@ func TestFirstOrCreateRace(t *testing.T) {
 				}
 
 				// The losers only read the row, so none of them deadlocks: on MySQL
-				// and MariaDB each asked for more than the shared lock its failed
-				// insert held already, and all but one were rolled back (#379).
+				// each asked for more than the shared lock its failed insert held
+				// already, and all but one were rolled back (#379). MariaDB refuses to
+				// lock a row newer than the transaction's snapshot, whatever the lock,
+				// and the retry's snapshot holds the row, so one is enough.
 				attempts := 1
 
-				if target.Name == "sqlserver" {
+				switch target.Name {
+				case "mariadb":
+					attempts = 2
+				case "sqlserver":
 					attempts = 10
 				}
 

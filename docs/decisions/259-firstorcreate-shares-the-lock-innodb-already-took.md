@@ -30,4 +30,6 @@ PostgreSQL's failed insert leaves no lock, so it keeps `FOR UPDATE`, which leave
 
 ## Consequences
 
+MariaDB's `innodb_snapshot_isolation`, on by default since 11.6, refuses any lock on a row committed after the transaction's snapshot, with error 1020. A transaction that loses the race there still fails, but once: the retry's snapshot holds the row, so `ant.Attempts(2)` is enough, where the deadlock could come again on each retry.
+
 Two transactions that lost the same race and then both change the row still deadlock on MySQL and MariaDB, at the change rather than at the read. That error is retryable, so run such a transaction with `ant.Attempts`.
