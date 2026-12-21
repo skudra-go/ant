@@ -146,6 +146,31 @@ func TestMigrationRegressions(t *testing.T) {
 				{Op: migrateNow},
 			},
 		},
+		{
+			// SQLite's checks were compared by their place in the table, and the
+			// new name put the column's elsewhere in the models' order. SQL Server
+			// would not rename a column that a check reads.
+			"a renamed column with a check, beside another",
+			[]edit{
+				{Op: addTable},
+				{Op: addColumn, B: kindEnum, C: 6},
+				{
+					Op: addColumn,
+					A:  1,
+					B:  9,
+					C:  11,
+				},
+				{Op: migrateNow},
+				{Op: insert},
+				{
+					Op: renameColumn,
+					A:  4,
+					B:  4,
+					C:  1,
+				},
+				{Op: migrateNow},
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) { migrateThrough(t, c.edits) })
 	}

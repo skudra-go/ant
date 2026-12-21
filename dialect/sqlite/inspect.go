@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -351,7 +352,8 @@ func (parts) Canonical(
 }
 
 // named gives the constraints of t the names ant gives them by default, and
-// numbers its checks in order. SQLite uses a constraint's name nowhere but in
+// numbers its checks, in the order of what they say: the models list them by
+// name, which a column rename changes, and the database as they were made. SQLite uses a constraint's name nowhere but in
 // the message of a failed CHECK, cannot rename one but by rebuilding its table,
 // and keeps no name for a constraint written without one. So the inspector
 // compares constraints by what they are, and a table renamed by a migration,
@@ -368,6 +370,10 @@ func named(d *schema.Dialect, t *schema.Table) {
 	for _, k := range t.ForeignKeys {
 		k.Name = schema.ForeignKeyName(d, t.Name, k.Columns...)
 	}
+
+	slices.SortStableFunc(t.Checks, func(a, b *schema.Check) int {
+		return strings.Compare(reduced(a.Expr), reduced(b.Expr))
+	})
 
 	for i, c := range t.Checks {
 		c.Name = schema.CheckName(d, t.Name) + strconv.Itoa(i+1)

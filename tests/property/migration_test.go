@@ -729,9 +729,16 @@ func (m *migrator) insert(t *mTable) error {
 		args = append(args, v)
 	}
 
-	// A column the models dropped is still there, and may be required.
+	// A column the models dropped is still there, and may be required, or unique,
+	// where a second row left to its default would collide.
 	for _, live := range table.Columns {
-		if !live.Nullable && !live.Identity && !slices.Contains(columns, live.Name) {
+		if live.Identity || slices.Contains(columns, live.Name) {
+			continue
+		}
+
+		if !live.Nullable || slices.ContainsFunc(table.Uniques, func(k *schema.Key) bool {
+			return slices.Contains(k.Columns, live.Name)
+		}) {
 			return nil
 		}
 	}

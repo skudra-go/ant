@@ -23,6 +23,8 @@ tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migration
 
 **A column's dependents.** SQL Server cannot change a column's type, nullability or collation while an index, key or check uses it (error 5074). `Prepare` drops them before the table's first such change and makes them again after its last: foreign keys in other tables that point at the column, the table's own foreign keys, indexes, uniques, checks that mention the column, and the primary key. Whatever the plan already drops or makes is left to it.
 
+**A renamed column's checks and filtered indexes.** SQL Server refuses `sp_rename` on a column one of them reads (error 15336). `Prepare` drops them before the first rename of the table and makes them at the end of the plan, as the plan leaves them. A computed column that reads the renamed one is refused the same way, and is left to the author of the file.
+
 **Identity.** SQL Server cannot add IDENTITY to a column, or take it away. Writing a copy into a new column was rejected, as it changes the column's position and every foreign key that points at it; a warning was rejected, as drift would then report the difference forever. The DDL refuses with `ErrUnsupported`, and the error says to make a new column, copy the values into it and drop the old one, by hand.
 
 **Statements that need a variable** are written as one statement with no semicolon inside (`DECLARE @ant_sql ... EXEC sp_executesql @ant_sql`). T-SQL needs none, so Split keeps it whole and up does not mistake its BEGIN for a transaction.
