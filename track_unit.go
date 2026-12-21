@@ -1344,6 +1344,7 @@ func (u *unit) run(ctx context.Context) error {
 
 			return u.touch(ctx, to)
 		},
+		u.saved,
 	)
 	if err != nil {
 		for _, n := range u.order {
@@ -1379,14 +1380,18 @@ func (u *unit) run(ctx context.Context) error {
 		return err
 	}
 
+	return nil
+}
+
+// saved brings the tracker up to date after the write commits, and tells the
+// observers and the Saved event.
+func (u *unit) saved(ctx context.Context) {
 	u.commit(ctx)
 	u.notify(ctx)
 
 	if f := u.s.settings.events.Saved; f != nil {
 		f(ctx, u.changes())
 	}
-
-	return nil
 }
 
 // remove deletes the rows of the removals that run first, or of the others.

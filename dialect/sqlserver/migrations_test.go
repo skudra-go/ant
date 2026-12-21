@@ -56,6 +56,33 @@ go
 	require.Equal(t, "SELECT 3", got[6])
 }
 
+// A GO line takes a comment and a count, which runs the whole batch that many
+// times, as SQL Server's tools do. Anything else on the line is not a separator.
+func TestSplitGoLines(t *testing.T) {
+	d := migrations(t)
+
+	for script, want := range map[string][]string{
+		"SELECT 1\nGO -- end of batch\nSELECT 2": {"SELECT 1", "SELECT 2"},
+		"SELECT 1\nGO\t-- tab\nSELECT 2":         {"SELECT 1", "SELECT 2"},
+		"SELECT 1\r\nGO 2 -- twice\r\nSELECT 2":  {"SELECT 1", "SELECT 1", "SELECT 2"},
+		"SELECT 1\nGO 3":                         {"SELECT 1", "SELECT 1", "SELECT 1"},
+		"SELECT 1;\nGO 2\nSELECT 2":              {"SELECT 1", "SELECT 1", "SELECT 2"},
+		"SELECT 0\nGO\nSELECT 1; SELECT 2\nGO 2\nSELECT 3": {
+			"SELECT 0", "SELECT 1", "SELECT 2", "SELECT 1", "SELECT 2", "SELECT 3",
+		},
+		"SELECT 0\nGO\nSELECT 1; SELECT 2\nGO 0\nSELECT 3":     {"SELECT 0", "SELECT 3"},
+		"CREATE VIEW v AS SELECT 1;\nGO 0\nSELECT 1; SELECT 2": {"SELECT 1", "SELECT 2"},
+		"SELECT 1\nGO 2 3":              {"SELECT 1\nGO 2 3"},
+		"SELECT 1\nGO +2":               {"SELECT 1\nGO +2"},
+		"SELECT 1\nGO--glued\nSELECT 2": {"SELECT 1", "SELECT 2"},
+		"SELECT 1\nGO 70000":            {"SELECT 1\nGO 70000"},
+		"SELECT 1 AS\nGOAL":             {"SELECT 1 AS\nGOAL"},
+		"SELECT '\nGO 2\n'":             {"SELECT '\nGO 2\n'"},
+	} {
+		require.Equal(t, want, d.Runner.Split(d, script), "%q", script)
+	}
+}
+
 // typeName writes a type the one way SQL Server reports it, so that a model's
 // type and the database's compare.
 func TestTypeName(t *testing.T) {

@@ -191,7 +191,7 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 		if gives(row, identity) {
 			statement = fmt.Sprintf(
 				"SET IDENTITY_INSERT %[1]s ON; %[2]s; SET IDENTITY_INSERT %[1]s OFF",
-				d.Quote(table),
+				quoteTable(d, table),
 				statement,
 			)
 		}
@@ -202,6 +202,17 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 	}
 
 	return advanceSequences(ctx, h, d, table, rows[written:])
+}
+
+// quoteTable quotes a fixture's table, named by its file: table.json, or
+// schema.table.json for a table in a schema of its own, quoted part by part.
+func quoteTable(d dialect.Dialect, table string) string {
+	schema, name, ok := strings.Cut(table, ".")
+	if !ok {
+		return d.Quote(table)
+	}
+
+	return d.Quote(schema) + "." + d.Quote(name)
 }
 
 // omits reports whether row leaves out a column that one of before sets.
@@ -231,7 +242,7 @@ func identityColumn(
 	names, err := ant.Raw[string](
 		h,
 		"SELECT name FROM sys.identity_columns WHERE object_id = OBJECT_ID(?)",
-		d.Quote(table),
+		quoteTable(d, table),
 	).All(ctx)
 	if err != nil || len(names) == 0 {
 		return "", err
@@ -289,7 +300,7 @@ func advanceSequences(
 	// One read finds every column's sequence, rather than one per column.
 	values := make([]string, len(columns))
 	args := make([]any, 0, len(columns)+1)
-	args = append(args, d.Quote(table))
+	args = append(args, quoteTable(d, table))
 
 	for i, column := range columns {
 		values[i] = "(?)"
@@ -330,7 +341,7 @@ func advanceSequences(
 				(SELECT seqstart - 1 FROM pg_sequence WHERE seqrelid = s)
 			)`,
 				d.Quote(column),
-				d.Quote(table),
+				quoteTable(d, table),
 			),
 			sequence,
 		).Exec(ctx)
@@ -347,10 +358,10 @@ func advanceSequences(
 func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []any, error) {
 	if len(row) == 0 {
 		if dialect.SyntaxOf(d).EmptyValues {
-			return "INSERT INTO " + d.Quote(table) + " () VALUES ()", nil, nil
+			return "INSERT INTO " + quoteTable(d, table) + " () VALUES ()", nil, nil
 		}
 
-		return "INSERT INTO " + d.Quote(table) + " DEFAULT VALUES", nil, nil
+		return "INSERT INTO " + quoteTable(d, table) + " DEFAULT VALUES", nil, nil
 	}
 
 	columns := make([]string, 0, len(row))
@@ -378,7 +389,7 @@ func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []a
 
 	return fmt.Sprintf(
 		"INSERT INTO %s (%s) VALUES (%s)",
-		d.Quote(table),
+		quoteTable(d, table),
 		strings.Join(columns, ", "),
 		strings.Join(marks, ", "),
 	), args, nil

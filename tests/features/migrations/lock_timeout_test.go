@@ -41,6 +41,7 @@ func (p *project) hold() func() {
 // behind it, so up gives up, and says what to change (#184).
 func TestLockTimeout(t *testing.T) {
 	eachOf(t, locking, func(t *testing.T, p *project) {
+		p.config.HistoryTable = "timeout_history"
 		p.write("versions/0001_items.up.sql", "CREATE TABLE items (id int);")
 		must[V1DB](p, "up")
 		p.write("versions/0002_name.up.sql", "ALTER TABLE items ADD name varchar(50);")
@@ -67,6 +68,7 @@ func TestLockTimeout(t *testing.T) {
 
 func TestLockTimeoutByDefault(t *testing.T) {
 	eachOf(t, []string{"postgres", "sqlserver"}, func(t *testing.T, p *project) {
+		p.config.HistoryTable = "default_timeout_history"
 		p.write("versions/0001_items.up.sql", "CREATE TABLE items (id int);")
 		must[V1DB](p, "up")
 		p.write("versions/0002_name.up.sql", "ALTER TABLE items ADD name varchar(50);")

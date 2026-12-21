@@ -218,6 +218,45 @@ func TestSQLServerRefusesAnIdentityChange(t *testing.T) {
 	})
 }
 
+// A script from SQL Server's tools runs as they run it: GO ends a batch, a count
+// repeats the whole batch, and a comment may follow. GO is the tools' own, so the
+// server never sees it.
+func TestSQLServerRunsGoLines(t *testing.T) {
+	eachSQLServer(t, func(t *testing.T, p *project) {
+		script := "CREATE TABLE marks (id int IDENTITY PRIMARY KEY, name nvarchar(10))\nGO -- the table\n" +
+			"CREATE VIEW named AS SELECT name FROM marks;\nGO\n" +
+			"INSERT INTO marks (name) VALUES (N'a'); INSERT INTO marks (name) VALUES (N'b')\nGO 3\n" +
+			"DELETE FROM marks; DELETE FROM marks\nGO 0\n"
+
+		p.write("versions/0001_marks.up.sql", script)
+		must[TicketDB](p, "up")
+		require.Equal(t, 6, scalar[int](p, "SELECT COUNT(*) FROM named"))
+		require.Equal(t, 3, scalar[int](p, "SELECT COUNT(*) FROM named WHERE name = N'a'"))
+
+		p.write(
+			"versions/0002_bare.up.sql",
+			"-- ant:no-transaction\nINSERT INTO marks (name) VALUES (N'c')\nGO 2\n",
+		)
+
+		must[TicketDB](p, "up")
+		require.Equal(t, 2, scalar[int](p, "SELECT COUNT(*) FROM named WHERE name = N'c'"))
+
+		p.write(
+			"versions/0003_bad.up.sql",
+			"INSERT INTO marks (name) VALUES (N'd')\nGO 2\nINSERT INTO nowhere (name) VALUES (N'e')\nGO\n",
+		)
+
+		_, err := run[TicketDB](p, "up")
+		require.ErrorContains(t, err, "INSERT INTO nowhere")
+
+		require.Zero(
+			t,
+			scalar[int](p, "SELECT COUNT(*) FROM named WHERE name = N'd'"),
+			"rolled back",
+		)
+	})
+}
+
 // script writes each migration inside IF NOT EXISTS, which a database can run
 // again and again. Each statement runs in a batch of its own, as up runs it:
 // so two can declare the same variable, and one can make a view.

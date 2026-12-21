@@ -151,3 +151,71 @@ func TestConformanceIsolateAfterTheTestEnds(t *testing.T) {
 		}
 	})
 }
+
+// A fixture named schema.table.json loads into that table in that schema, and
+// the next generated key stays past the keys the file gave (#568). SQLite has
+// no schemas of its own.
+func TestConformanceAnttestLoadSchemaQualifiedFile(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name == "sqlite" {
+			t.Skip("SQLite has no schemas")
+		}
+
+		ctx := t.Context()
+
+		_, err := target.DB.ExecContext(ctx, "CREATE SCHEMA billing_load")
+		require.NoError(t, err)
+
+		t.Cleanup(func() {
+			drop := "DROP SCHEMA billing_load"
+
+			switch target.Name {
+			case "postgres":
+				drop += " CASCADE"
+			case "sqlserver":
+				return // the schema goes with the test's own database
+			}
+
+			_, err := target.DB.ExecContext(context.Background(), drop)
+			require.NoError(t, err)
+		})
+
+		_, err = target.DB.ExecContext(
+			ctx,
+			"CREATE TABLE billing_load.items (id "+fixture.Serials[target.Name]+", name VARCHAR(20) NOT NULL)",
+		)
+		require.NoError(t, err)
+
+		app := fixture.OpenApp(t, target)
+
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{"billing_load.items.json": {Data: []byte(`[{"id": 5, "name": "a"}]`)}},
+			"billing_load.items.json",
+		)
+
+		var name string
+
+		require.NoError(
+			t,
+			target.DB.QueryRowContext(ctx, "SELECT name FROM billing_load.items WHERE id = 5").
+				Scan(&name),
+		)
+
+		require.Equal(t, "a", name)
+
+		_, err = target.DB.ExecContext(ctx, "INSERT INTO billing_load.items (name) VALUES ('b')")
+		require.NoError(t, err)
+
+		var id int64
+
+		require.NoError(
+			t,
+			target.DB.QueryRowContext(ctx, "SELECT id FROM billing_load.items WHERE name = 'b'").
+				Scan(&id),
+		)
+
+		require.Greater(t, id, int64(5), "past the key the file gave")
+	})
+}

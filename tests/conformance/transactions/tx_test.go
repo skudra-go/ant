@@ -19,6 +19,68 @@ import (
 	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
 
+// TestCancelledRollbackDoesNotShareAnotherTrackersClaim verifies that the
+// cancellation watcher cannot reuse another session's tracker claim (#580).
+func TestCancelledRollbackDoesNotShareAnotherTrackersClaim(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db := fixture.OpenApp(t, target)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		var (
+			owner     *fixture.AppDB
+			accessErr error
+		)
+
+		rollbackAccess := make(chan error, 1)
+		other := ant.Session(db, ant.WithInterceptor(beforeStatement(
+			func(ctx context.Context, stmt *ant.Statement) error {
+				if stmt.SQL == "ROLLBACK" {
+					_, err := owner.HasChanges(ctx)
+					rollbackAccess <- err
+				}
+
+				return nil
+			},
+		)))
+
+		owner = ant.Session(db, ant.WithInterceptor(beforeStatement(
+			func(ctx context.Context, _ *ant.Statement) error {
+				txCtx, cancelTx := context.WithCancel(ctx)
+				defer cancelTx()
+
+				tx, err := ant.Begin(txCtx, other)
+				if err != nil {
+					return err
+				}
+
+				cancelTx()
+
+				select {
+				case accessErr = <-rollbackAccess:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+
+				return tx.Rollback()
+			},
+		)))
+
+		_, err := owner.Users.All(ctx)
+		require.NoError(t, err)
+		require.ErrorIs(t, accessErr, ant.ErrConcurrentUse)
+	})
+}
+
+type beforeStatement func(context.Context, *ant.Statement) error
+
+func (f beforeStatement) Before(ctx context.Context, stmt *ant.Statement) (context.Context, error) {
+	return ctx, f(ctx, stmt)
+}
+
+func (beforeStatement) After(context.Context, *ant.Statement, ant.Outcome) {}
+
 func TestTxCommits(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		app := fixture.OpenApp(t, target)

@@ -1,6 +1,8 @@
 package sqlserver
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/skudra-go/ant/schema"
@@ -164,28 +166,40 @@ func skipBlock(s string, i int) int {
 }
 
 // goLine reports whether the line that starts at i is GO, the batch separator
-// of SQL Server's tools, with an optional count, and returns where the next
-// line starts.
-func goLine(s string, i int) (int, bool) {
+// of SQL Server's tools, and returns where the next line starts and how many
+// times the batch runs. A trailing -- comment is allowed, and so is a repeat
+// count: GO runs the batch once, GO 3 runs it three times, GO 0 drops it. A count
+// over 65535 is no count, so that a typing error does not fill the memory.
+func goLine(s string, i int) (next int, count int, ok bool) {
 	end := strings.IndexByte(s[i:], '\n')
 	if end < 0 {
 		end = len(s) - i
 	}
 
-	fields := strings.Fields(s[i : i+end])
+	line, _, _ := strings.Cut(s[i:i+end], "--")
+
+	fields := strings.Fields(line)
 	if len(fields) == 0 || len(fields) > 2 || !strings.EqualFold(fields[0], "GO") {
-		return 0, false
+		return 0, 0, false
 	}
 
-	if len(fields) == 2 && strings.Trim(fields[1], "0123456789") != "" {
-		return 0, false
+	count = 1
+
+	if len(fields) == 2 {
+		n, err := strconv.ParseUint(fields[1], 10, 16)
+		if err != nil {
+			return 0, 0, false
+		}
+
+		count = int(n)
 	}
 
-	return min(i+end+1, len(s)), true
+	return min(i+end+1, len(s)), count, true
 }
 
 // Split separates a script into statements at the semicolons outside strings,
-// names, comments and BEGIN ... END blocks, and at GO lines. A procedure,
+// names, comments and BEGIN ... END blocks, and at GO lines, whose count repeats
+// every statement since the last one. A procedure,
 // function, trigger or view runs to the next GO, or to the end, as SQL Server
 // takes the rest of the batch as its body. T-SQL needs no semicolon between
 // statements, so the statements ant writes that need a variable are written
@@ -193,7 +207,7 @@ func goLine(s string, i int) (int, bool) {
 func (parts) Split(d *schema.Dialect, script string) []string {
 	var out []string
 
-	start := 0
+	start, batch := 0, 0 // batch is where the statements since the last GO start in out
 	body, cases, words := 0, 0, 0
 	module := false
 
@@ -214,10 +228,19 @@ func (parts) Split(d *schema.Dialect, script string) []string {
 		c := script[i]
 
 		if lineStart {
-			if next, ok := goLine(script, i); ok {
+			if next, count, ok := goLine(script, i); ok {
 				flush(i)
+
+				statements := slices.Clone(out[batch:])
+				out = out[:batch]
+
+				for range count {
+					out = append(out, statements...)
+				}
+
 				i = next
 				start = i
+				batch = len(out)
 
 				continue
 			}

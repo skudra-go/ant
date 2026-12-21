@@ -503,12 +503,7 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 	t.stop = context.AfterFunc(ctx, func() {
 		defer close(t.stopped)
 
-		unclaimed := context.WithValue(
-			context.WithoutCancel(ctx),
-			claimed{s.tracker},
-			(*track.Claim)(nil),
-		)
-		_ = t.rollbackNow(unclaimed)
+		_ = t.rollbackNow(withoutClaims{context.WithoutCancel(ctx)})
 
 		t.giveBack()
 	})
@@ -665,17 +660,22 @@ func (s *state) transact(ctx context.Context, several bool, write func(exec.Exec
 		several,
 		false,
 		func(_ context.Context, to exec.Executor) error { return write(to) },
+		nil,
 	)
 }
 
 // transactHooked is transact for a write whose hooks run, if hooked: write gets
 // ctx bound to the transaction it runs in, so that what a hook runs with it,
 // through any context on the pool, sees the write and waits on none of its
-// locks (#144).
+// locks (#144). Once the write has succeeded, and its own transaction, if it
+// opened one, has committed, it runs after, if set, with ctx. It does so even
+// when an interceptor panics after that COMMIT, as a Tx keeps its tracker
+// changes and observers then (decision 226).
 func (s *state) transactHooked(
 	ctx context.Context,
 	several, hooked bool,
 	write func(context.Context, exec.Executor) error,
+	after func(context.Context),
 ) error {
 	s = s.joined(ctx)
 
@@ -686,11 +686,27 @@ func (s *state) transactHooked(
 	}
 
 	if !several || !s.settings.autoTx {
-		return write(inner, s.exec)
+		if err := write(inner, s.exec); err != nil {
+			return err
+		}
+
+		if after != nil {
+			after(ctx)
+		}
+
+		return nil
 	}
 
 	if s.tx != nil {
-		return s.savepoint(ctx, func() error { return write(inner, s.exec) })
+		if err := s.savepoint(ctx, func() error { return write(inner, s.exec) }); err != nil {
+			return err
+		}
+
+		if after != nil {
+			after(ctx)
+		}
+
+		return nil
 	}
 
 	t, err := s.begin(ctx, txOptions{})
@@ -719,6 +735,12 @@ func (s *state) transactHooked(
 
 		return joinCleanup(err, t.rollback(ctx))
 	}
+
+	defer func() {
+		if after != nil && t.end == txCommitted {
+			after(ctx)
+		}
+	}()
 
 	if err := t.commit(ctx); err != nil {
 		t.abort(ctx)
