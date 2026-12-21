@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"hash/fnv"
 	"strings"
 	"sync"
 	"testing"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/migrate"
-	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
 // up applies pending migrations in order, and records each one.
@@ -504,16 +504,24 @@ func TestConcurrentUp(t *testing.T) {
 
 // A migrator stopped while waiting gives up cleanly, and holds nothing.
 func TestLockIsReleased(t *testing.T) {
-	fixture.Serial(t) // it counts the advisory locks of every session
-
 	eachPostgres(t, func(t *testing.T, p *project) {
+		p.config.HistoryTable = "released_history"
 		p.write("versions/0001_table.up.sql", "SELECT 1;")
 		must[V1DB](p, "up")
+
+		// The lock of this history alone: other tests on the server hold their own.
+		h := fnv.New64a()
+		h.Write([]byte(`ant_migrate:"released_history"`))
 
 		require.Equal(
 			t,
 			0,
-			scalar[int](p, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"),
+			scalar[int](
+				p,
+				`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1
+				AND (classid::bigint << 32 | objid::bigint) = $1`,
+				int64(h.Sum64()),
+			),
 		)
 	})
 }
