@@ -67,8 +67,10 @@ func WithDiagnostics(d Diagnostics) Option {
 // Diagnose returns a context on db's connections, and in db's transaction if it
 // has one, whose statements all count as one scope for d, as the statements of
 // one context from Watch do. It suits a test, where every statement of the test
-// is the scope: anttest.Isolate uses it to fail a test on an N+1 read. db's
-// own diagnostics, if it has any, keep counting as before.
+// is the scope: anttest.Isolate uses it to fail a test on an N+1 read. A Session
+// taken from it is a scope of its own, as it is one unit of work, so a test that
+// sends many requests checks each by itself. db's own diagnostics, if it has any,
+// keep counting as before.
 func Diagnose[DB any](db *DB, d Diagnostics) *DB {
 	h, ok := any(db).(Handle)
 	if !ok {
@@ -97,6 +99,30 @@ func Diagnose[DB any](db *DB, d Diagnostics) *DB {
 	}
 
 	return out
+}
+
+// freshScopes gives each Diagnose scope in s new counts, for a session. The list is
+// copied first, since the context the session came from shares it.
+func (s *settings) freshScopes() {
+	copied := false
+
+	for i, interceptor := range s.interceptors {
+		d, ok := interceptor.(*diagnostics)
+		if !ok || d.scope == nil {
+			continue
+		}
+
+		if !copied {
+			s.interceptors, copied = slices.Clone(s.interceptors), true
+		}
+
+		fresh := &diagnostics{config: d.config, scope: newWatch()}
+		s.interceptors[i] = fresh
+
+		if s.diagnostics == d {
+			s.diagnostics = fresh
+		}
+	}
 }
 
 type watchKey struct{}

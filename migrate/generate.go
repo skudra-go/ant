@@ -515,6 +515,7 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 	}
 
 	body, roles := withoutRoles(t.d, withoutMetaCommands(string(data)))
+	body, drops := withoutDrops(t.d, body)
 	text := fmt.Sprintf(
 		"-- The schema as it was when this project adopted ant, from %s.\n\n%s",
 		schema.Comment(filepath.Base(file)),
@@ -558,6 +559,15 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 		)
 	}
 
+	if drops > 0 {
+		t.say(
+			"Left out %d statements that drop tables, views or databases (DROP TABLE, DROP VIEW, DROP DATABASE): "+
+				"running them on a database that already has the schema would empty its tables. "+
+				"mysqldump and mariadb-dump write them unless given --skip-add-drop-table; pg_dump needs no flag.",
+			drops,
+		)
+	}
+
 	t.say(
 		"New databases run that file. On each database that already has this schema, run: baseline %s",
 		m.Version,
@@ -573,44 +583,159 @@ func (t *tool) adopt(ctx context.Context, file, name string) error {
 // statement of the script goes, so one inside a function's body stays. It
 // returns how many it removed.
 func withoutRoles(d *schema.Dialect, text string) (string, int) {
-	names := func(statement string) bool {
+	return withoutStatements(d, text, func(statement string) bool {
 		upper := strings.ToUpper(statement)
 
 		return strings.HasPrefix(upper, "ALTER ") && strings.Contains(upper, " OWNER TO ") ||
 			strings.HasPrefix(upper, "GRANT ") ||
 			strings.HasPrefix(upper, "REVOKE ") ||
 			strings.HasPrefix(upper, "ALTER DEFAULT PRIVILEGES ")
-	}
+	})
+}
 
-	roles := map[string]bool{}
+// withoutDrops removes the statements that drop tables, views or databases. A
+// baseline runs on databases that already have the schema, so a DROP would empty
+// their tables: mysqldump and mariadb-dump write one before each table unless
+// told not to. A DROP the script repeats stays: those dumps make a placeholder
+// for each view first, and drop that one to make the view. It returns how many
+// it removed.
+func withoutDrops(d *schema.Dialect, text string) (string, int) {
+	seen := map[string]bool{}
 
-	for _, statement := range d.Runner.Split(d, text) {
-		// Split keeps the comments before a statement with it.
-		lines := strings.Split(statement, "\n")
-		last := strings.TrimSpace(lines[len(lines)-1])
+	return withoutStatements(d, text, func(statement string) bool {
+		upper := strings.ToUpper(statement)
 
-		if names(last) {
-			roles[last] = true
+		if !strings.HasPrefix(upper, "DROP TABLE ") &&
+			!strings.HasPrefix(upper, "DROP VIEW ") &&
+			!strings.HasPrefix(upper, "DROP DATABASE ") {
+			return false
 		}
-	}
 
+		repeated := seen[statement]
+		seen[statement] = true
+
+		return !repeated
+	})
+}
+
+// withoutStatements removes the lines of a script that are whole statements
+// match accepts. Only a line that is a whole statement of the script goes, so one
+// inside a function's body stays. It returns how many it removed.
+func withoutStatements(d *schema.Dialect, text string, match func(string) bool) (string, int) {
 	var (
-		b       strings.Builder
-		removed int
+		cuts [][2]int
+		pos  int
 	)
 
-	for line := range strings.Lines(text) {
-		statement, whole := strings.CutSuffix(strings.TrimSpace(line), ";")
-		if whole && roles[statement] {
-			removed++
+	for _, statement := range d.Runner.Split(d, text) {
+		// Split returns each statement as it is in the script, so it is found
+		// from where the last one ended; only whitespace lies between them.
+		i := strings.Index(text[pos:], statement)
+		if i < 0 {
+			continue
+		}
+
+		at := pos + i
+		pos = at + len(statement)
+
+		// Split keeps the comments before a statement with it. They are not
+		// part of what the statement says, and stay in the script.
+		lines := strings.Split(statement, "\n")
+		first := 0
+		offset := 0
+
+		for first < len(lines)-1 && isCommentOrBlank(lines[first]) {
+			offset += len(lines[first]) + 1
+			first++
+		}
+
+		said := unwrapped(strings.Join(lines[first:], "\n"))
+		if !match(strings.Join(strings.Fields(said), " ")) {
+			continue
+		}
+
+		from := at + offset
+		for from > 0 && (text[from-1] == ' ' || text[from-1] == '\t') {
+			from--
+		}
+
+		to := skipBlanks(text, pos, false)
+		if to < len(text) && text[to] == ';' {
+			to++
+		}
+
+		to = skipBlanks(text, to, true)
+		if to < len(text) && text[to] == '\n' {
+			to++
+		}
+
+		cuts = append(cuts, [2]int{from, to})
+	}
+
+	var b strings.Builder
+
+	prev := 0
+
+	for _, cut := range cuts {
+		b.WriteString(text[prev:cut[0]])
+
+		prev = cut[1]
+	}
+
+	b.WriteString(text[prev:])
+
+	return b.String(), len(cuts)
+}
+
+// unwrapped returns what a statement says past the comments before it, and
+// out of MySQL's version comment, whose text the server runs, such as
+// /*!50001 DROP VIEW v*/. Split leaves out the ones no server runs but
+// /*!999999, with which mariadb-dump starts its first statement.
+func unwrapped(statement string) string {
+	for {
+		statement = strings.TrimSpace(statement)
+
+		if line, after, more := strings.Cut(statement, "\n"); more && isCommentOrBlank(line) {
+			statement = after
 
 			continue
 		}
 
-		b.WriteString(line)
+		inside, commented := strings.CutPrefix(statement, "/*")
+		if !commented {
+			return statement
+		}
+
+		comment, rest, closed := strings.Cut(inside, "*/")
+		if !closed {
+			return statement
+		}
+
+		version, runs := strings.CutPrefix(strings.TrimPrefix(comment, "M"), "!")
+		if runs && !strings.HasPrefix(version, "999999") {
+			return strings.TrimSpace(strings.TrimLeft(version, "0123456789") + rest)
+		}
+
+		statement = rest
+	}
+}
+
+// isCommentOrBlank reports whether a line of a script says nothing: it is blank,
+// or only a comment.
+func isCommentOrBlank(line string) bool {
+	line = strings.TrimSpace(line)
+
+	return line == "" || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "#")
+}
+
+// skipBlanks returns the index after the spaces and tabs from i, and after the
+// carriage returns too when cr is set.
+func skipBlanks(text string, i int, cr bool) int {
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t' || cr && text[i] == '\r') {
+		i++
 	}
 
-	return b.String(), removed
+	return i
 }
 
 // withoutMetaCommands removes psql commands, such as the \\restrict lines recent

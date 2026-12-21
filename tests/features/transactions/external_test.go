@@ -1,6 +1,8 @@
 package transactions
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,6 +19,49 @@ func TestUseTx(t *testing.T) {
 		tx, err := db.DB().BeginTx(ctx, nil)
 		require.NoError(t, err)
 		bound, err := ant.UseTx(db, tx)
+		require.NoError(t, err)
+
+		require.NoError(
+			t,
+			bound.Users.Insert(ctx, &fixture.User{Name: "Temp", Email: "temp@example.com"}),
+		)
+
+		require.NoError(t, tx.Rollback())
+
+		count, err := db.Users.Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, count)
+	})
+}
+
+// A framework may hand libraries its transaction as a handle that runs
+// statements, not as a *sql.Tx. UseExecutor joins it the same way (#370).
+type frameworkTx struct{ tx *sql.Tx }
+
+func (f frameworkTx) ExecContext(
+	ctx context.Context,
+	query string,
+	args ...any,
+) (sql.Result, error) {
+	return f.tx.ExecContext(ctx, query, args...)
+}
+
+func (f frameworkTx) QueryContext(
+	ctx context.Context,
+	query string,
+	args ...any,
+) (*sql.Rows, error) {
+	return f.tx.QueryContext(ctx, query, args...)
+}
+
+func TestUseExecutor(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		ctx := t.Context()
+		tx, err := db.DB().BeginTx(ctx, nil)
+		require.NoError(t, err)
+
+		// In a framework, this is its transaction callback's handle.
+		bound, err := ant.UseExecutor(db, frameworkTx{tx})
 		require.NoError(t, err)
 
 		require.NoError(

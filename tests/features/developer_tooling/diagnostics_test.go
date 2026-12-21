@@ -393,3 +393,48 @@ func TestDiagnose(t *testing.T) {
 		require.Equal(t, []string{"repeated", "cartesian"}, found.kinds())
 	})
 }
+
+// A session is a unit of work, such as a request, so each one of a Diagnose
+// context is a scope of its own.
+func TestDiagnoseSession(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+		db := fixture.Open[fixture.AppDB](t, target)
+		alice, _, _ := fixture.Seed(t, db)
+
+		found := &alerts{}
+		watched := ant.Diagnose(db, ant.Diagnostics{RepeatLimit: 2, Alert: found.add})
+
+		read := func(db *fixture.AppDB, times int) {
+			t.Helper()
+
+			for range times {
+				_, err := db.Users.Where(ant.Eq(&Users.ID, alice.ID)).First(ctx)
+				require.NoError(t, err)
+			}
+		}
+
+		for range 5 {
+			read(ant.Session(watched), 2)
+		}
+
+		read(watched, 2)
+		require.Empty(t, found.kinds(), "no scope passed its limit")
+
+		// A loop within one session is still N+1, in a transaction of it too.
+		session := ant.Session(watched)
+		read(session, 2)
+
+		err := session.Tx(ctx, func(tx *fixture.AppDB) error {
+			read(tx, 1)
+
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"repeated"}, found.kinds())
+
+		// The sessions took nothing from the context they came from.
+		read(watched, 1)
+		require.Equal(t, []string{"repeated", "repeated"}, found.kinds())
+	})
+}

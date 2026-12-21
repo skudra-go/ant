@@ -587,6 +587,7 @@ ant: func Tracked[T any](ctx context.Context, h Handle) ([]*T, error)
 ant: func Unlink[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets ...*R) error
 ant: func Upper[V any](field *V) Expr[V]
 ant: func UseConn[DB any](db *DB, conn *sql.Conn) (*DB, error)
+ant: func UseExecutor[DB any](db *DB, e Executor) (*DB, error)
 ant: func UseTx[DB any](db *DB, tx *sql.Tx) (*DB, error)
 ant: func Values[T any](h Handle, rows ...T) *Query[T]
 ant: func Watch(ctx context.Context) context.Context
@@ -637,6 +638,7 @@ ant: type Entity
 ant: type EntityEntry
 ant: type ErrorKind
 ant: type Events
+ant: type Executor
 ant: type Expr
 ant: type FieldConvention
 ant: type FieldRef

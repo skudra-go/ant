@@ -35,8 +35,9 @@ import (
 // Every statement through the returned context counts as one scope for
 // ant.Diagnostics, and a warning fails the test: a read that runs more than
 // ant.DefaultRepeatLimit times, which looks like N+1, or a query that joins
-// several one-to-many relations. Diagnostics changes the limits, and
-// NoDiagnostics turns the check off for a test.
+// several one-to-many relations. An ant.Session taken from the context, as a
+// handler takes one per request, is a scope of its own. Diagnostics changes the
+// limits, and NoDiagnostics turns the check off for a test.
 func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 	t.Helper()
 

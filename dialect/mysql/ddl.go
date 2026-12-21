@@ -579,7 +579,25 @@ func constant(def string) bool {
 	return false
 }
 
+// MySQL requires a timestamp default to match the column's fractional
+// precision. MariaDB supplies that precision when it reads the column back.
+func timestampDefault(columnType, def string) string {
+	switch strings.ToUpper(strings.TrimSpace(def)) {
+	case "CURRENT_TIMESTAMP", "NOW":
+		base, rest, _ := strings.Cut(typeName(columnType), "(")
+		precision, ok := strings.CutSuffix(rest, ")")
+
+		if ok && (base == "datetime" || base == "timestamp") {
+			return "CURRENT_TIMESTAMP(" + precision + ")"
+		}
+	}
+
+	return def
+}
+
 func defaultValue(columnType, def string) string {
+	def = timestampDefault(columnType, def)
+
 	wrapped := strings.HasPrefix(def, "(") && strings.HasSuffix(def, ")")
 
 	if !wrapped && (textual(columnType) || !constant(def)) {
