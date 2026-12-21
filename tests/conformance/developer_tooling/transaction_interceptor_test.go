@@ -2,10 +2,13 @@ package developer_tooling
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
@@ -724,4 +728,199 @@ func TestTransactionInterceptorSeesFailedCommit(t *testing.T) {
 		require.Error(t, outcomes[len(outcomes)-1].Err)
 		require.True(t, ant.IsUniqueViolation(outcomes[len(outcomes)-1].Err))
 	})
+}
+
+// closingConnector is a driver that does what pgx does when a statement's
+// context ends: it closes the connection, and the ROLLBACK of the transaction
+// that ran on it then fails with "conn closed". A rollbackErr set is what its
+// ROLLBACK fails with on a connection still open, as a driver that refuses it.
+type closingConnector struct{ rollbackErr error }
+
+func (c *closingConnector) Connect(context.Context) (driver.Conn, error) {
+	return &closingConn{rollbackErr: c.rollbackErr}, nil
+}
+
+func (*closingConnector) Driver() driver.Driver { return closingDriver{} }
+
+type closingDriver struct{}
+
+func (closingDriver) Open(string) (driver.Conn, error) { return nil, driver.ErrBadConn }
+
+type closingConn struct {
+	closed      atomic.Bool
+	rollbackErr error
+}
+
+func (*closingConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+
+func (*closingConn) Close() error { return nil }
+
+func (c *closingConn) Begin() (driver.Tx, error) { return closingTx{c}, nil }
+
+func (c *closingConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return closingTx{c}, nil
+}
+
+func (*closingConn) ExecContext(
+	context.Context,
+	string,
+	[]driver.NamedValue,
+) (driver.Result, error) {
+	return driver.RowsAffected(0), nil
+}
+
+// QueryContext runs until ctx ends, as a statement the database is slow to
+// answer, and closes the connection then.
+func (c *closingConn) QueryContext(
+	ctx context.Context,
+	_ string,
+	_ []driver.NamedValue,
+) (driver.Rows, error) {
+	<-ctx.Done()
+
+	c.closed.Store(true)
+
+	return nil, ctx.Err()
+}
+
+type closingTx struct{ conn *closingConn }
+
+func (closingTx) Commit() error { return nil }
+
+func (t closingTx) Rollback() error {
+	if t.conn.closed.Load() {
+		return errors.New("conn closed")
+	}
+
+	return t.conn.rollbackErr
+}
+
+// outcomeLog records what each statement ended in, by its SQL: the rollback
+// that follows an ended context reports from another goroutine, so its outcome
+// does not always come last.
+type outcomeLog struct {
+	mu       sync.Mutex
+	commands []string
+	outcomes map[string]ant.Outcome
+}
+
+func (l *outcomeLog) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.commands = append(l.commands, s.SQL)
+
+	return ctx, nil
+}
+
+func (l *outcomeLog) After(_ context.Context, s *ant.Statement, o ant.Outcome) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.outcomes[s.SQL] = o
+}
+
+func (l *outcomeLog) outcome(sql string) ant.Outcome {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.outcomes[sql]
+}
+
+// A transaction whose context ends in a statement is rolled back, and the
+// driver closes the connection it ran on. Interceptors see that ROLLBACK as a
+// rollback, not as a statement that failed on the closed connection, or a count
+// of errors counts the transaction twice (#571).
+func TestTransactionInterceptorRollbackAfterContextEndsInStatement(t *testing.T) {
+	log := &outcomeLog{outcomes: map[string]ant.Outcome{}}
+	pool := sql.OpenDB(&closingConnector{})
+	t.Cleanup(func() { pool.Close() })
+
+	db, err := ant.Wrap[fixture.AppDB](
+		postgres.Dialect,
+		pool,
+		ant.WithInterceptor(log),
+	)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+
+	const slow = "SELECT 1"
+
+	err = db.Tx(ctx, func(tx *fixture.AppDB) error {
+		_, err := ant.Raw[int](tx, slow).All(ctx)
+
+		return err
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	require.Equal(t, []string{"BEGIN", slow, "ROLLBACK"}, log.commands)
+	require.ErrorIs(t, log.outcome(slow).Err, context.DeadlineExceeded)
+	require.NoError(
+		t,
+		log.outcome("ROLLBACK").Err,
+		"a closed connection took the transaction with it, so its ROLLBACK did not fail",
+	)
+	require.Zero(t, pool.Stats().InUse)
+}
+
+var errDriverRollback = errors.New("rollback refused by the driver")
+
+// Only the ROLLBACK of a context that has ended is reported as clean (#571).
+// While the context is live, the driver's ROLLBACK error is the ROLLBACK's
+// outcome, and Rollback returns it.
+func TestTransactionInterceptorSeesDriverRollbackError(t *testing.T) {
+	log := &outcomeLog{outcomes: map[string]ant.Outcome{}}
+	pool := sql.OpenDB(&closingConnector{rollbackErr: errDriverRollback})
+	t.Cleanup(func() { pool.Close() })
+
+	db, err := ant.Wrap[fixture.AppDB](
+		postgres.Dialect,
+		pool,
+		ant.WithInterceptor(log),
+	)
+	require.NoError(t, err)
+
+	tx, err := ant.Begin(t.Context(), db)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, tx.Rollback(), errDriverRollback)
+	require.Equal(t, []string{"BEGIN", "ROLLBACK"}, log.commands)
+	require.ErrorIs(t, log.outcome("ROLLBACK").Err, errDriverRollback)
+	require.Zero(t, pool.Stats().InUse)
+}
+
+// A transaction from Begin whose context ends in a statement ends the same
+// way: the rollback that follows the context is the only ROLLBACK interceptors
+// see, it is clean, and the user's Rollback returns nil, as for a transaction
+// that is already over (#571).
+func TestTransactionInterceptorBeginRollbackAfterContextEndsInStatement(t *testing.T) {
+	log := &outcomeLog{outcomes: map[string]ant.Outcome{}}
+	pool := sql.OpenDB(&closingConnector{})
+	t.Cleanup(func() { pool.Close() })
+
+	db, err := ant.Wrap[fixture.AppDB](
+		postgres.Dialect,
+		pool,
+		ant.WithInterceptor(log),
+	)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+
+	tx, err := ant.Begin(ctx, db)
+	require.NoError(t, err)
+
+	const slow = "SELECT 1"
+
+	_, err = ant.Raw[int](tx, slow).All(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	require.NoError(t, tx.Rollback())
+	require.Equal(t, []string{"BEGIN", slow, "ROLLBACK"}, log.commands)
+	require.ErrorIs(t, log.outcome(slow).Err, context.DeadlineExceeded)
+	require.NoError(t, log.outcome("ROLLBACK").Err)
+	require.Zero(t, pool.Stats().InUse)
 }

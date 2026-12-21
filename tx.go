@@ -626,6 +626,13 @@ func (t *txState) rollback(ctx context.Context) error {
 // rollbackNow rolls back without checking the context watcher or returning the
 // connection. The watcher uses it itself, and rollback uses it after stopping
 // or waiting for the watcher.
+//
+// Once the context the transaction began with has ended, the driver has taken
+// the connection, as pgx does when a statement's context ends, so its ROLLBACK
+// fails with the close, though nothing could commit: the server rolled the
+// transaction back with the connection. That error is not the ROLLBACK's
+// outcome, or interceptors count a transaction the context ended twice (#571).
+// A driver's error while the context is live is its outcome, as before.
 func (t *txState) rollbackNow(ctx context.Context) error {
 	defer t.rollbackIfOpen()
 
@@ -637,7 +644,12 @@ func (t *txState) rollbackNow(ctx context.Context) error {
 		func(context.Context) error {
 			t.end = txRolledBack
 
-			return t.tx.Rollback()
+			err := t.tx.Rollback()
+			if t.ctx.Err() != nil {
+				return nil
+			}
+
+			return err
 		},
 	)
 

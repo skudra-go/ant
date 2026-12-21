@@ -2,11 +2,11 @@
 id: 226
 title: "Transaction controls are statements to interceptors"
 area: observability
-status: active
+status: amended
 tags: [Interceptor, transaction, BEGIN, COMMIT, ROLLBACK, metrics, otel]
 issues: [401]
 related: [46, 106, 154]
-changed_by: []
+changed_by: [257]
 code: [tx.go, internal/exec/observe.go, tooling_diagnostics.go, tooling_intercept.go, metrics/operation.go, contrib/otel, skills/ant/SKILL.md]
 tests: [tests/conformance/developer_tooling/transaction_interceptor_test.go, tx_internal_test.go, tests/features/change_tracking/concurrent_use_test.go, tests/features/developer_tooling/interceptor_test.go, tests/features/developer_tooling/diagnostics_test.go, metrics/operation_test.go, contrib/otel/otel_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/developer_tooling/transaction_interceptor_test.go, tx_
 # 226. Transaction controls are statements to interceptors
 
 **In short:** Interceptors see a synthetic `BEGIN`, `COMMIT`, or `ROLLBACK` around every top-level transaction ant owns, with its error and duration; savepoints stay as the real statements they already were, and a transaction from `UseTx` keeps its outer boundary outside ant.
+
+> **Amended.** Decision 257: the `ROLLBACK` that follows an ended context is reported as a rollback whatever the driver answered, since the driver closed the connection; the driver's error is the `ROLLBACK`'s outcome only while that context is live.
 
 ## Decision
 
