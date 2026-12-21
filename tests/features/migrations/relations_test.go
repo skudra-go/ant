@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"crypto/rand"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -441,5 +442,68 @@ func TestNewRequiredForeignKeyColumn(t *testing.T) {
 
 		must[MadeGadgetDB](p, "up")
 		require.Contains(t, must[MadeGadgetDB](p, "drift"), "No drift")
+	})
+}
+
+// Division and Worker point at each other: a division has a manager, and a worker
+// a division.
+type (
+	Division struct {
+		ID        int64
+		Name      string
+		ManagerID *int64
+		Staff     []Worker
+	}
+
+	Worker struct {
+		ID         int64
+		Name       string
+		DivisionID int64
+		Manages    []Division
+	}
+
+	// CompanyDB holds the two.
+	CompanyDB struct {
+		ant.Context
+		Divisions ant.Table[Division]
+		Workers   ant.Table[Worker]
+	}
+)
+
+func (Division) Configure(b *ant.ModelBuilder[Division]) {
+	b.HasMany(&Divisions.Staff).ForeignKey(&Workers.DivisionID)
+}
+
+func (Worker) Configure(b *ant.ModelBuilder[Worker]) {
+	b.HasMany(&Workers.Manages).ForeignKey(&Divisions.ManagerID)
+}
+
+// The probes of the two.
+var (
+	Divisions = ant.Fields[Division]()
+	Workers   = ant.Fields[Worker]()
+)
+
+// Tables whose foreign keys form a circle have no order to drop them in, so
+// their keys go first (#475).
+func TestEnsureDeletedDropsACircle(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		db := open[CompanyDB](p)
+		ctx := t.Context()
+
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		division := &Division{Name: "Research"}
+		require.NoError(t, db.Divisions.Insert(ctx, division))
+
+		worker := &Worker{Name: "Ada", DivisionID: division.ID}
+		require.NoError(t, db.Workers.Insert(ctx, worker))
+
+		p.sql(fmt.Sprintf("UPDATE divisions SET manager_id = %d", worker.ID))
+
+		require.NoError(t, db.EnsureDeleted(ctx))
+		require.Empty(t, p.columns("divisions"))
+		require.Empty(t, p.columns("workers"))
+		require.NoError(t, db.EnsureDeleted(ctx), "and is safe to repeat")
 	})
 }

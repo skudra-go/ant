@@ -32,6 +32,9 @@ var (
 	ErrDuplicateVersion = errors.New("ant: two migrations share a version")
 	// ErrBehindSquash reports a database too old for a squashed baseline.
 	ErrBehindSquash = errors.New("ant: database is behind a squashed baseline")
+	// ErrNotBaselined reports a database that has a table the first migration
+	// creates, and no record of any migration. Baseline records it as applied.
+	ErrNotBaselined = errors.New("ant: database has its tables but no migration history")
 	// ErrPendingChanges reports models that differ from the snapshot.
 	ErrPendingChanges = errors.New("ant: models have changes with no migration")
 	// ErrStaleSnapshot reports a snapshot that is out of step with the

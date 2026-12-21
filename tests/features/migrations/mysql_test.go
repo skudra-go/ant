@@ -274,3 +274,77 @@ func TestKeepingANumberThatIsNoLongerTheKey(t *testing.T) {
 		})
 	})
 }
+
+// The keys diff refuses are ones the server refuses, and those it writes are ones
+// the server takes (#476).
+func TestMySQLRefusesTheKeysTheServerDoes(t *testing.T) {
+	eachMySQL(t, func(t *testing.T, p *project) {
+		d := p.migrations()
+
+		for name, table := range map[string]*schema.Table{
+			"a unique varchar(1000)": {
+				Columns: []*schema.Column{{Name: "c", Type: "varchar(1000)"}},
+				Uniques: []*schema.Key{{Name: "k", Columns: []string{"c"}}},
+			},
+			"a unique text": {
+				Columns: []*schema.Column{{Name: "c", Type: "text"}},
+				Uniques: []*schema.Key{{Name: "k", Columns: []string{"c"}}},
+			},
+			"an index on text": {
+				Columns: []*schema.Column{{Name: "c", Type: "text"}},
+				Indexes: []*schema.Index{{Name: "k", Parts: []schema.IndexPart{{Column: "c"}}}},
+			},
+			"an index on varchar(1000)": {
+				Columns: []*schema.Column{{Name: "c", Type: "varchar(1000)"}},
+				Indexes: []*schema.Index{{Name: "k", Parts: []schema.IndexPart{{Column: "c"}}}},
+			},
+			"an index on two columns": {
+				Columns: []*schema.Column{
+					{Name: "c", Type: "varchar(600)"},
+					{Name: "e", Type: "varchar(600)"},
+				},
+				Indexes: []*schema.Index{{
+					Name:  "k",
+					Parts: []schema.IndexPart{{Column: "c"}, {Column: "e"}},
+				}},
+			},
+			"an index on varchar(768)": {
+				Columns: []*schema.Column{{Name: "c", Type: "varchar(768)"}},
+				Indexes: []*schema.Index{{Name: "k", Parts: []schema.IndexPart{{Column: "c"}}}},
+			},
+		} {
+			table.Name = "keyed"
+
+			plan, err := schema.Diff(nil, &schema.Schema{Tables: []*schema.Table{table}})
+			require.NoError(t, err)
+
+			_, refused := schema.Statements(d, plan)
+
+			// The statements as they are without the check.
+			var failed error
+
+			for _, change := range plan.Changes {
+				statements, err := d.Statements(change)
+				require.NoError(t, err)
+
+				for _, statement := range statements {
+					if _, err := p.target.DB.ExecContext(t.Context(), statement); err != nil {
+						failed = err
+					}
+				}
+			}
+
+			p.sql("DROP TABLE IF EXISTS keyed")
+
+			require.Equal(
+				t,
+				failed != nil,
+				refused != nil,
+				"%s: the server says %v, diff says %v",
+				name,
+				failed,
+				refused,
+			)
+		}
+	})
+}

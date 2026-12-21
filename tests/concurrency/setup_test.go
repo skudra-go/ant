@@ -111,7 +111,7 @@ func each(t *testing.T, fn func(t *testing.T, target testdb.Target)) {
 				_, err := target.DB.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
 				require.NoError(t, err)
 
-				target.DSN += "&_pragma=busy_timeout(20000)&_txlock=immediate"
+				target.DSN += "&_pragma=busy_timeout(60000)&_txlock=immediate"
 			}
 
 			fn(t, target)

@@ -35,7 +35,7 @@ func TestUseTxHoldsNothingItCannotSettle(t *testing.T) {
 	dsn := "file:" + filepath.Join(
 		t.TempDir(),
 		"ant.db",
-	) + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	) + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(60000)&_txlock=immediate"
 
 	db, err := Open[externalDB](ctx, sqlite.Dialect, dsn, WithTracking(true))
 	if err != nil {
@@ -185,7 +185,7 @@ func TestCancelRollbackDropsTheClaim(t *testing.T) {
 	dsn := "file:" + filepath.Join(
 		t.TempDir(),
 		"ant.db",
-	) + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	) + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(60000)&_txlock=immediate"
 
 	db, err := Open[externalDB](
 		ctx,

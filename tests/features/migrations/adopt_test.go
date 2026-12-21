@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -304,7 +305,7 @@ func TestAdoptKeepsTheRowsOfAMySQLDump(t *testing.T) {
 		p.sql("DELETE FROM ant_migrations")
 
 		_, err := run[LegacyDB](p, "up")
-		require.Error(t, err)
+		require.ErrorIs(t, err, migrate.ErrNotBaselined)
 		require.Equal(t, 1, scalar[int](p, "SELECT COUNT(*) FROM tbl_customer"), "the rows stay")
 	})
 }
@@ -376,5 +377,43 @@ func TestBaselineNeedsAVersionForMoreThanOne(t *testing.T) {
 			p.write("versions/0003_more.up.sql", "ALTER TABLE films ADD more int;")
 			require.Contains(t, must[V1DB](p, "baseline"), "Recorded 0003_more as applied")
 		})
+	})
+}
+
+// A database that has the tables of the first migration and no history needs
+// baseline. status said to run up instead, which stops at the first table, or
+// drops it first in a file that says so and empties every table (#469).
+func TestUpSendsAnExistingDatabaseToBaseline(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		must[V1DB](p, "diff", "start")
+		must[V1DB](p, "up")
+		p.sql("DELETE FROM ant_migrations")
+
+		file := "versions/0001_start.up.sql"
+		drop := "DROP TABLE accounts;\n"
+		text := p.read(file)
+
+		if head, rest, ok := strings.Cut(text, "CREATE TABLE"); ok {
+			p.write(file, head+drop+"CREATE TABLE"+rest)
+		}
+
+		db := open[V1DB](p)
+		require.NoError(t, db.Accounts.Insert(t.Context(), &V1Account{Name: "Ada"}))
+
+		out := must[V1DB](p, "status")
+		require.Contains(t, out, "baseline 0001")
+		require.NotContains(t, out, "Apply with: up")
+
+		_, err := run[V1DB](p, "status", "--check")
+		require.ErrorIs(t, err, migrate.ErrNotBaselined)
+
+		_, err = run[V1DB](p, "up")
+		require.ErrorIs(t, err, migrate.ErrNotBaselined)
+		require.ErrorContains(t, err, "accounts")
+		require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM accounts"), "the rows stay")
+
+		must[V1DB](p, "baseline", "0001")
+		require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
+		require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM accounts"))
 	})
 }

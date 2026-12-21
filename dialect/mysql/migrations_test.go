@@ -562,3 +562,128 @@ func TestBackfill(t *testing.T) {
 	require.Contains(t, out, "ALTER TABLE `people` ADD COLUMN `age` int NOT NULL DEFAULT 0;")
 	require.Contains(t, out, "ALTER TABLE `people` ALTER COLUMN `age` DROP DEFAULT;")
 }
+
+// withKey returns a table with a slug column of the given type and collation.
+func withKey(
+	kind, collation string,
+	uniques []*schema.Key,
+	indexes []*schema.Index,
+) *schema.Schema {
+	return &schema.Schema{
+		Tables: []*schema.Table{{
+			Name: "articles",
+			Columns: []*schema.Column{
+				{Name: "id", Type: "bigint", Identity: true},
+				{Name: "slug", Type: kind, Collation: collation},
+				{Name: "place", Type: "varchar(255)"},
+			},
+			PrimaryKey: &schema.Key{Name: "articles_pkey", Columns: []string{"id"}},
+			Uniques:    uniques,
+			Indexes:    indexes,
+		}},
+	}
+}
+
+// A key the server refuses is refused when the migration is written, as up would
+// leave the table without it (#476). MariaDB takes a unique key of any length,
+// and cuts a plain index that is too long.
+func TestKeyLengths(t *testing.T) {
+	unique := func(columns ...string) []*schema.Key {
+		return []*schema.Key{{Name: "articles_slug_key", Columns: columns}}
+	}
+
+	index := func(columns ...string) []*schema.Index {
+		i := &schema.Index{Name: "articles_slug_idx"}
+
+		for _, column := range columns {
+			i.Parts = append(i.Parts, schema.IndexPart{Column: column})
+		}
+
+		return []*schema.Index{i}
+	}
+
+	for name, c := range map[string]struct {
+		schema  *schema.Schema
+		mysql   string
+		mariadb string
+	}{
+		"an index on text": {
+			schema:  withKey("text", "", nil, index("slug")),
+			mysql:   "only a prefix of a text column",
+			mariadb: "only a prefix of a text column",
+		},
+		"a unique text": {
+			schema: withKey("longtext", "", unique("slug"), nil),
+			mysql:  "only a prefix of a longtext column",
+		},
+		"a unique varchar(1000)": {
+			schema: withKey("varchar(1000)", "", unique("slug"), nil),
+			mysql:  "at most 3072 bytes",
+		},
+		"an index on varchar(1000)": {
+			schema: withKey("varchar(1000)", "", nil, index("slug")),
+			mysql:  "at most 3072 bytes",
+		},
+		"the longest that fits": {
+			schema: withKey("varchar(768)", "", unique("slug"), index("slug")),
+		},
+		"one more": {
+			schema: withKey("varchar(769)", "utf8mb4_bin", unique("slug"), nil),
+			mysql:  "at most 3072 bytes",
+		},
+		"two columns together": {
+			schema:  withKey("varchar(600)", "", nil, index("slug", "place")),
+			mysql:   "at most 3072 bytes",
+			mariadb: "at most 3072 bytes",
+		},
+		"one byte a character": {
+			schema: withKey("varchar(3000)", "latin1_bin", unique("slug"), nil),
+		},
+		"a character set in the type": {
+			schema: withKey("varchar(3000) character set latin1", "", unique("slug"), nil),
+		},
+		"bytes": {
+			schema: withKey("varbinary(3072)", "", unique("slug"), nil),
+		},
+	} {
+		for of, want := range map[any]string{Dialect: c.mysql, MariaDB: c.mariadb} {
+			d := migrations(t, of)
+
+			plan, err := schema.Diff(nil, c.schema)
+			require.NoError(t, err)
+
+			_, err = schema.Script(d, plan)
+
+			if want == "" {
+				require.NoError(t, err, "%s on %s", name, d.Name)
+
+				continue
+			}
+
+			require.ErrorIs(t, err, schema.ErrUnsupported, "%s on %s", name, d.Name)
+			require.ErrorContains(t, err, want, "%s on %s", name, d.Name)
+		}
+	}
+
+	t.Run("a column that grows under its key", func(t *testing.T) {
+		plan, err := schema.Diff(
+			withKey("varchar(100)", "", unique("slug"), nil),
+			withKey("text", "", unique("slug"), nil),
+		)
+		require.NoError(t, err)
+
+		_, err = schema.Script(migrations(t, Dialect), plan)
+		require.ErrorContains(t, err, "articles_slug_key")
+	})
+
+	t.Run("a key that was there already is left alone", func(t *testing.T) {
+		from := withKey("varchar(1000)", "", unique("slug"), nil)
+		to := withKey("varchar(1000)", "", unique("slug"), index("place"))
+
+		plan, err := schema.Diff(from, to)
+		require.NoError(t, err)
+
+		_, err = schema.Script(migrations(t, Dialect), plan)
+		require.NoError(t, err)
+	})
+}

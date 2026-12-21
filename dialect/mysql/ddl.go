@@ -57,6 +57,10 @@ func (setIdentity) Warning() string { return "" }
 func (p parts) Prepare(d *schema.Dialect, plan *schema.Plan) ([]schema.Change, error) {
 	from, to := plan.From(), plan.To()
 
+	if err := p.keyLengths(plan.Changes, to); err != nil {
+		return nil, err
+	}
+
 	out := make([]schema.Change, 0, len(plan.Changes))
 
 	for _, c := range plan.Changes {

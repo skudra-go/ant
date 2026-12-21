@@ -411,7 +411,16 @@ func TestFirstOrCreateRace(t *testing.T) {
 					return find(db)
 				}
 
-				return db.Tx(ctx, find, ant.Attempts(10))
+				// The losers only read the row, so none of them deadlocks: on MySQL
+				// and MariaDB each asked for more than the shared lock its failed
+				// insert held already, and all but one were rolled back (#379).
+				attempts := 1
+
+				if target.Name == "sqlserver" {
+					attempts = 10
+				}
+
+				return db.Tx(ctx, find, ant.Attempts(attempts))
 			})
 			noErrors(t, errs)
 			require.EqualValues(t, 1, created.Load(), "in a transaction: %v", inTx)

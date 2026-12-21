@@ -448,6 +448,10 @@ func (e *engine) up(ctx context.Context, to string) error {
 			return err
 		}
 
+		if err := e.unrecorded(ctx, conn, entries, rows, to); err != nil {
+			return err
+		}
+
 		count := 0
 		versioned := false
 

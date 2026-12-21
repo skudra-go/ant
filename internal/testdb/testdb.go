@@ -183,7 +183,10 @@ func (target *Target) Connect(t *testing.T) {
 		// A test that runs on the databases twice has a folder named with
 		// #01, which a file: URI would read as the start of a fragment.
 		path := uriPath.Replace(filepath.Join(t.TempDir(), "ant.db"))
-		target.DSN = "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+
+		// SQLite has one writer at a time. Under load, the queue of the tests
+		// that write from many goroutines took longer than 5 seconds (#559).
+		target.DSN = "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(60000)&_txlock=immediate"
 	}
 
 	db := target.open(t)

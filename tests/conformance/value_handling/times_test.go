@@ -340,3 +340,85 @@ func TestConformanceSQLiteTimesReadBySQLite(t *testing.T) {
 		require.EqualValues(t, 1, n, "a time read back matches itself")
 	})
 }
+
+// A time that is not set yet is the zero time, which every database stores and
+// reads back as such, in each shape that holds one, and which finds its row. The
+// MySQL driver writes it as 0000-00-00, which the server refuses (#389).
+func TestConformanceZeroTime(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		_, err := target.DB.ExecContext(ctx, fmt.Sprintf(
+			`CREATE TABLE moments (
+			id BIGINT PRIMARY KEY,
+			at %[1]s NOT NULL,
+			maybe %[1]s NULL,
+			opt %[1]s NULL,
+			legacy %[1]s NULL,
+			deleted_at %[1]s NULL)`,
+			fixture.Timestamps[target.Name],
+		))
+		require.NoError(t, err)
+
+		db, err := ant.Open[MomentDB](ctx, target.Dialect, target.DSN, ant.WithTracking(true))
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		zero := time.Time{}
+		full := &Moment{
+			ID:     1,
+			Maybe:  &zero,
+			Opt:    sql.Null[time.Time]{Valid: true},
+			Legacy: sql.NullTime{Valid: true},
+		}
+		require.NoError(t, db.Moments.Insert(ctx, full))
+
+		_, err = db.Moments.InsertMany(ctx, []*Moment{{ID: 2}, {ID: 3}})
+		require.NoError(t, err)
+
+		read := func(id int64) *Moment {
+			t.Helper()
+
+			m, err := db.Moments.NoTracking().Where(ant.Eq(&Moments.ID, id)).Single(ctx)
+			require.NoError(t, err)
+
+			return m
+		}
+
+		m := read(1)
+		require.True(t, m.At.IsZero(), "time.Time: %v", m.At)
+		require.NotNil(t, m.Maybe)
+		require.True(t, m.Maybe.IsZero(), "*time.Time: %v", *m.Maybe)
+		require.True(t, m.Opt.Valid && m.Opt.V.IsZero(), "sql.Null: %v", m.Opt)
+		require.True(t, m.Legacy.Valid && m.Legacy.Time.IsZero(), "sql.NullTime: %v", m.Legacy)
+		require.True(t, read(2).At.IsZero())
+		require.Nil(t, read(2).Maybe)
+
+		n, err := db.Moments.Where(ant.Eq(&Moments.At, zero)).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, n, "a condition")
+
+		counted, err := ant.Raw[int64](
+			db,
+			"SELECT count(*) FROM moments WHERE at = ?",
+			zero,
+		).First(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, *counted, "an argument of a raw query")
+
+		// Set, and unset again, by a save.
+		tracked, err := db.Moments.Where(ant.Eq(&Moments.ID, int64(2))).Single(ctx)
+		require.NoError(t, err)
+
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		tracked.At = at
+
+		require.NoError(t, db.SaveChanges(ctx))
+		require.True(t, at.Equal(read(2).At))
+
+		tracked.At = time.Time{}
+
+		require.NoError(t, db.SaveChanges(ctx))
+		require.True(t, read(2).At.IsZero())
+	})
+}

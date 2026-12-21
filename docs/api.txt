@@ -905,6 +905,7 @@ migrate: var ErrDrift
 migrate: var ErrDuplicateVersion
 migrate: var ErrFailed
 migrate: var ErrMissing
+migrate: var ErrNotBaselined
 migrate: var ErrOutOfOrder
 migrate: var ErrPending
 migrate: var ErrPendingChanges

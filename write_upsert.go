@@ -1484,9 +1484,11 @@ func (t *Table[T]) InsertFrom(
 // FirstOrCreate returns the first row that meets conds, or inserts e and returns
 // it. If another writer inserts a matching row first and a unique constraint
 // stops this insert, it returns that row. In a transaction, on a database with
-// row locks, it reads that row with FOR UPDATE, since the transaction's
-// snapshot may not show it, and the row stays locked until the transaction
-// ends, ready to change. Its reads go to the primary, never to a replica, which
+// row locks, it reads that row with a lock, since the transaction's snapshot may
+// not show it, and the row stays locked until the transaction ends: with FOR
+// UPDATE on PostgreSQL, ready to change, and with a shared lock on MySQL and
+// MariaDB. There, two transactions that lost the same race and then both change
+// the row deadlock, and one gets an error IsRetryable accepts. Its reads go to the primary, never to a replica, which
 // may not hold the row yet. The bool reports whether e was created.
 func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, bool, error) {
 	if e == nil {
@@ -1525,11 +1527,17 @@ func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, 
 
 	// In a transaction, the row that stopped the insert may have committed after
 	// the transaction's snapshot, which a plain read at MySQL's REPEATABLE READ
-	// does not see. A locking read sees the newest row. It locks for update, not
-	// share: the caller usually changes the row next, and two transactions that
-	// each hold a share lock on it deadlock when both try to upgrade it.
+	// does not see. A locking read sees the newest row. It locks for update, as
+	// the caller usually changes the row next, except where the failed insert
+	// already left a shared lock on it: every transaction that lost this race
+	// holds one there, so to ask for more deadlocks them all but one, though
+	// most only read the row (#379).
 	if t.state.tx != nil && dialect.Supports(t.state.dialect, dialect.RowLocks) {
-		q = q.ForUpdate()
+		if dialect.SyntaxOf(t.state.dialect).DuplicateHoldsShare {
+			q = q.ForShare()
+		} else {
+			q = q.ForUpdate()
+		}
 	}
 
 	// A row that is still not there, as when the conflict was on another

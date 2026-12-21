@@ -580,20 +580,31 @@ func (e *engine) printStatus(ctx context.Context, check bool) error {
 		return err
 	}
 
-	if waiting > 0 {
-		e.say("\n%d waiting. Apply with: up", waiting)
-	}
-
-	if !check {
-		return nil
-	}
-
 	rows, err := e.history.read(ctx, e.pool)
 	if err != nil {
 		return err
 	}
 
 	var problems []error
+
+	// "Apply with: up" on a database that has the baseline's tables already was
+	// how its rows were lost (#469).
+	unrecorded := e.unrecorded(ctx, e.pool, entries, rows, "")
+
+	switch {
+	case errors.Is(unrecorded, ErrNotBaselined):
+		e.say("\n%s", strings.TrimPrefix(unrecorded.Error(), "ant: "))
+
+		problems = append(problems, unrecorded)
+	case unrecorded != nil:
+		return unrecorded
+	case waiting > 0:
+		e.say("\n%d waiting. Apply with: up", waiting)
+	}
+
+	if !check {
+		return nil
+	}
 
 	if waiting > 0 {
 		problems = append(problems, fmt.Errorf("%w: %d waiting", ErrPending, waiting))

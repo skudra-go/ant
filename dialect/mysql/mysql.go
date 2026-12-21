@@ -27,7 +27,7 @@ var (
 
 var (
 	mysqlSyntax = selfReads(shared(dialect.ReturningInsert, dialect.ReturningDelete))
-	mariaSyntax = noLockOf(shared(dialect.ShareLocks, dialect.LateralJoin))
+	mariaSyntax = noLockOf(shared(dialect.LateralJoin))
 )
 
 // noLockOf marks MariaDB, which has no FOR UPDATE OF. MySQL has. Its plan reads
@@ -45,11 +45,15 @@ func noLockOf(s dialect.Syntax) dialect.Syntax {
 // selfReads marks MySQL, which refuses a write whose subquery reads the table
 // being written (error 1093). MariaDB allows it. Its plan reads as a tree of
 // text, as PostgreSQL's does, from MySQL 8.0.16. It takes a bare ? beside a
-// DECIMAL as DECIMAL(65,30), where MariaDB takes the value's own type.
+// DECIMAL as DECIMAL(65,30), where MariaDB takes the value's own type. Its
+// default sql_mode refuses the 0000-00-00 the driver writes for a zero time,
+// which MariaDB stores (decision 260).
 func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
 	s.CastIntegers = true
+	s.UTCTimes = true
+	s.ZeroTime = "0001-01-01 00:00:00"
 	s.JSON = dialect.JSONMySQL
 
 	return s
@@ -66,24 +70,25 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 			dialect.DatePart,
 			dialect.ReadOnlyInTx,
 		),
-		Unlimited:        "18446744073709551615",
-		RetryEndsTx:      true,
-		DuplicateKey:     true,
-		EmptyValues:      true,
-		NoILike:          true,
-		NoFilter:         true,
-		NoNullsOrder:     true,
-		ValuesUnion:      true,
-		UntypedValues:    true,
-		NoEnumTypes:      true,
-		GroupsBySelected: true,
-		IntegerDiv:       "DIV",
-		WrapLimitedIn:    true,
-		HintInSelect:     true,
-		Functions:        map[string]string{"RANDOM": "RAND"},
-		NoArrayParams:    true,
-		PlainValues:      true,
-		BackslashEscapes: true,
+		Unlimited:           "18446744073709551615",
+		RetryEndsTx:         true,
+		DuplicateHoldsShare: true,
+		DuplicateKey:        true,
+		EmptyValues:         true,
+		NoILike:             true,
+		NoFilter:            true,
+		NoNullsOrder:        true,
+		ValuesUnion:         true,
+		UntypedValues:       true,
+		NoEnumTypes:         true,
+		GroupsBySelected:    true,
+		IntegerDiv:          "DIV",
+		WrapLimitedIn:       true,
+		HintInSelect:        true,
+		Functions:           map[string]string{"RANDOM": "RAND"},
+		NoArrayParams:       true,
+		PlainValues:         true,
+		BackslashEscapes:    true,
 	}
 }
 

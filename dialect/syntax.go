@@ -145,6 +145,13 @@ type Syntax struct {
 	NoLockOf bool
 	// TransactSavepoints uses SAVE TRANSACTION, which has no release.
 	TransactSavepoints bool
+	// LockInShareMode writes LOCK IN SHARE MODE in place of FOR SHARE.
+	LockInShareMode bool
+	// DuplicateHoldsShare says an insert that fails on a unique key leaves its
+	// transaction a shared lock on the row that stopped it, as InnoDB does, even
+	// past a rollback to a savepoint. Two transactions that both hold one
+	// deadlock if they then lock the row for update.
+	DuplicateHoldsShare bool
 	// RetryEndsTx says a deadlock or serialization failure rolls back the whole
 	// transaction, not only the statement, so a savepoint cannot recover from it.
 	RetryEndsTx bool
@@ -173,6 +180,11 @@ type Syntax struct {
 	// has put it in UTC, for a database that stores a time as text and whose
 	// own date functions read only some layouts.
 	TimeLayout string
+	// ZeroTime, if set, is the text the zero time.Time binds as, for a database
+	// that refuses what its driver writes for one: MySQL's driver writes
+	// 0000-00-00, which the server's default sql_mode takes for no date. It
+	// needs UTCTimes, which finds the time in whatever holds it.
+	ZeroTime string
 	// DecimalDigits, if set, refuses to bind a decimal.Decimal with more
 	// significant digits than this, unless it is a whole number in int64's
 	// range, for a database that stores a decimal as a float and would round

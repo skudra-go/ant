@@ -1451,9 +1451,14 @@ func (c *Context) EnsureDeleted(ctx context.Context) error {
 		return err
 	}
 
-	var statements []string
+	ordered := childrenFirst(target.Tables)
 
-	for _, t := range childrenFirst(target.Tables) {
+	statements, err := c.breakCircle(ctx, d, target, ordered)
+	if err != nil {
+		return err
+	}
+
+	for _, t := range ordered {
 		drop, err := d.Statements(schema.DropTable{Table: t.Ref(), IfExists: true, Cascade: true})
 		if err != nil {
 			return err
@@ -1463,6 +1468,88 @@ func (c *Context) EnsureDeleted(ctx context.Context) error {
 	}
 
 	return c.apply(ctx, statements)
+}
+
+// breakCircle returns the statements that let tables which point at each other in
+// a circle, as a department has a manager and an employee a department, be
+// dropped one by one (#475): they drop the foreign keys that no order of the
+// tables satisfies. SQLite drops no key on its own, and checks the rows a drop
+// leaves pointing nowhere, so there they empty the tables, with the check put off
+// until all are empty. ordered is the order the tables are dropped in. Only a
+// circle costs a look at the database, since some of the tables may not be there.
+func (c *Context) breakCircle(
+	ctx context.Context,
+	d *schema.Dialect,
+	target *schema.Schema,
+	ordered []*schema.Table,
+) ([]string, error) {
+	if d.Inspector == nil || len(pointedAtLate(ordered)) == 0 {
+		return nil, nil
+	}
+
+	q := c.state.schemaQuerier(ctx)
+
+	target, err := liveschema.Relative(ctx, d, q, target)
+	if err != nil {
+		return nil, err
+	}
+
+	live, err := d.Inspector.Inspect(ctx, d, q, target.Schemas)
+	if err != nil {
+		return nil, err
+	}
+
+	var present []*schema.Table
+
+	for _, t := range childrenFirst(target.Tables) {
+		if there := live.Table(t.Ref()); there != nil {
+			present = append(present, there)
+		}
+	}
+
+	var out []string
+
+	if d.Name == "sqlite" {
+		out = append(out, "PRAGMA defer_foreign_keys = ON")
+
+		for _, t := range present {
+			out = append(out, "DELETE FROM "+d.Table(t.Ref()))
+		}
+
+		return out, nil
+	}
+
+	for _, late := range pointedAtLate(present) {
+		drop, err := d.Statements(late)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, drop...)
+	}
+
+	return out, nil
+}
+
+// pointedAtLate returns a drop of each foreign key of a table that is still there
+// when the table it points at goes, dropping tables in the order given.
+func pointedAtLate(ordered []*schema.Table) []schema.DropForeignKey {
+	var out []schema.DropForeignKey
+
+	gone := map[schema.Ref]bool{}
+
+	for _, t := range ordered {
+		for _, k := range t.ForeignKeys {
+			// The table it points at went first, while this one was there.
+			if gone[schema.Ref{Schema: k.RefSchema, Name: k.RefTable}] {
+				out = append(out, schema.DropForeignKey{Table: t.Ref(), Key: k})
+			}
+		}
+
+		gone[t.Ref()] = true
+	}
+
+	return out
 }
 
 // childrenFirst orders tables so that each comes before the tables its foreign

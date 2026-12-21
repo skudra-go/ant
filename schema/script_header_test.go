@@ -18,7 +18,10 @@ func TestScriptNoTransactionHeaderSendsToBaseline(t *testing.T) {
 	d, err := schema.Of(mysql.Dialect)
 	require.NoError(t, err)
 
-	plan, err := schema.Diff(nil, &schema.Schema{Tables: []*schema.Table{users()}})
+	table := users()
+	table.Uniques = nil // MySQL has no unique key on a text column
+
+	plan, err := schema.Diff(nil, &schema.Schema{Tables: []*schema.Table{table}})
 	require.NoError(t, err)
 
 	text, err := schema.Script(d, plan)

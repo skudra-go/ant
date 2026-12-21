@@ -407,7 +407,9 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   backfill, and keeps the hooks; `ant.WithoutHooks(ctx)` skips both.
 - `FirstOrCreate(ctx, entity, conds...)` reads or inserts, safely under races when
   the condition is on a unique column. In a transaction, a row another writer
-  inserted first is read `FOR UPDATE`, so changing it next cannot deadlock.
+  inserted first is read `FOR UPDATE`, so changing it next cannot deadlock. On MySQL
+  and MariaDB it is read with a shared lock, so a transaction that then changes it
+  can: give it `ant.Attempts(n)`.
 - Constraint errors are the same on every database: `ant.IsUniqueViolation(err)`,
   `ant.IsForeignKeyViolation(err)`, `ant.IsRetryable(err)`. `ant.ConstraintName(err)`
   says which constraint, such as `users_email_key`, so a handler can answer "email
@@ -599,7 +601,9 @@ migrations use the default names and types.
 What a database lacks, `diff` refuses with `schema.ErrUnsupported` and the reason. On
 MySQL and MariaDB a file that changes tables runs without a transaction (`diff` marks
 it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
-`migrate baseline <version>`, or undo what ran and run `migrate repair` to run it again. On SQLite most column changes rebuild the table; that long file is
+`migrate baseline <version>`, or undo what ran and run `migrate repair` to run it again. A
+database that has the tables of the first migration and no history needs
+`migrate baseline <version>`: `up` refuses it with `migrate.ErrNotBaselined`. On SQLite most column changes rebuild the table; that long file is
 expected.
 
 When adopting a SQLite database, `drift` treats an `INTEGER PRIMARY KEY` that

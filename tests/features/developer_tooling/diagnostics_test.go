@@ -136,11 +136,17 @@ func TestQueryBudget(t *testing.T) {
 		)
 
 		scope := ant.Watch(ctx)
+
+		// A statement can take no time at all on a clock as coarse as Windows'
+		// is, so a few more run until some time has passed, and one after that.
+		for i := 0; i < 5000 && len(found.kinds()) == 0; i++ {
+			_, err := db.Users.Count(scope)
+			require.NoError(t, err)
+		}
+
 		_, err := db.Users.Count(scope)
 		require.NoError(t, err)
-		_, err = db.Users.Count(scope)
-		require.NoError(t, err)
-		require.Equal(t, []string{"budget"}, found.kinds())
+		require.Equal(t, []string{"budget"}, found.kinds(), "one alert for a scope")
 	})
 }
 

@@ -314,8 +314,17 @@ func boundValue(s *Syntax, v any) any {
 		v = utc(v)
 	}
 
-	if s.TimeLayout != "" {
-		v = timeText(v, s.TimeLayout)
+	switch {
+	case s.TimeLayout != "":
+		v = timeText(v, func(at time.Time) any { return at.Format(s.TimeLayout) })
+	case s.ZeroTime != "":
+		v = timeText(v, func(at time.Time) any {
+			if at.IsZero() {
+				return s.ZeroTime
+			}
+
+			return at
+		})
 	}
 
 	return v
@@ -444,19 +453,19 @@ func prefixText(prefix netip.Prefix) (any, bool) {
 	return prefix.String(), true
 }
 
-// timeText writes a time, which utc has put in UTC, as text in layout, and one
+// timeText writes a time, which utc has put in UTC, as write gives it, and one
 // a secret holds as well, so that it stays hidden in logs.
-func timeText(v any, layout string) any {
+func timeText(v any, write func(time.Time) any) any {
 	switch t := v.(type) {
 	case time.Time:
-		return t.Format(layout)
+		return write(t)
 	case qb.Secret:
 		if at, ok := t.V.(time.Time); ok {
-			return qb.Secret{V: at.Format(layout)}
+			return qb.Secret{V: write(at)}
 		}
 	case *qb.Secret:
 		if at, ok := t.V.(time.Time); ok {
-			return &qb.Secret{V: at.Format(layout)}
+			return &qb.Secret{V: write(at)}
 		}
 	}
 
@@ -1311,11 +1320,15 @@ func (r *renderer) selectStmt(s *qb.Select) {
 	if s.Lock != nil {
 		r.need(RowLocks)
 
-		if s.Lock.Mode == "SHARE" {
-			r.need(ShareLocks)
-		}
+		if s.Lock.Mode == "SHARE" && r.s.LockInShareMode {
+			r.write(" LOCK IN SHARE MODE")
+		} else {
+			if s.Lock.Mode == "SHARE" {
+				r.need(ShareLocks)
+			}
 
-		r.write(" FOR " + s.Lock.Mode)
+			r.write(" FOR " + s.Lock.Mode)
+		}
 
 		if s.Lock.Of != "" && !r.s.NoLockOf {
 			r.write(" OF ")
