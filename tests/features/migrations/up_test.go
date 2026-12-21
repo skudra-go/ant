@@ -1,7 +1,7 @@
 package migrations
 
 import (
-	"hash/fnv"
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -502,27 +502,27 @@ func TestConcurrentUp(t *testing.T) {
 	})
 }
 
-// A migrator stopped while waiting gives up cleanly, and holds nothing.
+// A migrator that finishes lets go of the lock itself: its connection goes back
+// to a pool that stays open, so the next migrator, on another pool, runs at once.
 func TestLockIsReleased(t *testing.T) {
-	eachPostgres(t, func(t *testing.T, p *project) {
+	each(t, func(t *testing.T, p *project) {
 		p.config.HistoryTable = "released_history"
 		p.write("versions/0001_table.up.sql", "SELECT 1;")
-		must[V1DB](p, "up")
 
-		// The lock of this history alone: other tests on the server hold their own.
-		h := fnv.New64a()
-		h.Write([]byte(`ant_migrate:"released_history"`))
+		open := func() *V1DB {
+			db, err := ant.Open[V1DB](t.Context(), p.target.Dialect, p.target.DSN)
+			require.NoError(t, err)
+			t.Cleanup(func() { db.Close() })
 
-		require.Equal(
-			t,
-			0,
-			scalar[int](
-				p,
-				`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1
-				AND (classid::bigint << 32 | objid::bigint) = $1`,
-				int64(h.Sum64()),
-			),
-		)
+			return db
+		}
+
+		require.NoError(t, migrate.Up(t.Context(), open(), p.config))
+
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		require.NoError(t, migrate.Up(ctx, open(), p.config))
 	})
 }
 
