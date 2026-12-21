@@ -834,6 +834,7 @@ func (l *outcomeLog) outcome(sql string) ant.Outcome {
 func TestTransactionInterceptorRollbackAfterContextEndsInStatement(t *testing.T) {
 	log := &outcomeLog{outcomes: map[string]ant.Outcome{}}
 	pool := sql.OpenDB(&closingConnector{})
+
 	t.Cleanup(func() { pool.Close() })
 
 	db, err := ant.Wrap[fixture.AppDB](
@@ -875,6 +876,7 @@ var errDriverRollback = errors.New("rollback refused by the driver")
 func TestTransactionInterceptorSeesDriverRollbackError(t *testing.T) {
 	log := &outcomeLog{outcomes: map[string]ant.Outcome{}}
 	pool := sql.OpenDB(&closingConnector{rollbackErr: errDriverRollback})
+
 	t.Cleanup(func() { pool.Close() })
 
 	db, err := ant.Wrap[fixture.AppDB](
@@ -900,6 +902,7 @@ func TestTransactionInterceptorSeesDriverRollbackError(t *testing.T) {
 func TestTransactionInterceptorBeginRollbackAfterContextEndsInStatement(t *testing.T) {
 	log := &outcomeLog{outcomes: map[string]ant.Outcome{}}
 	pool := sql.OpenDB(&closingConnector{})
+
 	t.Cleanup(func() { pool.Close() })
 
 	db, err := ant.Wrap[fixture.AppDB](
