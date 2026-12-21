@@ -857,11 +857,13 @@ func TestTransactionInterceptorRollbackAfterContextEndsInStatement(t *testing.T)
 
 	require.Equal(t, []string{"BEGIN", slow, "ROLLBACK"}, log.commands)
 	require.ErrorIs(t, log.outcome(slow).Err, context.DeadlineExceeded)
+
 	require.NoError(
 		t,
 		log.outcome("ROLLBACK").Err,
 		"a closed connection took the transaction with it, so its ROLLBACK did not fail",
 	)
+
 	require.Zero(t, pool.Stats().InUse)
 }
 

@@ -645,6 +645,7 @@ func (t *txState) rollbackNow(ctx context.Context) error {
 			t.end = txRolledBack
 
 			err := t.tx.Rollback()
+
 			if t.ctx.Err() != nil {
 				return nil
 			}
