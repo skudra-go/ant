@@ -277,18 +277,26 @@ func TestTransactionInterceptors(t *testing.T) {
 		t.Run("panic after COMMIT keeps the commit", func(t *testing.T) {
 			commits := []struct {
 				name   string
+				rows   int
 				commit func(db *fixture.AppDB, user *fixture.User)
 			}{
-				{"Tx", func(db *fixture.AppDB, user *fixture.User) {
+				{"Tx", 1, func(db *fixture.AppDB, user *fixture.User) {
 					_ = db.Tx(ctx, func(tx *fixture.AppDB) error {
 						return tx.Users.Insert(ctx, user)
 					})
 				}},
-				{"Begin", func(db *fixture.AppDB, user *fixture.User) {
+				{"Begin", 1, func(db *fixture.AppDB, user *fixture.User) {
 					tx, err := ant.Begin(ctx, db)
 					require.NoError(t, err)
 					require.NoError(t, tx.Users.Insert(ctx, user))
 					_ = tx.Commit()
+				}},
+				{"SaveChanges", 2, func(db *fixture.AppDB, user *fixture.User) {
+					other := &fixture.User{Name: "other", Email: "other-" + user.Email}
+
+					require.NoError(t, ant.Add(ctx, db, user))
+					require.NoError(t, ant.Add(ctx, db, other))
+					_ = db.SaveChanges(ctx)
 				}},
 			}
 
@@ -323,9 +331,9 @@ func TestTransactionInterceptors(t *testing.T) {
 						c.commit(panicDB, user)
 					})
 
-					require.Equal(t, before+1, fixture.CountRows(t, target.DB, "users"))
+					require.Equal(t, before+c.rows, fixture.CountRows(t, target.DB, "users"))
 					require.NotContains(t, commitLog.statements(), "ROLLBACK")
-					require.Equal(t, 1, observed)
+					require.Equal(t, c.rows, observed)
 
 					entry, err := ant.Entry(ctx, panicDB, user)
 					require.NoError(t, err)
@@ -723,5 +731,77 @@ func TestTransactionInterceptorSeesFailedCommit(t *testing.T) {
 		require.Len(t, outcomes, len(statements))
 		require.Error(t, outcomes[len(outcomes)-1].Err)
 		require.True(t, ant.IsUniqueViolation(outcomes[len(outcomes)-1].Err))
+	})
+}
+
+// Signup's AfterInsert puts each upsert of it in a transaction of its own.
+type Signup struct {
+	ID    int64
+	Email string `ant:"unique"`
+}
+
+func (*Signup) AfterInsert(context.Context) error { return nil }
+
+var Signups = ant.Fields[Signup]()
+
+// SignupDB holds the signups table.
+type SignupDB struct {
+	ant.Context
+	Signups ant.Table[Signup]
+}
+
+// A panic in After(COMMIT) of the transaction a write of a hooked model opens
+// keeps the write's tracker changes, as it does for Tx (decision 226, #606).
+func TestTransactionInterceptorPanicAfterHookedCommit(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		plain, err := ant.Open[SignupDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		require.NoError(t, plain.EnsureCreated(ctx))
+		require.NoError(t, plain.Close())
+
+		db, err := ant.Open[SignupDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithTracking(true),
+			ant.WithInterceptor(panicOn{sql: "COMMIT", after: true}),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		writes := []struct {
+			name  string
+			needs dialect.Feature
+			write func(signup *Signup)
+		}{
+			{"Upsert", dialect.OnConflict, func(signup *Signup) {
+				_, _ = db.Signups.Upsert(ctx, signup, ant.OnConflict(&Signups.Email).DoNothing())
+			}},
+			{"SaveChanges", "", func(signup *Signup) {
+				require.NoError(t, ant.Add(ctx, db, signup))
+				_ = db.SaveChanges(ctx)
+			}},
+		}
+
+		for i, w := range writes {
+			t.Run(w.name, func(t *testing.T) {
+				if w.needs != "" && !fixture.Has(target, w.needs) {
+					t.Skip("needs", w.needs)
+				}
+
+				signup := &Signup{Email: fmt.Sprintf("kept-%d@x", i)}
+				before := fixture.CountRows(t, target.DB, "signups")
+
+				require.PanicsWithValue(t, "interceptor panic", func() { w.write(signup) })
+				require.Equal(t, before+1, fixture.CountRows(t, target.DB, "signups"))
+
+				entry, err := ant.Entry(ctx, db, signup)
+				require.NoError(t, err)
+				require.Equal(t, ant.Unchanged, entry.State())
+				require.Zero(t, db.DB().Stats().InUse)
+			})
+		}
 	})
 }
