@@ -509,20 +509,13 @@ func TestLockIsReleased(t *testing.T) {
 		p.config.HistoryTable = "released_history"
 		p.write("versions/0001_table.up.sql", "SELECT 1;")
 
-		open := func() *V1DB {
-			db, err := ant.Open[V1DB](t.Context(), p.target.Dialect, p.target.DSN)
-			require.NoError(t, err)
-			t.Cleanup(func() { db.Close() })
-
-			return db
-		}
-
-		require.NoError(t, migrate.Up(t.Context(), open(), p.config))
+		first, second := open[V1DB](p), open[V1DB](p)
+		require.NoError(t, migrate.Up(t.Context(), first, p.config))
 
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 
-		require.NoError(t, migrate.Up(ctx, open(), p.config))
+		require.NoError(t, migrate.Up(ctx, second, p.config))
 	})
 }
 
