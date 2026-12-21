@@ -104,6 +104,19 @@ func TestOperation(t *testing.T) {
 		"WITH a (SELECT 1) SELECT 1": "query",
 		"WITH a AS (SELECT 1),":      "query",
 		"WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT 1": "query",
+
+		// MySQL and MariaDB read # to the end of the line as a comment.
+		"# note\nUPDATE t SET x = 1":                             "update",
+		"-- a\n# b\n/* c */ DELETE FROM t":                       "delete",
+		"WITH a AS (SELECT j /* c */ #> '{a}'\nFROM t) SELECT 1": "select",
+
+		// PostgreSQL and SQL Server nest block comments, MySQL and MariaDB run
+		// the body of /*! and /*M!, so the first word is not certain.
+		"/* a /* b */ UPDATE t SET x = 1 */ SELECT 1": "query",
+		"/*! UPDATE t SET x = 1 */ SELECT 1":          "query",
+		"/*M! UPDATE t SET x = 1 */ SELECT 1":         "query",
+		"/*!50000 SELECT */ UPDATE t SET x = 1":       "query",
+		"WITH a AS (SELECT 1 /* /* */ ) */) SELECT 1": "query",
 	}
 
 	for sql, want := range cases {

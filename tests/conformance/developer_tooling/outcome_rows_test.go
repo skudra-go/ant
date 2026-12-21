@@ -150,3 +150,42 @@ func TestConformanceOutcomeRowsOfARefusedStatement(t *testing.T) {
 		require.False(t, statements[0].ok)
 	})
 }
+
+// PostgreSQL nests block comments, so this statement is a SELECT, and it has no
+// count, though Exec reports one.
+func TestConformanceOutcomeRowsBehindANestedComment(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		seen := &counts{}
+		app := openCounted(t, target, seen)
+		fixture.SeedUsers(t, app, "alice", 30, "bob", 25)
+		seen.reset()
+
+		_, err := ant.Raw[any](
+			app,
+			"/* a /* b */ UPDATE users SET age = 1 */ SELECT name FROM users",
+		).Exec(t.Context())
+		require.NoError(t, err)
+
+		statements := seen.all()
+		require.Len(t, statements, 1)
+		require.False(t, statements[0].ok)
+	})
+}
+
+// MySQL and MariaDB read # as a comment, so an UPDATE after one counts.
+func TestConformanceOutcomeRowsAfterAHashComment(t *testing.T) {
+	testdb.ForOnly(t, []string{"mysql", "mariadb"}, func(t *testing.T, target testdb.Target) {
+		seen := &counts{}
+		app := openCounted(t, target, seen)
+		fixture.SeedUsers(t, app, "alice", 30, "bob", 25)
+		seen.reset()
+
+		_, err := ant.Raw[any](app, "# note\nUPDATE users SET age = age + 1").Exec(t.Context())
+		require.NoError(t, err)
+
+		statements := seen.all()
+		require.Len(t, statements, 1)
+		require.True(t, statements[0].ok)
+		require.EqualValues(t, 2, statements[0].rows)
+	})
+}

@@ -89,25 +89,37 @@ func TestReturnedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := ant.Raw[int](db, "SELECT x FROM t").All(ctx); err != nil {
-		t.Fatal(err)
-	}
-
 	want := map[string]string{
-		"UPDATE t SET x = 1": "",
-		"SELECT x FROM t":    "3",
+		"UPDATE t SET x = 1":                          "",
+		"SELECT x FROM t":                             "3",
+		"INSERT INTO t VALUES (1) RETURNING x":        "",
+		"/* a /* b */ SELECT x */ UPDATE t SET x = 1": "",
 	}
 
-	spans := recorder.Ended()
-	if len(spans) != len(want) {
-		t.Fatalf("ended spans: %d", len(spans))
+	for _, query := range []string{
+		"SELECT x FROM t",
+		"INSERT INTO t VALUES (1) RETURNING x",
+		"/* a /* b */ SELECT x */ UPDATE t SET x = 1",
+	} {
+		if _, err := ant.Raw[int](db, query).All(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	for _, s := range spans {
+	seen := map[string]int{}
+
+	for _, s := range recorder.Ended() {
 		text := attributes(s)["db.query.text"]
+		seen[text]++
 
 		if got := returnedRows(s); got != want[text] {
 			t.Errorf("%s: db.response.returned_rows = %q, want %q", text, got, want[text])
+		}
+	}
+
+	for text := range want {
+		if seen[text] != 1 {
+			t.Errorf("%s: %d spans, want 1", text, seen[text])
 		}
 	}
 }
