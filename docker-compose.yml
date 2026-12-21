@@ -20,6 +20,9 @@ services:
 
   mysql:
     image: mysql:8.4
+    # As for PostgreSQL: a run of every package uses about 200 connections on
+    # 32 CPUs, past the default limit of 151, which fails with error 1040.
+    command: ["--max-connections=500"]
     environment:
       MYSQL_ROOT_PASSWORD: ant
       MYSQL_USER: ant
@@ -34,6 +37,8 @@ services:
 
   mariadb:
     image: mariadb:11.8
+    # As for MySQL.
+    command: ["--max-connections=500"]
     environment:
       MARIADB_ROOT_PASSWORD: ant
       MARIADB_USER: ant
