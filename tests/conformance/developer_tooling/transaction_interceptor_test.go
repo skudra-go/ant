@@ -761,25 +761,35 @@ func TestTransactionInterceptorPanicAfterHookedCommit(t *testing.T) {
 		require.NoError(t, plain.EnsureCreated(ctx))
 		require.NoError(t, plain.Close())
 
+		saved := 0
+
 		db, err := ant.Open[SignupDB](
 			ctx,
 			target.Dialect,
 			target.DSN,
 			ant.WithTracking(true),
 			ant.WithInterceptor(panicOn{sql: "COMMIT", after: true}),
+			ant.WithEvents(ant.Events{Saved: func(context.Context, []ant.Change) { saved++ }}),
 		)
 		require.NoError(t, err)
 		t.Cleanup(func() { db.Close() })
 
+		upsert := func(signup *Signup) {
+			_, _ = db.Signups.Upsert(ctx, signup, ant.OnConflict(&Signups.Email).DoNothing())
+		}
+
 		writes := []struct {
 			name  string
 			needs dialect.Feature
+			saved int
 			write func(signup *Signup)
 		}{
-			{"Upsert", dialect.OnConflict, func(signup *Signup) {
-				_, _ = db.Signups.Upsert(ctx, signup, ant.OnConflict(&Signups.Email).DoNothing())
+			{"Upsert", dialect.OnConflict, 0, upsert},
+			{"Upsert of a tracked entity", dialect.OnConflict, 0, func(signup *Signup) {
+				require.NoError(t, ant.Add(ctx, db, signup))
+				upsert(signup)
 			}},
-			{"SaveChanges", "", func(signup *Signup) {
+			{"SaveChanges", "", 1, func(signup *Signup) {
 				require.NoError(t, ant.Add(ctx, db, signup))
 				_ = db.SaveChanges(ctx)
 			}},
@@ -793,6 +803,7 @@ func TestTransactionInterceptorPanicAfterHookedCommit(t *testing.T) {
 
 				signup := &Signup{Email: fmt.Sprintf("kept-%d@x", i)}
 				before := fixture.CountRows(t, target.DB, "signups")
+				saved = 0
 
 				require.PanicsWithValue(t, "interceptor panic", func() { w.write(signup) })
 				require.Equal(t, before+1, fixture.CountRows(t, target.DB, "signups"))
@@ -800,6 +811,7 @@ func TestTransactionInterceptorPanicAfterHookedCommit(t *testing.T) {
 				entry, err := ant.Entry(ctx, db, signup)
 				require.NoError(t, err)
 				require.Equal(t, ant.Unchanged, entry.State())
+				require.Equal(t, w.saved, saved)
 				require.Zero(t, db.DB().Stats().InUse)
 			})
 		}
