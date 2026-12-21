@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/postgres"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -302,6 +304,138 @@ func TestInvalidRelations(t *testing.T) {
 	_, err := ant.SchemaOf[BadSetNullDB](postgres.Dialect)
 	require.ErrorIs(t, err, ant.ErrBadSchema)
 	require.ErrorContains(t, err, "cannot hold NULL")
+}
+
+// SetNullNode, CascadeNode and MovedNode refer to their own table with each
+// action SQL Server refuses, and KeyedNode with a key declared on its own.
+type SetNullNode struct {
+	ID       int64
+	ParentID *int64
+	Parent   *SetNullNode
+}
+
+func (SetNullNode) Configure(b *ant.ModelBuilder[SetNullNode]) {
+	b.BelongsTo(&SetNullNodes.Parent).ForeignKey(&SetNullNodes.ParentID).OnDelete(ant.SetNull)
+}
+
+type CascadeNode struct {
+	ID       int64
+	ParentID *int64
+	Parent   *CascadeNode
+}
+
+func (CascadeNode) Configure(b *ant.ModelBuilder[CascadeNode]) {
+	b.BelongsTo(&CascadeNodes.Parent).ForeignKey(&CascadeNodes.ParentID).OnDelete(ant.Cascade)
+}
+
+type MovedNode struct {
+	ID       int64
+	ParentID *int64
+	Parent   *MovedNode
+}
+
+func (MovedNode) Configure(b *ant.ModelBuilder[MovedNode]) {
+	b.BelongsTo(&MovedNodes.Parent).ForeignKey(&MovedNodes.ParentID).OnUpdate(ant.Cascade)
+}
+
+type KeyedNode struct {
+	ID       int64
+	ParentID *int64
+}
+
+func (KeyedNode) Configure(b *ant.ModelBuilder[KeyedNode]) {
+	b.ForeignKey(ant.F(&KeyedNodes.ParentID)).
+		References(ant.F(&KeyedNodes.ID)).
+		OnDelete(ant.Cascade)
+}
+
+// Follower follows others of its kind through a join table ant makes, whose two
+// keys both cascade.
+type Follower struct {
+	ID      int64
+	Follows []Follower
+}
+
+func (Follower) Configure(b *ant.ModelBuilder[Follower]) {
+	b.ManyToMany(&Followers.Follows).Through("follows").PivotColumns("follower_id", "followed_id")
+}
+
+// Colleague does the same through Mentorship, a model whose second key does not
+// cascade, which SQL Server takes.
+type Colleague struct {
+	ID      int64
+	Mentors []Colleague
+}
+
+func (Colleague) Configure(b *ant.ModelBuilder[Colleague]) {
+	b.ManyToMany(&Colleagues.Mentors).
+		Through("mentorships").
+		PivotColumns("colleague_id", "mentor_id")
+}
+
+type Mentorship struct {
+	ID          int64
+	ColleagueID int64
+	Colleague   *Colleague
+	MentorID    int64
+	Mentor      *Colleague
+}
+
+func (Mentorship) Configure(b *ant.ModelBuilder[Mentorship]) {
+	b.BelongsTo(&Mentorships.Colleague).ForeignKey(&Mentorships.ColleagueID).OnDelete(ant.Cascade)
+	b.BelongsTo(&Mentorships.Mentor).ForeignKey(&Mentorships.MentorID).OnDelete(ant.NoAction)
+}
+
+var (
+	SetNullNodes = ant.Fields[SetNullNode]()
+	CascadeNodes = ant.Fields[CascadeNode]()
+	MovedNodes   = ant.Fields[MovedNode]()
+	KeyedNodes   = ant.Fields[KeyedNode]()
+	Followers    = ant.Fields[Follower]()
+	Colleagues   = ant.Fields[Colleague]()
+	Mentorships  = ant.Fields[Mentorship]()
+)
+
+type rowsDB[M any] struct {
+	ant.Context
+	Rows ant.Table[M]
+}
+
+type mentorDB struct {
+	ant.Context
+	Mentorships ant.Table[Mentorship]
+	Colleagues  ant.Table[Colleague]
+}
+
+// SQL Server refuses a key that cascades or sets NULL back into its own table
+// with error 1785, when the migration runs. So it is an error when the schema is
+// built, for that database only (#465).
+func TestSelfReferenceSQLServer(t *testing.T) {
+	for want, of := range map[string]func(dialect.Dialect, ...ant.Option) (*schema.Schema, error){
+		"set_null_nodes.parent_id": ant.SchemaOf[rowsDB[SetNullNode]],
+		"cascade_nodes.parent_id":  ant.SchemaOf[rowsDB[CascadeNode]],
+		"moved_nodes.parent_id":    ant.SchemaOf[rowsDB[MovedNode]],
+		"keyed_nodes.parent_id":    ant.SchemaOf[rowsDB[KeyedNode]],
+		"follows joins followers":  ant.SchemaOf[rowsDB[Follower]],
+	} {
+		_, err := of(sqlserver.Dialect)
+		require.ErrorIs(t, err, ant.ErrBadSchema, want)
+		require.ErrorContains(t, err, want)
+		require.ErrorContains(t, err, "NoAction")
+
+		_, err = of(postgres.Dialect)
+		require.NoError(t, err, want)
+	}
+}
+
+// What the error says to do instead works on the server.
+func TestSelfReferenceThroughAModel(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		db, err := ant.Open[mentorDB](t.Context(), p.target.Dialect, p.target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, db.Close()) })
+		require.NoError(t, db.EnsureCreated(t.Context()))
+	})
 }
 
 // EnsureCreated builds tables straight from the structs, for tests and prototypes.

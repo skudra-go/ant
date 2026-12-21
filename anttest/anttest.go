@@ -395,11 +395,26 @@ func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []a
 	), args, nil
 }
 
+// digits counts the significant digits of a JSON number.
+func digits(number string) int {
+	mantissa, _, _ := strings.Cut(strings.ToLower(number), "e")
+	whole := strings.NewReplacer("-", "", ".", "").Replace(mantissa)
+
+	return len(strings.TrimLeft(whole, "0"))
+}
+
 func plain(v any) (any, error) {
 	switch v := v.(type) {
 	case json.Number:
 		if n, err := v.Int64(); err == nil {
 			return n, nil
+		}
+
+		// A float64 rounds a decimal past 15 digits, so a longer one goes as the
+		// text the file wrote, every digit of it (#567). A shorter one stays a
+		// number, which an integer column takes as 1.0 or 1e3 as well.
+		if digits(v.String()) > 15 {
+			return v.String(), nil
 		}
 
 		return v.Float64()

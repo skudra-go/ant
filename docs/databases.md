@@ -184,6 +184,8 @@ Before ant mapped them, a `time.Duration` was `bigint` and a `net.IP` and a `jso
 
 **SQL Server** finds a default by its column, so a default made by hand, with a name SQL Server gave it, is dropped too. Changing a column's type drops the indexes, keys and checks on it, and makes them again after. A column cannot gain or lose `IDENTITY`. A migration file may split its batches with `GO` lines, as SQL Server's own tools write them. A unique constraint allows one `NULL`, where the other databases allow many.
 
+**Foreign keys on SQL Server.** SQL Server refuses `ON DELETE` or `ON UPDATE` `CASCADE` and `SET NULL` on a key that refers to its own table, so ant reports one when it builds the schema, and names the column. Use `NoAction`, and clear the children in code or with a trigger. The same goes for a many-to-many relation between a table and itself, as both keys of the join table ant makes cascade: make the join table a model of its own, with `NoAction` on one of the keys. ant does not look for longer cycles, or two cascading paths to one table, so a migration that makes one fails on the server, which names it.
+
 **Column types.** A `string` with no length is `varchar(255)` on MySQL and MariaDB and `nvarchar(255)` on SQL Server, which can index it; set a length, or a type, for more. A `uuid.UUID` is `char(36)` on all three. [Decision 196](decisions/196-column-types-per-database.md) has the whole table.
 
 ## Drivers
