@@ -31,9 +31,11 @@ var (
 )
 
 // noLockOf marks MariaDB, which has no FOR UPDATE OF. MySQL has. Its plan reads
-// as JSON: MariaDB has no FORMAT=TREE, and its plain EXPLAIN is a table.
+// as JSON: MariaDB has no FORMAT=TREE, and its plain EXPLAIN is a table. It has
+// no FOR SHARE either, only the older words for it.
 func noLockOf(s dialect.Syntax) dialect.Syntax {
 	s.NoLockOf = true
+	s.LockInShareMode = true
 	s.Explain = "EXPLAIN FORMAT=JSON"
 	s.JSON = dialect.JSONMariaDB
 	// RETURNING reports a failed insert while its rows are read.
