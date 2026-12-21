@@ -394,6 +394,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Isolation levels: `ant.Isolation(sql.LevelSerializable)`, `ant.ReadOnly()`
 - [x] Automatic savepoint in `SaveChanges`
 - [x] Use an external `*sql.Tx`: `ant.UseTx(db, tx)`
+- [x] Join a framework's transaction handle that only runs statements: `ant.UseExecutor(db, handle)`
 - [x] Use an external `*sql.Conn`: `ant.UseConn(db, conn)`
 - [x] Share a transaction across contexts: `ant.CurrentTx` and `ant.UseTx`
 - [x] Read and write connections: `ant.WithReplicas(...)`
@@ -565,8 +566,8 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] `go vet` analyzer that flags non-probe field pointers: module `tools/antvet`
 - [x] Analyzer check for probes from the wrong model
 - [x] Analyzer check for mismatched `Find` key types
-- [x] Analyzer check of raw SQL: a column of a constant PostgreSQL `SELECT` in `ant.Raw` or `ant.FromRaw` that no model maps (#522)
-  - Not yet: `RawFile`, whether the columns fill `T`, other statements and dialects. Decision 221 says why.
+- [ ] Analyzer check of raw SQL against the models (#522)
+  - Skipped: raw SQL is for what ant does not model, so the models are no measure of it; the database is. It was built for PostgreSQL `SELECT`s and removed before a release. Decision 234 says why.
 - [x] Analyzer in golangci-lint, the editor and CI: `tools/antvet/plugin`, `tools/antvet/action.yml`
 - [x] Fixtures in `anttest`: `anttest.Load(t, db, fs)`
 - [x] Factories in `anttest`: `anttest.Factory[T]`

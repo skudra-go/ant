@@ -1,5 +1,3 @@
-// want package:"models Country=countries"
-
 // Package models declares the probes and keys the shop package uses, which reach
 // antvet there as facts.
 package models

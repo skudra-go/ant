@@ -1,5 +1,5 @@
 ---
-id: 255
+id: 258
 title: "netip values convert as text where the driver converts nothing"
 area: values
 status: active
@@ -7,10 +7,10 @@ tags: [netip, inet, cidr, Scanner, Valuer, PlainValues]
 issues: [501]
 related: [134, 136]
 changed_by: []
-code: [internal/meta/read.go, internal/meta/meta.go, dialect/render.go, tools/antvet/analyzer/rawsql.go]
+code: [internal/meta/read.go, internal/meta/meta.go, dialect/render.go]
 tests: [internal/meta/read_test.go, dialect/netip_test.go, tests/conformance/value_handling/netip_test.go]
 ---
-# 255. netip values convert as text where the driver converts nothing
+# 258. netip values convert as text where the driver converts nothing
 
 **In short:** On MySQL, MariaDB, SQLite and SQL Server, where no driver converts a `netip.Addr` or a `netip.Prefix`, ant binds each as its text and reads the text back, with the zero value as `NULL`, as pgx writes it on PostgreSQL.
 

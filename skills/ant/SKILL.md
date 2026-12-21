@@ -543,6 +543,10 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   and `ROLLBACK` statements around its SQL, including a failed commit. Nested
   transactions stay visible as their real savepoint statements. `UseTx` reports
   only savepoints ant opens, not the outer transaction its caller owns.
+- A transaction another library began: `ant.UseTx(db, sqlTx)` joins a `*sql.Tx`,
+  and `ant.UseExecutor(db, handle)` joins a handle that only runs statements
+  (`ExecContext`, `QueryContext`), as frameworks give libraries in a transaction
+  callback. ant begins and commits nothing there; its owner ends it.
 
 ## Errors
 
@@ -649,7 +653,8 @@ func TestSignup(t *testing.T) {
 
 Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
 join of several one-to-many relations: load relations with `Include`, or pass
-`anttest.NoDiagnostics()` for a test that reads row by row on purpose.
+`anttest.NoDiagnostics()` for a test that reads row by row on purpose. Each
+`ant.Session` counts by itself, so a test may send many requests.
 
 `anttest.NewFactory` builds valid entities, and `q.ToSQL()` returns a query's SQL
 without a database.
@@ -663,9 +668,8 @@ without a database.
 - Code inside `db.Tx` uses `tx`.
 - Names you weren't sure of were checked with `go doc` or the docs.
 - If the project uses antvet, run it: `go vet -vettool=$(which antvet) ./...`. It
-  catches wrong-model and non-probe pointers, wrong key types, changes saved
-  through a context that did not load them, and columns of a raw PostgreSQL
-  `SELECT` in `ant.Raw` that no model maps. Add it to a module with
+  catches wrong-model and non-probe pointers, wrong key types, and changes
+  saved through a context that did not load them. Add it to a module with
   `go get -tool github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`
   and run `go vet -vettool="$(go tool -n antvet)" ./...` (Go 1.24+), or install
   it with

@@ -292,16 +292,16 @@ func boundValue(s *Syntax, v any) any {
 		v = exactDecimal(v, s.DecimalDigits)
 	}
 
+	if plain(v) {
+		return v
+	}
+
 	if s.PlainValues {
 		if text, ok := netipText(v); ok {
 			return text
 		}
 	} else if unwrapped, ok := netipUnwrap(v); ok {
 		return unwrapped
-	}
-
-	if plain(v) {
-		return v
 	}
 
 	if s.TypedBytes {

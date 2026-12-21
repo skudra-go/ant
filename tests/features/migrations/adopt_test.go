@@ -271,6 +271,44 @@ func TestAdoptFromADump(t *testing.T) {
 	})
 }
 
+// mysqlDump is what mysqldump and mariadb-dump write for a table and a view over
+// it: each is dropped first, and the view is a placeholder until the end.
+const mysqlDump = "DROP TABLE IF EXISTS `named`;\n" +
+	"/*!50001 DROP VIEW IF EXISTS `named`*/;\n" +
+	"/*!50001 CREATE VIEW `named` AS SELECT \n 1 AS `id`*/;\n" +
+	"DROP TABLE IF EXISTS `tbl_customer`;\n" +
+	"CREATE TABLE `tbl_customer` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `full_name` varchar(40) NOT NULL,\n  PRIMARY KEY (`id`)\n);\n" +
+	"/*!50001 DROP VIEW IF EXISTS `named`*/;\n" +
+	"/*!50001 CREATE ALGORITHM=UNDEFINED */\n" +
+	"/*!50001 VIEW `named` AS select `tbl_customer`.`id` AS `id` from `tbl_customer` */;\n"
+
+// A MySQL dump drops each table before it makes it. Run by up on the database it
+// came from, which status calls pending until baseline records it, that emptied
+// every table (#469).
+func TestAdoptKeepsTheRowsOfAMySQLDump(t *testing.T) {
+	eachOf(t, []string{"mysql", "mariadb"}, func(t *testing.T, p *project) {
+		file := filepath.Join(t.TempDir(), "schema.sql")
+		require.NoError(t, os.WriteFile(file, []byte(mysqlDump), 0o644))
+
+		out := must[LegacyDB](p, "adopt", file)
+		require.Contains(t, out, "Left out 3 statements that drop")
+		require.NotContains(t, p.read("versions/0001_baseline.up.sql"), "DROP TABLE")
+
+		// A new database gets the table and the view over it.
+		must[LegacyDB](p, "up")
+		p.sql("INSERT INTO tbl_customer (full_name) VALUES ('Ada')")
+		require.Equal(t, 1, scalar[int](p, "SELECT COUNT(*) FROM named"))
+
+		// On a database that has the schema and no record of it, up stops at the
+		// first table rather than drop it.
+		p.sql("DELETE FROM ant_migrations")
+
+		_, err := run[LegacyDB](p, "up")
+		require.Error(t, err)
+		require.Equal(t, 1, scalar[int](p, "SELECT COUNT(*) FROM tbl_customer"), "the rows stay")
+	})
+}
+
 // Keeping an old folder: files from another tool work as they are, down files are
 // ignored, and baseline marks them done, through the version the database has.
 func TestAdoptingAnExistingMigrationFolder(t *testing.T) {
