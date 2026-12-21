@@ -54,10 +54,18 @@ func openShared(t *testing.T, target testdb.Target) *SharedDB {
 		t.Skip("no conflict target on " + target.Name)
 	}
 
+	return openAnimals(t, target)
+}
+
+func openAnimals(t *testing.T, target testdb.Target) *SharedDB {
+	t.Helper()
+
 	ctx := t.Context()
 	key := "BIGSERIAL PRIMARY KEY"
 
 	switch target.Name {
+	case "sqlserver":
+		key = "BIGINT IDENTITY(1,1) PRIMARY KEY"
 	case "sqlite":
 		key = "INTEGER PRIMARY KEY AUTOINCREMENT"
 	case "mysql", "mariadb":

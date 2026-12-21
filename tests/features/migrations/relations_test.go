@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"crypto/rand"
 	"strings"
 	"testing"
 
@@ -234,7 +235,9 @@ type Invoice struct {
 	Customer   *Customer
 }
 
-func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) { b.Schema("billing_test") }
+func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) { b.Schema(billingSchema) }
+
+var billingSchema = "billing_test_" + strings.ToLower(rand.Text())
 
 // Customer lives in the default schema.
 type Customer struct {
@@ -252,11 +255,12 @@ type BillingDB struct {
 // A model in another schema creates that schema, and everything stays qualified.
 func TestMultipleSchemas(t *testing.T) {
 	eachPostgres(t, func(t *testing.T, p *project) {
-		dropSchemaAfter(p, "billing_test")
+		dropSchemaAfter(p, billingSchema)
 		must[BillingDB](p, "diff", "start")
 		text := p.read("versions/0001_start.up.sql")
-		require.Contains(t, text, `CREATE SCHEMA IF NOT EXISTS "billing_test"`)
-		require.Contains(t, text, `CREATE TABLE "billing_test"."invoices"`)
+		schemaName := postgres.Dialect.Quote(billingSchema)
+		require.Contains(t, text, "CREATE SCHEMA IF NOT EXISTS "+schemaName)
+		require.Contains(t, text, "CREATE TABLE "+schemaName+`."invoices"`)
 		must[BillingDB](p, "up")
 		require.Contains(t, must[BillingDB](p, "drift"), "No drift")
 
@@ -265,7 +269,8 @@ func TestMultipleSchemas(t *testing.T) {
 			1,
 			scalar[int](
 				p,
-				"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'billing_test'",
+				"SELECT count(*) FROM information_schema.tables WHERE table_schema = $1",
+				billingSchema,
 			),
 		)
 	})

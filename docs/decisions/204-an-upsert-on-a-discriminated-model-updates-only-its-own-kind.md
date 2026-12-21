@@ -2,16 +2,18 @@
 id: 204
 title: "An upsert on a discriminated model updates only its own kind's rows"
 area: writes
-status: active
+status: amended
 tags: [Upsert, InsertMany, InsertFrom, WithConflict, OnConflict, Discriminator, DoUpdate, Set, on-conflict, on-duplicate-key]
 issues: [391]
 related: [89, 91, 170]
-changed_by: []
+changed_by: [229]
 code: [write_upsert.go, model_config.go, internal/meta/meta.go]
 tests: [tests/conformance/writing/upsert_discriminator_test.go]
 ---
 
 # 204. An upsert on a discriminated model updates only its own kind's rows
+
+> **Amended.** Decision 229 gives `Merge` the same guard, and the model's other filters (#458).
 
 **In short:** when a conflict lands on a row of another model that shares the table by a discriminator, the conflict's update leaves that row alone. The upsert reports that it wrote nothing, and reads back nothing, as if its own kind had no such row.
 
@@ -25,4 +27,4 @@ The discriminator's filter is named by the constant `meta.DiscriminatorFilter`, 
 
 Rejected: leaving the update unguarded and documenting that the caller must avoid conflicts across kinds. Every query of a discriminated model already reads only its own rows, so an upsert that could write another kind's row would break that promise silently.
 
-`Merge` has the same gap on its matched side. It is tracked in #458 and is not changed by this decision.
+[Decision 229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) closes the same gap for `Merge` (#458) by guarding each matched action, so a key held by another kind cannot trigger an insert.

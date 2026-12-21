@@ -520,6 +520,29 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 			return n.afterInsert(ctx)
 		},
+		func(ctx context.Context) {
+			if !t.state.settings.tracking || model.Key() == nil {
+				return
+			}
+
+			// As a unit's commit does: a rollback takes back the key and the
+			// stamps and, for an entity tracked here, stops tracking it.
+			tracker := t.state.tracker
+
+			if entry := tracker.Get(n.entity); entry != nil {
+				t.state.record(ctx, tracker.Saved(entry, track.Unchanged, u.undoing(n)))
+				entry.Stored(n.written)
+				tracker.Rekey(entry)
+
+				return
+			}
+
+			t.state.record(ctx, tracker.Added(model, n.entity, u.undoing(n)))
+
+			if added := tracker.Get(n.entity); added != nil {
+				added.Stored(n.written)
+			}
+		},
 	)
 	if err != nil {
 		for _, f := range slices.Concat(n.generated, n.stamped) {
@@ -540,24 +563,6 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		}
 
 		return false, err
-	}
-
-	if t.state.settings.tracking && model.Key() != nil {
-		// As a unit's commit does: a rollback takes back the key and the stamps
-		// and, for an entity tracked here, stops tracking it.
-		tracker := t.state.tracker
-
-		if entry := tracker.Get(unsafe.Pointer(e)); entry != nil {
-			t.state.record(ctx, tracker.Saved(entry, track.Unchanged, u.undoing(n)))
-			entry.Stored(n.written)
-			tracker.Rekey(entry)
-		} else {
-			t.state.record(ctx, tracker.Added(model, unsafe.Pointer(e), u.undoing(n)))
-
-			if added := tracker.Get(unsafe.Pointer(e)); added != nil {
-				added.Stored(n.written)
-			}
-		}
 	}
 
 	return true, nil

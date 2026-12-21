@@ -1,6 +1,9 @@
 package model_definition
 
 import (
+	"context"
+	"crypto/rand"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,9 +27,11 @@ type Invoice2 struct {
 }
 
 func (Invoice2) Configure(b *ant.ModelBuilder[Invoice2]) {
-	b.Schema("billing")
+	b.Schema(invoiceSchema)
 	b.Table("invoices2")
 }
+
+var invoiceSchema = "billing_" + strings.ToLower(rand.Text())
 
 // NoKey drops the convention, for a table whose ID column is not unique.
 type LogLine struct {
@@ -107,12 +112,22 @@ func TestViewsAndSchemas(t *testing.T) {
 				t.Skip("sqlite has no schemas (docs/databases.md)")
 			}
 
+			schemaName := target.Dialect.Quote(invoiceSchema)
+			tableName := schemaName + "." + target.Dialect.Quote("invoices2")
+
+			t.Cleanup(func() {
+				ctx := context.Background()
+				_, err := target.DB.ExecContext(ctx, "DROP TABLE IF EXISTS "+tableName)
+				require.NoError(t, err)
+				_, err = target.DB.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+schemaName)
+				require.NoError(t, err)
+			})
+
 			schemas := fixture.OpenWith[SchemasDB](
 				t,
 				target,
-				`CREATE SCHEMA IF NOT EXISTS billing;
-				DROP TABLE IF EXISTS billing.invoices2;
-				CREATE TABLE billing.invoices2 (id BIGSERIAL PRIMARY KEY, note TEXT NOT NULL)`,
+				"CREATE SCHEMA "+schemaName+"; CREATE TABLE "+tableName+
+					" (id BIGSERIAL PRIMARY KEY, note TEXT NOT NULL)",
 				ant.WithTracking(true),
 			)
 

@@ -87,15 +87,47 @@ func (s *state) withTable(ctx context.Context, table *qb.TableRef) context.Conte
 
 // tableOf returns the one table stmt reads or writes, or nil when it names
 // several, through a join, a set operation or a common table expression, or
-// reads from a subquery.
+// reads from a subquery. A SELECT of one EXISTS, as Exists builds, names the
+// table its inner select reads (#570).
 func tableOf(stmt qb.Statement) *qb.TableRef {
 	switch st := stmt.(type) {
 	case *qb.Select:
-		if len(st.With) > 0 || len(st.Joins) > 0 || len(st.Sets) > 0 {
+		combinesSources := len(st.With) > 0 ||
+			len(st.Joins) > 0 ||
+			len(st.Sets) > 0
+
+		if combinesSources {
 			return nil
 		}
 
-		return st.From.Table
+		if st.From.Table != nil {
+			return st.From.Table
+		}
+
+		if len(st.Columns) != 1 {
+			return nil
+		}
+
+		exists, ok := st.Columns[0].Value.(qb.Exists)
+		if !ok {
+			return nil
+		}
+
+		for subquery := exists.Select; subquery != nil; subquery = subquery.From.Sub {
+			if tableUnder := tableOf(subquery); tableUnder != nil {
+				return tableUnder
+			}
+
+			subqueryCombinesSources := len(subquery.With) > 0 ||
+				len(subquery.Joins) > 0 ||
+				len(subquery.Sets) > 0
+
+			if subqueryCombinesSources {
+				return nil
+			}
+		}
+
+		return nil
 	case *qb.Insert:
 		return st.Table
 	case *qb.Update:
