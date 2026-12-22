@@ -154,6 +154,8 @@ func TestClone(t *testing.T) {
 
 		twin := ant.Clone(alice)
 		require.Zero(t, twin.ID)
+		require.Zero(t, twin.CreatedAt)
+		require.Zero(t, twin.UpdatedAt)
 		require.Nil(t, twin.Posts)
 		require.Equal(t, alice.Name, twin.Name)
 

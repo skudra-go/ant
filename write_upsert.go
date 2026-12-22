@@ -1717,14 +1717,25 @@ func (t *Table[T]) Truncate(ctx context.Context) error {
 }
 
 // Clone returns a copy of entity with its key and relations cleared, ready to be
-// inserted as a new row.
+// inserted as a new row. A key the database assigns or ant.GenerateKey fills is
+// cleared, so the insert makes a new one; a key the application sets itself,
+// such as a country code, is kept: it is the copy's own key to insert under.
+// The version and the CreatedAt and UpdatedAt stamps are cleared too, so the
+// insert stamps the copy as the new row it is, instead of letting it claim
+// the old row's version and age.
 func Clone[T any](entity *T) *T {
 	model := configure[T]()
 	out := new(T)
 	*out = *entity
 
-	if key := model.Key(); key != nil && key.Generated {
+	if key := model.Key(); key != nil && (key.Generated || key.Generator != nil) {
 		key.Value(unsafe.Pointer(out)).SetZero()
+	}
+
+	for _, f := range [...]*meta.Field{model.Version, model.Created, model.Updated} {
+		if f != nil {
+			f.Value(unsafe.Pointer(out)).SetZero()
+		}
 	}
 
 	for _, r := range model.Relations {

@@ -90,6 +90,28 @@ func TestStringAndUUIDKeys(t *testing.T) {
 			require.NotEqual(t, uuid.Nil, doc.ID)
 		})
 
+		// Clone clears a key ant fills, so inserting the copy makes a new
+		// row instead of failing on the old key (#636).
+		t.Run("Clone clears a GenerateKey key", func(t *testing.T) {
+			doc := &Doc{Title: "a"}
+			require.NoError(t, db.Docs.Insert(ctx, doc))
+
+			twin := ant.Clone(doc)
+			require.Zero(t, twin.ID)
+			require.NoError(t, db.Docs.Insert(ctx, twin))
+			require.NotEqual(t, uuid.Nil, twin.ID)
+			require.NotEqual(t, doc.ID, twin.ID)
+		})
+
+		// A key the application sets itself is the copy's to keep: only a
+		// key ant or the database fills is cleared (#636).
+		t.Run("Clone keeps an application key", func(t *testing.T) {
+			page := &Page{ID: "home", Title: "Home"}
+
+			twin := ant.Clone(page)
+			require.Equal(t, Slug("home"), twin.ID)
+		})
+
 		t.Run("UUID key", func(t *testing.T) {
 			require.NoError(t, db.Accounts.Insert(ctx, &Account{ID: id, Owner: "Alice"}))
 			found, err := db.Accounts.Find(ctx, id)
@@ -128,4 +150,49 @@ func TestPostgresUUIDKeys(t *testing.T) {
 			})
 		},
 	)
+}
+
+// Stamped is a versioned model on ant.Base, for Clone tests.
+type Stamped struct {
+	ant.Base
+	Title   string
+	Version int64 `ant:"version"`
+}
+
+type StampedDB struct {
+	ant.Context
+	Stamps ant.Table[Stamped]
+}
+
+// Clone clears the version and the stamps with the key, so the copy inserts
+// as a new row instead of claiming the old row's version and age (#636).
+func TestCloneClearsVersionAndStamps(t *testing.T) {
+	ddl := `CREATE TABLE stampeds (
+		id BIGSERIAL PRIMARY KEY,
+		created_at TIMESTAMPTZ NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL,
+		title TEXT NOT NULL,
+		version BIGINT NOT NULL
+	)`
+	fixture.RunWith(t, ddl, func(t *testing.T, db *StampedDB) {
+		ctx := t.Context()
+
+		doc := &Stamped{Title: "a"}
+		require.NoError(t, db.Stamps.Insert(ctx, doc))
+		require.Equal(t, int64(1), doc.Version)
+
+		doc.Version = 7 // as a loaded old row would carry
+
+		twin := ant.Clone(doc)
+		require.Zero(t, twin.ID)
+		require.Zero(t, twin.Version)
+		require.Zero(t, twin.CreatedAt)
+		require.Zero(t, twin.UpdatedAt)
+
+		require.NoError(t, db.Stamps.Insert(ctx, twin))
+		require.NotEqual(t, doc.ID, twin.ID)
+		require.Equal(t, int64(1), twin.Version)
+		require.False(t, twin.CreatedAt.IsZero())
+		require.False(t, twin.CreatedAt.Before(doc.CreatedAt))
+	})
 }
