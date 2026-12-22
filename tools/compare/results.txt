@@ -41,6 +41,9 @@ BenchmarkLoadEditSave/ant-4             	    5520	    226146 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    4822	    236606 ns/op	   11428 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    4921	    242553 ns/op	   11467 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2211	    519300 ns/op	   10937 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1795	    600008 ns/op	  288922 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   13479	     88570 ns/op	     963 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2031	    568001 ns/op	  270276 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   13281	     90856 ns/op	    1491 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   12651	     99222 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5061	    305007 ns/op	    7368 B/op	      61 allocs/op
@@ -84,6 +87,9 @@ BenchmarkLoadEditSave/ant-4             	    5203	    221603 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    4720	    241075 ns/op	   11427 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    4579	    257064 ns/op	   11467 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    1975	    540908 ns/op	   10943 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1744	    660435 ns/op	  288925 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   13396	     89087 ns/op	     963 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2014	    586102 ns/op	  270277 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   12973	     92215 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   12745	     93789 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5073	    311601 ns/op	    7368 B/op	      61 allocs/op
@@ -127,6 +133,9 @@ BenchmarkLoadEditSave/ant-4             	    5223	    219885 ns/op	    4908 B/op
 BenchmarkLoadEditSave/gorm-4            	    5379	    229699 ns/op	   11434 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    4879	    246044 ns/op	   11467 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2176	    525993 ns/op	   10937 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1735	    610970 ns/op	  288927 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   13750	     86773 ns/op	     963 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2046	    560790 ns/op	  270275 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   13184	     90304 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   13316	     89952 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    4935	    303309 ns/op	    7368 B/op	      61 allocs/op
@@ -170,6 +179,9 @@ BenchmarkLoadEditSave/ant-4             	    5004	    231442 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    4821	    232909 ns/op	   11437 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    5042	    245703 ns/op	   11466 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2264	    520477 ns/op	   10934 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1699	    623420 ns/op	  288928 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   13082	     90348 ns/op	     964 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    1958	    570340 ns/op	  270277 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   12967	     92258 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   12745	     93624 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5287	    303535 ns/op	    7368 B/op	      61 allocs/op
@@ -213,6 +225,9 @@ BenchmarkLoadEditSave/ant-4             	    5022	    214948 ns/op	    4908 B/op
 BenchmarkLoadEditSave/gorm-4            	    5164	    229696 ns/op	   11434 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    5108	    245524 ns/op	   11466 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2352	    504111 ns/op	   10937 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1797	    611045 ns/op	  288922 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   14757	     81829 ns/op	     963 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2174	    547716 ns/op	  270275 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   13618	     87565 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   13386	     89198 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5179	    290875 ns/op	    7367 B/op	      61 allocs/op
@@ -256,6 +271,9 @@ BenchmarkLoadEditSave/ant-4             	    5386	    221567 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    4993	    242190 ns/op	   11435 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    4538	    249404 ns/op	   11459 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2258	    538702 ns/op	   10936 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1756	    642093 ns/op	  288925 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   12811	     93533 ns/op	     964 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    1964	    585529 ns/op	  270272 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   12452	     95781 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   12187	     97984 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    4850	    317246 ns/op	    7368 B/op	      61 allocs/op
@@ -299,6 +317,9 @@ BenchmarkLoadEditSave/ant-4             	    5712	    215958 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    4908	    234565 ns/op	   11437 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    4966	    242766 ns/op	   11467 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2350	    508174 ns/op	   10937 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1873	    627432 ns/op	  288922 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   13584	     87763 ns/op	     964 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2002	    573188 ns/op	  270273 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   13455	     89901 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   12748	     93255 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5055	    301743 ns/op	    7368 B/op	      61 allocs/op
@@ -342,6 +363,9 @@ BenchmarkLoadEditSave/ant-4             	    5943	    207762 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    5474	    211953 ns/op	   11434 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    5222	    234122 ns/op	   11466 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2337	    502985 ns/op	   10937 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1869	    591728 ns/op	  288923 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   14605	     81897 ns/op	     964 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2124	    544779 ns/op	  270274 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   13485	     89610 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   13587	     88149 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5170	    289739 ns/op	    7367 B/op	      61 allocs/op
@@ -385,6 +409,9 @@ BenchmarkLoadEditSave/ant-4             	    5894	    206073 ns/op	    4907 B/op
 BenchmarkLoadEditSave/gorm-4            	    5335	    210575 ns/op	   11435 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    5064	    232111 ns/op	   11466 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2463	    480096 ns/op	   10934 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1864	    587407 ns/op	  288923 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   14671	     83199 ns/op	     963 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2028	    572432 ns/op	  270276 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   13644	     87776 ns/op	    1492 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   13168	     90459 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5299	    290932 ns/op	    7368 B/op	      61 allocs/op
@@ -428,6 +455,9 @@ BenchmarkLoadEditSave/ant-4             	    6049	    193175 ns/op	    4908 B/op
 BenchmarkLoadEditSave/gorm-4            	    6246	    203132 ns/op	   11432 B/op	     146 allocs/op
 BenchmarkLoadEditSave/bun-4             	    5576	    221941 ns/op	   11465 B/op	      52 allocs/op
 BenchmarkLoadEditSave/ent-4             	    2484	    455970 ns/op	   10940 B/op	     269 allocs/op
+BenchmarkRead1000/pgx-4              	    1987	    561425 ns/op	  288919 B/op	    4010 allocs/op
+BenchmarkFindOne/pgx-4               	   15403	     78426 ns/op	     963 B/op	      15 allocs/op
+BenchmarkInclude100/pgx-4            	    2203	    527474 ns/op	  270273 B/op	    2332 allocs/op
 BenchmarkFindVaried/sql-4               	   14326	     83552 ns/op	    1491 B/op	      36 allocs/op
 BenchmarkFindVaried/ant-notrack-4       	   14113	     84330 ns/op	    2263 B/op	      23 allocs/op
 BenchmarkFindVaried/bun-4               	    5593	    276652 ns/op	    7368 B/op	      61 allocs/op

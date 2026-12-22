@@ -1,9 +1,11 @@
 // Package compare measures ant against GORM, Bun, ent and plain database/sql on one
 // PostgreSQL, doing the same work. It is a module of its own, so that ant does not
 // depend on what it is compared with. Plain database/sql stands in for sqlc, whose
-// generated code is exactly that: a query string and a Scan.
+// generated code is exactly that: a query string and a Scan. "pgx" is the same on
+// pgx without database/sql, which is what sqlc generates with sql_package pgx/v5,
+// for the reads.
 //
-// Every library shares one connection pool. ant runs with change tracking on, as it
+// Every library shares one connection pool, except "pgx", which has pgx's own. ant runs with change tracking on, as it
 // does by default, and "ant-notrack" is the same query with NoTracking. Commits
 // don't wait for the disk, so writes measure the library and not the disk.
 // README.md has the latest results and how to read them.
@@ -13,14 +15,18 @@
 package compare
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -95,6 +101,7 @@ const columns = "id, created_at, updated_at, name, email, age, bio"
 
 type libraries struct {
 	plain *sql.DB
+	pgx   *pgxpool.Pool
 	ant   *AppDB
 	gorm  *gorm.DB
 	bun   *bun.DB
@@ -127,6 +134,13 @@ func setup(tb testing.TB) *libraries {
 		tb.Fatal(err)
 	}
 
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	tb.Cleanup(pool.Close)
+
 	db, err := ant.Wrap[AppDB](antpg.Dialect, plain)
 	if err != nil {
 		tb.Fatal(err)
@@ -149,6 +163,7 @@ func setup(tb testing.TB) *libraries {
 
 	return &libraries{
 		plain: plain,
+		pgx:   pool,
 		ant:   db,
 		gorm:  orm,
 		bun:   bun.NewDB(plain, pgdialect.New()),
@@ -159,6 +174,42 @@ func setup(tb testing.TB) *libraries {
 // scanUsers reads every row the way sqlc's generated code does.
 func scanUsers(b *testing.B, rows *sql.Rows, capacity int) []*User {
 	b.Helper()
+
+	defer rows.Close()
+
+	out := make([]*User, 0, capacity)
+
+	for rows.Next() {
+		u := new(User)
+		if err := rows.Scan(
+			&u.ID,
+			&u.CreatedAt,
+			&u.UpdatedAt,
+			&u.Name,
+			&u.Email,
+			&u.Age,
+			&u.Bio,
+		); err != nil {
+			b.Fatal(err)
+		}
+
+		out = append(out, u)
+	}
+
+	if err := rows.Err(); err != nil {
+		b.Fatal(err)
+	}
+
+	return out
+}
+
+// pgxUsers is scanUsers on pgx's own rows.
+func pgxUsers(b *testing.B, rows pgx.Rows, err error, capacity int) []*User {
+	b.Helper()
+
+	if err != nil {
+		b.Fatal(err)
+	}
 
 	defer rows.Close()
 
@@ -289,6 +340,219 @@ func TestSameQuery(t *testing.T) {
 	}
 }
 
+// TestIncludeLoadsEveryRow checks that what BenchmarkInclude100 loads is whole in
+// every library: each of the 100 users with its own 5 posts, and every column of
+// them as plain SQL reads it. The benchmark checks only the counts, to spend its
+// time on the libraries. ant runs once on pgx and once through database/sql.
+func TestIncludeLoadsEveryRow(t *testing.T) {
+	l := setup(t)
+	ctx := context.Background()
+
+	// Posts that differ in every column, so that no two can be taken for each other.
+	if _, err := l.plain.ExecContext(ctx, `
+		UPDATE posts SET title = 'post ' || id, created_at = created_at + id * interval '1 ms',
+			updated_at = updated_at + id * interval '1 s';
+		UPDATE users SET bio = 'bio ' || id, created_at = created_at + id * interval '1 ms',
+			updated_at = updated_at + id * interval '1 s' WHERE id % 2 = 0`); err != nil {
+		t.Fatal(err)
+	}
+
+	userLine := func(
+		id int64,
+		created, updated time.Time,
+		name, email string,
+		age int,
+		bio *string,
+	) string {
+		text := "NULL"
+
+		if bio != nil {
+			text = "'" + *bio + "'"
+		}
+
+		return fmt.Sprintln(
+			"user",
+			id,
+			created.UnixMicro(),
+			updated.UnixMicro(),
+			name,
+			email,
+			age,
+			text,
+		)
+	}
+
+	postLine := func(id int64, created, updated time.Time, userID int64, title string) string {
+		return fmt.Sprintln("post", id, created.UnixMicro(), updated.UnixMicro(), userID, title)
+	}
+
+	// lines is one entry per user, with the user's posts in the order of their keys,
+	// which no library is asked for.
+	lines := func(users []*User) []string {
+		out := make([]string, len(users))
+
+		for i, u := range users {
+			out[i] = userLine(u.ID, u.CreatedAt, u.UpdatedAt, u.Name, u.Email, u.Age, u.Bio)
+
+			posts := slices.SortedFunc(
+				slices.Values(u.Posts),
+				func(a, b Post) int { return cmp.Compare(a.ID, b.ID) },
+			)
+
+			for _, p := range posts {
+				out[i] += postLine(p.ID, p.CreatedAt, p.UpdatedAt, p.UserID, p.Title)
+			}
+		}
+
+		return out
+	}
+
+	rows, err := l.plain.QueryContext(ctx, `
+		SELECT u.id, u.created_at, u.updated_at, u.name, u.email, u.age, u.bio,
+			p.id, p.created_at, p.updated_at, p.user_id, p.title
+		FROM users u JOIN posts p ON p.user_id = u.id WHERE u.id <= 100 ORDER BY u.id, p.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer rows.Close()
+
+	var want []*User
+
+	for rows.Next() {
+		var (
+			u User
+			p Post
+		)
+
+		if err := rows.Scan(
+			&u.ID,
+			&u.CreatedAt,
+			&u.UpdatedAt,
+			&u.Name,
+			&u.Email,
+			&u.Age,
+			&u.Bio,
+			&p.ID,
+			&p.CreatedAt,
+			&p.UpdatedAt,
+			&p.UserID,
+			&p.Title,
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(want) == 0 || want[len(want)-1].ID != u.ID {
+			want = append(want, &u)
+		}
+
+		last := want[len(want)-1]
+		last.Posts = append(last.Posts, p)
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(want) != 100 {
+		t.Fatalf("plain SQL returned %d users, want 100", len(want))
+	}
+
+	for _, u := range want {
+		if len(u.Posts) != 5 {
+			t.Fatalf("plain SQL returned %d posts of user %d, want 5", len(u.Posts), u.ID)
+		}
+	}
+
+	wanted := lines(want)
+
+	same := func(library string, got []string, err error) {
+		t.Helper()
+
+		if err != nil {
+			t.Errorf("%s: %v", library, err)
+
+			return
+		}
+
+		if len(got) != len(wanted) {
+			t.Errorf("%s returned %d users, want %d", library, len(got), len(wanted))
+
+			return
+		}
+
+		for i := range got {
+			if got[i] != wanted[i] {
+				t.Errorf("%s returned\n%swant\n%s", library, got[i], wanted[i])
+
+				return
+			}
+		}
+	}
+
+	off := exec.ReadersOff
+
+	defer func() { exec.ReadersOff = off }()
+
+	for _, readersOff := range []bool{false, true} {
+		exec.ReadersOff = readersOff
+		path := " on pgx"
+
+		if readersOff {
+			path = " on database/sql"
+		}
+
+		// Wrapped again, since a context may settle which path it reads on.
+		db, err := ant.Wrap[AppDB](antpg.Dialect, l.plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		users, err := ant.Session(db).
+			Users.
+			Include(&Users.Posts).
+			OrderBy(&Users.ID).
+			Limit(100).
+			All(ctx)
+		same("ant"+path, lines(users), err)
+
+		users, err = db.Users.
+			NoTracking().
+			Include(&Users.Posts).
+			OrderBy(&Users.ID).
+			Limit(100).
+			All(ctx)
+		same("ant with NoTracking"+path, lines(users), err)
+	}
+
+	var users []*User
+
+	err = l.gorm.WithContext(ctx).Preload("Posts").Order("id").Limit(100).Find(&users).Error
+	same("gorm", lines(users), err)
+
+	users = nil
+	err = l.bun.NewSelect().Model(&users).Relation("Posts").Order("id").Limit(100).Scan(ctx)
+	same("bun", lines(users), err)
+
+	generated, err := l.ent.User.Query().WithPosts().Order(entuser.ByID()).Limit(100).All(ctx)
+	got := make([]string, len(generated))
+
+	for i, u := range generated {
+		got[i] = userLine(u.ID, u.CreatedAt, u.UpdatedAt, u.Name, u.Email, u.Age, u.Bio)
+
+		posts := slices.SortedFunc(
+			slices.Values(u.Edges.Posts),
+			func(a, b *ent.Post) int { return cmp.Compare(a.ID, b.ID) },
+		)
+
+		for _, p := range posts {
+			got[i] += postLine(p.ID, p.CreatedAt, p.UpdatedAt, p.UserID, p.Title)
+		}
+	}
+
+	same("ent", got, err)
+}
+
 func BenchmarkRead1000(b *testing.B) {
 	l := setup(b)
 	ctx := context.Background()
@@ -303,6 +567,15 @@ func BenchmarkRead1000(b *testing.B) {
 			}
 
 			check(b, len(scanUsers(b, rows, 1000)), 1000, nil)
+		}
+	})
+
+	b.Run("pgx", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users")
+			check(b, len(pgxUsers(b, rows, err, 1000)), 1000, nil)
 		}
 	})
 
@@ -371,6 +644,15 @@ func BenchmarkFindOne(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+		}
+	})
+
+	b.Run("pgx", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users WHERE id = $1", int64(500))
+			check(b, len(pgxUsers(b, rows, err, 1)), 1, nil)
 		}
 	})
 
@@ -617,6 +899,53 @@ func BenchmarkInclude100(b *testing.B) {
 			}
 
 			rows, err = l.plain.QueryContext(
+				ctx,
+				"SELECT id, created_at, updated_at, user_id, title FROM posts WHERE user_id = ANY($1)",
+				ids,
+			)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			n := 0
+
+			for rows.Next() {
+				var p Post
+				if err := rows.Scan(
+					&p.ID,
+					&p.CreatedAt,
+					&p.UpdatedAt,
+					&p.UserID,
+					&p.Title,
+				); err != nil {
+					b.Fatal(err)
+				}
+
+				u := byID[p.UserID]
+				u.Posts = append(u.Posts, p)
+				n++
+			}
+
+			rows.Close()
+			check(b, n, 500, rows.Err())
+		}
+	})
+
+	b.Run("pgx", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users ORDER BY id LIMIT 100")
+			users := pgxUsers(b, rows, err, 100)
+			ids := make([]int64, len(users))
+			byID := make(map[int64]*User, len(users))
+
+			for i, u := range users {
+				ids[i] = u.ID
+				byID[u.ID] = u
+			}
+
+			rows, err = l.pgx.Query(
 				ctx,
 				"SELECT id, created_at, updated_at, user_id, title FROM posts WHERE user_id = ANY($1)",
 				ids,
