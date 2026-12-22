@@ -169,7 +169,8 @@ func skipBlock(s string, i int) int {
 
 // Split separates a script into statements at the semicolons outside quotes,
 // comments, and the BEGIN ... END body of a stored routine, trigger or event.
-// A DELIMITER line is the mysql client's, not the server's, and is not read.
+// A DELIMITER line, which the mysql client reads, sets the terminator until the
+// next one, as a routine's dump uses ";;", and the line itself is not sent.
 //
 // What is only comments is no statement, as the server answers one with error
 // 1065. A version comment such as /*!50001 CREATE VIEW ...*/, which mysqldump
@@ -178,6 +179,7 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 	var out []string
 
 	start := 0
+	delim := ";"
 	routine, body, cases, words := false, 0, 0, 0
 	last := ""
 
@@ -202,11 +204,18 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 			i = skipLine(script, i)
 		case strings.HasPrefix(script[i:], "/*"):
 			i = skipBlock(script, i)
-		case c == ';' && body == 0:
+		case strings.HasPrefix(script[i:], delim) && body == 0:
 			flush(i)
-			i++
+			i += len(delim)
 			start = i
 		case isWord(c):
+			if next, end, ok := delimiterLine(script, i); ok && body == 0 &&
+				len(tokens(p.executed(strings.TrimSpace(script[start:i])), true)) == 0 {
+				delim, i, start = next, end, end
+
+				continue
+			}
+
 			end := i
 			for end < len(script) && isWord(script[end]) {
 				end++
@@ -321,6 +330,50 @@ func (p parts) version(comment string) string {
 	}
 
 	return inside[digits:]
+}
+
+// delimiterLine reads a DELIMITER line at i, a word the mysql client reads: the
+// terminator it sets, and where the line ends, past its newline.
+func delimiterLine(s string, i int) (string, int, bool) {
+	const keyword = "DELIMITER"
+
+	if len(s)-i < len(keyword) || !strings.EqualFold(s[i:i+len(keyword)], keyword) {
+		return "", 0, false
+	}
+
+	j := i + len(keyword)
+	if j < len(s) && isWord(s[j]) {
+		return "", 0, false
+	}
+
+	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+		j++
+	}
+
+	k := j
+	for k < len(s) && !strings.ContainsRune(" \t\r\n", rune(s[k])) {
+		k++
+	}
+
+	if k == j {
+		return "", 0, false
+	}
+
+	delim := s[j:k]
+
+	for k < len(s) && (s[k] == ' ' || s[k] == '\t' || s[k] == '\r') {
+		k++
+	}
+
+	if k < len(s) && s[k] != '\n' {
+		return "", 0, false
+	}
+
+	if k < len(s) {
+		k++
+	}
+
+	return delim, k, true
 }
 
 // nextWord returns the word after i, in upper case, past white space.

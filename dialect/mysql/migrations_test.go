@@ -47,6 +47,29 @@ func TestSplit(t *testing.T) {
 	require.Equal(t, "SELECT 1", got[3])
 }
 
+// A DELIMITER line sets the terminator until the next one, as mysqldump writes
+// for a trigger or a routine, and the line is not sent to the server (#643).
+func TestSplitDelimiter(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	got := d.Runner.Split(d, `CREATE TABLE tb (id int, n int);
+DELIMITER ;;
+CREATE TRIGGER tr BEFORE INSERT ON tb FOR EACH ROW
+BEGIN SET NEW.n = 1; END;;
+DELIMITER ;
+SELECT 1;`)
+
+	require.Equal(
+		t,
+		[]string{
+			"CREATE TABLE tb (id int, n int)",
+			"CREATE TRIGGER tr BEFORE INSERT ON tb FOR EACH ROW\nBEGIN SET NEW.n = 1; END",
+			"SELECT 1",
+		},
+		got,
+	)
+}
+
 // A dump's version comment is a statement where the server runs it. One it skips
 // is not, as the server answers it with error 1065, and neither is a plain
 // comment, or a version comment in a string or in a line comment.
