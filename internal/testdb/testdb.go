@@ -23,9 +23,17 @@ import (
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/postgres"
+	_ "github.com/skudra-go/ant/dialect/postgres/pgxext" // PostgreSQL's queries through pgx
 	"github.com/skudra-go/ant/dialect/sqlite"
 	"github.com/skudra-go/ant/dialect/sqlserver"
+	"github.com/skudra-go/ant/internal/exec"
 )
+
+// PostgreSQL's queries run on pgx itself, or, with this set, on database/sql, as
+// they do for a program that does not import pgxext. CI runs both.
+func init() {
+	exec.ReadersOff = os.Getenv("ANT_TEST_DATABASE_SQL") != ""
+}
 
 const connectTimeout = 10 * time.Second
 

@@ -5,10 +5,14 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/postgres"
+	_ "github.com/skudra-go/ant/dialect/postgres/pgxext"
+	"github.com/skudra-go/ant/internal/exec"
+	"github.com/skudra-go/ant/internal/pgfake"
 )
 
 // The budgets below are for whole operations on the fake driver, which makes
@@ -307,4 +311,77 @@ func TestQueryAllocationBudgets(t *testing.T) {
 			require.LessOrEqual(t, got, c.budget)
 		})
 	}
+}
+
+// With pgxext imported, a query runs on pgx itself. A row then costs its two
+// strings: its key and times are never put into an interface. The server is one
+// in this process, which sends rows it encoded before; what it allocates to take
+// a statement counts too.
+func TestPgxAllocationBudgets(t *testing.T) {
+	skipWhenInstrumented(t)
+
+	if exec.ReadersOff {
+		t.Skip("the queries run on database/sql")
+	}
+
+	results := map[int]*pgfake.Result{}
+
+	for _, size := range []int{1, budgetSmall, budgetLarge} {
+		results[size] = &pgfake.Result{
+			Columns: []pgfake.Column{
+				{Name: "id", OID: pgtype.Int8OID},
+				{Name: "created_at", OID: pgtype.TimestamptzOID},
+				{Name: "updated_at", OID: pgtype.TimestamptzOID},
+				{Name: "name", OID: pgtype.TextOID},
+				{Name: "email", OID: pgtype.TextOID},
+				{Name: "age", OID: pgtype.Int8OID},
+				{Name: "bio", OID: pgtype.TextOID},
+			},
+		}
+
+		for i := range size {
+			results[size].Rows = append(results[size].Rows, []any{
+				int64(fakeFirstID + i),
+				fakeTime,
+				fakeTime,
+				"some text",
+				"some text",
+				int64(30),
+				nil,
+			})
+		}
+	}
+
+	var size int
+
+	server := &pgfake.Server{Answer: func(string) *pgfake.Result { return results[size] }}
+
+	db, err := ant.Wrap[AppDB](postgres.Dialect, server.Open(t), ant.WithTracking(false))
+	require.NoError(t, err)
+
+	ctx := t.Context()
+
+	row, fixed := perRow(func(n int) {
+		size = n
+
+		out, err := db.Users.All(ctx)
+		if err != nil || len(out) != n {
+			t.Fatal(err, len(out))
+		}
+	})
+	t.Logf("%.2f for each row, %.0f apart from rows", row, fixed)
+
+	require.LessOrEqual(t, row, 2.1)
+	require.LessOrEqual(t, fixed, 40.0)
+
+	size = 1
+
+	find := testing.AllocsPerRun(200, func() {
+		if _, err := db.Users.Find(ctx, int64(500)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("%.0f to find by key", find)
+
+	require.LessOrEqual(t, find, 38.0)
 }

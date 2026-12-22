@@ -83,7 +83,9 @@ adults, err := db.Users.
   yourself.
 - The application imports the driver: `_ "github.com/jackc/pgx/v5/stdlib"` for
   PostgreSQL, `_ "modernc.org/sqlite"`, `_ "github.com/go-sql-driver/mysql"` or
-  `_ "github.com/microsoft/go-mssqldb"`.
+  `_ "github.com/microsoft/go-mssqldb"`. With pgx, also importing
+  `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` makes reads faster and
+  changes nothing else.
 - Dialects: `postgres.Dialect`, `mysql.Dialect`, `mysql.MariaDB`, `sqlite.Dialect`,
   `sqlserver.Dialect`, from `github.com/skudra-go/ant/dialect/<name>`.
 - DSN settings that matter: MySQL and MariaDB need `parseTime=true`

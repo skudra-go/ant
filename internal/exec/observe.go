@@ -295,6 +295,11 @@ func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) 
 		return nil, &Error{s.SQL, err, o.Detailed}
 	}
 
+	// A Reader has read every row by now, and knows when the first came.
+	if r, ok := rows.(interface{ AnsweredAt() time.Time }); ok {
+		answered = r.AnsweredAt().Sub(start)
+	}
+
 	observed := &observedRows{
 		Rows: rows,
 		finish: func(err error, read int64) {

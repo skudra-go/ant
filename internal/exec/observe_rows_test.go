@@ -1,9 +1,11 @@
 package exec
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -128,4 +130,51 @@ func TestObservedRowsCountRowsReadBeforeAnError(t *testing.T) {
 	require.NoError(t, r.Close())
 	require.ErrorIs(t, got, lateErr)
 	require.EqualValues(t, 2, read)
+}
+
+// answeredRows are rows read before the caller sees them, as a Reader gives.
+type answeredRows struct {
+	fakeRows
+	at time.Time
+}
+
+func (r *answeredRows) AnsweredAt() time.Time { return r.at }
+
+type answeringExecutor struct {
+	Executor
+	after time.Duration
+}
+
+func (e answeringExecutor) QueryContext(context.Context, string, ...any) (Rows, error) {
+	return &answeredRows{at: time.Now().Add(e.after)}, nil
+}
+
+type outcomeOf struct{ to *Outcome }
+
+func (outcomeOf) Before(ctx context.Context, _ *Statement) (context.Context, error) {
+	return ctx, nil
+}
+
+func (o outcomeOf) After(_ context.Context, _ *Statement, got Outcome) { *o.to = got }
+
+// Rows that were all read already say when the first came, and Duration ends
+// there.
+func TestDurationEndsWhenTheRowsSayTheyCame(t *testing.T) {
+	var got Outcome
+
+	e := Wrap(
+		answeringExecutor{after: time.Hour},
+		Config{Interceptors: []Interceptor{outcomeOf{&got}}},
+	)
+
+	rows, err := e.QueryContext(t.Context(), "SELECT 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rows.Close()
+
+	if got.Duration < time.Hour || got.Duration > time.Hour+time.Minute {
+		t.Fatalf("Duration is %v, want an hour", got.Duration)
+	}
 }

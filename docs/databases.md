@@ -203,6 +203,8 @@ import _ "modernc.org/sqlite"                 // SQLite
 import _ "github.com/microsoft/go-mssqldb"    // SQL Server
 ```
 
+On PostgreSQL, also import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` for faster reads: queries then run on pgx itself rather than through `database/sql`, with the same results ([decision 267](decisions/267-pgxext-runs-queries-on-pgx-itself.md)). It works with pgx's own `database/sql` driver, not one that wraps it, as some tracing drivers do; with those, reads run as before.
+
 Use `parseTime=true` and leave `loc` at its default, UTC, in a MySQL or MariaDB DSN. `ant.Open` requires both time parsing and a fixed UTC location. It accepts `loc=UTC` and fixed UTC aliases such as `loc=Etc%2FUTC`. It rejects `loc=Local`, even on a UTC host, and zones with seasonal offsets such as `loc=Europe%2FLondon`. Review existing time values before switching a database from a local clock to UTC. With `ant.Wrap`, configure the application-owned pool with these settings.
 
 A SQLite DSN names all three connection settings, as in `_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate`; `ant.Open` refuses an incomplete DSN so foreign keys stay on and concurrent writes wait for locks and begin immediately. The driver's `_busy_timeout` / `_timeout` shorthand is also accepted for `busy_timeout`; empty values do not count as a choice. `foreign_keys(0)`, `busy_timeout(0)`, and `_txlock=deferred` are explicit opt-outs.

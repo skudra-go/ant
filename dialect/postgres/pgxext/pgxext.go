@@ -1,6 +1,12 @@
 // Package pgxext holds PostgreSQL features that database/sql cannot reach and that
 // need pgx itself, so that ant and dialect/postgres stay free of any driver. Import
 // it only if you use pgx through its stdlib driver, as ant's documentation does.
+//
+// Importing it, as _ if nothing else of it is used, also makes the reads of every
+// context opened on that driver faster: they run on pgx itself rather than through
+// database/sql, with the same results. Each still goes through database/sql, and
+// so does what runs in a transaction or on a connection you began or took yourself.
+// A read holds its result in memory twice until it has been scanned.
 package pgxext
 
 import (

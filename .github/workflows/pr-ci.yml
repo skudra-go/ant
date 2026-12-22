@@ -262,17 +262,17 @@ jobs:
           path: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
-  # test is the required check. It passes when the two jobs that test on
+  # test is the required check. It passes when the three jobs that test on
   # PostgreSQL and the allocation budgets passed, or all skipped on a change to
   # docs alone. It reads vet too: when vet fails the tests skip, and that skip
   # must not pass as a run.
   test:
-    needs: [vet, postgres, probes, budgets]
+    needs: [vet, postgres, probes, database-sql, budgets]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - env:
-          RESULTS: ${{ needs.vet.result }} ${{ needs.postgres.result }} ${{ needs.probes.result }} ${{ needs.budgets.result }}
+          RESULTS: ${{ needs.vet.result }} ${{ needs.postgres.result }} ${{ needs.probes.result }} ${{ needs.database-sql.result }} ${{ needs.budgets.result }}
         run: |
           for result in $RESULTS; do
             case $result in
@@ -392,6 +392,40 @@ jobs:
         with:
           path: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
+
+  # The suite again with PostgreSQL's queries on database/sql, as they run for a
+  # program that does not import pgxext. The jobs above run them on pgx itself.
+  database-sql:
+    needs: vet
+    if: ${{ !cancelled() && needs.vet.result == 'success' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ant
+          POSTGRES_PASSWORD: ant
+          POSTGRES_DB: ant_test
+        ports:
+          - "55432:5432"
+        options: >-
+          --health-cmd "pg_isready -U ant -d ant_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 40
+    env:
+      ANT_TEST_DATABASES: postgres
+      ANT_TEST_DATABASE_SQL: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - id: go
+        uses: ./.github/actions/setup-go
+        with:
+          key: postgres
+      - shell: bash
+        run: |
+          packages=$(go list . ./tests/... | grep -v /tests/features/value_handling/probes/ | tr '\n' ' ')
+          make test PACKAGES="$packages" TESTFLAGS="-v -failfast"
 
   # The allocation budgets of the hot paths. The jobs above run with the race
   # detector or with coverage, under which the budgets skip.

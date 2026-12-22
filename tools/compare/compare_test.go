@@ -30,9 +30,15 @@ import (
 
 	"github.com/skudra-go/ant"
 	antpg "github.com/skudra-go/ant/dialect/postgres"
+	_ "github.com/skudra-go/ant/dialect/postgres/pgxext" // ant's reads on pgx itself
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/tools/compare/ent"
 	entuser "github.com/skudra-go/ant/tools/compare/ent/user"
 )
+
+// With COMPARE_DATABASE_SQL set, ant reads through database/sql, as in a program
+// that does not import pgxext.
+func init() { exec.ReadersOff = os.Getenv("COMPARE_DATABASE_SQL") != "" }
 
 // User is the row every library but ent reads. ent reads the type it generates
 // from ent/schema, which has the same columns.

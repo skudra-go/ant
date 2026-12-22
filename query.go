@@ -1029,10 +1029,16 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 			err  error
 		)
 
+		streaming := exec.Streaming(ctx)
+
 		if text, args, ok := q.cachedSQL(nil, nil, q.limit); ok {
-			rows, err = q.state.querySQL(q.state.withTable(ctx, q.model().Table), text, args)
+			rows, err = q.state.querySQL(
+				q.state.withTable(streaming, q.model().Table),
+				text,
+				args,
+			)
 		} else {
-			rows, err = q.query(ctx, q.statement(q.selection()))
+			rows, err = q.query(streaming, q.statement(q.selection()))
 		}
 
 		if err != nil {

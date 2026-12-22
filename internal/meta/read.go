@@ -290,7 +290,14 @@ func (d *timeDest) Scan(src any) error {
 	return convert((*time.Time)(d), src)
 }
 
+// ScanTime is Scan for a value that is a time already, which a reader that
+// decodes one itself calls to keep it out of an interface.
+func (d *timeDest) ScanTime(value time.Time) { *d = timeDest(value) }
+
 type timePointerDest struct{ v *time.Time }
+
+// ScanTime is timeDest's.
+func (d *timePointerDest) ScanTime(value time.Time) { d.v = &value }
 
 // Scan implements sql.Scanner.
 func (d *timePointerDest) Scan(src any) error {

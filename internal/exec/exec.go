@@ -31,10 +31,14 @@ type Executor interface {
 // The concrete database/sql handles return *sql.Rows, whose method set does
 // not match an interface return, so adapt them at the few boundaries that
 // pass one as an Executor.
-type dbExecutor struct{ db *sql.DB }
+type dbExecutor struct {
+	db   *sql.DB
+	read Reader
+}
 
-// DB adapts a *sql.DB to Executor.
-func DB(db *sql.DB) Executor { return dbExecutor{db} }
+// DB adapts a *sql.DB to Executor. Its queries go past database/sql when a Reader
+// is registered for its driver.
+func DB(db *sql.DB) Executor { return dbExecutor{db, ReaderOf(db)} }
 
 func (e dbExecutor) ExecContext(
 	ctx context.Context,
@@ -45,6 +49,10 @@ func (e dbExecutor) ExecContext(
 }
 
 func (e dbExecutor) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
+	if rows, ok, err := e.read.onPool(ctx, e.db, query, args); ok {
+		return rows, err
+	}
+
 	return e.db.QueryContext(ctx, query, args...)
 }
 

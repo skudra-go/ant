@@ -21,7 +21,7 @@ Run these, in this order, before every commit you push. They are what CI runs, a
 | 2 | `make vet` | `vet` | a module does not build, `go vet` or `antvet` reports, or a file is not laid out as `make fmt` lays it (`make layout` prints the diff) |
 | 3 | `make lint` | `golangci`, `staticcheck` | golangci-lint (layout linters) or staticcheck (bugs, unused code) reports |
 | 4 | `make test` | `postgres` (first part) | a unit test fails. It includes `tests/api` (the exported API against `docs/api.txt`, and the skill's names) and `tests/docs` (decision headers, the paths they name, the index, the roadmap's shape) |
-| 5 | `make test-pg` | `postgres`, `probes` | a database test fails on PostgreSQL |
+| 5 | `make test-pg` | `postgres`, `probes`, `database-sql` | a database test fails on PostgreSQL. Queries run on pgx itself (decision 267), and with `ANT_TEST_DATABASE_SQL=1` on `database/sql`, as `database-sql` does |
 | 6 | `make test-mysql`, `test-mariadb`, `test-sqlite`, `test-mssql` | `dialects`, `sqlite` | a database test fails on that database. Run the target of every dialect whose code path the change touches; SQLite needs no server, so always run it |
 
 - Say in the pull request which steps ran and on which databases. A step you could not run (no Docker, for example) is named as not run, never implied green.
@@ -83,6 +83,7 @@ The root also holds the in-package tests, which must stay there (see [Tests](#te
 | `internal/track` | the tracker: entries, snapshots, identity map, claims, rollback histories |
 | `internal/exec`, `internal/scan` | the executor every statement goes through, and the operation a statement performs (`Operation`, which `metrics.Operation` gives users); row scanning |
 | `internal/errs`, `internal/jsontext`, `internal/liveschema` | sentinel errors shared by ant's packages; checking values before JSON encoding and reading JSON without losing digits; putting a schema from models or a snapshot in the terms a dialect's `Inspect` uses, to compare the two |
+| `internal/pgfake` | a PostgreSQL server in the test's own process, for running pgx with no database |
 | `internal/testdb` | test targets, per-test databases, `ForEach`, `ForOnly`, `Serial` |
 | `qb`, `dialect`, `dialect/<name>` | the SQL AST; rendering, quoting, placeholders and per-database syntax |
 | `schema`, `migrate` | DDL model and diff; the parts each dialect implements (`schema.Dialect`) and their kit (`schema/schematest`); the migration engine and CLI |

@@ -57,6 +57,9 @@ type txState struct {
 	// ended context sets it too, so ended waits for stopped before reading it.
 	end   txEnd
 	taken *sql.Conn
+	// read runs the transaction's queries on taken past database/sql, if the
+	// pool's driver has a Reader.
+	read exec.Reader
 	// tracked lists the entries the transaction's operations began tracking,
 	// which a rollback forgets.
 	tracked []trackedRange
@@ -463,6 +466,7 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 		}
 
 		t.taken, on = conn, conn
+		t.read = exec.ReaderOf(s.db)
 	}
 
 	var tx *sql.Tx
@@ -902,6 +906,10 @@ func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql
 func (e txExec) QueryContext(ctx context.Context, query string, args ...any) (exec.Rows, error) {
 	if e.t.lost != nil {
 		return nil, e.t.lost
+	}
+
+	if rows, ok, err := e.t.read.InTx(ctx, e.t.taken, query, args); ok {
+		return rows, e.check(ctx, err)
 	}
 
 	rows, err := e.t.run.QueryContext(ctx, query, args...)
