@@ -429,6 +429,69 @@ func BenchmarkFindOne(b *testing.B) {
 	})
 }
 
+// BenchmarkFindVaried is FindOne with another key each time, as a program asks for
+// them. A library that writes the key into the SQL text sends a new statement for
+// each, which pgx prepares first.
+func BenchmarkFindVaried(b *testing.B) {
+	l := setup(b)
+	ctx := context.Background()
+
+	last := int64(0)
+	next := func() int64 {
+		last++
+
+		return last%1000 + 1
+	}
+
+	b.Run("sql", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			rows, err := l.plain.QueryContext(
+				ctx,
+				"SELECT "+columns+" FROM users WHERE id = $1",
+				next(),
+			)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			check(b, len(scanUsers(b, rows, 1)), 1, nil)
+		}
+	})
+
+	b.Run("ant-notrack", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			if _, err := l.ant.Users.NoTracking().Find(ctx, next()); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("bun", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			var u User
+			if err := l.bun.NewSelect().Model(&u).Where("id = ?", next()).Scan(ctx); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("ent", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			if _, err := l.ent.User.Query().Where(entuser.ID(next())).Only(ctx); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
 func BenchmarkFilteredQuery(b *testing.B) {
 	l := setup(b)
 	ctx := context.Background()

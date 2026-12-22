@@ -185,23 +185,24 @@ users, err := client.User.Query().
 
 ## Performance
 
-[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17 on one machine (Ryzen 5 3600, Docker on WSL2), with ant v0.8.0 on 2026-12-12. Each number is the median of 10 runs, and each run repeats the operation hundreds to thousands of times. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL (a hand-written query and `Scan`, what sqlc generates) is the baseline. Lower is better; 🟢 is the best in each row, shared by any within 1%. Time per operation, in microseconds:
+[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17 on one machine (a GitHub Actions runner, 4 CPUs of an AMD EPYC 9V45), with ant v0.10.0 on 2026-12-22. Each number is the median of 10 runs, and each run repeats the operation hundreds to thousands of times. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL (a hand-written query and `Scan` on `database/sql`, what sqlc generates) is the baseline. Lower is better; 🟢 is the best in each row, shared by any within 1%. Time per operation, in microseconds:
 
-| µs per operation | ant | ant<br><sub>NoTracking</sub> | GORM | Bun | ent | | Plain SQL<br><sub>baseline</sub> |
-| --- | ---: | ---: | ---: | ---: | ---: | - | ---: |
-| Read 1000 rows | 2,194 | 🟢 **1,903** | 3,383 | 2,456 | 2,439 | | 1,684 |
-| Find one by key | 433 | 422 | 439 | 🟢 **406** | 413 | | 405 |
-| Filter, sort, 10 rows | 611 | 🟢 **543** | 561 | 586 | 639 | | 581 |
-| 100 users, 500 posts | 2,722 | 2,405 | 3,383 | 2,459 | 🟢 **2,335** | | 1,631 |
-| Insert one | 🟢 **426** | – | 446 | 1,230 | 453 | | 415 |
-| Update one column | 🟢 **423** | – | 442 | 472 | 433 | | 415 |
-| Load, edit, save | 🟢 **891** | – | 902 | 918 | 2,055 | | 838 |
+| µs per operation | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>baseline</sub> |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: |
+| Read 1000 rows | 1,077 | 979 | 🟢 **712** | 1,882 | 1,256 | 1,288 | | 937 |
+| Find one by key | 102 | 🟢 **97.0** | 97.8 | 107 | 🟢 **96.5** | 104 | | 92.7 |
+| Filter, sort, 10 rows | 193 | 183 | 🟢 **179** | 201 | 183 | 192 | | 179 |
+| 100 users, 500 posts | 786 | 738 | 🟢 **620** | 1,417 | 983 | 1,039 | | 729 |
+| Insert one | 🟢 **103** | – | – | 113 | 314 | 107 | | 97.1 |
+| Update one column | 🟢 **101** | – | – | 111 | 127 | 105 | | 96.7 |
+| Load, edit, save | 🟢 **216** | – | – | 231 | 244 | 514 | | 195 |
 
 What the numbers say:
 
 - Small queries cost about the same in every library.
-- Change tracking costs on large reads: 1000 rows take about 15% longer and twice the memory, because ant keeps a copy of each row to find changes. With `NoTracking`, ant is the fastest library here, 13% over plain SQL.
-- With `NoTracking` where it applies, ant uses the least memory of the four libraries in every operation. [Benchmarks](https://skudra.net/reference/benchmarks) has the memory and allocation tables.
+- Import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` and reads run on pgx itself, with the same results. Large reads are then faster than plain `database/sql`.
+- Change tracking costs on large reads: 1000 rows take about 10% longer and 29% more memory, because ant keeps a copy of each row to find changes. With `NoTracking`, ant is the fastest library on large reads, with `pgxext` or without.
+- With `NoTracking` where it applies, ant uses the least memory of the four libraries in every operation. [tools/compare](tools/compare#results) has the memory and allocation tables.
 - Bun's insert is slow by default (it prepares every insert as a new statement), and ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
 
 ## Features
