@@ -71,6 +71,10 @@ type Context struct {
 // state is what a context shares with its tables and queries. A transaction
 // has its own state, with the same tracker.
 type state struct {
+	// pastSQL says that the pool or a replica has an exec.Reader, which Each must
+	// keep its query from.
+	pastSQL bool
+
 	db        *sql.DB
 	conn      *sql.Conn // set by UseConn
 	exec      exec.Executor
@@ -242,8 +246,11 @@ func wrap[DB any](
 
 	// A ctx bound to a transaction on the pool runs the statements there (#146).
 	s.exec = exec.Wrap(routed{pool, to}, s.settings.running(false))
+	s.pastSQL = exec.ReaderOf(pool) != nil
 
 	for _, replica := range s.settings.replicas {
+		s.pastSQL = s.pastSQL || exec.ReaderOf(replica) != nil
+
 		s.replicas = append(
 			s.replicas,
 			exec.Wrap(exec.DB(replica), s.settings.running(true)),
@@ -324,6 +331,8 @@ func Session[DB any](db *DB, options ...Option) *DB {
 	}
 
 	for _, pool := range s.settings.replicas[len(parent.settings.replicas):] {
+		s.pastSQL = s.pastSQL || exec.ReaderOf(pool) != nil
+
 		s.replicas = append(
 			s.replicas,
 			exec.Wrap(exec.DB(pool), s.settings.running(true)),

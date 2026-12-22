@@ -1029,7 +1029,11 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 			err  error
 		)
 
-		streaming := exec.Streaming(ctx)
+		streaming := ctx
+
+		if q.state.pastSQL {
+			streaming = exec.Streaming(ctx)
+		}
 
 		if text, args, ok := q.cachedSQL(nil, nil, q.limit); ok {
 			rows, err = q.state.querySQL(
