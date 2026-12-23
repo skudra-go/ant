@@ -2,11 +2,11 @@
 id: 156
 title: "Scoped relation saves apply target Eq values"
 area: relations
-status: active
+status: amended
 tags: [Where, Eq, SaveChanges, scoped-relation]
 issues: [311]
 related: [32, 65, 93]
-changed_by: []
+changed_by: [273]
 code: [track_unit.go]
 tests: [tests/features/relations/advanced_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/relations/advanced_test.go]
 # 156. Scoped relation saves apply target Eq values
 
 **In short:** A row entering a direct scoped relation receives its target-side `Eq` values, while other scope conditions remain read filters.
+
+> **Amended.** Decision 273 makes the save return an error where other values set in an existing untracked row would be lost.
 
 ## Decision
 

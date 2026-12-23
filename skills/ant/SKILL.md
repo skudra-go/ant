@@ -483,7 +483,10 @@ err = session.SaveChanges(ctx)
 - **On a loaded relation, the slice is the truth.** Removing a post from
   `user.Posts` and calling `SaveChanges` deletes that post (or clears its foreign key
   if the key is nullable). Appending inserts. A relation that was never loaded (`nil`)
-  is left alone. A loaded has-one pointer works the same way: replacing or clearing
+  is left alone, but an existing child put into it, as from a request body, gets only
+  its foreign key written: `SaveChanges` returns `ant.ErrNotTracked` if the child
+  carries values that differ from its row. `Include` the relation before the edit. A
+  loaded has-one pointer works the same way: replacing or clearing
   `user.Profile` deletes the old profile (or clears its key), unless another parent
   holds it now. A has-one with `Latest` or `Oldest` is a view of many rows, so
   replacing or clearing it deletes nothing. A soft-deleted old row keeps its key,

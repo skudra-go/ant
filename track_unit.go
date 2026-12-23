@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -73,6 +74,10 @@ type nodeWrite struct {
 	// scoped holds target-side Eq values assigned to an existing untracked row,
 	// whose other fields must not be overwritten by the relation.
 	scoped []*meta.Field
+	// child says an untracked row that exists was put into a relation whose key
+	// it holds. Only that key and the scope are written, so a save checks that
+	// nothing else the application set there is lost.
+	child bool
 }
 
 // links returns the foreign keys to fill before writing n.
@@ -878,6 +883,10 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 
 	unmoved := u.unmoved(n, r, link, entity)
 
+	if r.Pivot == nil && !link.BelongsTo && other.entry == nil && !other.insert {
+		u.writing(other).child = true
+	}
+
 	switch {
 	case unmoved && !keyless(n, r, link, entity):
 	case r.Kind == meta.Many && r.Pivot == nil && !link.BelongsTo && other.entry == nil &&
@@ -1491,6 +1500,10 @@ func (u *unit) run(ctx context.Context) error {
 		several,
 		u.hooks(ctx),
 		func(ctx context.Context, to exec.Executor) error {
+			if err := u.checkChildren(ctx, to); err != nil {
+				return err
+			}
+
 			if err := u.remove(ctx, to, removals, true); err != nil {
 				return err
 			}
@@ -1582,6 +1595,209 @@ func (u *unit) run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// checkChildren refuses a save that would lose values of a row put into a
+// relation without being loaded, such as a line decoded from a request body: of
+// such a row only the foreign key and the relation's scope are written. A zero
+// value counts as not given, and one the row holds already, or gets from another
+// copy in the same save, loses nothing.
+func (u *unit) checkChildren(ctx context.Context, to exec.Executor) error {
+	var children []*node
+
+	for _, n := range u.order {
+		if n.writing != nil && n.writing.child && !n.remove && len(n.given()) > 0 {
+			children = append(children, n)
+		}
+	}
+
+	if len(children) == 0 {
+		return nil
+	}
+
+	loaded := map[rowID]*node{}
+
+	for _, n := range u.order {
+		if n.entry != nil && !n.remove {
+			loaded[n.row()] = n
+		}
+	}
+
+	var models []*meta.Model
+
+	unread := map[*meta.Model][]*node{}
+
+	for _, n := range children {
+		if other := loaded[n.row()]; other != nil {
+			if err := n.loses(other.entity); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if unread[n.model] == nil {
+			models = append(models, n.model)
+		}
+
+		unread[n.model] = append(unread[n.model], n)
+	}
+
+	for _, model := range models {
+		for batch := range slices.Chunk(unread[model], loadSize(u.s.dialect)) {
+			if err := u.compareChildren(ctx, to, model, batch); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// given returns the fields the application set in an untracked child that its
+// save does not write. The version is checked by the update, and the timestamps
+// are ant's to keep.
+func (n *node) given() []*meta.Field {
+	var out []*meta.Field
+
+	for _, f := range n.model.Updatable() {
+		switch {
+		case f == n.model.Version || f == n.model.Created || f == n.model.Updated:
+		case slices.Contains(n.linked(), f) || slices.Contains(n.scoped(), f):
+		case slices.ContainsFunc(n.links(), func(l fkLink) bool { return l.field == f }):
+		case f.Value(n.entity).IsZero():
+		default:
+			out = append(out, f)
+		}
+	}
+
+	return out
+}
+
+// compareChildren reads the rows of a batch of untracked children, and returns an
+// error for the first one that holds a value its row does not. A row that is
+// not there is left to the update, which reports it.
+func (u *unit) compareChildren(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	batch []*node,
+) error {
+	// Only a row whose key ant or the database generates can be known to exist, so
+	// the key is one column.
+	key := model.Key()
+	fields := []*meta.Field{key}
+	keys := make([]any, len(batch))
+
+	for i, n := range batch {
+		keys[i] = key.Value(n.entity).Interface()
+
+		for _, f := range n.given() {
+			if !f.WriteOnly && !slices.Contains(fields, f) {
+				fields = append(fields, f)
+			}
+		}
+	}
+
+	columns := make([]qb.Selected, len(fields))
+
+	for i, f := range fields {
+		columns[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
+	}
+
+	stored, err := u.childRows(ctx, to, model, fields, &qb.Select{
+		Columns: columns,
+		From:    qb.Source{Table: model.Table},
+		Where: append(
+			[]qb.Cond{qb.In{Left: model.ColumnOf(key), Values: boundKeys(keys), Array: true}},
+			writeFilters(model)...,
+		),
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, n := range batch {
+		if row, ok := stored[n.row()]; ok {
+			if err := n.loses(row); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// loses returns an error if an untracked child holds a value that row, the same
+// row as it will be stored, does not.
+func (n *node) loses(row unsafe.Pointer) error {
+	var lost []string
+
+	for _, f := range n.given() {
+		if f.WriteOnly || !track.Same(f, n.entity, row) {
+			lost = append(lost, f.Name)
+		}
+	}
+
+	if len(lost) == 0 {
+		return nil
+	}
+
+	key, _ := n.model.KeyOf(n.entity)
+
+	return fmt.Errorf(
+		"%w: %s %v was put into a relation without being loaded, so its %s would not be saved; "+
+			"load the relation with Include first, save the values with TrackGraph, or set only "+
+			"the key to link the row as it is",
+		ErrNotTracked,
+		n.model.Type.Name(),
+		key,
+		strings.Join(lost, ", "),
+	)
+}
+
+// childRows runs stmt, which selects fields of model, and returns its rows.
+func (u *unit) childRows(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	fields []*meta.Field,
+	stmt *qb.Select,
+) (map[rowID]unsafe.Pointer, error) {
+	rows, err := u.s.queryOn(ctx, to, stmt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[rowID]unsafe.Pointer{}
+	dest := make([]any, len(fields))
+
+	for rows.Next() {
+		row := reflect.New(model.Type).UnsafePointer()
+
+		for i, f := range fields {
+			dest[i] = f.Dest(row)
+		}
+
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+
+		for _, f := range fields {
+			f.InUTC(row)
+		}
+
+		if key, ok := model.KeyOf(row); ok {
+			out[rowID{model, key}] = row
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return out, rows.Close()
 }
 
 // saved brings the tracker up to date after the write commits, and tells the

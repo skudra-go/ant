@@ -420,6 +420,23 @@ func unchanged(m *meta.Model, f *meta.Field, entity, snapshot unsafe.Pointer) bo
 	return equalAt(f, unsafe.Add(entity, f.Offset), layout.At(snapshot, f))
 }
 
+// Same reports whether the entities a and b hold the same value in f. Nil and
+// empty count as the same here, since neither carries anything.
+func Same(f *meta.Field, a, b unsafe.Pointer) bool {
+	if equalAt(f, unsafe.Add(a, f.Offset), unsafe.Add(b, f.Offset)) {
+		return true
+	}
+
+	x, y := f.Value(a), f.Value(b)
+
+	switch x.Kind() {
+	case reflect.Slice, reflect.Map:
+		return x.Len() == 0 && y.Len() == 0
+	}
+
+	return false
+}
+
 // equalAt compares two values of f, at x and y.
 func equalAt(f *meta.Field, x, y unsafe.Pointer) bool {
 	if f.Equal != nil {
