@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -51,22 +52,58 @@ func TestMedians(t *testing.T) {
 	}
 
 	runs := []run{
-		{pgx: read(`goos: linux
+		{
+			pgx: read(`goos: linux
 BenchmarkFindOne/ant-notrack-4 	 100	 3000 ns/op	 2048 B/op	 5 allocs/op
 BenchmarkFindOne/ant-notrack-4 	 100	 1000 ns/op	 2048 B/op	 5 allocs/op
 BenchmarkFindOne/ant-notrack-4 	 100	 9000 ns/op	 2048 B/op	 5 allocs/op
-PASS`)},
-		{pgx: read(`BenchmarkFindOne/ant-notrack-4 	 100	 4000 ns/op	 2048 B/op	 5 allocs/op
-BenchmarkFindOne/ant-notrack-4 	 100	 6000 ns/op	 2048 B/op	 5 allocs/op`)},
+PASS`),
+		},
+		{
+			pgx: read(
+				`BenchmarkFindOne/ant-notrack-4 	 100	 4000 ns/op	 2048 B/op	 5 allocs/op
+BenchmarkFindOne/ant-notrack-4 	 100	 6000 ns/op	 2048 B/op	 5 allocs/op`,
+			),
+		},
 	}
 
 	notrack := columns[2]
 
-	if got := medians(runs, "FindOne", notrack, metrics[0]); len(got) != 2 || got[0] != 3 || got[1] != 5 {
+	if got := medians(
+		runs,
+		"FindOne",
+		notrack,
+		metrics[0],
+	); len(got) != 2 || got[0] != 3 ||
+		got[1] != 5 {
 		t.Errorf("medians are %v, want [3 5]", got)
 	}
 
 	if got := medians(runs, "FindOne", columns[0], metrics[0]); got != nil {
 		t.Errorf("a column that was not measured gives %v", got)
+	}
+}
+
+// The README's tables are the ones this command prints for the committed results.
+func TestReadmeShowsTheResults(t *testing.T) {
+	runs, err := readRuns("../results")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readme, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := strings.ReplaceAll(string(readme), "\r\n", "\n")
+
+	for _, m := range metrics {
+		if !strings.Contains(text, table(runs, m)) {
+			t.Errorf(
+				"tools/compare/README.md: %q is not what go run ./summary results prints",
+				m.title,
+			)
+		}
 	}
 }

@@ -1,0 +1,180 @@
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1287	    942263 ns/op	  364132 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1485	    808445 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13748	     87283 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14793	     80342 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   14152	     85402 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   15008	     79854 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    6356	    164734 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    7684	    154726 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1598	    733337 ns/op	  262071 B/op	    3162 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1809	    673011 ns/op	  228110 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13695	     88189 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13533	     88281 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    5853	    187517 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1270	    933564 ns/op	  364128 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1460	    832481 ns/op	  281626 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13952	     85701 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14518	     81992 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13594	     88399 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14703	     81627 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    6303	    166309 ns/op	    9157 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    7609	    151705 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1599	    734638 ns/op	  261979 B/op	    3162 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1778	    673799 ns/op	  228096 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13548	     88358 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13590	     87761 ns/op	    2288 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    6087	    188595 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1244	    939470 ns/op	  364127 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1471	    817540 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   14097	     85509 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14572	     82522 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13623	     87909 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14949	     79777 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    6352	    167124 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    8864	    158063 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1597	    745741 ns/op	  262056 B/op	    3162 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1752	    673142 ns/op	  228132 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13262	     90097 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13441	     89283 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    5984	    187119 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1236	    942761 ns/op	  364128 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1440	    844799 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13298	     89954 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   13712	     87503 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13326	     90910 ns/op	    3647 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14049	     85571 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    8024	    171243 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    7129	    155347 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1586	    736268 ns/op	  261820 B/op	    3161 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1792	    688078 ns/op	  227874 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13185	     90715 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13275	     90959 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    5646	    191852 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1258	    942208 ns/op	  364127 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1536	    820577 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13866	     86501 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14702	     81966 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   14244	     84625 ns/op	    3647 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14592	     81402 ns/op	    2524 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    8119	    168103 ns/op	    9157 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    8197	    154011 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1635	    727169 ns/op	  261989 B/op	    3161 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1780	    668942 ns/op	  228111 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13696	     88067 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13635	     88046 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    6072	    188281 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1275	    931420 ns/op	  364127 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1446	    821291 ns/op	  281626 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   14221	     85043 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14299	     84201 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13434	     89058 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14780	     79113 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    7232	    171302 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    9667	    153541 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1654	    724320 ns/op	  261935 B/op	    3161 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1761	    676345 ns/op	  227957 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13567	     88138 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13702	     87387 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    5547	    190977 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1254	    930592 ns/op	  364127 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1467	    829505 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13626	     87520 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14300	     83293 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13712	     85963 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14524	     81113 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    7880	    169669 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    8224	    162458 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1605	    728758 ns/op	  262029 B/op	    3162 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1801	    678227 ns/op	  228073 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13388	     89355 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13699	     87415 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    6014	    186680 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1284	    928913 ns/op	  364128 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1496	    820289 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   14131	     84387 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14700	     81607 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   14100	     85468 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   15368	     76401 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    7192	    164039 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    7534	    152566 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1618	    720980 ns/op	  262047 B/op	    3162 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1777	    672501 ns/op	  228117 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13557	     88836 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13694	     87855 ns/op	    2288 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    5902	    190153 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1243	    933854 ns/op	  364128 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1438	    835338 ns/op	  281625 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13798	     86596 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14449	     83136 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13934	     86335 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14605	     81722 ns/op	    2523 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    6657	    165186 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    9012	    150448 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1563	    733304 ns/op	  261919 B/op	    3161 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1748	    677966 ns/op	  228019 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13557	     88373 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13872	     86905 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    5958	    188543 ns/op	    5202 B/op	     109 allocs/op
+PASS
+goos: linux
+goarch: amd64
+pkg: github.com/skudra-go/ant/tools/compare
+cpu: Intel(R) Xeon(R) 6975P-C
+BenchmarkRead1000/ant-4      	    1260	    950160 ns/op	  364128 B/op	    6810 allocs/op
+BenchmarkRead1000/ant-notrack-4         	    1465	    853632 ns/op	  281626 B/op	    6793 allocs/op
+BenchmarkFindOne/ant-4                  	   13850	     86677 ns/op	    3656 B/op	      67 allocs/op
+BenchmarkFindOne/ant-notrack-4          	   14330	     84314 ns/op	    3136 B/op	      50 allocs/op
+BenchmarkFindVaried/ant-4               	   13419	     89142 ns/op	    3648 B/op	      65 allocs/op
+BenchmarkFindVaried/ant-notrack-4       	   14439	     83346 ns/op	    2524 B/op	      44 allocs/op
+BenchmarkFilteredQuery/ant-4            	    6804	    171958 ns/op	    9158 B/op	     129 allocs/op
+BenchmarkFilteredQuery/ant-notrack-4    	    7762	    156543 ns/op	    7736 B/op	     112 allocs/op
+BenchmarkInclude100/ant-4               	    1598	    733646 ns/op	  261951 B/op	    3161 allocs/op
+BenchmarkInclude100/ant-notrack-4       	    1826	    678228 ns/op	  228077 B/op	    3139 allocs/op
+BenchmarkInsert/ant-4                   	   13153	     91114 ns/op	    1865 B/op	      34 allocs/op
+BenchmarkUpdateOneColumn/ant-4          	   13608	     88150 ns/op	    2289 B/op	      25 allocs/op
+BenchmarkLoadEditSave/ant-4             	    6343	    188575 ns/op	    5202 B/op	     109 allocs/op
+PASS

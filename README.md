@@ -198,25 +198,29 @@ users, err := client.User.Query().
 
 ## Performance
 
-[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17 on one machine (a GitHub Actions runner, 4 CPUs of an AMD EPYC 9V45), with ant v0.10.0 on 2026-12-22. Each number is the median of 10 runs, and each run repeats the operation hundreds to thousands of times. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL, a hand-written query and `Scan` as sqlc generates, is the baseline: on `database/sql`, and on pgx itself for three of the reads. Lower is better; 🟢 is the best library in each row, shared by any within 10%, since smaller gaps change from machine to machine. Time per operation, in microseconds:
+[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17, here with ant v0.10.0 on 2026-12-23. Each number is the average of five runs, each on its own GitHub Actions runner with 4 CPUs, and each run takes the median of 10 rounds. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL, a hand-written query and `Scan` as sqlc generates, is the baseline: on `database/sql`, and on pgx itself for four of the reads.
+
+Lower is better. 🟢 marks the best library in a row, but only if it won all five runs and leads the next one by at least 5% on average. Any other row is too close to call. Time per operation, in microseconds:
 
 | µs per operation | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
-| Read 1000 rows | 1,077 | 979 | 🟢 **712** | 1,882 | 1,256 | 1,288 | | 937 | 611 |
-| Find one by key | 🟢 **102** | 🟢 **97.0** | 🟢 **97.8** | 107 | 🟢 **96.5** | 🟢 **104** | | 92.7 | 87.3 |
-| Filter, sort, 10 rows | 🟢 **193** | 🟢 **183** | 🟢 **179** | 201 | 🟢 **183** | 🟢 **192** | | 179 | – |
-| 100 users, 500 posts | 786 | 738 | 🟢 **620** | 1,417 | 983 | 1,039 | | 729 | 569 |
-| Insert one | 🟢 **103** | – | – | 🟢 **113** | 314 | 🟢 **107** | | 97.1 | – |
-| Update one column | 🟢 **101** | – | – | 🟢 **111** | 127 | 🟢 **105** | | 96.7 | – |
-| Load, edit, save | 🟢 **216** | – | – | 🟢 **231** | 244 | 514 | | 195 | – |
+| Read 1000 rows | 1,234 | 1,106 | 🟢 **809** | 2,082 | 1,407 | 1,448 | | 1,051 | 686 |
+| Find one by key<br><sub>too close to call</sub> | 133 | 126 | 121 | 136 | 121 | 131 | | 117 | 113 |
+| Find one, a new key each time | 133 | 122 | 🟢 **119** | 136 | 356 | 130 | | 118 | 113 |
+| Filter, sort, 10 rows<br><sub>too close to call</sub> | 244 | 229 | 218 | 252 | 225 | 242 | | 217 | – |
+| 100 users, 500 posts | 949 | 880 | 🟢 **730** | 1,641 | 1,147 | 1,194 | | 851 | 653 |
+| Insert one<br><sub>too close to call</sub> | 134 | – | – | 146 | 360 | 136 | | 126 | – |
+| Update one column<br><sub>too close to call</sub> | 133 | – | – | 141 | 161 | 134 | | 122 | – |
+| Load, edit, save<br><sub>too close to call</sub> | 278 | – | – | 283 | 296 | 617 | | 242 | – |
 
 What the numbers say:
 
 - Small queries cost about the same in every library, and so do most writes.
-- Import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` and reads run on pgx itself, with the same results. Large reads are then faster than plain SQL on `database/sql`, and 9 to 17% slower than plain SQL on pgx.
-- Change tracking costs on large reads: 1000 rows take about 10% longer and 29% more memory, because ant keeps a copy of each row to find changes. With `NoTracking`, ant is the fastest library on large reads, with `pgxext` or without.
+- On large reads ant was the fastest library in all five runs, with change tracking on or off.
+- Import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` and reads run on pgx itself, with the same results. With `NoTracking`, large reads are then faster than plain SQL on `database/sql`, and take 12 to 18% longer than plain SQL on pgx.
+- Change tracking costs on large reads: 1000 rows take about 12% longer and 29% more memory, because ant keeps a copy of each row to find changes.
 - With `NoTracking` where it applies, ant uses the least memory of the four libraries in every operation. [tools/compare](tools/compare#results) has the memory and allocation tables.
-- Bun's insert is slow by default (it prepares every insert as a new statement), and ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
+- Two defaults explain the outliers. Bun prepares each insert, and each lookup with a new key, as a new statement. ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
 
 Speed is one part of the decision. [Why trust ant](https://skudra.net/proof) has the rest: how it is tested, its record so far, and how to leave with your structs, SQL and migration files.
 

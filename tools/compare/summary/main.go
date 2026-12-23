@@ -166,6 +166,7 @@ func medians(runs []run, row string, c column, m metric) []float64 {
 
 	for _, r := range runs {
 		from := r.pgx
+
 		if c.plain {
 			from = r.plain
 		}
@@ -178,6 +179,7 @@ func medians(runs []run, row string, c column, m metric) []float64 {
 		half := len(values) / 2
 
 		median := values[half]
+
 		if len(values)%2 == 0 {
 			median = (values[half-1] + values[half]) / 2
 		}
@@ -190,6 +192,7 @@ func medians(runs []run, row string, c column, m metric) []float64 {
 
 func mean(values []float64) float64 {
 	sum := 0.0
+
 	for _, v := range values {
 		sum += v
 	}
@@ -235,13 +238,16 @@ func table(runs []run, m metric) string {
 	var out strings.Builder
 
 	fmt.Fprintf(&out, "%s:\n\n", m.title)
+
 	out.WriteString("| | ant | ant<br><sub>NoTracking</sub> | " +
 		"ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | " +
 		"Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |\n")
+
 	out.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |\n")
 
 	for _, row := range rows {
 		cells := make([][]float64, len(columns))
+
 		for i, c := range columns {
 			cells[i] = medians(runs, row, c, m)
 		}
