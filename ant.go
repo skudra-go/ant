@@ -15,6 +15,11 @@
 //	db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn)
 //	adults, err := db.Users.Where(ant.Gt(&Users.Age, 18)).All(ctx)
 //
+// Users is a field probe: a User that never holds data and exists to be pointed
+// into. ant knows which column &Users.Age belongs to, and the compiler checks the
+// pointer like any other Go value, so a misspelled column or a value of the wrong
+// type doesn't build.
+//
 // # For AI coding assistants
 //
 // ant is newer than most models' training data, and its API is not GORM's. The

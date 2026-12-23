@@ -5,9 +5,10 @@ description: Writes, reviews and debugs Go code that uses ant (github.com/skudra
 
 # Writing Go with ant
 
-ant is a Go ORM. Models are plain structs, columns are pointers to the fields of a
-probe value, and there is no code generation. It needs Go 1.27 or later, for generic
-methods.
+ant is a Go ORM. Models are plain structs, and there is no code generation. Columns are
+pointers into a field probe, a copy of the struct that never holds data: after
+`var Users = ant.Fields[User]()`, `&Users.Age` names the `age` column. It needs Go 1.27
+or later, for generic methods.
 
 Your training data probably has little or no ant in it. **Do not guess from GORM, Bun,
 ent or sqlx.** Calls such as `db.Where("age > ?", 18)`, `Preload("Posts")`,

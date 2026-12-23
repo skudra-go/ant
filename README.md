@@ -5,13 +5,16 @@
   </picture>
 </p>
 
+<h3 align="center">The Go ORM where a typo in a query is a compile error.</h3>
+
 <p align="center">
-  Type-safe queries like ent and sqlc, with plain Go structs and no code generation.
+  With field probes, columns are pointers to your own struct fields, so <code>ant.Gt(&amp;Users.Age, 18)</code> is checked by the compiler and renaming a field updates every query. No strings, no code generation.
 </p>
 
 <p align="center">
   <a href="https://skudra.net">Documentation</a> ·
   <a href="https://skudra.net/quick-start">Quick start</a> ·
+  <a href="https://skudra.net/proof">Why trust ant</a> ·
   <a href="https://skudra.net/choose-your-path">Choose your path</a> ·
   <a href="https://skudra.net/examples">Examples</a> ·
   <a href="https://skudra.net/blog">Blog</a>
@@ -27,7 +30,7 @@
 
 ---
 
-ant gives Go compile-time checked columns without code generation. Columns are field pointers, not strings: write `ant.Gt(&Users.Age, 18)` and the compiler checks both the column and the value. Rename a field and every query follows.
+ant is a typed ORM for Go on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server. `Users` below is a [field probe](https://skudra.net/models/field-probes): a `User` that never holds data and exists to be pointed into. ant knows which column `&Users.Age` belongs to, and the compiler checks the pointer and the value next to it like any other Go code.
 
 ```go
 type User struct {
@@ -84,6 +87,16 @@ Not every mistake is one the compiler can see. ant refuses a model it would misr
 ## See it
 
 https://github.com/user-attachments/assets/718a63de-dfe2-4749-a923-51e79dd53a2a
+
+## What people said
+
+> "Considering ant could fail with compile time errors I'm actually curious to try it out in the next project."<br>
+> <sub>A jOOQ and Jet user on [r/golang](https://www.reddit.com/r/golang/comments/1xv9xeq/), Nov 2026</sub>
+
+> "As far as ORMs go it looks great!"<br>
+> <sub>A Gopher on the Gophers Slack, Nov 2026</sub>
+
+Practical Coder walks through ant in 15 minutes in [A New ORM for Go? (Ant)](https://www.youtube.com/watch?v=4K2C8FLlPFE).
 
 ## Install
 
@@ -205,6 +218,8 @@ What the numbers say:
 - With `NoTracking` where it applies, ant uses the least memory of the four libraries in every operation. [tools/compare](tools/compare#results) has the memory and allocation tables.
 - Bun's insert is slow by default (it prepares every insert as a new statement), and ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
 
+Speed is one part of the decision. [Why trust ant](https://skudra.net/proof) has the rest: how it is tested, its record so far, and how to leave with your structs, SQL and migration files.
+
 ## Features
 
 - [Queries](https://skudra.net/queries/conditions) the compiler checks: conditions, joins, projections, aggregates, subqueries, CTEs, window functions, and values [inside a JSON column](https://skudra.net/queries/json).
@@ -258,6 +273,7 @@ The [roadmap](docs/ROADMAP.md) lists what's planned, and why some items were ski
 
 - [Documentation](https://skudra.net): guides, recipes and reference.
 - Guides: migrating from [GORM](https://skudra.net/guides/migrating-from-gorm), [ent](https://skudra.net/guides/migrating-from-ent), [sqlc](https://skudra.net/guides/migrating-from-sqlc), [Bun](https://skudra.net/guides/migrating-from-bun) and [sqlx](https://skudra.net/guides/migrating-from-sqlx), [ant vs GORM, ent, Bun and sqlc](https://skudra.net/guides/ant-vs-gorm-ent-sqlc), [type-safe SQL in Go](https://skudra.net/guides/type-safe-sql-in-go), [database migrations in Go](https://skudra.net/guides/migrations-in-go), [UUID primary keys](https://skudra.net/guides/uuid-primary-keys) and [using an existing database](https://skudra.net/guides/existing-database).
+- Common problems, with the fix in the library you use now: [GORM skips zero values](https://skudra.net/guides/gorm-zero-values), [GORM `Save` overwrites changes](https://skudra.net/guides/gorm-save-updates-all-columns), [AutoMigrate in production](https://skudra.net/guides/gorm-automigrate-production), [renaming a struct field](https://skudra.net/guides/rename-struct-field-sql), [N+1 queries](https://skudra.net/guides/n-plus-one-queries-go) and [dynamic queries in sqlc](https://skudra.net/guides/sqlc-dynamic-queries).
 - [Feature examples](tests/features/): a short test for every feature, edge cases included.
 - [Example projects](https://skudra.net/examples): from one file on SQLite to a port of a real application.
 - [Roadmap](docs/ROADMAP.md) and [design decisions](docs/decisions/README.md).
