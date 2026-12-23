@@ -344,7 +344,13 @@ posts, err := db.Posts.IncludeOne(&Posts.User).All(ctx)
 ```
 
 Filter by a relation without loading it with `ant.Has(&Users.Posts, conds...)`,
-`ant.HasNone` and `ant.HasOne`. Joins return pairs through `Select`; results in your
+`ant.HasNone` and `ant.HasOne`. Typed relation reads also apply a modeled join
+table's global filters, including soft delete, to decide which links count.
+Ignoring filters on the owner or target does not lift the join model's filters.
+`ant.Link` of a pair whose join row was soft-deleted restores that row, and one that
+another filter hides returns `ant.ErrConcurrency`. The link functions refuse a
+`HasManyThrough` relation with `ant.ErrReadOnly`.
+Joins return pairs through `Select`; results in your
 own struct come from `ant.Project`:
 
 ```go

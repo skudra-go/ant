@@ -314,7 +314,12 @@ func (c pivotChange) run(ctx context.Context, u *unit, to exec.Executor) error {
 	p := c.r.Pivot
 
 	if c.remove {
-		_, err := u.s.runOn(ctx, to, pivotDelete(p, local, []any{c.key}))
+		model, err := u.s.filteredPivot(p)
+		if err != nil {
+			return err
+		}
+
+		_, err = u.s.runOn(ctx, to, pivotDelete(p, model, local, []any{c.key}))
 
 		return err
 	}
@@ -324,19 +329,7 @@ func (c pivotChange) run(ctx context.Context, u *unit, to exec.Executor) error {
 		return ErrNoKey
 	}
 
-	jm, err := pivotJoinModel(u.s, p)
-	if err != nil {
-		return err
-	}
-
-	stmt, err := pivotInsert(u.s.dialect, p, jm, u.s.settings.timestamp(), local, []any{foreign})
-	if err != nil {
-		return err
-	}
-
-	_, err = u.s.runOn(ctx, to, stmt)
-
-	return err
+	return u.s.linkPairs(ctx, to, p, local, []any{foreign})
 }
 
 func newUnit(s *state) *unit {
@@ -1400,8 +1393,17 @@ func (u *unit) writes() int {
 
 // readsBack reports whether a row the unit writes is read back by a statement of
 // its own: an insert where there is no RETURNING, for what LastInsertId does not
-// give, and an update of a row with fields the database fills on every write.
+// give, an update of a row with fields the database fills on every write, and a
+// link through a join model with filters, which showPairs reads.
 func (u *unit) readsBack() bool {
+	if slices.ContainsFunc(u.pivots, func(c pivotChange) bool {
+		model, err := u.s.filteredPivot(c.r.Pivot)
+
+		return !c.remove && err == nil && model != nil
+	}) {
+		return true
+	}
+
 	return slices.ContainsFunc(u.order, func(n *node) bool {
 		switch {
 		case n.remove:

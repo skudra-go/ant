@@ -1025,7 +1025,50 @@ func (r *renderer) selected(s qb.Selected) {
 	}
 }
 
+// part returns the conditions that pick a part of a table, without a Lazy one
+// that turned out to match every row. The others are built here, once, since a
+// condition may not be built again as it is written.
+func (r *renderer) part(conds []qb.Cond) []qb.Cond {
+	out := make([]qb.Cond, 0, len(conds))
+
+	for _, c := range conds {
+		// A keyed one is a model's filter, whose key the renderer must see.
+		if lazy, ok := c.(qb.Lazy); ok && lazy.Key == nil {
+			built, err := r.build(lazy)
+			if err != nil {
+				if r.err == nil {
+					r.err = err
+				}
+
+				return out
+			}
+
+			if built == nil {
+				continue
+			}
+
+			c = built
+		}
+
+		out = append(out, c)
+	}
+
+	return out
+}
+
 func (r *renderer) source(s qb.Source) {
+	if s.Sub != nil && s.Table != nil {
+		where := r.part(s.Sub.Where)
+
+		if len(where) == 0 {
+			s.Sub = nil
+		} else {
+			sub := *s.Sub
+			sub.Where = where
+			s.Sub = &sub
+		}
+	}
+
 	switch {
 	case s.Sub != nil:
 		read := r.read

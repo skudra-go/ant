@@ -614,6 +614,7 @@ func configureThrough[E, V, A, C any](
 	if out.relation != nil {
 		out.relation.Pivot = &meta.Pivot{
 			Table:    middle.Table,
+			Middle:   middle,
 			Local:    parent.Column,
 			Foreign:  key.Column,
 			ReadOnly: true,

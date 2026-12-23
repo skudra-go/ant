@@ -67,12 +67,20 @@ func (s *state) wrote() {
 func (s *state) query(ctx context.Context, stmt qb.Statement) (exec.Rows, error) {
 	stmt = s.heldLock(ctx, stmt)
 
-	text, args, err := s.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	text, args, err := s.render(ctx, stmt)
 	if err != nil {
 		return nil, err
 	}
 
 	return s.reader(ctx, stmt).QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+}
+
+func (s *state) render(ctx context.Context, stmt qb.Statement) (string, []any, error) {
+	if len(s.pivots) != 0 || ctx.Value(pivotModelsKey{}) != nil {
+		ctx = context.WithValue(ctx, pivotModelsKey{}, s.pivots)
+	}
+
+	return s.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
 }
 
 // withTable names table on ctx for the context's interceptors, which read it as
@@ -170,7 +178,7 @@ func (s *state) queryOn(
 	to exec.Executor,
 	stmt qb.Statement,
 ) (exec.Rows, error) {
-	text, args, err := s.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	text, args, err := s.render(ctx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +200,7 @@ func (s *state) run(ctx context.Context, stmt qb.Statement) (int64, error) {
 
 // runOn is run on a chosen executor.
 func (s *state) runOn(ctx context.Context, to exec.Executor, stmt qb.Statement) (int64, error) {
-	text, args, err := s.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	text, args, err := s.render(ctx, stmt)
 	if err != nil {
 		return 0, err
 	}
@@ -209,9 +217,7 @@ func (s *state) runOn(ctx context.Context, to exec.Executor, stmt qb.Statement) 
 
 // debugStatement logs a statement for Query.Debug.
 func (s *state) debugStatement(ctx context.Context, stmt qb.Statement) {
-	text, args, err := s.dialect.Render(
-		qb.Contextual{Context: ctx, Statement: s.heldLock(ctx, stmt)},
-	)
+	text, args, err := s.render(ctx, s.heldLock(ctx, stmt))
 	if err != nil {
 		return
 	}

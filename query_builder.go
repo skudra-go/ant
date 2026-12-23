@@ -209,16 +209,16 @@ func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation,
 		alias := "ant_pivot" + strconv.Itoa(len(b.joins))
 		b.joined = append(b.joined, source{})
 
+		match := qb.Compare{
+			Left:  owner.col(link.Local),
+			Op:    qb.OpEq,
+			Right: qb.Column{Alias: alias, Name: p.Local},
+		}
+
 		b.joins = append(b.joins, qb.Join{
 			Kind:   kind,
-			Source: qb.Source{Table: p.Table, Alias: alias},
-			On: []qb.Cond{
-				qb.Compare{
-					Left:  owner.col(link.Local),
-					Op:    qb.OpEq,
-					Right: qb.Column{Alias: alias, Name: p.Local},
-				},
-			},
+			Source: relatedPivotSource(p, alias),
+			On:     []qb.Cond{match},
 		})
 
 		b.joined = append(b.joined, s)
@@ -447,6 +447,10 @@ func (b *builder) filters(s source) []qb.Cond {
 }
 
 func modelFilters(s source, ignored []string) []qb.Cond {
+	if s.model == nil {
+		return nil
+	}
+
 	var out []qb.Cond
 
 	for i, f := range s.model.Filters {
@@ -584,9 +588,7 @@ func (b *builder) query(ctx context.Context, stmt qb.Statement) (exec.Rows, erro
 
 // selectSQL returns the SELECT of columns that b runs, as ToSQL shows it.
 func (b *builder) selectSQL(ctx context.Context, columns []qb.Selected) (string, []any, error) {
-	return b.state.dialect.Render(
-		qb.Contextual{Context: ctx, Statement: b.state.heldLock(ctx, b.statement(columns))},
-	)
+	return b.state.render(ctx, b.state.heldLock(ctx, b.statement(columns)))
 }
 
 // allColumns selects every stored column of every source.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"time"
 	"unsafe"
 
@@ -13,6 +14,124 @@ import (
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
 )
+
+type pivotModels map[qb.TableRef][]*meta.Model
+
+type pivotModelsKey struct{}
+
+func filteredPivotModels(models []*meta.Model) (pivotModels, error) {
+	var pivots pivotModels
+
+	for _, model := range models {
+		if len(model.Filters) == 0 {
+			continue
+		}
+
+		if pivots == nil {
+			pivots = make(pivotModels)
+		}
+
+		pivots[*model.Table] = nil
+	}
+
+	for _, model := range models {
+		table := *model.Table
+		if candidates, ok := pivots[table]; ok {
+			pivots[table] = append(candidates, model)
+		}
+	}
+
+	for _, owner := range models {
+		for _, relation := range owner.Relations {
+			if relation.Pivot == nil {
+				continue
+			}
+
+			if _, err := pivots.model(relation.Pivot); err != nil {
+				return nil, fmt.Errorf("%s.%s: %w", owner.Type.Name(), relation.Name, err)
+			}
+		}
+	}
+
+	return pivots, nil
+}
+
+func (models pivotModels) model(p *meta.Pivot) (*meta.Model, error) {
+	if p.Middle != nil {
+		return p.Middle, nil
+	}
+
+	var filtered *meta.Model
+
+	matches := 0
+
+	for _, model := range models[*p.Table] {
+		if model.Column(p.Local) == nil || model.Column(p.Foreign) == nil {
+			continue
+		}
+
+		if len(model.Filters) != 0 {
+			filtered = model
+		}
+
+		matches++
+	}
+
+	if filtered != nil && matches > 1 {
+		return nil, fmt.Errorf(
+			"%w: several models for filtered join table %s",
+			ErrBadSchema,
+			p.Table.Name,
+		)
+	}
+
+	return filtered, nil
+}
+
+func pivotSource(p *meta.Pivot, alias string, filters []qb.Cond) qb.Source {
+	if len(filters) == 0 {
+		return qb.Source{Table: p.Table, Alias: alias}
+	}
+
+	columns := []qb.Selected{{Value: qb.Column{Table: p.Table, Name: p.Local}}}
+
+	if p.Foreign != p.Local {
+		columns = append(columns, qb.Selected{Value: qb.Column{Table: p.Table, Name: p.Foreign}})
+	}
+
+	return qb.Source{
+		Alias: alias,
+		Sub: &qb.Select{
+			Columns: columns,
+			From:    qb.Source{Table: p.Table},
+			Where:   filters,
+		},
+	}
+}
+
+func relatedPivotSource(p *meta.Pivot, alias string) qb.Source {
+	if p.Middle != nil {
+		return pivotSource(p, alias, modelFilters(source{model: p.Middle}, nil))
+	}
+
+	joined := pivotSource(p, alias, []qb.Cond{qb.Lazy{
+		Build: func(ctx context.Context) (qb.Cond, error) {
+			models, _ := ctx.Value(pivotModelsKey{}).(pivotModels)
+
+			model, err := models.model(p)
+			if err != nil || model == nil {
+				return nil, err
+			}
+
+			return qb.And{Children: modelFilters(source{model: model}, nil)}, nil
+		},
+	}})
+
+	// Most join tables have no model, and are then joined as they are.
+	joined.Table = p.Table
+
+	return joined
+}
 
 // pivotKeys resolves a many-to-many relation for one owner and its targets.
 func pivotKeys[T, R any](
@@ -39,6 +158,15 @@ func pivotKeys[T, R any](
 		return nil, nil, nil, nil, wrongRelation(r, model)
 	case r.Pivot == nil:
 		return nil, nil, nil, nil, fmt.Errorf("%w: %s", ErrNotManyToMany, r.Name)
+	// The join table is a model of its own, whose rows are no links: Unlink would
+	// delete a user to take a post from a country.
+	case r.Pivot.ReadOnly:
+		return nil, nil, nil, nil, fmt.Errorf(
+			"%w: %s goes through %s, so change that model or the target instead",
+			ErrReadOnly,
+			r.Name,
+			r.Pivot.Middle.Type.Name(),
+		)
 	}
 
 	local, ok := savedKey(link.Local, unsafe.Pointer(owner))
@@ -97,56 +225,65 @@ func savedKey(f *meta.Field, entity unsafe.Pointer) (any, bool) {
 
 // Link adds rows to a many-to-many relation's join table, skipping pairs that are
 // already there. It does not change owner's relation field.
+//
+// Where the join table is a model with a DeletedAt field, a pair that was deleted
+// is restored. A pair that another of that model's filters hides, so that no read
+// counts it as a link, gives ErrConcurrency, and nothing is linked.
 func Link[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets ...*R) error {
 	s, pivot, local, foreign, err := pivotKeys(h, owner, rel, targets)
 	if err != nil || len(foreign) == 0 {
 		return err
 	}
 
-	jm, err := pivotJoinModel(s, pivot)
+	model, err := s.filteredPivot(pivot)
 	if err != nil {
 		return err
 	}
 
-	stmt, err := pivotInsert(s.dialect, pivot, jm, s.settings.timestamp(), local, foreign)
-	if err != nil {
-		return err
-	}
-
-	_, err = s.run(ctx, stmt)
-
-	return err
+	return s.transact(ctx, model != nil, func(to exec.Executor) error {
+		return s.linkPairs(ctx, to, pivot, local, foreign)
+	})
 }
 
 // Unlink removes rows from a many-to-many relation's join table. The targets
-// themselves stay.
+// themselves stay, and so does a join row that its model's filters hide, such as
+// one already soft-deleted.
 func Unlink[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets ...*R) error {
 	s, pivot, local, foreign, err := pivotKeys(h, owner, rel, targets)
 	if err != nil || len(foreign) == 0 {
 		return err
 	}
 
-	_, err = s.run(ctx, pivotDelete(pivot, local, foreign))
+	model, err := s.filteredPivot(pivot)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.run(ctx, pivotDelete(pivot, model, local, foreign))
 
 	return err
 }
 
-// SyncLinks makes targets the only links of owner in a many-to-many relation.
+// SyncLinks makes targets the only links of owner in a many-to-many relation. It
+// adds pairs as Link does, and removes them as Unlink does.
 func SyncLinks[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets ...*R) error {
 	s, pivot, local, foreign, err := pivotKeys(h, owner, rel, targets)
 	if err != nil {
 		return err
 	}
 
+	model, err := s.filteredPivot(pivot)
+	if err != nil {
+		return err
+	}
+
 	return s.transact(ctx, true, func(to exec.Executor) error {
-		clear := pivotDelete(pivot, local, nil)
-		clear.Where = clear.Where[:1]
+		clear := pivotDelete(pivot, model, local, foreign)
 
 		if len(foreign) > 0 {
-			clear.Where = append(
-				clear.Where,
-				qb.Not{Child: pivotDelete(pivot, local, foreign).Where[1]},
-			)
+			clear.Where[1] = qb.Not{Child: clear.Where[1]}
+		} else {
+			clear.Where = slices.Delete(clear.Where, 1, 2)
 		}
 
 		if _, err := s.runOn(ctx, to, clear); err != nil {
@@ -157,24 +294,12 @@ func SyncLinks[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targ
 			return nil
 		}
 
-		jm, err := pivotJoinModel(s, pivot)
-		if err != nil {
-			return err
-		}
-
-		stmt, err := pivotInsert(s.dialect, pivot, jm, s.settings.timestamp(), local, foreign)
-		if err != nil {
-			return err
-		}
-
-		_, err = s.runOn(ctx, to, stmt)
-
-		return err
+		return s.linkPairs(ctx, to, pivot, local, foreign)
 	})
 }
 
 // Toggle links the targets that are not linked to owner, and unlinks those that
-// are.
+// are, as Link and Unlink do.
 func Toggle[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets ...*R) error {
 	s, pivot, local, foreign, err := pivotKeys(h, owner, rel, targets)
 	if err != nil || len(foreign) == 0 {
@@ -212,20 +337,245 @@ func Toggle[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 			return nil
 		}
 
-		jm, err := pivotJoinModel(s, pivot)
-		if err != nil {
-			return err
-		}
-
-		stmt, err := pivotInsert(s.dialect, pivot, jm, s.settings.timestamp(), local, added)
-		if err != nil {
-			return err
-		}
-
-		_, err = s.runOn(ctx, to, stmt)
-
-		return err
+		return s.linkPairs(ctx, to, pivot, local, added)
 	})
+}
+
+// filteredPivot returns the model of a join table whose filters say which of its
+// rows are links, or nil if every row is one.
+func (s *state) filteredPivot(p *meta.Pivot) (*meta.Model, error) {
+	model, err := s.pivots.model(p)
+	if err != nil || model == nil || len(model.Filters) == 0 {
+		return nil, err
+	}
+
+	return model, nil
+}
+
+// linkPairs adds the join rows of local to foreign, skipping pairs that are
+// already there. Where a model filters the join table, it runs more than one
+// statement: see showPairs.
+func (s *state) linkPairs(
+	ctx context.Context,
+	to exec.Executor,
+	p *meta.Pivot,
+	local any,
+	foreign []any,
+) error {
+	jm, err := pivotJoinModel(s, p)
+	if err != nil {
+		return err
+	}
+
+	stmt, err := pivotInsert(s.dialect, p, jm, s.settings.timestamp(), local, foreign)
+	if err != nil {
+		return err
+	}
+
+	if _, err := s.runOn(ctx, to, stmt); err != nil {
+		return err
+	}
+
+	model, err := s.filteredPivot(p)
+	if err != nil || model == nil {
+		return err
+	}
+
+	for batch := range slices.Chunk(pivotUniqueKeys(foreign), loadSize(s.dialect)) {
+		if err := s.showPairs(ctx, to, p, model, local, batch); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// What a join row is to the filters of its model.
+const (
+	pairHidden  = iota // a filter leaves it out
+	pairDeleted        // only the soft delete leaves it out
+	pairShown
+)
+
+// showPairs makes sure that the filters of the join model show each pair, which
+// was just inserted or was there before: a row they hide is no link to any read
+// (decision 272), yet it stops the insert from adding one. It restores a pair
+// whose rows were all soft-deleted, and refuses one that stays hidden.
+func (s *state) showPairs(
+	ctx context.Context,
+	to exec.Executor,
+	p *meta.Pivot,
+	model *meta.Model,
+	local any,
+	foreign []any,
+) error {
+	target := model.Column(p.Foreign)
+	fields := append(slices.Clone(model.Keys), target)
+
+	columns := make([]qb.Selected, 0, len(fields)+1)
+
+	for _, f := range fields {
+		columns = append(columns, qb.Selected{Value: model.ColumnOf(f)})
+	}
+
+	// A bound number in a CASE is text to PostgreSQL.
+	number := func(n int) qb.Expr { return qb.Fragment{SQL: strconv.Itoa(n)} }
+
+	whens := []qb.When{{
+		If:   qb.And{Children: modelFilters(source{model: model}, nil)},
+		Then: number(pairShown),
+	}}
+
+	read := &qb.Select{
+		From:  qb.Source{Table: p.Table},
+		Where: pivotPairs(p, local, foreign),
+	}
+
+	if soft := model.SoftDelete; soft != nil && !model.ReadOnly && len(model.Keys) > 0 {
+		whens = append(whens, qb.When{
+			If: qb.And{
+				Children: append(
+					[]qb.Cond{qb.IsNull{Left: model.ColumnOf(soft), Negate: true}},
+					writeFilters(model)...,
+				),
+			},
+			Then: number(pairDeleted),
+		})
+
+		// With a unique index that leaves deleted rows out, a pair may have been
+		// deleted more than once, and only the last one can come back.
+		read.Order = []qb.Order{{Value: model.ColumnOf(soft), Desc: true}}
+	}
+
+	read.Columns = append(columns, qb.Selected{
+		Value: qb.Case{Whens: whens, Else: number(pairHidden)},
+	})
+
+	// The lock also reads the rows as they are now, where a transaction would
+	// otherwise see them as they were when it began.
+	if !dialect.SyntaxOf(s.dialect).Lacks(dialect.RowLocks) {
+		read.Lock = &qb.Lock{Mode: "UPDATE"}
+	}
+
+	rows, err := s.queryOn(ctx, to, read)
+	if err != nil {
+		return err
+	}
+
+	pairs, err := readPairs(rows, model, fields, target)
+	if err != nil {
+		return err
+	}
+
+	var deleted []unsafe.Pointer
+
+	for _, pair := range pairs {
+		switch pair.state {
+		case pairHidden:
+			return fmt.Errorf(
+				"%w: a filter of %s, the model of the join table, hides the row that links %v to %v, "+
+					"so nothing was linked; insert or update that row as a %[2]s with the values "+
+					"its filters ask for",
+				ErrConcurrency,
+				model.Type.Name(),
+				local,
+				pair.target,
+			)
+		case pairDeleted:
+			deleted = append(deleted, pair.row)
+		}
+	}
+
+	return s.restorePairs(ctx, to, model, deleted)
+}
+
+// joinPair is one pair of a join table, and the row that says most for it.
+type joinPair struct {
+	target any
+	row    unsafe.Pointer
+	state  int
+}
+
+// readPairs reads the rows showPairs selects into one joinPair for each target,
+// in the order they come in, and closes them.
+func readPairs(
+	rows exec.Rows,
+	model *meta.Model,
+	fields []*meta.Field,
+	target *meta.Field,
+) (out []*joinPair, err error) {
+	defer func() { err = joinCleanup(err, rows.Close()) }()
+
+	pairs := map[any]*joinPair{}
+	dest := make([]any, len(fields)+1)
+
+	for rows.Next() {
+		var state int
+
+		row := reflect.New(model.Type).UnsafePointer()
+
+		for i, f := range fields {
+			dest[i] = f.Dest(row)
+		}
+
+		dest[len(fields)] = &state
+
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+
+		key, _ := target.Key(row)
+
+		pair := pairs[key]
+		if pair == nil {
+			pair = &joinPair{target: key, row: row, state: state}
+			pairs[key] = pair
+			out = append(out, pair)
+		}
+
+		if state > pair.state {
+			pair.row, pair.state = row, state
+		}
+	}
+
+	return out, rows.Err()
+}
+
+// restorePairs undoes the soft delete of join rows, as Query.Restore does.
+func (s *state) restorePairs(
+	ctx context.Context,
+	to exec.Executor,
+	model *meta.Model,
+	rows []unsafe.Pointer,
+) error {
+	soft := model.SoftDelete
+
+	for _, row := range rows {
+		where := make([]qb.Cond, 0, len(model.Keys)+1)
+
+		for _, k := range model.Keys {
+			where = append(where, qb.Compare{
+				Left:  model.ColumnOf(k),
+				Op:    qb.OpEq,
+				Right: fieldParam(k, k.Value(row).Interface()),
+			})
+		}
+
+		_, err := s.runOn(ctx, to, &qb.Update{
+			Table: model.Table,
+			Where: append(where, qb.IsNull{Left: model.ColumnOf(soft), Negate: true}),
+			Set: stamps(
+				model,
+				[]qb.Assignment{{Column: soft.Column, Value: qb.Param{Value: nil}}},
+				s.settings.timestamp(),
+			),
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // removeLinked deletes the join rows of local to foreign that exist, and returns
@@ -242,7 +592,12 @@ func removeLinked(
 	local any,
 	foreign []any,
 ) ([]any, error) {
-	removal := pivotDelete(pivot, local, foreign)
+	model, err := s.filteredPivot(pivot)
+	if err != nil {
+		return nil, err
+	}
+
+	removal := pivotDelete(pivot, model, local, foreign)
 	column := []qb.Selected{{Value: qb.Column{Name: pivot.Foreign}}}
 
 	if dialect.Supports(s.dialect, dialect.ReturningDelete) {
@@ -276,7 +631,7 @@ func removeLinked(
 		return found, err
 	}
 
-	if _, err := s.runOn(ctx, to, pivotDelete(pivot, local, found)); err != nil {
+	if _, err := s.runOn(ctx, to, pivotDelete(pivot, model, local, found)); err != nil {
 		return nil, err
 	}
 
@@ -559,18 +914,27 @@ func stampPivotEntity(m *meta.Model, entity unsafe.Pointer, now time.Time) {
 	}
 }
 
-func pivotDelete(p *meta.Pivot, local any, foreign []any) *qb.Delete {
+// pivotDelete removes the join rows of local to foreign, except those that the
+// filters of the join model, if it has any, hide: they are not links.
+func pivotDelete(p *meta.Pivot, model *meta.Model, local any, foreign []any) *qb.Delete {
+	return &qb.Delete{
+		Table: p.Table,
+		Where: append(
+			pivotPairs(p, local, foreign),
+			modelFilters(source{model: model}, nil)...),
+	}
+}
+
+// pivotPairs matches the join rows of local to foreign, in two conditions.
+func pivotPairs(p *meta.Pivot, local any, foreign []any) []qb.Cond {
 	values := make([]qb.Expr, len(foreign))
 
 	for i, key := range foreign {
 		values[i] = qb.Param{Value: key}
 	}
 
-	return &qb.Delete{
-		Table: p.Table,
-		Where: []qb.Cond{
-			qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: qb.Param{Value: local}},
-			qb.In{Left: qb.Column{Name: p.Foreign}, Values: values},
-		},
+	return []qb.Cond{
+		qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: qb.Param{Value: local}},
+		qb.In{Left: qb.Column{Name: p.Foreign}, Values: values},
 	}
 }

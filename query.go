@@ -883,9 +883,7 @@ func (q *Query[T]) ToSQLContext(ctx context.Context) (string, []any, error) {
 	stmt := q.statement(q.selection())
 	q.addJoined(stmt)
 
-	return q.state.dialect.Render(
-		qb.Contextual{Context: ctx, Statement: q.state.heldLock(ctx, stmt)},
-	)
+	return q.state.render(ctx, q.state.heldLock(ctx, stmt))
 }
 
 // UpdateSQL returns the statement Update would run, for sending it some other
@@ -896,7 +894,7 @@ func (q *Query[T]) UpdateSQL(ctx context.Context, set ...Assignment) (string, []
 		return "", nil, err
 	}
 
-	return n.state.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	return n.state.render(ctx, stmt)
 }
 
 // DeleteSQL returns the statement Delete would run.
@@ -906,7 +904,7 @@ func (q *Query[T]) DeleteSQL(ctx context.Context) (string, []any, error) {
 		return "", nil, err
 	}
 
-	return q.state.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	return q.state.render(ctx, stmt)
 }
 
 // Explain returns the database's plan for the statement All runs, one line per
@@ -931,9 +929,7 @@ func (q *Query[T]) Explain(ctx context.Context) (string, error) {
 	stmt := q.statement(q.selection())
 	q.addJoined(stmt)
 
-	text, args, err := q.state.dialect.Render(
-		qb.Contextual{Context: ctx, Statement: q.state.heldLock(ctx, stmt)},
-	)
+	text, args, err := q.state.render(ctx, q.state.heldLock(ctx, stmt))
 	if err != nil {
 		return "", err
 	}

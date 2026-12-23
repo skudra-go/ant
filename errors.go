@@ -140,7 +140,8 @@ var (
 	ErrPaging = errors.New("ant: invalid paging")
 	// ErrNotManyToMany reports a link operation on another kind of relation.
 	ErrNotManyToMany = errors.New("ant: relation is not many-to-many")
-	// ErrReadOnly reports a write to a read-only model, such as a view.
+	// ErrReadOnly reports a write to a read-only model, such as a view, or a link
+	// operation on a HasManyThrough relation.
 	ErrReadOnly = errors.New("ant: model is read-only")
 	// ErrNotSoftDeleted reports Restore on a model with no DeletedAt field.
 	ErrNotSoftDeleted = errors.New("ant: model has no DeletedAt field")

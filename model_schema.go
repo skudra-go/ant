@@ -94,7 +94,7 @@ func models(db any) ([]*meta.Model, error) {
 // A relation that found no foreign key, or a join table with no name, passed
 // Open and failed the first request that touched it (#203). It reports every
 // problem it finds, not only the first, so a large model set is fixed in one go.
-func checkModels(db any, d dialect.Dialect) error {
+func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 	var (
 		seen     []*meta.Model
 		problems []error
@@ -129,6 +129,10 @@ func checkModels(db any, d dialect.Dialect) error {
 		}
 
 		for _, r := range seen[i].Relations {
+			if p := r.Pivot; p != nil && p.Middle != nil {
+				add(p.Middle)
+			}
+
 			target := meta.OfType(r.Target)
 			add(target)
 
@@ -152,7 +156,11 @@ func checkModels(db any, d dialect.Dialect) error {
 		}
 	}
 
-	return errors.Join(problems...)
+	if err := errors.Join(problems...); err != nil {
+		return nil, err
+	}
+
+	return filteredPivotModels(seen)
 }
 
 // plainValues refuses the fields of m that database/sql can't write or read, on

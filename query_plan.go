@@ -746,5 +746,5 @@ func (u *unit) writeSQL(ctx context.Context, w *rowWrite) (string, []any, error)
 		}
 	}
 
-	return u.s.dialect.Render(qb.Contextual{Context: ctx, Statement: w.statement(values)})
+	return u.s.render(ctx, w.statement(values))
 }
