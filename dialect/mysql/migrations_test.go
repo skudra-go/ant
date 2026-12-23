@@ -68,6 +68,46 @@ SELECT 1;`)
 		},
 		got,
 	)
+
+	// The terminators people write by hand. $ can be part of a word, so END$$ is
+	// a word and a terminator, and the client ends a statement there whatever the
+	// body around it.
+	for _, delim := range []string{"$$", "//", "|", ";;"} {
+		t.Run(delim, func(t *testing.T) {
+			for _, newline := range []string{"\n", "\r\n"} {
+				got := d.Runner.Split(d, strings.Join(
+					[]string{
+						"-- a procedure",
+						"delimiter " + delim,
+						"CREATE PROCEDURE p() BEGIN IF 1 THEN SELECT 1; END IF; END" + delim,
+						"CREATE PROCEDURE q() main: BEGIN SELECT 2; END main " + delim,
+						"CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.n = NEW.m" + delim,
+						"DELIMITER ;",
+						"SELECT 3;",
+					},
+					newline,
+				))
+
+				require.Equal(
+					t,
+					[]string{
+						"CREATE PROCEDURE p() BEGIN IF 1 THEN SELECT 1; END IF; END",
+						"CREATE PROCEDURE q() main: BEGIN SELECT 2; END main",
+						"CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.n = NEW.m",
+						"SELECT 3",
+					},
+					got,
+				)
+			}
+		})
+	}
+
+	// A column of that name is no such line.
+	require.Equal(
+		t,
+		[]string{"CREATE TABLE t (\n\tdelimiter varchar(3),\n\tb int\n)", "SELECT 1"},
+		d.Runner.Split(d, "CREATE TABLE t (\n\tdelimiter varchar(3),\n\tb int\n);\nSELECT 1"),
+	)
 }
 
 // A dump's version comment is a statement where the server runs it. One it skips

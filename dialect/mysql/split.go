@@ -170,7 +170,9 @@ func skipBlock(s string, i int) int {
 // Split separates a script into statements at the semicolons outside quotes,
 // comments, and the BEGIN ... END body of a stored routine, trigger or event.
 // A DELIMITER line, which the mysql client reads, sets the terminator until the
-// next one, as a routine's dump uses ";;", and the line itself is not sent.
+// next one, as a routine's dump uses ";;", and the line itself is not sent. Such a
+// terminator ends a statement wherever it stands, as it does for the client: in a
+// routine's body, and next to a word, as in END$$.
 //
 // What is only comments is no statement, as the server answers one with error
 // 1065. A version comment such as /*!50001 CREATE VIEW ...*/, which mysqldump
@@ -204,7 +206,7 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 			i = skipLine(script, i)
 		case strings.HasPrefix(script[i:], "/*"):
 			i = skipBlock(script, i)
-		case strings.HasPrefix(script[i:], delim) && body == 0:
+		case strings.HasPrefix(script[i:], delim) && (body == 0 || delim != ";"):
 			flush(i)
 			i += len(delim)
 			start = i
@@ -216,8 +218,9 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 				continue
 			}
 
-			end := i
-			for end < len(script) && isWord(script[end]) {
+			end := i + 1
+			for end < len(script) && isWord(script[end]) &&
+				!strings.HasPrefix(script[end:], delim) {
 				end++
 			}
 
