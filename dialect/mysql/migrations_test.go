@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -611,6 +612,180 @@ func TestExpressionIndex(t *testing.T) {
 
 	out := script(t, d, people(), s)
 	require.Contains(t, out, "CREATE INDEX `people_lower_idx` ON `people` ((lower(name)) DESC);")
+}
+
+// priced is a table whose price a check, an index on an expression, a default and
+// a generated column read, and a receipt that refers to its number.
+func priced(price, number string) *schema.Schema {
+	return &schema.Schema{
+		Tables: []*schema.Table{
+			{
+				Name: "lines",
+				Columns: []*schema.Column{
+					{Name: number, Type: "bigint"},
+					{Name: price, Type: "bigint"},
+					{Name: "asked", Type: "bigint", Default: "(" + price + " * 3)"},
+					{Name: "total", Type: "bigint", Generated: price + " * 2"},
+				},
+				PrimaryKey: &schema.Key{Name: "lines_pkey", Columns: []string{number}},
+				Checks: []*schema.Check{
+					{Name: "lines_price_check", Expr: price + " >= 0"},
+					{Name: "lines_total_check", Expr: "total < 9"},
+				},
+				Indexes: []*schema.Index{
+					{
+						Name:  "lines_abs_idx",
+						Parts: []schema.IndexPart{{Expr: "abs(" + price + ")"}},
+					},
+					{Name: "lines_total_idx", Parts: []schema.IndexPart{{Column: "total"}}},
+				},
+			},
+			{
+				Name:    "receipts",
+				Columns: []*schema.Column{{Name: "line", Type: "bigint"}},
+				Indexes: []*schema.Index{
+					{Name: "receipts_line_idx", Parts: []schema.IndexPart{{Column: "line"}}},
+				},
+				ForeignKeys: []*schema.ForeignKey{{
+					Name:       "receipts_line_fkey",
+					Columns:    []string{"line"},
+					RefTable:   "lines",
+					RefColumns: []string{number},
+				}},
+			},
+		},
+	}
+}
+
+// MySQL refuses to rename a column while something reads it, unless the same
+// statement writes that again. What does not read it is left alone.
+func TestRenamedColumnTakesWhatReadsIt(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	renamed := func(t *testing.T, d *schema.Dialect, to *schema.Schema, renames ...string) string {
+		t.Helper()
+
+		plan, err := schema.Diff(priced("price", "id"), to, renames...)
+		require.NoError(t, err)
+
+		out, err := schema.Script(d, plan)
+		require.NoError(t, err)
+
+		return out
+	}
+
+	t.Run("one statement", func(t *testing.T) {
+		out := renamed(t, d, priced("cost", "id"), "lines.price=cost")
+
+		require.Contains(t, out, strings.Join(
+			[]string{
+				"ALTER TABLE `lines`",
+				"    DROP CHECK `lines_price_check`,",
+				"    DROP INDEX `lines_abs_idx`,",
+				"    RENAME COLUMN `price` TO `cost`,",
+				"    MODIFY COLUMN `asked` bigint NOT NULL DEFAULT (cost * 3),",
+				"    MODIFY COLUMN `total` bigint GENERATED ALWAYS AS (cost * 2) STORED NOT NULL,",
+				"    ADD CONSTRAINT `lines_price_check` CHECK (cost >= 0),",
+				"    ADD INDEX `lines_abs_idx` ((abs(cost)));",
+			},
+			"\n",
+		))
+
+		require.Equal(t, 1, strings.Count(out, "ALTER TABLE"), out)
+	})
+
+	// Only a default is written again without reading the table or copying it.
+	t.Run("warns when writes wait", func(t *testing.T) {
+		for name, keep := range map[string]func(t *schema.Table){
+			"check": func(t *schema.Table) {
+				t.Indexes, t.Columns = nil, t.Columns[:2]
+			},
+			"generated column": func(t *schema.Table) {
+				t.Indexes, t.Checks, t.Columns = nil, nil, slices.Delete(t.Columns, 2, 3)
+			},
+			"index": func(t *schema.Table) {
+				t.Indexes, t.Checks, t.Columns = t.Indexes[:1], nil, t.Columns[:2]
+			},
+			"default": func(t *schema.Table) {
+				t.Indexes, t.Checks, t.Columns = nil, nil, t.Columns[:3]
+			},
+		} {
+			from, to := priced("price", "id"), priced("cost", "id")
+			keep(from.Tables[0])
+			keep(to.Tables[0])
+
+			plan, err := schema.Diff(from, to, "lines.price=cost")
+			require.NoError(t, err, name)
+
+			out, err := schema.Script(d, plan)
+			require.NoError(t, err, name)
+
+			require.Contains(t, out, "RENAME COLUMN `price` TO `cost`", name)
+			require.Equal(t, 1, strings.Count(out, "ALTER TABLE"), "%s:\n%s", name, out)
+
+			require.Equal(
+				t,
+				name != "default",
+				strings.Contains(out, "writes to it wait"),
+				"%s:\n%s",
+				name,
+				out,
+			)
+		}
+	})
+
+	// MySQL renames a column that a foreign key points at only in place (error
+	// 1846), and it copies the table to add a check.
+	t.Run("three under a foreign key", func(t *testing.T) {
+		out := renamed(t, d, priced("cost", "number"), "lines.price=cost", "lines.id=number")
+		at := 0
+
+		for _, want := range []string{
+			"ALTER TABLE `lines`\n    DROP CHECK `lines_price_check`,\n    DROP INDEX `lines_abs_idx`,\n" +
+				"    MODIFY COLUMN `asked` bigint NOT NULL,\n    MODIFY COLUMN `total` bigint NOT NULL;",
+			"ALTER TABLE `lines`\n    RENAME COLUMN `price` TO `cost`,\n" +
+				"    RENAME COLUMN `id` TO `number`;",
+			"ALTER TABLE `lines`\n    MODIFY COLUMN `asked` bigint NOT NULL DEFAULT (cost * 3),\n",
+		} {
+			i := strings.Index(out[at:], want)
+			require.GreaterOrEqual(t, i, 0, "%q is missing, or out of order, in:\n%s", want, out)
+
+			at += i + len(want)
+		}
+
+		require.Equal(t, 3, strings.Count(out, "ALTER TABLE"), out)
+	})
+
+	// The plan drops the check and changes the generated column, once each.
+	t.Run("with the plan's own changes", func(t *testing.T) {
+		to := priced("cost", "id")
+		to.Tables[0].Checks = to.Tables[0].Checks[1:]
+		to.Tables[0].Indexes[0].Name = "lines_cost_idx"
+		to.Tables[0].Column("total").Generated = "cost * 4"
+
+		out := renamed(t, d, to, "lines.price=cost")
+
+		require.Equal(t, 1, strings.Count(out, "lines_price_check"), out)
+		require.Equal(t, 1, strings.Count(out, "lines_abs_idx"), out)
+		require.Equal(t, 1, strings.Count(out, "`lines_cost_idx`"), out)
+		require.Contains(t, out, "    MODIFY COLUMN `total` bigint NOT NULL;")
+		require.Contains(t, out, "(cost * 4)")
+		require.NotContains(t, out, "(cost * 2)")
+	})
+
+	t.Run("nothing reads it", func(t *testing.T) {
+		out := renamed(t, d, priced("price", "number"), "lines.id=number")
+
+		require.Contains(t, out, "ALTER TABLE `lines` RENAME COLUMN `id` TO `number`;")
+		require.Equal(t, 1, strings.Count(out, "ALTER TABLE"), out)
+	})
+
+	t.Run("MariaDB follows it", func(t *testing.T) {
+		out := renamed(t, migrations(t, MariaDB), priced("cost", "id"), "lines.price=cost")
+
+		require.Contains(t, out, "ALTER TABLE `lines` RENAME COLUMN `price` TO `cost`;")
+		require.Equal(t, 1, strings.Count(out, "ALTER TABLE"), out)
+	})
 }
 
 // A required column is added with its zero value as a default that fills the

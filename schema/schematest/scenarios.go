@@ -12,6 +12,8 @@ const (
 	posts  = prefix + "posts"
 	people = prefix + "people"
 	orders = prefix + "orders"
+	// receipts refer to orders.
+	receipts = prefix + "receipts"
 )
 
 // usersTable is the table most scenarios start from: a key the database fills,

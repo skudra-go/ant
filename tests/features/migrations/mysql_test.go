@@ -363,3 +363,107 @@ func TestMySQLRefusesTheKeysTheServerDoes(t *testing.T) {
 		}
 	})
 }
+
+// Fare has what only MySQL and MariaDB allow: a default that reads another
+// column, and a generated column that reads a generated one.
+type Fare struct {
+	ID     int64
+	Price  int64
+	Net    int64
+	Gross  int64
+	Quoted int64
+}
+
+func (Fare) Configure(b *ant.ModelBuilder[Fare]) {
+	b.Table("fares")
+	b.Column(&Fares.Net).Generated("price * 2")
+	b.Column(&Fares.Gross).Generated("net + 1")
+	b.Column(&Fares.Quoted).Default("(price * 3)")
+	b.Check("fares_price_check", "price >= 0")
+}
+
+type FareDB struct {
+	ant.Context
+	Fares ant.Table[Fare]
+}
+
+var Fares = ant.Fields[Fare]()
+
+// Fare2 is Fare with two of its columns renamed.
+type Fare2 struct {
+	ID     int64
+	Cost   int64
+	Total  int64
+	Gross  int64
+	Quoted int64
+}
+
+func (Fare2) Configure(b *ant.ModelBuilder[Fare2]) {
+	b.Table("fares")
+	b.Column(&Fare2s.Total).Generated("cost * 2")
+	b.Column(&Fare2s.Gross).Generated("total + 1")
+	b.Column(&Fare2s.Quoted).Default("(cost * 3)")
+	b.Check("fares_price_check", "cost >= 0")
+}
+
+type Fare2DB struct {
+	ant.Context
+	Fares ant.Table[Fare2]
+}
+
+var Fare2s = ant.Fields[Fare2]()
+
+// MySQL refuses to rename a column that anything reads, unless the same statement
+// writes that again, and MariaDB follows the rename by itself (#644).
+func TestMySQLRenamesAColumnThatOthersRead(t *testing.T) {
+	eachMySQL(t, func(t *testing.T, p *project) {
+		must[FareDB](p, "diff", "start")
+		must[FareDB](p, "up")
+		p.sql("INSERT INTO fares (price) VALUES (5)")
+
+		must[Fare2DB](
+			p,
+			"diff",
+			"rename",
+			"--rename",
+			"fares.price=cost",
+			"--rename",
+			"fares.net=total",
+		)
+
+		must[Fare2DB](p, "up")
+		require.Contains(t, must[Fare2DB](p, "drift"), "No drift")
+
+		p.sql("INSERT INTO fares (cost) VALUES (7)")
+
+		rows, err := open[Fare2DB](p).Fares.OrderBy(&Fare2s.ID).All(t.Context())
+		require.NoError(t, err)
+
+		require.Equal(
+			t,
+			[]*Fare2{
+				{
+					ID:     1,
+					Cost:   5,
+					Total:  10,
+					Gross:  11,
+					Quoted: 15,
+				},
+				{
+					ID:     2,
+					Cost:   7,
+					Total:  14,
+					Gross:  15,
+					Quoted: 21,
+				},
+			},
+			rows,
+		)
+
+		if p.target.Name == "mysql" {
+			text := p.read("versions/0002_rename.up.sql")
+			require.Contains(t, text, "ALTER TABLE `fares`\n    DROP CHECK `fares_price_check`,\n")
+			require.Contains(t, text, "    RENAME COLUMN `price` TO `cost`,\n")
+		}
+	})
+}

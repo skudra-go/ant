@@ -50,10 +50,10 @@ func (setIdentity) Warning() string { return "" }
 // Prepare says which kind of constraint a DropConstraint or RenameConstraint
 // is about, as MySQL drops and renames each kind its own way; makes a column's
 // comment a MODIFY COLUMN; renames a check or a foreign key by dropping and
-// adding it; and
-// drops the index MySQL made for a foreign key it drops. The primary key is
-// always named PRIMARY, so renaming it does nothing. It takes AUTO_INCREMENT off
-// a column while the table has no key for it.
+// adding it; renames a column together with what reads it; and drops the index
+// MySQL made for a foreign key it drops. The primary key is always named PRIMARY,
+// so renaming it does nothing. It takes AUTO_INCREMENT off a column while the
+// table has no key for it.
 func (p parts) Prepare(d *schema.Dialect, plan *schema.Plan) ([]schema.Change, error) {
 	from, to := plan.From(), plan.To()
 
@@ -61,9 +61,20 @@ func (p parts) Prepare(d *schema.Dialect, plan *schema.Plan) ([]schema.Change, e
 		return nil, err
 	}
 
+	replaced, err := p.renames(d, plan)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make([]schema.Change, 0, len(plan.Changes))
 
-	for _, c := range plan.Changes {
+	for i, c := range plan.Changes {
+		if instead, ok := replaced[i]; ok {
+			out = append(out, instead...)
+
+			continue
+		}
+
 		switch c := c.(type) {
 		case schema.DropConstraint:
 			t := from.Table(c.Table)
@@ -431,6 +442,8 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 		return alter(c.Table, "DROP COLUMN "+d.Quote(c.Column.Name)), nil
 	case schema.RenameColumn:
 		return alter(c.Table, "RENAME COLUMN "+d.Quote(c.From)+" TO "+d.Quote(c.To)), nil
+	case renameRead:
+		return p.renameColumns(d, c)
 	case schema.AlterColumn:
 		modify := alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To))
 
@@ -727,18 +740,29 @@ func (p parts) createTable(d *schema.Dialect, t *schema.Table, ifMissing bool) (
 }
 
 func (p parts) createIndex(d *schema.Dialect, ref schema.Ref, i *schema.Index) (string, error) {
+	name, columns, err := p.index(d, i)
+	if err != nil {
+		return "", err
+	}
+
+	return "CREATE " + name + " ON " + d.Table(ref) + " " + columns, nil
+}
+
+// index writes an index in two parts, between which CREATE INDEX names the
+// table: its kind and name, and what it is on.
+func (p parts) index(d *schema.Dialect, i *schema.Index) (name, columns string, err error) {
 	switch {
 	case i.Where != "":
-		return "", p.unsupported(
+		return "", "", p.unsupported(
 			"partial indexes, so index " + i.Name + " cannot have WHERE " + i.Where,
 		)
 	case len(i.Include) > 0:
-		return "", p.unsupported("INCLUDE columns, so index " + i.Name + " cannot have them")
+		return "", "", p.unsupported("INCLUDE columns, so index " + i.Name + " cannot have them")
 	}
 
 	method := strings.ToUpper(i.Method)
 	if method != "" && method != "BTREE" && method != "HASH" {
-		return "", p.unsupported(
+		return "", "", p.unsupported(
 			"index method " + i.Method + ", so index " + i.Name + " cannot use it",
 		)
 	}
@@ -747,7 +771,7 @@ func (p parts) createIndex(d *schema.Dialect, ref schema.Ref, i *schema.Index) (
 
 	for n, part := range i.Parts {
 		if part.Nulls != "" {
-			return "", p.unsupported(
+			return "", "", p.unsupported(
 				"NULLS FIRST or LAST in an index, so index " + i.Name + " cannot have it",
 			)
 		}
@@ -756,7 +780,7 @@ func (p parts) createIndex(d *schema.Dialect, ref schema.Ref, i *schema.Index) (
 
 		if part.Expr != "" {
 			if p.maria {
-				return "", p.unsupported(
+				return "", "", p.unsupported(
 					"indexes on expressions, so index " + i.Name + " cannot be on " + part.Expr,
 				)
 			}
@@ -769,27 +793,17 @@ func (p parts) createIndex(d *schema.Dialect, ref schema.Ref, i *schema.Index) (
 		}
 	}
 
-	var b strings.Builder
-	b.WriteString("CREATE ")
+	name = "INDEX " + d.Quote(i.Name)
 
 	if i.Unique {
-		b.WriteString("UNIQUE ")
+		name = "UNIQUE " + name
 	}
-
-	b.WriteString("INDEX ")
-	b.WriteString(d.Quote(i.Name))
 
 	if method != "" {
-		b.WriteString(" USING " + method)
+		name += " USING " + method
 	}
 
-	b.WriteString(" ON ")
-	b.WriteString(d.Table(ref))
-	b.WriteString(" (")
-	b.WriteString(strings.Join(list, ", "))
-	b.WriteByte(')')
-
-	return b.String(), nil
+	return name, "(" + strings.Join(list, ", ") + ")", nil
 }
 
 // Guarded is an error: MySQL runs IF only in a stored routine.

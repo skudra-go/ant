@@ -99,7 +99,7 @@ type kit struct {
 	d      *schema.Dialect
 	db     *sql.DB
 	config config
-	reads  int
+	reads  *int // counts the reads of every part of the run
 }
 
 // prefix starts the name of every table Run makes, so that what it leaves after
@@ -126,6 +126,7 @@ func Run(t *testing.T, d *schema.Dialect, db *sql.DB, options ...Option) {
 		d:      d,
 		db:     db,
 		config: config{lacks: map[Feature]bool{}, quiet: map[Feature]bool{}},
+		reads:  new(int),
 	}
 
 	for _, option := range options {
@@ -133,7 +134,7 @@ func Run(t *testing.T, d *schema.Dialect, db *sql.DB, options ...Option) {
 	}
 
 	t.Run("scenarios", func(t *testing.T) {
-		for _, s := range scenarios() {
+		for _, s := range slices.Concat(scenarios(), dependents()) {
 			t.Run(s.name, func(t *testing.T) { k.with(t).scenario(s) })
 		}
 	})
@@ -336,14 +337,14 @@ func (k *kit) rows(table string, want ...row) {
 
 	// A driver that caches statements by their text, as pgx does, would run
 	// a plan made before the table changed.
-	k.reads++
+	*k.reads++
 
 	query := fmt.Sprintf(
 		"SELECT %s FROM %s ORDER BY %s -- read %d",
 		k.d.List(columns),
 		k.d.Quote(table),
 		k.d.Quote(order),
-		k.reads,
+		*k.reads,
 	)
 
 	result, err := k.db.QueryContext(k.t.Context(), query)

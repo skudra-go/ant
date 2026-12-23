@@ -307,7 +307,8 @@ func TestAddedColumnFillsRowsWithItsDefault(t *testing.T) {
 
 // SQL Server refuses to rename a column that a check or a filtered index reads,
 // so they go before the rename and come back after it, under their new names,
-// and what the plan had to say of them is not done twice.
+// and what the plan had to say of them is not done twice. The index on the column
+// goes too, as the column also changes its type.
 func TestRenamedColumnRemakesWhatReadsIt(t *testing.T) {
 	d := migrations(t)
 
@@ -363,13 +364,15 @@ func TestRenamedColumnRemakesWhatReadsIt(t *testing.T) {
 	at := 0
 
 	for _, want := range []string{
+		"DROP INDEX [gauges_open_idx]",
+		"DROP INDEX [gauges_score_idx]",
 		"DROP CONSTRAINT [gauges_score_check]",
 		"DROP CONSTRAINT [gauges_score_old_check]",
-		"DROP INDEX [gauges_open_idx]",
 		"EXEC sp_rename N'[gauges].[score]', N'points', N'COLUMN'",
 		"ALTER COLUMN [points] bigint",
-		"ADD CONSTRAINT [gauges_points_check] CHECK ([points] > 0)",
 		"CREATE INDEX [gauges_open_idx] ON [gauges] ([label]) WHERE [points] > 5",
+		"CREATE INDEX [gauges_points_idx] ON [gauges] ([points])",
+		"ADD CONSTRAINT [gauges_points_check] CHECK ([points] > 0)",
 	} {
 		i := strings.Index(script[at:], want)
 		require.GreaterOrEqual(t, i, 0, "%q is missing, or out of order, in:\n%s", want, script)
@@ -380,4 +383,76 @@ func TestRenamedColumnRemakesWhatReadsIt(t *testing.T) {
 
 	require.NotContains(t, script, "gauges_label_check")
 	require.NotContains(t, script, "sp_rename N'[gauges_score_check]'")
+	require.NotContains(t, script, "sp_rename N'[gauges].[gauges_score_idx]'")
+}
+
+// SQL Server changes nothing about a computed column, so one that reads a renamed
+// column is dropped and added again, with its comment, the index and the key on
+// it, and the foreign key that points at it, which comes back last.
+func TestRenamedColumnRemakesTheComputedColumnThatReadsIt(t *testing.T) {
+	d := migrations(t)
+
+	lines := func(price string) *schema.Schema {
+		return &schema.Schema{
+			Tables: []*schema.Table{
+				{
+					Name: "lines",
+					Columns: []*schema.Column{
+						{Name: price, Type: "bigint"},
+						{Name: "note", Type: "int"},
+						{
+							Name:      "total",
+							Type:      "bigint",
+							Generated: "[" + price + "] * 2",
+							Comment:   "what it costs",
+						},
+					},
+					Uniques: []*schema.Key{{Name: "lines_total_key", Columns: []string{"total"}}},
+					Indexes: []*schema.Index{
+						{Name: "lines_note_idx", Parts: []schema.IndexPart{{Column: "note"}}},
+						{Name: "lines_total_idx", Parts: []schema.IndexPart{{Column: "total"}}},
+					},
+				},
+				{
+					Name:    "receipts",
+					Columns: []*schema.Column{{Name: "paid", Type: "bigint"}},
+					ForeignKeys: []*schema.ForeignKey{{
+						Name:       "receipts_paid_fkey",
+						Columns:    []string{"paid"},
+						RefTable:   "lines",
+						RefColumns: []string{"total"},
+					}},
+				},
+			},
+		}
+	}
+
+	plan, err := schema.Diff(lines("price"), lines("cost"), "lines.price=cost")
+	require.NoError(t, err)
+
+	script, err := schema.Script(d, plan)
+	require.NoError(t, err)
+
+	at := 0
+
+	for _, want := range []string{
+		"DROP CONSTRAINT [receipts_paid_fkey]",
+		"DROP INDEX [lines_total_idx]",
+		"DROP CONSTRAINT [lines_total_key]",
+		"ALTER TABLE [lines] DROP COLUMN [total]",
+		"EXEC sp_rename N'[lines].[price]', N'cost', N'COLUMN'",
+		"ALTER TABLE [lines] ADD [total] AS CAST(([cost] * 2) AS bigint) PERSISTED NOT NULL",
+		"sp_addextendedproperty @name = N'MS_Description', @value = N'what it costs'",
+		"CREATE INDEX [lines_total_idx] ON [lines] ([total])",
+		"ADD CONSTRAINT [lines_total_key] UNIQUE ([total])",
+		"ADD CONSTRAINT [receipts_paid_fkey] FOREIGN KEY ([paid])",
+	} {
+		i := strings.Index(script[at:], want)
+		require.GreaterOrEqual(t, i, 0, "%q is missing, or out of order, in:\n%s", want, script)
+		require.Equal(t, 1, strings.Count(script, want), "%q in:\n%s", want, script)
+
+		at += i + len(want)
+	}
+
+	require.NotContains(t, script, "lines_note_idx")
 }

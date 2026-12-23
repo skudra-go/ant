@@ -3,7 +3,6 @@ package sqlserver
 import (
 	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/skudra-go/ant/schema"
@@ -33,50 +32,22 @@ func (c addDefault) String() string {
 func (addDefault) Warning() string { return "" }
 
 // Prepare makes the plan SQL Server's. A default is a constraint, so a change
-// to one drops it and adds it again. A column that changes its type, its
-// nullability or its collation cannot have an index, a key, a check or a
-// default on it as it changes (error 5074), so those are dropped before the
-// table's first such change and made again after its last; and so are the
-// foreign keys of other tables that point at it.
+// to one drops it and adds it again. What reads a column, or is on it, goes
+// before the column changes and comes back after: see remake.
 func (parts) Prepare(d *schema.Dialect, p *schema.Plan) ([]schema.Change, error) {
-	from, to := p.From(), p.To()
-
-	planned := plannedNames(p.Changes)
-	renamed := renamedColumns(p, planned)
-
-	// The columns of each table that change in a way nothing may depend on,
-	// and where the table's first and last such change are.
-	first, last := map[schema.Ref]int{}, map[schema.Ref]int{}
-	altered := map[schema.Ref][]string{}
-
-	for i, c := range p.Changes {
-		if c, ok := c.(schema.AlterColumn); ok && rewritten(c) {
-			if _, seen := first[c.Table]; !seen {
-				first[c.Table] = i
-			}
-
-			last[c.Table] = i
-			altered[c.Table] = append(altered[c.Table], c.From.Name)
-		}
-	}
-
+	around := remake(p)
+	columnsDone := settled(p.Changes)
 	out := make([]schema.Change, 0, len(p.Changes))
-	remake := map[schema.Ref][]schema.Change{}
 
 	for i, c := range p.Changes {
-		out = append(out, renamed.before[i]...)
-
-		if renamed.done[i] {
-			continue
+		if i == columnsDone {
+			out = append(out, around.after...)
 		}
 
-		column, isColumn := c.(schema.AlterColumn)
-		isColumn = isColumn && rewritten(column)
+		out = append(out, around.before[i]...)
 
-		if isColumn && first[column.Table] == i {
-			before, after := dependents(from, to, column.Table, altered[column.Table], planned)
-			out = append(out, before...)
-			remake[column.Table] = after
+		if around.done[i] {
+			continue
 		}
 
 		prepared, err := prepareOne(d, c)
@@ -85,124 +56,13 @@ func (parts) Prepare(d *schema.Dialect, p *schema.Plan) ([]schema.Change, error)
 		}
 
 		out = append(out, prepared...)
-
-		if isColumn && last[column.Table] == i {
-			out = append(out, remake[column.Table]...)
-		}
 	}
 
-	return append(out, renamed.after...), nil
-}
-
-// aroundRenames is what a plan's column renames need besides: changes to make
-// before the change at an index, those of the plan that are then done already,
-// and changes to make at the end.
-type aroundRenames struct {
-	before map[int][]schema.Change
-	done   map[int]bool
-	after  []schema.Change
-}
-
-// renamedColumns drops the checks and the filtered indexes that read a column
-// before the plan renames it, and makes them again at the end, as the plan leaves
-// them: SQL Server refuses to rename a column that one of them uses (error 15336).
-// It adds what it drops to planned, as Prepare leaves it alone from then on.
-func renamedColumns(p *schema.Plan, planned map[string]bool) aroundRenames {
-	out := aroundRenames{before: map[int][]schema.Change{}, done: map[int]bool{}}
-
-	first, columns := map[schema.Ref]int{}, map[schema.Ref][]string{}
-
-	for i, c := range p.Changes {
-		if c, ok := c.(schema.RenameColumn); ok {
-			if _, seen := first[c.Table]; !seen {
-				first[c.Table] = i
-			}
-
-			// Those of From have the columns' new names already.
-			columns[c.Table] = append(columns[c.Table], c.To)
-		}
+	if columnsDone == len(p.Changes) {
+		out = append(out, around.after...)
 	}
 
-	// leave follows an object through the plan, which may rename or drop it, and
-	// returns the name it ends with, or "" if it is dropped.
-	leave := func(table schema.Ref, name string) string {
-		planned[name] = true
-
-		for i, c := range p.Changes {
-			switch c := c.(type) {
-			case schema.RenameConstraint:
-				if c.Table == table && c.From == name {
-					name, out.done[i] = c.To, true
-				}
-			case schema.RenameIndex:
-				if c.Table == table && c.From == name {
-					name, out.done[i] = c.To, true
-				}
-			case schema.DropConstraint:
-				if c.Table == table && c.Name == name {
-					out.done[i] = true
-
-					return ""
-				}
-			case schema.DropIndex:
-				if c.Table == table && c.Index.Name == name {
-					out.done[i] = true
-
-					return ""
-				}
-			}
-		}
-
-		return name
-	}
-
-	for _, t := range p.From().Tables {
-		ref := t.Ref()
-		if len(columns[ref]) == 0 {
-			continue
-		}
-
-		next := p.To().Table(ref)
-		at := first[ref]
-
-		for _, c := range t.Checks {
-			if !mentions(c.Expr, columns[ref]) {
-				continue
-			}
-
-			out.before[at] = append(out.before[at], schema.DropConstraint{Table: ref, Name: c.Name})
-
-			if name := leave(ref, c.Name); name != "" && next != nil {
-				for _, again := range next.Checks {
-					if again.Name == name {
-						out.after = append(out.after, schema.AddCheck{Table: ref, Check: again})
-					}
-				}
-			}
-		}
-
-		for _, i := range t.Indexes {
-			if !mentions(i.Where, columns[ref]) {
-				continue
-			}
-
-			out.before[at] = append(
-				out.before[at],
-				schema.DropIndex{Table: ref, Index: plainIndex(i)},
-			)
-
-			if name := leave(ref, i.Name); name != "" && next != nil {
-				if again := indexNamed(next, name); again != nil {
-					out.after = append(
-						out.after,
-						schema.CreateIndex{Table: ref, Index: plainIndex(again)},
-					)
-				}
-			}
-		}
-	}
-
-	return out
+	return append(out, around.keys...), nil
 }
 
 // prepareOne returns what one change of the plan becomes.
@@ -241,184 +101,6 @@ func prepareOne(d *schema.Dialect, c schema.Change) ([]schema.Change, error) {
 	}
 
 	return []schema.Change{c}, nil
-}
-
-// rewritten reports a change of a column that SQL Server makes with ALTER
-// COLUMN, or by replacing the column, which nothing may depend on.
-func rewritten(c schema.AlterColumn) bool {
-	return c.From.Type != c.To.Type || c.From.Nullable != c.To.Nullable ||
-		c.From.Collation != c.To.Collation || c.From.Generated != "" && c.To.Generated == ""
-}
-
-// plannedNames are the indexes and constraints that the plan itself drops or
-// makes, which Prepare leaves to it.
-func plannedNames(changes []schema.Change) map[string]bool {
-	out := map[string]bool{}
-
-	for _, c := range changes {
-		switch c := c.(type) {
-		case schema.CreateIndex:
-			out[c.Index.Name] = true
-		case schema.DropIndex:
-			out[c.Index.Name] = true
-		case schema.AddUnique:
-			out[c.Key.Name] = true
-		case schema.AddCheck:
-			out[c.Check.Name] = true
-		case schema.AddPrimaryKey:
-			out[c.Key.Name] = true
-		case schema.DropPrimaryKey:
-			out[c.Key.Name] = true
-		case schema.DropConstraint:
-			out[c.Name] = true
-		case schema.AddForeignKey:
-			out[c.Key.Name] = true
-		case schema.DropForeignKey:
-			out[c.Key.Name] = true
-		case schema.RenameConstraint:
-			out[c.From], out[c.To] = true, true
-		case schema.RenameIndex:
-			out[c.From], out[c.To] = true, true
-		}
-	}
-
-	return out
-}
-
-// dependents returns the changes that drop what depends on columns of table,
-// in from, and those that make it again, as to has it.
-func dependents(
-	from, to *schema.Schema,
-	table schema.Ref,
-	columns []string,
-	planned map[string]bool,
-) (before, after []schema.Change) {
-	t, next := from.Table(table), to.Table(table)
-	if t == nil || next == nil {
-		return nil, nil
-	}
-
-	uses := func(list []string) bool {
-		return slices.ContainsFunc(list, func(c string) bool { return slices.Contains(columns, c) })
-	}
-
-	keep := func(name string) bool { return !planned[name] }
-
-	// Foreign keys first, of other tables and of this one, as they need the
-	// keys they point at.
-	var dropKeys, addKeys []schema.Change
-
-	for _, other := range from.Tables {
-		for _, k := range other.ForeignKeys {
-			points := k.RefTable == table.Name && k.RefSchema == table.Schema && uses(k.RefColumns)
-			own := other.Ref() == table && uses(k.Columns)
-
-			if !points && !own || !keep(k.Name) {
-				continue
-			}
-
-			dropKeys = append(dropKeys, schema.DropForeignKey{Table: other.Ref(), Key: k})
-
-			if remaining := to.Table(other.Ref()); remaining != nil {
-				if again := foreignKeyNamed(remaining, k.Name); again != nil {
-					addKeys = append(addKeys, schema.AddForeignKey{Table: other.Ref(), Key: again})
-				}
-			}
-		}
-	}
-
-	before = append(before, dropKeys...)
-
-	for _, i := range t.Indexes {
-		var on []string
-
-		for _, part := range i.Parts {
-			on = append(on, part.Column)
-		}
-
-		if !uses(append(on, i.Include...)) && !mentions(i.Where, columns) || !keep(i.Name) {
-			continue
-		}
-
-		before = append(before, schema.DropIndex{Table: table, Index: plainIndex(i)})
-
-		if again := indexNamed(next, i.Name); again != nil {
-			after = append(after, schema.CreateIndex{Table: table, Index: plainIndex(again)})
-		}
-	}
-
-	for _, k := range t.Uniques {
-		if !uses(k.Columns) || !keep(k.Name) {
-			continue
-		}
-
-		before = append(before, schema.DropConstraint{Table: table, Name: k.Name})
-
-		if again := keyNamed(next.Uniques, k.Name); again != nil {
-			after = append(after, schema.AddUnique{Table: table, Key: again})
-		}
-	}
-
-	for _, c := range t.Checks {
-		if !mentions(c.Expr, columns) || !keep(c.Name) {
-			continue
-		}
-
-		before = append(before, schema.DropConstraint{Table: table, Name: c.Name})
-
-		for _, again := range next.Checks {
-			if again.Name == c.Name {
-				after = append(after, schema.AddCheck{Table: table, Check: again})
-			}
-		}
-	}
-
-	// The primary key goes last and comes back first, as the uniques and
-	// foreign keys that come back after it may need it.
-	if k := t.PrimaryKey; k != nil && uses(k.Columns) && keep(k.Name) {
-		before = append(before, schema.DropPrimaryKey{Table: table, Key: k})
-
-		if next.PrimaryKey != nil && next.PrimaryKey.Name == k.Name {
-			after = append(
-				[]schema.Change{schema.AddPrimaryKey{Table: table, Key: next.PrimaryKey}},
-				after...)
-		}
-	}
-
-	return before, append(after, addKeys...)
-}
-
-// mentions reports whether an expression names one of the columns.
-func mentions(expr string, columns []string) bool {
-	if expr == "" {
-		return false
-	}
-
-	for _, t := range tokens(expr) {
-		name := t.raw
-
-		if t.kind == quoted {
-			name = t.name()
-		} else if t.kind != word {
-			continue
-		}
-
-		if slices.ContainsFunc(columns, func(c string) bool { return strings.EqualFold(c, name) }) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func indexNamed(t *schema.Table, name string) *schema.Index {
-	for _, i := range t.Indexes {
-		if i.Name == name {
-			return i
-		}
-	}
-
-	return nil
 }
 
 func keyNamed(keys []*schema.Key, name string) *schema.Key {
@@ -515,6 +197,8 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 		return p.addColumn(d, c), nil
 	case schema.DropColumn:
 		return alter(c.Table, "DROP COLUMN "+d.Quote(c.Column.Name)), nil
+	case dropComputed:
+		return alter(c.Table, "DROP COLUMN "+d.Quote(c.Column)), nil
 	case schema.RenameColumn:
 		return []string{rename(d.Table(c.Table)+"."+d.Quote(c.From), c.To, "COLUMN")}, nil
 	case schema.AlterColumn:
@@ -761,6 +445,10 @@ func (p parts) alterColumn(d *schema.Dialect, c schema.AlterColumn) ([]string, e
 		if !c.To.Nullable {
 			out = append(out, fillNull(d, c)...)
 			out = append(out, "ALTER TABLE "+table+" ALTER COLUMN "+definition(d, c.To))
+		}
+
+		if c.To.Comment != "" {
+			out = append(out, comment(d, c.Table, c.To.Name, c.To.Comment))
 		}
 
 		return out, nil

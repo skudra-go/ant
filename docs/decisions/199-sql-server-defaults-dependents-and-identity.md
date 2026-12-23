@@ -6,8 +6,8 @@ status: active
 tags: [sqlserver, Prepare, AlterColumn, default_constraints, dropDefault, IDENTITY, Guarded, script, sp_getapplock, MS_Description, SameExpression]
 issues: [305]
 related: [194, 195, 94, 144]
-changed_by: []
-code: [dialect/sqlserver/ddl.go, dialect/sqlserver/runner.go, dialect/sqlserver/inspect.go, dialect/sqlserver/split.go, migrate/migration.go]
+changed_by: [276]
+code: [dialect/sqlserver/ddl.go, dialect/sqlserver/remake.go, dialect/sqlserver/runner.go, dialect/sqlserver/inspect.go, dialect/sqlserver/split.go, migrate/migration.go]
 tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migrations_test.go, tests/conformance/migrations/dialect_support_test.go]
 ---
 
@@ -21,9 +21,9 @@ tests: [tests/features/migrations/sqlserver_test.go, dialect/sqlserver/migration
 
 **A default on a new nullable column** reaches the rows the table holds, as `ADD ... NULL DEFAULT (x) WITH VALUES`. Without it SQL Server leaves them NULL, where the other four databases fill them, so one model would give other data there. The migration property test (#613) found it.
 
-**A column's dependents.** SQL Server cannot change a column's type, nullability or collation while an index, key or check uses it (error 5074). `Prepare` drops them before the table's first such change and makes them again after its last: foreign keys in other tables that point at the column, the table's own foreign keys, indexes, uniques, checks that mention the column, and the primary key. Whatever the plan already drops or makes is left to it.
+**A column's dependents.** SQL Server cannot change a column's type, nullability or collation while an index, key or check uses it (error 5074). `Prepare` drops them before the table's first such change and makes them again once every column has changed: foreign keys in other tables that point at the column, the table's own foreign keys, indexes, uniques, checks that mention the column, and the primary key. What the plan drops or renames itself is done once, with these.
 
-**A renamed column's checks and filtered indexes.** SQL Server refuses `sp_rename` on a column one of them reads (error 15336). `Prepare` drops them before the first rename of the table and makes them at the end of the plan, as the plan leaves them. A computed column that reads the renamed one is refused the same way, and is left to the author of the file.
+**A renamed column's checks and filtered indexes.** SQL Server refuses `sp_rename` on a column one of them reads (errors 15336 and 5074). `Prepare` drops them before the first rename of the table and makes them again once the columns have changed, as the plan leaves them. A computed column that reads the renamed one is refused the same way, and is dropped and added again too ([decision 276](276-what-reads-a-renamed-column-is-made-again.md)).
 
 **Identity.** SQL Server cannot add IDENTITY to a column, or take it away. Writing a copy into a new column was rejected, as it changes the column's position and every foreign key that points at it; a warning was rejected, as drift would then report the difference forever. The DDL refuses with `ErrUnsupported`, and the error says to make a new column, copy the values into it and drop the old one, by hand.
 

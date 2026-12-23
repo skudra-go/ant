@@ -561,9 +561,11 @@ func (s *Schema) renameColumn(t *Table, c *Column, name string) {
 	}
 
 	// PostgreSQL rewrites the expressions that name the column itself, so the
-	// snapshot does too, and they are not rebuilt for it.
+	// snapshot does too, and they are not rebuilt for it. Only MySQL and MariaDB
+	// have a default that reads a column.
 	for _, other := range t.Columns {
 		other.Generated = renamedIn(other.Generated, c.Name, name)
+		other.Default = renamedIn(other.Default, c.Name, name)
 	}
 
 	for _, check := range t.Checks {
