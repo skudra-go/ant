@@ -200,18 +200,18 @@ users, err := client.User.Query().
 
 [tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17, here with ant v0.10.0 on 2026-12-23. Each number is the average of five runs, each on its own GitHub Actions runner with 4 CPUs, and each run takes the median of 10 rounds. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL, a hand-written query and `Scan` as sqlc generates, is the baseline: on `database/sql`, and on pgx itself for four of the reads.
 
-Lower is better. 🟢 marks the best library in a row, but only if it won all five runs and leads the next one by at least 5% on average. Any other row is too close to call. Time per operation, in microseconds:
+Lower is better. 🟢 marks the lowest number in each row, and libraries with the same number share it. A gap of a few percent can turn around from one run to the next. Time per operation, in microseconds:
 
 | µs per operation | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
 | Read 1000 rows | 1,234 | 1,106 | 🟢 **809** | 2,082 | 1,407 | 1,448 | | 1,051 | 686 |
-| Find one by key<br><sub>too close to call</sub> | 133 | 126 | 121 | 136 | 121 | 131 | | 117 | 113 |
+| Find one by key | 133 | 126 | 🟢 **121** | 136 | 🟢 **121** | 131 | | 117 | 113 |
 | Find one, a new key each time | 133 | 122 | 🟢 **119** | 136 | 356 | 130 | | 118 | 113 |
-| Filter, sort, 10 rows<br><sub>too close to call</sub> | 244 | 229 | 218 | 252 | 225 | 242 | | 217 | – |
+| Filter, sort, 10 rows | 244 | 229 | 🟢 **218** | 252 | 225 | 242 | | 217 | – |
 | 100 users, 500 posts | 949 | 880 | 🟢 **730** | 1,641 | 1,147 | 1,194 | | 851 | 653 |
-| Insert one<br><sub>too close to call</sub> | 134 | – | – | 146 | 360 | 136 | | 126 | – |
-| Update one column<br><sub>too close to call</sub> | 133 | – | – | 141 | 161 | 134 | | 122 | – |
-| Load, edit, save<br><sub>too close to call</sub> | 278 | – | – | 283 | 296 | 617 | | 242 | – |
+| Insert one | 🟢 **134** | – | – | 146 | 360 | 136 | | 126 | – |
+| Update one column | 🟢 **133** | – | – | 141 | 161 | 134 | | 122 | – |
+| Load, edit, save | 🟢 **278** | – | – | 283 | 296 | 617 | | 242 | – |
 
 What the numbers say:
 

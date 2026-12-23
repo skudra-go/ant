@@ -2,40 +2,45 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// Each run is ant and the others in one row, in the order of columns.
-func TestWinner(t *testing.T) {
+// The cells are in the order of columns, one number for each run.
+func TestWinners(t *testing.T) {
 	for name, test := range map[string]struct {
 		cells [][]float64
-		want  int
+		want  []int
 	}{
-		"clear": {
+		"ant, in its lowest column only": {
 			[][]float64{{90, 90}, {80, 80}, {70, 70}, {100, 100}, {95, 95}, {99, 99}, {60, 60}, {50, 50}},
-			2,
+			[]int{2},
 		},
 		"another library": {
 			[][]float64{{90, 90}, nil, nil, {100, 100}, {50, 50}, {99, 99}, {60, 60}, nil},
-			4,
+			[]int{4},
 		},
-		"under 5% ahead": {
-			[][]float64{{100, 100}, nil, nil, {120, 120}, {150, 150}, {104, 104}, {90, 90}, nil},
-			-1,
+		"by the average of the runs": {
+			[][]float64{{100, 110}, nil, nil, {99, 120}, {150, 150}, {130, 130}, {90, 90}, nil},
+			[]int{0},
 		},
-		"ahead on average, but not in every run": {
-			[][]float64{{100, 100}, nil, nil, {120, 120}, {150, 150}, {99, 200}, {90, 90}, nil},
-			-1,
+		"two that show the same number": {
+			[][]float64{{133, 133}, {126, 126}, {120.6, 120.6}, {136, 136}, {121.4, 121.4}, {131, 131}, {117, 117}, nil},
+			[]int{2, 4},
 		},
-		"close to its own other column": {
-			[][]float64{{71, 69}, {70, 70}, nil, {100, 100}, {95, 95}, {99, 99}, {60, 60}, nil},
-			0,
+		"two columns of one library that show the same number": {
+			[][]float64{{120.6, 120.6}, {121.4, 121.4}, nil, {136, 136}, {140, 140}, {131, 131}, {117, 117}, nil},
+			[]int{0},
+		},
+		"nothing but the baseline": {
+			[][]float64{nil, nil, nil, nil, nil, nil, {60, 60}, {50, 50}},
+			nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := winner(test.cells); got != test.want {
-				t.Errorf("winner is column %d, want %d", got, test.want)
+			if got := winners(test.cells, metrics[0]); !slices.Equal(got, test.want) {
+				t.Errorf("marked columns %v, want %v", got, test.want)
 			}
 		})
 	}

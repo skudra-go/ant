@@ -45,20 +45,20 @@ Five runs from 2026-12-23, with the code of ant v0.10.0, Go 1.27.5 and PostgreSQ
 
 A run has 10 rounds, the two builds of each round one after the other, and a round repeats each operation for a second. A number in the tables is the median of the 10 rounds, averaged over the five runs. The round trip to the database is in every number. Within a run, rounds stayed within ±17% of the median, except Plain SQL on pgx on `Read1000` (±24%). The slowest runner took about twice as long as the fastest, so compare within a row.
 
-🟢 marks the best library in a row, never more than one, and ant's three columns count as one library. It has to be the best in all five runs and lead the next library by at least 5% on average. Any other row is too close to call: another machine could put another library first. Plain SQL is the baseline and doesn't compete. On pgx it was measured for four reads.
+🟢 marks the lowest number in each row. Libraries with the same number share it, and ant's three columns count as one library. A gap of a few percent can turn around from one run to the next: GORM was ahead of ant on `LoadEditSave` in one of the five, and ent on `UpdateOneColumn` in two. Plain SQL is the baseline and doesn't compete. On pgx it was measured for four reads.
 
 Time per operation, in µs:
 
 | | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
 | Read1000 | 1,234 | 1,106 | 🟢 **809** | 2,082 | 1,407 | 1,448 | | 1,051 | 686 |
-| FindOne<br><sub>too close to call</sub> | 133 | 126 | 121 | 136 | 121 | 131 | | 117 | 113 |
+| FindOne | 133 | 126 | 🟢 **121** | 136 | 🟢 **121** | 131 | | 117 | 113 |
 | FindVaried | 133 | 122 | 🟢 **119** | 136 | 356 | 130 | | 118 | 113 |
-| FilteredQuery<br><sub>too close to call</sub> | 244 | 229 | 218 | 252 | 225 | 242 | | 217 | – |
+| FilteredQuery | 244 | 229 | 🟢 **218** | 252 | 225 | 242 | | 217 | – |
 | Include100 | 949 | 880 | 🟢 **730** | 1,641 | 1,147 | 1,194 | | 851 | 653 |
-| Insert<br><sub>too close to call</sub> | 134 | – | – | 146 | 360 | 136 | | 126 | – |
-| UpdateOneColumn<br><sub>too close to call</sub> | 133 | – | – | 141 | 161 | 134 | | 122 | – |
-| LoadEditSave<br><sub>too close to call</sub> | 278 | – | – | 283 | 296 | 617 | | 242 | – |
+| Insert | 🟢 **134** | – | – | 146 | 360 | 136 | | 126 | – |
+| UpdateOneColumn | 🟢 **133** | – | – | 141 | 161 | 134 | | 122 | – |
+| LoadEditSave | 🟢 **278** | – | – | 283 | 296 | 617 | | 242 | – |
 
 Memory per operation, in KiB:
 
@@ -90,7 +90,7 @@ Allocations per operation:
 
 - Small queries cost about the same everywhere: a single statement is within 17% of Plain SQL on `database/sql`, mostly the round trip, apart from Bun's insert, update and `FindVaried`.
 - On `Read1000` and `Include100`, each of ant's columns was faster than GORM, Bun and ent in all five runs. With tracking on and without `pgxext`, Bun, the next one, takes 14% and 21% longer.
-- With `pgxext` imported, ant's reads skip most of `database/sql`. Untracked, 1000 rows take 23% less time than Plain SQL on `database/sql`, and `Include100` 14% less. Plain SQL on pgx is faster still: ant takes 18% longer for 1000 rows, 12% longer for `Include100` and 7% longer for `FindOne`. With tracking, `pgxext` takes `Read1000` to 943 µs and `Include100` to 801 µs.
+- With `pgxext` imported, ant's reads skip most of `database/sql`. Untracked, 1000 rows take 23% less time than Plain SQL on `database/sql`, and `Include100` 14% less. Plain SQL on pgx is faster still: ant takes 18% longer for 1000 rows, 12% longer for `Include100` and 7% longer for `FindOne`. With tracking, `pgxext` takes `Read1000` to 944 µs and `Include100` to 801 µs.
 - Without it, large `NoTracking` reads take 3 to 5% longer than Plain SQL on `database/sql`.
 - Change tracking costs on large reads. ant keeps a copy of each loaded row to find changes, so 1000 rows take about 12% longer and 29% more memory than with `NoTracking`.
 - `FindOne` reads the same key every time, which suits Bun: it puts values into the SQL text, so the statement is in pgx's cache only when the same values come again. `FindVaried` asks for a different key each time, as an application does, and there Bun takes three times as long.

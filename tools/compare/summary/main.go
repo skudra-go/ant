@@ -17,11 +17,6 @@ import (
 	"strings"
 )
 
-// lead is how far ahead of the next library the best one must be, on average, to
-// be marked. It must also be the best in every run. Without either, a row is too
-// close to call, and nobody is marked.
-const lead = 1.05
-
 // metric is one number of a benchmark line, by its unit there.
 type metric struct {
 	title string
@@ -200,38 +195,38 @@ func mean(values []float64) float64 {
 	return sum / float64(len(values))
 }
 
-// winner returns the column of the library that is clearly the best in a row, or
-// -1 if the row is too close to call. cells holds the medians of each column.
-func winner(cells [][]float64) int {
-	best := -1
+// winners returns the columns to mark in a row: the lowest number, and the
+// lowest of any other library that shows the same one. cells holds the medians of
+// each column.
+func winners(cells [][]float64, m metric) []int {
+	lowest := -1
+	best := map[string]int{} // each library's own lowest column
 
 	for i, c := range columns {
-		if !c.baseline && cells[i] != nil && (best < 0 || mean(cells[i]) < mean(cells[best])) {
-			best = i
-		}
-	}
-
-	if best < 0 {
-		return -1
-	}
-
-	for i, c := range columns {
-		if c.baseline || cells[i] == nil || c.library == columns[best].library {
+		if c.baseline || cells[i] == nil {
 			continue
 		}
 
-		if mean(cells[i]) < mean(cells[best])*lead {
-			return -1
+		if at, ok := best[c.library]; !ok || mean(cells[i]) < mean(cells[at]) {
+			best[c.library] = i
 		}
 
-		for n, value := range cells[i] {
-			if value <= cells[best][n] {
-				return -1
-			}
+		if lowest < 0 || mean(cells[i]) < mean(cells[lowest]) {
+			lowest = i
 		}
 	}
 
-	return best
+	var marked []int
+
+	for i, c := range columns {
+		at, ok := best[c.library]
+
+		if ok && at == i && format(mean(cells[i]), m) == format(mean(cells[lowest]), m) {
+			marked = append(marked, i)
+		}
+	}
+
+	return marked
 }
 
 func table(runs []run, m metric) string {
@@ -252,15 +247,9 @@ func table(runs []run, m metric) string {
 			cells[i] = medians(runs, row, c, m)
 		}
 
-		best := winner(cells)
+		marked := winners(cells, m)
 
-		out.WriteString("| " + row)
-
-		if best < 0 {
-			out.WriteString("<br><sub>too close to call</sub>")
-		}
-
-		out.WriteString(" |")
+		out.WriteString("| " + row + " |")
 
 		for i, c := range columns {
 			if c.library == "sql" {
@@ -270,7 +259,7 @@ func table(runs []run, m metric) string {
 			switch {
 			case cells[i] == nil:
 				out.WriteString(" – |")
-			case i == best:
+			case slices.Contains(marked, i):
 				out.WriteString(" 🟢 **" + format(mean(cells[i]), m) + "** |")
 			default:
 				out.WriteString(" " + format(mean(cells[i]), m) + " |")
