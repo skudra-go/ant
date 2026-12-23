@@ -8,8 +8,8 @@
 // NewWith takes options: ByTable adds a table label, and WithPool the
 // connection pool's statistics.
 //
-// For OpenTelemetry, read Snapshot from a callback gauge, or see the tracing
-// interceptor in the guide.
+// For OpenTelemetry, use NewMetrics and ObservePool in contrib/otel, a module of
+// its own, instead of this package.
 package metrics
 
 import (

@@ -379,6 +379,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [226](226-transaction-controls-are-statements-to-interceptors.md) | Transaction controls are statements to interceptors | amended by [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) | `Interceptor` `transaction` `BEGIN` `COMMIT` `ROLLBACK` `metrics` `otel` |
 | [227](227-statements-name-their-table-for-spans-and-metrics.md) | Statements name their table for spans and metrics | active | `Statement` `Table` `EXPLAIN` `TRUNCATE` `otel` `metrics` `db.collection.name` `db.namespace` `db.system.name` `pool` |
 | [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) | A rollback after its context ended is not a failed ROLLBACK | active | `Interceptor` `transaction` `ROLLBACK` `context` `rollback` `metrics` `otel` |
+| [277](277-opentelemetry-metrics-use-the-conventions-names.md) | OpenTelemetry metrics use the conventions' names | active | `otel` `metrics` `NewMetrics` `ObservePool` `db.client.operation.duration` `db.client.connection.count` `error.type` `KindOf` `pool` |
 
 #### Security
 
@@ -443,7 +444,9 @@ Before changing a file, read the decisions about it.
 | `contrib/otel` | [46](046-interceptors.md) [71](071-dependencies-stay-out-of-the-root-package.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `contrib/otel/attributes_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `contrib/otel/error_redact_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
-| `contrib/otel/otel.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
+| `contrib/otel/metrics.go` | [277](277-opentelemetry-metrics-use-the-conventions-names.md) |
+| `contrib/otel/metrics_test.go` | [277](277-opentelemetry-metrics-use-the-conventions-names.md) |
+| `contrib/otel/otel.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md) |
 | `contrib/otel/otel_test.go` | [97](097-spans-name-the-database-the-dialect-talks-to.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `dialect/appender_test.go` | [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) |
 | `dialect/bind.go` | [24](024-raw-sql-arguments.md) [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [239](239-a-value-binds-as-what-its-column-holds.md) |
@@ -554,7 +557,7 @@ Before changing a file, read the decisions about it.
 | `internal/track/track_test.go` | [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [92](092-tracked-values-compare-as-stored.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) |
 | `lifecycle_hooks.go` | [47](047-hooks-run-inside-the-write.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md) [154](154-the-ctx-carries-the-transaction.md) [157](157-insert-validation-leaves-zero-default-fields-to-the-database.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [240](240-bulk-writes-validate-by-default.md) [274](274-a-hook-with-another-signature-is-refused.md) |
 | `lifecycle_validate.go` | [240](240-bulk-writes-validate-by-default.md) |
-| `metrics/metrics.go` | [176](176-ants-structs-have-camelcase-json-keys.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
+| `metrics/metrics.go` | [176](176-ants-structs-have-camelcase-json-keys.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md) |
 | `metrics/metrics_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `metrics/operation_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `migrate/cli.go` | [11](011-migration-model.md) [55](055-renames.md) [58](058-squashing-needs-no-coordination.md) [59](059-adopting-an-existing-database.md) [116](116-code-files-rerun-after-versioned-migrations.md) [117](117-the-migrate-program-takes-the-applications-options.md) [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [129](129-status-check-fails-a-deploy-gate.md) [144](144-script-stops-before-a-go-migration.md) [172](172-an-enum-value-renames-in-place.md) [174](174-drift-checks-the-views-that-view-models-read.md) [184](184-the-migrate-commands-name-their-database.md) [194](194-migration-support-is-made-of-replaceable-parts.md) [261](261-up-refuses-tables-it-has-no-record-of.md) |
@@ -1040,7 +1043,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `jsonb`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
 - `keys`: [138](138-a-uint64-column-on-postgresql-is-numeric.md) [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md)
 - `keyset`: [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
-- `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md)
+- `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
 - `LastInsertId`: [75](075-generated-values-without-returning.md) [122](122-what-the-database-fills-is-read-back-by-key.md)
 - `Latest`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md)
 - `LeftJoin`: [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
@@ -1057,7 +1060,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `memory`: [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [264](264-tracked-rows-get-entries-when-something-asks-for-one.md)
 - `Merge`: [80](080-every-write-moves-the-version-on.md) [89](089-one-column-one-value.md) [90](090-merge-keeps-what-other-writes-keep.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [240](240-bulk-writes-validate-by-default.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `meta`: [87](087-an-embedded-field-must-be-a-struct-value.md) [185](185-an-unexported-embedded-struct-promotes-its-exported-fields.md)
-- `metrics`: [176](176-ants-structs-have-camelcase-json-keys.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md)
+- `metrics`: [176](176-ants-structs-have-camelcase-json-keys.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
 - `migrate`: [11](011-migration-model.md) [50](050-three-layers-for-migrations.md) [60](060-one-program-two-jobs.md) [113](113-a-missing-versions-folder-is-an-error.md) [184](184-the-migrate-commands-name-their-database.md)
 - `migrate-up`: [115](115-a-file-outside-a-transaction-is-recorded-before-it-runs.md) [116](116-code-files-rerun-after-versioned-migrations.md)
 - `migrations`: [49](049-postgresql-first.md) [58](058-squashing-needs-no-coordination.md) [82](082-a-rename-must-land-on-a-name-the-models-have.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [172](172-an-enum-value-renames-in-place.md) [173](173-drift-names-the-types-the-models-use-and-do-not-create.md) [174](174-drift-checks-the-views-that-view-models-read.md) [195](195-migrations-run-on-every-database.md)
@@ -1091,7 +1094,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `OrderBy`: [1](001-ant-ordered-replaces-cmp-ordered.md) [20](020-queries-are-immutable.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `Ordered`: [1](001-ant-ordered-replaces-cmp-ordered.md) [145](145-helpers-take-a-field-of-any-type.md)
 - `orphan`: [30](030-tracking-follows-keys-not-addresses.md) [149](149-a-has-one-pointer-is-the-truth-about-its-row.md)
-- `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md)
+- `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
 - `outdated`: [116](116-code-files-rerun-after-versioned-migrations.md) [247](247-history-times-keep-the-order-migrations-ran-in.md)
 - `Page`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [176](176-ants-structs-have-camelcase-json-keys.md) [242](242-the-core-holds-every-name-its-methods-need.md)
 - `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
@@ -1103,6 +1106,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `placeholders`: [69](069-errors-carry-their-sql.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md)
 - `PlainValues`: [152](152-open-refuses-values-the-driver-cannot-take.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md)
 - `pointer`: [7](007-eq-with-a-nil-pointer.md) [87](087-an-embedded-field-must-be-a-struct-value.md)
+- `pool`: [227](227-statements-name-their-table-for-spans-and-metrics.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
 - `postgres`: [26](026-feature-examples-run-on-postgresql-only.md) [43](043-database-specific-helpers.md) [49](049-postgresql-first.md) [50](050-three-layers-for-migrations.md) [72](072-partitions-are-not-migrations.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [114](114-an-identity-columns-default-is-not-ants-to-change.md) [137](137-stored-tsvector-columns-have-a-separate-match-helper.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [161](161-a-month-is-read-from-its-bounds.md) [225](225-relation-subqueries-alias-by-depth.md) [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [265](265-changed-rows-of-one-model-share-an-update.md) [267](267-pgxext-runs-queries-on-pgx-itself.md)
 - `Prepare`: [199](199-sql-server-defaults-dependents-and-identity.md) [276](276-what-reads-a-renamed-column-is-made-again.md)
 - `primary-key`: [19](019-a-zero-generated-key-means-assign-one.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [250](250-mysql-numbers-a-column-only-while-it-has-a-key.md)

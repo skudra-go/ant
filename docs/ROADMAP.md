@@ -555,9 +555,9 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Dry run: `ant.DryRun(ctx, db, fn)`
   - It runs real statements in a transaction that rolls back, so sequences advance, and side effects outside the database still happen.
 - [x] Last executed SQL through an interceptor
-- [x] OpenTelemetry tracing: module `contrib/otel`
+- [x] OpenTelemetry tracing and metrics: module `contrib/otel`
 - [x] Metrics sub-package with a Prometheus exporter: package `metrics`
-  - No OpenTelemetry exporter, because importing it would pull its SDK into the root module. `Snapshot` returns the numbers, and a few lines in your own code can publish them through any meter.
+  - No OpenTelemetry here, because it would pull its API into the root module. `otel.NewMetrics` and `otel.ObservePool` in `contrib/otel` do that.
 - [x] Cumulative query time alert: `ant.WithDiagnostics` with `Budget`
 - [x] Warn on cartesian explosion
   - Through `ant.WithDiagnostics`.

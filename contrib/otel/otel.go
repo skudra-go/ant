@@ -1,5 +1,5 @@
-// Package otel traces ant's statements with OpenTelemetry. It is a module of its
-// own, so that ant itself has no such dependency.
+// Package otel traces and measures ant's statements with OpenTelemetry. It is a
+// module of its own, so that ant itself has no such dependency.
 //
 //	db, err := ant.Open[AppDB](ctx, mysql.Dialect, dsn,
 //		ant.WithInterceptor(otel.New(tracer, otel.WithDialect(mysql.Dialect))))
@@ -11,6 +11,10 @@
 // recorded, and a failed span carries SafeErrorText rather than the driver's
 // raw message, which can quote a bound value; WithErrorValues opts into the
 // full text.
+//
+// NewMetrics records how long the same statements take, and ObservePool the
+// connections of a pool, both under the names OpenTelemetry's conventions give
+// them.
 package otel
 
 import (
@@ -56,7 +60,8 @@ func New(tracer trace.Tracer, options ...Option) *Tracer {
 	return t
 }
 
-// Option configures a Tracer.
+// Option configures a Tracer, and Metrics, which reads the ones that name the
+// database.
 type Option func(*Tracer)
 
 // WithDialect sets db.system and db.system.name from the dialect the context
