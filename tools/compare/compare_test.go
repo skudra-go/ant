@@ -742,11 +742,41 @@ func BenchmarkFindVaried(b *testing.B) {
 		}
 	})
 
+	b.Run("pgx", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users WHERE id = $1", next())
+			check(b, len(pgxUsers(b, rows, err, 1)), 1, nil)
+		}
+	})
+
+	b.Run("ant", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			if _, err := ant.Session(l.ant).Users.Find(ctx, next()); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
 	b.Run("ant-notrack", func(b *testing.B) {
 		b.ReportAllocs()
 
 		for b.Loop() {
 			if _, err := l.ant.Users.NoTracking().Find(ctx, next()); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("gorm", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			var u User
+			if err := l.gorm.WithContext(ctx).First(&u, next()).Error; err != nil {
 				b.Fatal(err)
 			}
 		}
