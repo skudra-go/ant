@@ -516,6 +516,7 @@ type Relation struct {
 // Pivot is the join table of a many-to-many relation.
 type Pivot struct {
 	Table   *qb.TableRef
+	Middle  *Model
 	Local   string // column referring to the relation's owner
 	Foreign string // column referring to its target
 	// ReadOnly means the table is a model of its own, reached in passing by a

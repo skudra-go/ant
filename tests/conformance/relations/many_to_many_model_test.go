@@ -1,11 +1,13 @@
 package relations
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/sqlite"
 	"github.com/skudra-go/ant/internal/testdb"
 )
 
@@ -21,24 +23,58 @@ type pivotModelGrade struct {
 	StudentID int64
 	CourseID  int64
 	Mark      int
+	DeletedAt ant.DeletedAt
+	Reviews   []pivotModelCourse
 }
 
 func (pivotModelGrade) Configure(b *ant.ModelBuilder[pivotModelGrade]) {
-	b.Table("pivot_model_grades")
+	b.Table("ANT_RELATED")
+
+	b.Filter("grade_threshold", func(ctx context.Context) ant.Cond {
+		minimum, _ := ctx.Value(gradeThreshold{}).(int)
+
+		return ant.Gte(&PivotModelGrades.Mark, minimum)
+	})
+
+	b.ManyToMany(&PivotModelGrades.Reviews).
+		Through("pivot_model_reviews").
+		PivotColumns("grade_id", "course_id")
+
+	b.Filter("reviewed", func(ctx context.Context) ant.Cond {
+		if ctx.Value(requireReviewedGrade{}) == true {
+			return ant.Has(&PivotModelGrades.Reviews)
+		}
+
+		return ant.Cond{}
+	})
+
+	b.Filter("note", func(ctx context.Context) ant.Cond {
+		filter, _ := ctx.Value(gradeNoteFilter{}).(ant.Cond)
+
+		return filter
+	})
 }
 
 type pivotModelStudent struct {
 	ant.Base
-	Name   string
-	Grades []pivotModelCourse
+	Name      string
+	Grades    []pivotModelCourse
+	Notes     []pivotModelNote
+	NoteCount int64 `ant:"computed"`
 }
 
 func (pivotModelStudent) Configure(b *ant.ModelBuilder[pivotModelStudent]) {
 	b.Table("pivot_model_students")
 
 	b.ManyToMany(&PivotModelStudents.Grades).
-		Through("pivot_model_grades").
+		Through("ANT_RELATED").
 		PivotColumns("student_id", "course_id")
+
+	b.HasManyThrough(
+		&PivotModelStudents.Notes,
+		&PivotModelGrades.StudentID,
+		&PivotModelNotes.GradeID,
+	)
 }
 
 type pivotModelCourse struct {
@@ -50,10 +86,17 @@ func (pivotModelCourse) Configure(b *ant.ModelBuilder[pivotModelCourse]) {
 	b.Table("pivot_model_courses")
 }
 
+type pivotModelNote struct {
+	ant.Base
+	GradeID  int64
+	Reviewed bool
+}
+
 var (
 	PivotModelStudents = ant.Fields[pivotModelStudent]()
 	PivotModelCourses  = ant.Fields[pivotModelCourse]()
 	PivotModelGrades   = ant.Fields[pivotModelGrade]()
+	PivotModelNotes    = ant.Fields[pivotModelNote]()
 )
 
 type pivotModelDB struct {
@@ -61,6 +104,222 @@ type pivotModelDB struct {
 	Students ant.Table[pivotModelStudent]
 	Courses  ant.Table[pivotModelCourse]
 	Grades   ant.Table[pivotModelGrade]
+	Notes    ant.Table[pivotModelNote]
+}
+
+type throughModelDB struct {
+	ant.Context
+	Students ant.Table[pivotModelStudent]
+}
+
+type alternateGrade struct {
+	ant.Base
+	StudentID int64
+	CourseID  int64
+}
+
+func (alternateGrade) Configure(b *ant.ModelBuilder[alternateGrade]) {
+	b.Table("ANT_RELATED")
+}
+
+func TestConformanceAmbiguousFilteredJoinModel(t *testing.T) {
+	type ambiguousDB struct {
+		ant.Context
+		Students   ant.Table[pivotModelStudent]
+		Grades     ant.Table[pivotModelGrade]
+		Alternates ant.Table[alternateGrade]
+	}
+
+	_, err := ant.Wrap[ambiguousDB](sqlite.Dialect, nil)
+	require.ErrorIs(t, err, ant.ErrBadSchema)
+	require.ErrorContains(t, err, "several models for filtered join table")
+}
+
+type gradeThreshold struct{}
+type requireReviewedGrade struct{}
+type gradeNoteFilter struct{}
+
+func TestConformanceRelationFiltersOnJoinModel(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Open[pivotModelDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		owner := &pivotModelStudent{Name: "Ann"}
+		require.NoError(t, db.Students.Insert(ctx, owner))
+
+		for _, title := range []string{"deleted", "hidden", "visible"} {
+			course := &pivotModelCourse{Title: title}
+			require.NoError(t, db.Courses.Insert(ctx, course))
+
+			grade := &pivotModelGrade{StudentID: owner.ID, CourseID: course.ID, Mark: 90}
+
+			if title == "hidden" {
+				grade.Mark = 50
+			}
+
+			require.NoError(t, db.Grades.Insert(ctx, grade))
+
+			require.NoError(
+				t,
+				db.Notes.Insert(
+					ctx,
+					&pivotModelNote{GradeID: grade.ID, Reviewed: title == "visible"},
+				),
+			)
+
+			if title == "deleted" {
+				require.NoError(t, db.Grades.DeleteByID(ctx, grade.ID))
+			}
+
+			if title == "visible" {
+				require.NoError(t, ant.Link(ctx, db, grade, &PivotModelGrades.Reviews, course))
+			}
+		}
+
+		ctx = context.WithValue(ctx, gradeThreshold{}, 70)
+		got, err := db.Students.Include(&PivotModelStudents.Grades).
+			Include(&PivotModelStudents.Notes).Find(ctx, owner.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Grades, 1)
+		require.Equal(t, "visible", got.Grades[0].Title)
+		require.Len(t, got.Notes, 1)
+
+		require.NoError(t, db.Students.Load(ctx, &PivotModelStudents.Grades, owner))
+		require.Len(t, owner.Grades, 1)
+		require.Equal(t, "visible", owner.Grades[0].Title)
+
+		unrestricted, err := db.Students.Include(&PivotModelStudents.Grades).
+			Find(t.Context(), owner.ID)
+		require.NoError(t, err)
+		require.Len(t, unrestricted.Grades, 2)
+
+		got, err = db.Students.Include(&PivotModelStudents.Grades, func(q *ant.Query[pivotModelCourse]) *ant.Query[pivotModelCourse] {
+			return q.OrderBy(&PivotModelCourses.Title).Limit(1)
+		}).
+			Find(ctx, owner.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Grades, 1)
+		require.Equal(t, "visible", got.Grades[0].Title)
+
+		hidden := ant.Ne(&PivotModelCourses.Title, "visible")
+		query := db.Students.Where(ant.Has(&PivotModelStudents.Grades, hidden))
+		found, err := query.Exists(ctx)
+		require.NoError(t, err)
+		require.False(t, found)
+
+		found, err = query.Exists(t.Context())
+		require.NoError(t, err)
+		require.True(t, found)
+
+		sql, args, err := query.ToSQLContext(ctx)
+		require.NoError(t, err)
+		require.Contains(t, sql, "deleted_at")
+		require.Contains(t, args, 70)
+
+		found, err = db.Students.Where(ant.HasNone(&PivotModelStudents.Grades, hidden)).Exists(ctx)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		joined, err := db.Students.Query().JoinMany(&PivotModelStudents.Grades).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, joined)
+
+		noVisibleGrade := context.WithValue(t.Context(), gradeThreshold{}, 100)
+		left, err := db.Students.Query().
+			LeftJoinMany(&PivotModelStudents.Grades).
+			Count(noVisibleGrade)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, left)
+
+		got, err = db.Students.Query().
+			With(&PivotModelStudents.NoteCount, ant.CountRelated(&PivotModelStudents.Notes)).
+			Find(ctx, owner.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, got.NoteCount)
+
+		through, err := ant.Open[throughModelDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { through.Close() })
+
+		got, err = through.Students.Include(&PivotModelStudents.Notes).Find(ctx, owner.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Notes, 1)
+
+		reviewed := context.WithValue(t.Context(), requireReviewedGrade{}, true)
+		found, err = db.Students.Where(ant.Has(&PivotModelStudents.Grades, hidden)).Exists(reviewed)
+		require.NoError(t, err)
+		require.False(t, found)
+
+		found, err = db.Students.Where(ant.Has(&PivotModelStudents.Grades)).Exists(reviewed)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		type gradeDB struct {
+			ant.Context
+			Grades ant.Table[pivotModelGrade]
+		}
+
+		grades, err := ant.Open[gradeDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { grades.Close() })
+
+		found, err = grades.Grades.Query().
+			JoinOn[pivotModelStudent](ant.EqCol(&PivotModelGrades.StudentID, &PivotModelStudents.ID)).
+			Where(ant.Has(&PivotModelStudents.Grades, hidden)).Exists(ctx)
+		require.NoError(t, err)
+		require.False(t, found)
+
+		note := db.Notes.Where(
+			ant.EqCol(&PivotModelNotes.GradeID, &PivotModelGrades.ID),
+			ant.Eq(&PivotModelNotes.Reviewed, true),
+		)
+
+		for name, filter := range map[string]ant.Cond{
+			"exists": ant.Exists(note),
+			"in":     ant.InSub(&PivotModelGrades.ID, ant.SubOf(note, &PivotModelNotes.GradeID)),
+			"scalar": ant.Col(&PivotModelGrades.ID).EqExpr(ant.SubOf(note, &PivotModelNotes.GradeID).Expr()),
+		} {
+			t.Run(name, func(t *testing.T) {
+				filtered := context.WithValue(t.Context(), gradeNoteFilter{}, filter)
+
+				found, err := query.Exists(filtered)
+				require.NoError(t, err)
+				require.False(t, found)
+
+				found, err = db.Students.Where(ant.Has(&PivotModelStudents.Grades)).Exists(filtered)
+				require.NoError(t, err)
+				require.True(t, found)
+
+				got, err := db.Students.Include(&PivotModelStudents.Grades, func(q *ant.Query[pivotModelCourse]) *ant.Query[pivotModelCourse] {
+					return q.OrderBy(&PivotModelCourses.Title).Limit(1)
+				}).
+					Find(filtered, owner.ID)
+				require.NoError(t, err)
+				require.Len(t, got.Grades, 1)
+				require.Equal(t, "visible", got.Grades[0].Title)
+
+				count, err := db.Students.Query().
+					JoinMany(&PivotModelStudents.Grades).
+					Count(filtered)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, count)
+
+				joined := db.Grades.Query().
+					JoinOn[pivotModelStudent](ant.EqCol(&PivotModelGrades.StudentID, &PivotModelStudents.ID))
+				found, err = joined.Where(ant.Has(&PivotModelStudents.Grades, hidden)).
+					Exists(filtered)
+				require.NoError(t, err)
+				require.False(t, found)
+
+				found, err = joined.Where(ant.Has(&PivotModelStudents.Grades)).Exists(filtered)
+				require.NoError(t, err)
+				require.True(t, found)
+			})
+		}
+	})
 }
 
 func TestConformanceManyToManyThroughModel(t *testing.T) {

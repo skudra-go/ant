@@ -594,7 +594,9 @@ type Selected struct {
 	Alias string
 }
 
-// Source is a table, subquery, name, or raw SQL in a FROM or JOIN.
+// Source is a table, subquery, name, or raw SQL in a FROM or JOIN. One with both
+// a Table and a Sub is the part of Table that Sub selects, and is written as the
+// table itself when the Lazy conditions of Sub leave none.
 type Source struct {
 	Table  *TableRef
 	Sub    *Select

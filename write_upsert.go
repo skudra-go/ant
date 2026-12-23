@@ -16,6 +16,7 @@ import (
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -632,8 +633,9 @@ func (t *Table[T]) upsertReturns() bool {
 
 // upsertRows runs an upsert and returns the stored row, or ErrNotFound if it did
 // nothing. ON DUPLICATE KEY returns the old row even when it changed nothing, so
-// there, as with no RETURNING at all, the row count decides, and the row is read
-// back by the conflict's columns. Checked says the update checks a version,
+// there, as with no RETURNING at all, the row count decides. If the conflict
+// columns are not known, a confirmed insert is read back by its primary key.
+// Checked says the update checks a version,
 // which moves on whenever it goes ahead, so no change means it was turned down.
 func (t *Table[T]) upsertRows(
 	ctx context.Context,
@@ -657,7 +659,31 @@ func (t *Table[T]) upsertRows(
 		)
 	}
 
-	text, args, err := t.state.dialect.Render(qb.Contextual{Context: ctx, Statement: stmt})
+	d := t.state.dialect
+
+	conflictMatch, byKey, err := upsertConflictMatch(d, model, stmt, e)
+	if err != nil {
+		return nil, err
+	}
+
+	var generated *meta.Field
+
+	if byKey {
+		switch k := model.Key(); {
+		case k != nil && k.Generated && meta.IsInteger(k.Type) && !slices.Contains(stmt.Columns, k.Column):
+			generated = k
+		case len(model.Keys) == 0 || slices.ContainsFunc(model.Keys, func(k *meta.Field) bool {
+			return !slices.Contains(stmt.Columns, k.Column)
+		}):
+			return nil, fmt.Errorf(
+				"%w: upsert of %s with a NULL or defaulted conflict column needs a supplied or auto-increment primary key",
+				ErrUnsupported,
+				model.Type.Name(),
+			)
+		}
+	}
+
+	text, args, err := t.state.render(ctx, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -680,33 +706,37 @@ func (t *Table[T]) upsertRows(
 		return nil, ErrNotFound
 	}
 
-	// A conflict on a generated key the entity left zero reads the row back by a
-	// key it does not have: an inserted row, which MySQL counts as one, has the
-	// key LastInsertId gives.
-	if key := model.Key(); changed == 1 && key != nil && key.FromDatabase() &&
-		key.Value(e).IsZero() && slices.Contains(stmt.Conflict.Columns, key.Column) {
+	read := &qb.Select{Columns: storedColumns(model), From: qb.Source{Table: model.Table}}
+
+	switch {
+	case byKey && changed == 1 && generated != nil:
 		id, err := result.LastInsertId()
 		if err != nil {
 			return nil, err
 		}
 
-		if err := assignKey(key, e, id); err != nil {
-			return nil, err
+		if id == 0 {
+			return nil, fmt.Errorf(
+				"ant: upsert of %s did not return a generated primary key",
+				model.Type.Name(),
+			)
 		}
-	}
 
-	read := &qb.Select{Columns: storedColumns(model), From: qb.Source{Table: model.Table}}
-
-	for _, name := range stmt.Conflict.Columns {
-		f := model.Column(name)
-		read.Where = append(
-			read.Where,
-			qb.Compare{
-				Left:  qb.Column{Name: name},
+		read.Where = []qb.Cond{qb.Compare{
+			Left:  model.ColumnOf(generated),
+			Op:    qb.OpEq,
+			Right: fieldParam(generated, id),
+		}}
+	case byKey && changed == 1:
+		for _, k := range model.Keys {
+			read.Where = append(read.Where, qb.Compare{
+				Left:  model.ColumnOf(k),
 				Op:    qb.OpEq,
-				Right: fieldParam(f, f.Value(e).Interface()),
-			},
-		)
+				Right: fieldParam(k, k.Value(e).Interface()),
+			})
+		}
+	default:
+		read.Where = conflictMatch
 	}
 
 	// A conflict on a row the filters hide, which the update left alone, is not
@@ -714,6 +744,86 @@ func (t *Table[T]) upsertRows(
 	read.Where = append(read.Where, writeFilters(model)...)
 
 	return t.state.queryOn(ctx, to, read)
+}
+
+func upsertConflictMatch(
+	d dialect.Dialect, model *meta.Model, stmt *qb.Insert, e unsafe.Pointer,
+) ([]qb.Cond, bool, error) {
+	match := make([]qb.Cond, 0, len(stmt.Conflict.Columns))
+	duplicate := dialect.SyntaxOf(d).DuplicateKey
+	needsKey := false
+
+	for _, name := range stmt.Conflict.Columns {
+		column := model.Column(name)
+		if column == nil {
+			return nil, false, fmt.Errorf(
+				"%w: no conflict column %q on %s",
+				ErrWrongModel,
+				name,
+				model.Type.Name(),
+			)
+		}
+
+		i := slices.Index(stmt.Columns, name)
+
+		if duplicate && i < 0 && !column.Generated {
+			// The insert left the column to its default, so the row it met, if
+			// any, holds the default and not the field's zero.
+			needsKey = true
+
+			match = append(match, qb.Compare{
+				Left:  qb.Column{Name: name},
+				Op:    qb.OpEq,
+				Right: qb.Func{Name: "DEFAULT", Args: []qb.Expr{qb.Column{Name: name}}},
+			})
+
+			continue
+		}
+
+		var arg qb.Param
+
+		switch {
+		case !duplicate || i < 0:
+			arg = fieldParam(column, column.Value(e).Interface())
+			needsKey = duplicate
+		default:
+			arg, _ = qb.ParamOf(stmt.Rows[0][i])
+
+			value, null, err := upsertConflictValue(dialect.Arg(d, arg.Value))
+			if err != nil {
+				return nil, false, err
+			}
+
+			arg.Value = value
+			stmt.Rows[0][i] = arg
+			needsKey = needsKey || null
+		}
+
+		match = append(match, qb.Compare{Left: qb.Column{Name: name}, Op: qb.OpEq, Right: arg})
+	}
+
+	return match, needsKey, nil
+}
+
+func upsertConflictValue(arg any) (any, bool, error) {
+	if secret, ok := arg.(qb.Secret); ok {
+		value, null, err := upsertConflictValue(secret.V)
+
+		return qb.Secret{V: value}, null, err
+	}
+
+	value, err := valuer.Of(arg)
+	if err != nil {
+		return nil, false, err
+	}
+
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		rv = rv.Elem()
+	}
+
+	return value, !rv.IsValid() ||
+		(rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Slice) && rv.IsNil(), nil
 }
 
 // insertOptions configures InsertMany.

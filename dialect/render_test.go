@@ -1,6 +1,7 @@
 package dialect_test
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -363,6 +364,71 @@ func TestRenderPostgres(t *testing.T) {
 
 			if !reflect.DeepEqual(args, c.args) {
 				t.Errorf("args = %v, want %v", args, c.args)
+			}
+		})
+	}
+}
+
+// A join on a part of a table is a join on the table when its Lazy conditions
+// leave nothing out, and each of them is built once.
+func TestRenderPartOfTable(t *testing.T) {
+	posts, tags := &qb.TableRef{Name: "posts"}, &qb.TableRef{Name: "post_tags"}
+	id := qb.Column{Table: posts, Name: "id"}
+	post := qb.Column{Table: tags, Name: "post_id"}
+	live := qb.IsNull{Left: qb.Column{Table: tags, Name: "deleted_at"}}
+
+	for name, test := range map[string]struct {
+		cond qb.Cond
+		join string
+	}{
+		"nothing": {nil, `"post_tags"`},
+		"a condition": {
+			live,
+			`(SELECT "post_tags"."post_id" FROM "post_tags" WHERE "post_tags"."deleted_at" IS NULL)`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			built := 0
+
+			got, _, err := postgres.Dialect.Render(&qb.Select{
+				Columns: []qb.Selected{{Value: id}},
+				From:    qb.Source{Table: posts},
+				Joins: []qb.Join{{
+					Source: qb.Source{
+						Table: tags,
+						Alias: "pt",
+						Sub: &qb.Select{
+							Columns: []qb.Selected{{Value: post}},
+							From:    qb.Source{Table: tags},
+							Where: []qb.Cond{qb.Lazy{
+								Build: func(context.Context) (qb.Cond, error) {
+									built++
+
+									return test.cond, nil
+								},
+							}},
+						},
+					},
+					On: []qb.Cond{qb.Compare{
+						Left:  qb.Column{Alias: "pt", Name: "post_id"},
+						Op:    qb.OpEq,
+						Right: id,
+					}},
+				}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := `SELECT "posts"."id" FROM "posts" JOIN ` + test.join +
+				` AS "pt" ON "pt"."post_id" = "posts"."id"`
+
+			if got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+
+			if built != 1 {
+				t.Errorf("the condition was built %d times", built)
 			}
 		})
 	}
