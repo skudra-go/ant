@@ -105,6 +105,9 @@ func (Value[V]) ColumnType(dialect string) string {
 // String hides the value, so that a log line or a %v cannot leak it.
 func (Value[V]) String() string { return "[encrypted]" }
 
+// Format implements fmt.Formatter to hide the value from %v, %#v, %d etc.
+func (Value[V]) Format(f fmt.State, c rune) { fmt.Fprint(f, "[encrypted]") }
+
 // hiddenJSON is what MarshalJSON writes in place of the value.
 const hiddenJSON = `"[encrypted]"`
 
