@@ -157,7 +157,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [163](163-includejoined-applies-the-relations-own-conditions.md) | IncludeJoined applies the relation's own conditions in its join | active | `IncludeJoined` `Morph` `Where` `Latest` `Oldest` `has-one` `scope` |
 | [164](164-explain-reads-each-databases-plan-statement.md) | Explain reads each database's plan statement, and plans the statement All runs | active | `Explain` `sqlite` `mysql` `mariadb` `sqlserver` `IncludeJoined` `dialect` |
 | [169](169-a-join-and-a-projection-count-and-show-their-sql.md) | A join and a projection count, test for rows, show their SQL and log it, as a query does | active | `joins` `projections` `Count` `Exists` `ToSQL` `Debug` `Distinct` `Offset` `GroupBy` |
-| [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) | After pages a column that can hold NULL once the order places its NULLs | active | `After` `keyset` `cursor` `ErrCursor` `NULL` `NullsFirst` `NullsLast` `paging` |
+| [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) | After pages a column that can hold NULL once the order places its NULLs | active by [275](275-a-cursor-bounds-its-first-column.md) | `After` `keyset` `cursor` `ErrCursor` `NULL` `NullsFirst` `NullsLast` `paging` |
 | [189](189-copies-of-a-grouped-expression-are-one-expression.md) | Copies of a grouped expression are one expression to the database | active | `GroupByExpr` `Having` `Order` `Project` `placeholders` `only_full_group_by` |
 | [190](190-arithmetic-on-integers-stays-integer.md) | Arithmetic on an integer Expr stays integer arithmetic | active | `Div` `Plus` `Times` `Sum` `integer-division` `DECIMAL` `numeric` `Expr` |
 | [203](203-wide-joins-filter-a-derived-table.md) | Wide joins filter a derived table | active | `global-filter` `join-on` `RightJoinOn` `FullJoinOn` `tenant` `derived-table` |
@@ -170,6 +170,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [243](243-a-filter-may-read-through-relations.md) | A filter may read through relations, its own model's too | active | `Filter` `HasOne` `Has` `HasNone` `SumRelated` `CountRelated` `Lazy` `Aliased` `alias` `recursion` `self-reference` |
 | [268](268-date-predicates-use-a-clock-with-matching-precision.md) | Date predicates use a clock with matching precision | active | `Past` `Future` `Now` `utc` `time-zone` `precision` |
 | [270](270-date-predicates-refuse-unix-integer-columns.md) | Date predicates refuse Unix integer columns | active | `Past` `Future` `Today` `UnixTime` `UnixMilli` `ErrUnsupported` |
+| [275](275-a-cursor-bounds-its-first-column.md) | A cursor bounds its first column, so an index finds the page | active | `After` `ChunkByKey` `keyset` `cursor` `index` `performance` `paging` |
 
 #### Writes
 
@@ -580,7 +581,7 @@ Before changing a file, read the decisions about it.
 | `query_expr.go` | [35](035-typed-expressions.md) [43](043-database-specific-helpers.md) [68](068-sensitive-values-are-wrapped-when-bound.md) [145](145-helpers-take-a-field-of-any-type.md) [146](146-ne-matches-null-as-go-does.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [190](190-arithmetic-on-integers-stays-integer.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) [217](217-a-probe-reaches-inside-a-json-column.md) [225](225-relation-subqueries-alias-by-depth.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md) [243](243-a-filter-may-read-through-relations.md) |
 | `query_expr_internal_test.go` | [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) |
 | `query_join.go` | [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md) [34](034-self-joins.md) [145](145-helpers-take-a-field-of-any-type.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) |
-| `query_paging.go` | [81](081-a-set-operations-members-keep-their-own-paging.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [176](176-ants-structs-have-camelcase-json-keys.md) [217](217-a-probe-reaches-inside-a-json-column.md) |
+| `query_paging.go` | [81](081-a-set-operations-members-keep-their-own-paging.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [176](176-ants-structs-have-camelcase-json-keys.md) [217](217-a-probe-reaches-inside-a-json-column.md) [275](275-a-cursor-bounds-its-first-column.md) |
 | `query_plan.go` | [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [266](266-writes-by-shape-and-comparisons-in-one-allocation.md) |
 | `query_plan_internal_test.go` | [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [266](266-writes-by-shape-and-comparisons-in-one-allocation.md) |
 | `query_projection.go` | [5](005-select-closures-run-client-side.md) [35](035-typed-expressions.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) [224](224-not-found-names-the-model-and-key.md) |
@@ -652,6 +653,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/model_definition/embedded_test.go` | [185](185-an-unexported-embedded-struct-promotes-its-exported-fields.md) |
 | `tests/conformance/model_definition/plain_values_test.go` | [152](152-open-refuses-values-the-driver-cannot-take.md) |
 | `tests/conformance/performance/chunk_test.go` | [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) |
+| `tests/conformance/performance/keyset_plan_test.go` | [275](275-a-cursor-bounds-its-first-column.md) |
 | `tests/conformance/performance/keyset_test.go` | [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) |
 | `tests/conformance/querying/any_column_test.go` | [145](145-helpers-take-a-field-of-any-type.md) [160](160-sqlite-time-aggregates-read-text.md) |
 | `tests/conformance/querying/dates_test.go` | [268](268-date-predicates-use-a-clock-with-matching-precision.md) [270](270-date-predicates-refuse-unix-integer-columns.md) |
@@ -878,7 +880,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `_txlock`: [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md)
 - `add-column`: [52](052-new-not-null-columns-fill-existing-rows.md) [183](183-unique-not-null-column-defers-not-null-until-filled.md)
 - `adopt`: [59](059-adopting-an-existing-database.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [128](128-adopt-leaves-out-roles.md) [173](173-drift-names-the-types-the-models-use-and-do-not-create.md) [177](177-drift-names-what-it-compared.md) [236](236-adopt-leaves-out-what-drops-tables.md) [261](261-up-refuses-tables-it-has-no-record-of.md)
-- `After`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
+- `After`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
 - `AfterInsert`: [47](047-hooks-run-inside-the-write.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md)
 - `aggregate`: [35](035-typed-expressions.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
 - `alias`: [34](034-self-joins.md) [225](225-relation-subqueries-alias-by-depth.md) [243](243-a-filter-may-read-through-relations.md)
@@ -911,7 +913,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `check`: [127](127-commands-refuse-to-guess-which-migration-is-meant.md) [130](130-partitioning-is-part-of-the-table.md) [249](249-mysql-expressions-are-read-back-from-the-server.md)
 - `CheckDSN`: [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [192](192-mysql-data-source-locations-use-a-fixed-utc-clock.md)
 - `Chunk`: [81](081-a-set-operations-members-keep-their-own-paging.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md)
-- `ChunkByKey`: [81](081-a-set-operations-members-keep-their-own-paging.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md)
+- `ChunkByKey`: [81](081-a-set-operations-members-keep-their-own-paging.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [275](275-a-cursor-bounds-its-first-column.md)
 - `ci`: [15](015-integration-failures-do-not-fail-ci-yet.md) [191](191-ci-runs-vet-before-the-rest.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md)
 - `cidr`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md)
 - `closure`: [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md)
@@ -926,6 +928,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `CREATE INDEX CONCURRENTLY`: [133](133-a-concurrent-build-clears-its-leftover.md) [245](245-changes-that-refuse-a-transaction-get-their-own-file.md)
 - `CreatedAt`: [41](041-automatic-timestamps.md) [216](216-unix-milliseconds.md)
 - `CTE`: [36](036-derived-tables-keep-the-models-name.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [165](165-sql-server-orders-only-where-it-counts.md)
+- `cursor`: [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
 - `CursorPage`: [176](176-ants-structs-have-camelcase-json-keys.md) [242](242-the-core-holds-every-name-its-methods-need.md)
 - `DDL`: [162](162-a-failed-migration-names-its-statement.md) [194](194-migration-support-is-made-of-replaceable-parts.md)
 - `deadlock`: [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [259](259-firstorcreate-shares-the-lock-innodb-already-took.md)
@@ -1012,7 +1015,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `In`: [24](024-raw-sql-arguments.md) [95](095-in-means-eq-and-other-value-rules.md) [146](146-ne-matches-null-as-go-does.md) [263](263-include-sends-its-keys-as-one-array-on-postgresql.md)
 - `Include`: [33](033-include-shape-functions.md) [44](044-many-to-many.md) [65](065-scoped-relations-use-the-same-filter-path.md) [93](093-tracking-follows-what-a-save-wrote.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [264](264-tracked-rows-get-entries-when-something-asks-for-one.md) [269](269-relations-refuse-plain-integer-to-text-keys.md) [272](272-relations-filter-the-join-model.md) [273](273-a-save-refuses-to-lose-a-childs-values.md)
 - `IncludeJoined`: [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [163](163-includejoined-applies-the-relations-own-conditions.md) [164](164-explain-reads-each-databases-plan-statement.md)
-- `index`: [54](054-foreign-keys.md) [262](262-a-key-innodb-cannot-hold-is-refused-by-diff.md)
+- `index`: [54](054-foreign-keys.md) [262](262-a-key-innodb-cannot-hold-is-refused-by-diff.md) [275](275-a-cursor-bounds-its-first-column.md)
 - `inet`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md)
 - `Insert`: [22](022-inserts-run-one-statement-per-row.md) [157](157-insert-validation-leaves-zero-default-fields-to-the-database.md) [273](273-a-save-refuses-to-lose-a-childs-values.md)
 - `INSERT SELECT`: [170](170-insertfrom-takes-a-conflict-clause.md) [193](193-insertfrom-fills-maintained-columns.md)
@@ -1029,6 +1032,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `json`: [176](176-ants-structs-have-camelcase-json-keys.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [196](196-column-types-per-database.md)
 - `jsonb`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
 - `keys`: [138](138-a-uint64-column-on-postgresql-is-numeric.md) [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md)
+- `keyset`: [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
 - `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md)
 - `LastInsertId`: [75](075-generated-values-without-returning.md) [122](122-what-the-database-fills-is-read-back-by-key.md)
 - `Latest`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md)
@@ -1083,7 +1087,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md)
 - `outdated`: [116](116-code-files-rerun-after-versioned-migrations.md) [247](247-history-times-keep-the-order-migrations-ran-in.md)
 - `Page`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [176](176-ants-structs-have-camelcase-json-keys.md) [242](242-the-core-holds-every-name-its-methods-need.md)
-- `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md)
+- `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
 - `partitions`: [72](072-partitions-are-not-migrations.md) [130](130-partitioning-is-part-of-the-table.md) [161](161-a-month-is-read-from-its-bounds.md)
 - `Past`: [145](145-helpers-take-a-field-of-any-type.md) [235](235-sqlite-stores-what-its-own-functions-read.md) [268](268-date-predicates-use-a-clock-with-matching-precision.md) [270](270-date-predicates-refuse-unix-integer-columns.md)
 - `pg_dump`: [59](059-adopting-an-existing-database.md) [128](128-adopt-leaves-out-roles.md)

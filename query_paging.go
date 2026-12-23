@@ -332,10 +332,19 @@ func (q *Query[T]) keyset() ([]sortColumn, error) {
 }
 
 // After returns the page following cursor, which is empty for the first page.
-// Each page costs the same however deep it is, and rows added meanwhile do not
-// shift it. The ordering must use columns of this table. A column that can hold
-// NULL, as a pointer or sql.Null field can unless its column is configured
-// NotNull, needs NullsFirst or NullsLast, since databases put NULLs in
+// Rows added meanwhile do not shift it. With an index on the ordering and the
+// key, a page costs about the same however deep it is. Two orderings still cost
+// more with depth: one whose first column has the same value in many rows, and
+// one that places its first column's NULLs last.
+//
+// The key breaks ties in ascending order. For the newest first, end with
+// ThenByDesc on the key, so that every database can read one index backwards:
+//
+//	db.Posts.OrderByDesc(&Posts.CreatedAt).ThenByDesc(&Posts.ID).After(ctx, cursor, 20)
+//
+// The ordering must use columns of this table. A column that can hold NULL, as a
+// pointer or sql.Null field can unless its column is configured NotNull, needs
+// NullsFirst or NullsLast, since databases put NULLs in
 // different places, and returns ErrCursor without:
 //
 //	db.Posts.Order(ant.Col(&Posts.PublishedAt).Desc().NullsLast()).After(ctx, cursor, 20)
@@ -399,9 +408,15 @@ func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorP
 	return page, nil
 }
 
-// seek returns the condition for rows after values: (a > x) OR (a = x AND b > y).
-// A NULL in a column that can hold one is matched by IS NULL, and placed where
-// the column's NullsFirst or NullsLast says.
+// seek returns the condition for rows after values:
+//
+//	a >= x AND ((a > x) OR (a = x AND b > y))
+//
+// The part after AND says it all, but PostgreSQL, SQLite and SQL Server seek to
+// no place in an index for an OR, and read every row before the page. The bound
+// in front gives them the place (decision 275). A NULL in a column that can hold
+// one is matched by IS NULL, and placed where the column's NullsFirst or
+// NullsLast says.
 func seek(s source, columns []sortColumn, values []any) qb.Cond {
 	var (
 		branches []qb.Cond
@@ -426,7 +441,40 @@ func seek(s source, columns []sortColumn, values []any) qb.Cond {
 		}
 	}
 
-	return qb.Or{Children: branches}
+	after := qb.Or{Children: branches}
+
+	if len(branches) == 1 {
+		return after
+	}
+
+	first := columns[0]
+	null := first.nulls != qb.NullsDefault && isNull(values[0])
+
+	if from := first.from(s.col(first.field), values[0], null); from != nil {
+		return qb.And{Children: []qb.Cond{from, after}}
+	}
+
+	return after
+}
+
+// from returns the condition for a value of the column at v or after it in the
+// ordering, or nil if that is no single range of an index: the NULLs that go
+// last come after every value, and every value after the NULLs that go first.
+func (c sortColumn) from(column qb.Expr, v any, null bool) qb.Cond {
+	switch {
+	case null && c.nulls == qb.NullsLast:
+		return qb.IsNull{Left: column}
+	case null, c.nulls == qb.NullsLast:
+		return nil
+	}
+
+	op := qb.OpGte
+
+	if c.desc {
+		op = qb.OpLte
+	}
+
+	return qb.Compare{Left: column, Op: op, Right: fieldParam(c.field, v)}
 }
 
 // past returns the condition for a value of the column that comes after v in
