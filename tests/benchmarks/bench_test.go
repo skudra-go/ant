@@ -55,7 +55,7 @@ func setup(b *testing.B, options ...ant.Option) (*AppDB, *sql.DB) {
 
 	dsn := os.Getenv("ANT_PG_DSN")
 	if dsn == "" {
-		dsn = "postgres://ant:ant@127.0.0.1:55432/ant_test?sslmode=disable"
+		dsn = "postgres://ant:ant@127.0.0.1:15432/ant_test?sslmode=disable"
 	}
 
 	dsn += "&search_path=ant_bench"

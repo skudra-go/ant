@@ -298,7 +298,7 @@ jobs:
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
         ports:
-          - "55432:5432"
+          - "15432:5432"
         options: >-
           --health-cmd "pg_isready -U ant -d ant_test"
           --health-interval 5s
@@ -371,7 +371,7 @@ jobs:
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
         ports:
-          - "55432:5432"
+          - "15432:5432"
         options: >-
           --health-cmd "pg_isready -U ant -d ant_test"
           --health-interval 5s
@@ -407,7 +407,7 @@ jobs:
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
         ports:
-          - "55432:5432"
+          - "15432:5432"
         options: >-
           --health-cmd "pg_isready -U ant -d ant_test"
           --health-interval 5s
@@ -482,19 +482,19 @@ jobs:
           - dialect: mysql
             target: test-mysql
             image: mysql:8.4
-            port: "53306:3306"
+            port: "13306:3306"
             env: '{"MYSQL_ROOT_PASSWORD":"ant","MYSQL_USER":"ant","MYSQL_PASSWORD":"ant","MYSQL_DATABASE":"ant_test"}'
             health: mysql -uant -pant -h127.0.0.1 -e 'SELECT 1' ant_test
           - dialect: mariadb
             target: test-mariadb
             image: mariadb:11.8
-            port: "53307:3306"
+            port: "13307:3306"
             env: '{"MARIADB_ROOT_PASSWORD":"ant","MARIADB_USER":"ant","MARIADB_PASSWORD":"ant","MARIADB_DATABASE":"ant_test"}'
             health: healthcheck.sh --connect --innodb_initialized
           - dialect: sqlserver
             target: test-mssql
             image: mcr.microsoft.com/mssql/server:2022-latest
-            port: "51433:1433"
+            port: "11433:1433"
             env: '{"ACCEPT_EULA":"Y","MSSQL_SA_PASSWORD":"Ant_test_1!"}'
             health: /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ant_test_1!' -Q 'SELECT 1'
     services:

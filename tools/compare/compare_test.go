@@ -113,7 +113,7 @@ func setup(tb testing.TB) *libraries {
 
 	dsn := os.Getenv("ANT_PG_DSN")
 	if dsn == "" {
-		dsn = "postgres://ant:ant@127.0.0.1:55432/ant_test?sslmode=disable"
+		dsn = "postgres://ant:ant@127.0.0.1:15432/ant_test?sslmode=disable"
 	}
 
 	// Without synchronous_commit, a commit doesn't wait for the disk, which would

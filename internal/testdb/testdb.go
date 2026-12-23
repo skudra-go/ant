@@ -57,23 +57,23 @@ var specs = map[string]spec{
 	"postgres": {
 		postgres.Dialect,
 		"ANT_PG_DSN",
-		"postgres://ant:ant@127.0.0.1:55432/ant_test?sslmode=disable",
+		"postgres://ant:ant@127.0.0.1:15432/ant_test?sslmode=disable",
 	},
 	"mysql": {
 		mysql.Dialect,
 		"ANT_MYSQL_DSN",
-		"root:ant@tcp(127.0.0.1:53306)/ant_test?parseTime=true",
+		"root:ant@tcp(127.0.0.1:13306)/ant_test?parseTime=true",
 	},
 	"mariadb": {
 		mysql.MariaDB,
 		"ANT_MARIADB_DSN",
-		"root:ant@tcp(127.0.0.1:53307)/ant_test?parseTime=true",
+		"root:ant@tcp(127.0.0.1:13307)/ant_test?parseTime=true",
 	},
 	"sqlite": {sqlite.Dialect, "", ""},
 	"sqlserver": {
 		sqlserver.Dialect,
 		"ANT_MSSQL_DSN",
-		"sqlserver://sa:Ant_test_1%21@127.0.0.1:51433?database=master&encrypt=disable",
+		"sqlserver://sa:Ant_test_1%21@127.0.0.1:11433?database=master&encrypt=disable",
 	},
 }
 
