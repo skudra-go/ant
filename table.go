@@ -182,19 +182,25 @@ func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) erro
 
 	defer release()
 
-	u := newUnit(t.state)
+	// Again, with each changed row alone, if a trigger refused their one UPDATE.
+	for again := false; ; again = true {
+		u := newUnit(t.state)
+		u.alone, u.resumed = again, again
 
-	for _, e := range entities {
-		if e == nil {
-			return ErrNilEntity
+		for _, e := range entities {
+			if e == nil {
+				return ErrNilEntity
+			}
+
+			if err := u.insert(model, unsafe.Pointer(e), related); err != nil {
+				return err
+			}
 		}
 
-		if err := u.insert(model, unsafe.Pointer(e), related); err != nil {
+		if err := u.run(ctx); !u.clashed(err) {
 			return err
 		}
 	}
-
-	return u.run(ctx)
 }
 
 // Find returns the entity with the given primary key, or ErrNotFound. A tracked

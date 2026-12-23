@@ -263,6 +263,11 @@ type unit struct {
 	inTx bool
 	// dry plans the unit without changing any entity, for HasChanges.
 	dry bool
+	// shared reports that rows went out in one UPDATE.
+	shared bool
+	// alone writes each changed row in a statement of its own, and resumed takes up
+	// a save that has told interceptors and events of its changes already.
+	alone, resumed bool
 	// held holds the rows the relations of tracked entities hold now, other
 	// than parents, made the first time a has-one relation lets go of one.
 	held map[rowID]bool
@@ -1473,12 +1478,14 @@ func (u *unit) run(ctx context.Context) error {
 		return nil
 	}
 
-	if err := u.saving(ctx); err != nil {
-		return err
-	}
+	if !u.resumed {
+		if err := u.saving(ctx); err != nil {
+			return err
+		}
 
-	if f := u.s.settings.events.Saving; f != nil {
-		f(ctx, u.changes())
+		if f := u.s.settings.events.Saving; f != nil {
+			f(ctx, u.changes())
+		}
 	}
 
 	u.s.wrote()
@@ -1589,7 +1596,7 @@ func (u *unit) run(ctx context.Context) error {
 			u.notify(ctx)
 		}
 
-		if f := u.s.settings.events.SaveFailed; f != nil {
+		if f := u.s.settings.events.SaveFailed; f != nil && !u.clashed(err) {
 			f(ctx, err)
 		}
 
@@ -2548,10 +2555,17 @@ func (u *unit) updateBatch(ctx context.Context, order []*node) (batch []*node, p
 	return batch, passed
 }
 
+// clashed reports whether err is PostgreSQL refusing an UPDATE of several rows as a
+// BEFORE trigger, run for one of them, wrote to another that the statement had yet
+// to reach. In a statement of its own each row can be written, so the save is run
+// again that way (#630).
+func (u *unit) clashed(err error) bool { return u.shared && SQLState(err) == "27000" }
+
 // batchesUpdates reports whether rows of model may share an UPDATE.
 func (u *unit) batchesUpdates(ctx context.Context, model *meta.Model) bool {
 	// Without a transaction, rows before a failure must stay, so each goes alone.
-	if !u.s.settings.autoTx || !dialect.SyntaxOf(u.s.dialect).UpdateFrom || model.ReadOnly ||
+	if u.alone || !u.s.settings.autoTx || model.ReadOnly ||
+		!dialect.SyntaxOf(u.s.dialect).UpdateFrom ||
 		len(model.Keys) == 0 || len(model.Tokens()) > 0 {
 		return false
 	}
@@ -2613,6 +2627,7 @@ func (u *unit) updateAll(ctx context.Context, to exec.Executor, batch []*node) e
 func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) error {
 	const rows = "ant_rows"
 
+	u.shared = true
 	model := batch[0].model
 
 	for _, n := range batch {
@@ -3277,13 +3292,27 @@ func (c *Context) SaveChanges(ctx context.Context) error {
 		attempts = 1 // the transaction around this decides
 	}
 
+	alone, resumed := false, false
+
 	for attempt := 1; ; attempt++ {
 		u := newUnit(s)
+		u.alone, u.resumed = alone, resumed
+
 		if err := u.collect(); err != nil {
 			return err
 		}
 
 		err := u.run(ctx)
+
+		// This run was undone as any failed save is. The next one is not a retry of
+		// it but the same save in other statements, so it counts as no attempt.
+		if resumed = u.clashed(err); resumed {
+			alone = true
+			attempt--
+
+			continue
+		}
+
 		if err == nil || attempt >= attempts || !IsRetryable(err) {
 			return err
 		}

@@ -692,6 +692,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/writing/upsert_test.go` | [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md) [271](271-upsert-reads-an-insert-back-by-its-primary-key.md) |
 | `tests/features/README.md` | [26](026-feature-examples-run-on-postgresql-only.md) |
 | `tests/features/change_tracking/batched_updates_test.go` | [265](265-changed-rows-of-one-model-share-an-update.md) |
+| `tests/features/change_tracking/batched_updates_trigger_test.go` | [265](265-changed-rows-of-one-model-share-an-update.md) |
 | `tests/features/change_tracking/concurrent_use_test.go` | [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `tests/features/change_tracking/graph_test.go` | [30](030-tracking-follows-keys-not-addresses.md) |
 | `tests/features/change_tracking/graph_tracking_test.go` | [32](032-navigation-and-foreign-key-changes.md) [93](093-tracking-follows-what-a-save-wrote.md) |

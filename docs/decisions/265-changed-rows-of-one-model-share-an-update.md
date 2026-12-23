@@ -4,11 +4,11 @@ title: "Changed rows of one model share an UPDATE"
 area: tracking
 status: active
 tags: [SaveChanges, batch, UPDATE FROM, VALUES, UpdateFrom, unique, ConcurrencyError, postgres, sqlite]
-issues: [529]
+issues: [529, 630]
 related: [107, 252]
 changed_by: []
 code: [track_unit.go, dialect/render.go, dialect/syntax.go]
-tests: [tests/features/change_tracking/batched_updates_test.go, dialect/rows_test.go]
+tests: [tests/features/change_tracking/batched_updates_test.go, tests/features/change_tracking/batched_updates_trigger_test.go, dialect/rows_test.go]
 ---
 
 # 265. Changed rows of one model share an UPDATE
@@ -22,6 +22,8 @@ A save of 500 changed rows made 500 round trips (#529). Rows next to each other 
 **Written alone:** a row of a model with a version or a token, with update hooks or `Validate`, or with columns the database fills on every write; one whose foreign key a relation sets; and any row in a save without a transaction, where the rows before a failure stay.
 
 **A unique column among the changed ones** also keeps rows apart. PostgreSQL checks a unique index row by row, in an order it picks, so a save that moves rows one by one into the place the last one left would fail at random. Only uniqueness the models declare is known. A database with a unique index they do not mention can refuse such a save: declare the index.
+
+**A trigger that writes to another row.** PostgreSQL refuses the statement (SQLSTATE 27000) when a `BEFORE UPDATE` trigger, run for one row, writes to another that the statement has yet to reach, as one that lets a single row be the default does (#630). The save is then undone, as any failed one is, and run once more with each row in a statement of its own. Hooks run again, as they do on a retry; interceptors' `SavingChanges` and the events are told once. A savepoint around every shared statement would have undone less, but costs each save two round trips. Asking the catalog for triggers first costs one, and most that it finds, as those that set `updated_at`, are harmless.
 
 **Types.** PostgreSQL reads a bound value in a `VALUES` list as text. Casting each to the type ant would give the column was rejected, since the database may have another. The first row of the list is instead `(NULL::"table")."column"` for each column, so the values after it take the column's real type, and the key of that row is NULL and matches nothing.
 
