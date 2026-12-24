@@ -2513,11 +2513,7 @@ func (u *unit) updateBatch(ctx context.Context, order []*node) (batch []*node, p
 		return batch, passed
 	}
 
-	// Each row binds its key, its changed columns and a stamp.
-	limit := min(
-		insertBatchLimit,
-		dialect.SyntaxOf(u.s.dialect).ParameterLimit()/(len(first.model.Keys)+len(changed)+1),
-	)
+	limit := sharedLimit(u.s.dialect, first.model, changed)
 
 	var rows map[rowID]bool
 
@@ -2555,11 +2551,15 @@ func (u *unit) updateBatch(ctx context.Context, order []*node) (batch []*node, p
 	return batch, passed
 }
 
-// clashed reports whether err is PostgreSQL refusing an UPDATE of several rows as a
-// BEFORE trigger, run for one of them, wrote to another that the statement had yet
-// to reach. In a statement of its own each row can be written, so the save is run
-// again that way (#630).
-func (u *unit) clashed(err error) bool { return u.shared && SQLState(err) == "27000" }
+// clashed reports whether a trigger made PostgreSQL refuse a shared UPDATE of u. The
+// save is then run again with each row in a statement of its own.
+func (u *unit) clashed(err error) bool { return u.shared && refusedForItsTrigger(err) }
+
+// refusedForItsTrigger reports whether err is PostgreSQL refusing an UPDATE of
+// several rows as a BEFORE trigger, run for one of them, wrote to another that the
+// statement had yet to reach. In a statement of its own each row can be written
+// (#630).
+func refusedForItsTrigger(err error) bool { return SQLState(err) == "27000" }
 
 // batchesUpdates reports whether rows of model may share an UPDATE.
 func (u *unit) batchesUpdates(ctx context.Context, model *meta.Model) bool {
@@ -2622,11 +2622,8 @@ func (u *unit) updateAll(ctx context.Context, to exec.Executor, batch []*node) e
 	return nil
 }
 
-// updateMany writes a batch in one statement, which joins the table to the new
-// values by key.
+// updateMany writes a batch in one statement.
 func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) error {
-	const rows = "ant_rows"
-
 	u.shared = true
 	model := batch[0].model
 
@@ -2638,51 +2635,19 @@ func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) 
 		u.stampUpdate(n)
 	}
 
-	fields := slices.Concat(model.Keys, batch[0].changed)
-	values := &qb.Values{
-		Columns: make([]string, len(fields)),
-		Rows:    make([][]qb.Expr, len(batch)),
-		Like:    model.Table,
-		Of:      make([]string, len(fields)),
-	}
-	stmt := &qb.Update{Table: model.Table, From: &qb.Source{Values: values, Alias: rows}}
-
-	for j, f := range fields {
-		// Names of their own, so that a filter's column can only be the table's.
-		name := "ant_" + strconv.Itoa(j)
-		values.Columns[j], values.Of[j] = name, f.Column
-
-		if j < len(model.Keys) {
-			stmt.Where = append(stmt.Where, qb.Compare{
-				Left:  model.ColumnOf(f),
-				Op:    qb.OpEq,
-				Right: qb.Column{Alias: rows, Name: name},
-			})
-		} else {
-			stmt.Set = append(stmt.Set, qb.Assignment{
-				Column: f.Column,
-				Value:  qb.Column{Alias: rows, Name: name},
-			})
-		}
-	}
-
-	stmt.Where = append(stmt.Where, writeFilters(model)...)
-
-	block := newRowBlock(len(batch), len(fields))
-
-	for i, n := range batch {
-		for j, f := range fields {
-			v := f.Value(n.entity)
-
-			if j < len(model.Keys) {
-				v = n.entry.OriginalValue(f)
+	stmt := sharedUpdate(
+		model,
+		batch[0].changed,
+		len(batch),
+		func(i int, f *meta.Field, key bool) reflect.Value {
+			if key {
+				return batch[i].entry.OriginalValue(f)
 			}
 
-			block.put(i, j, f, v.Interface())
-		}
-
-		values.Rows[i] = block.cellsOf(i)
-	}
+			return f.Value(batch[i].entity)
+		},
+	)
+	stmt.Where = append(stmt.Where, writeFilters(model)...)
 
 	affected, err := u.s.runOn(ctx, to, stmt)
 	if err != nil {
@@ -2694,6 +2659,70 @@ func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) 
 	}
 
 	return nil
+}
+
+// sharedLimit returns how many rows of model may share an UPDATE of fields, which is
+// one where the database has no such statement.
+func sharedLimit(d dialect.Dialect, model *meta.Model, fields []*meta.Field) int {
+	syntax := dialect.SyntaxOf(d)
+	if !syntax.UpdateFrom {
+		return 1
+	}
+
+	// Each row binds its key, its fields and a stamp.
+	return max(1, min(insertBatchLimit, syntax.ParameterLimit()/(len(model.Keys)+len(fields)+1)))
+}
+
+// sharedUpdate returns an UPDATE of several rows, which joins the table to their new
+// values by key. value returns field f of row i, or, if key is set, the key the row
+// is found by.
+func sharedUpdate(
+	model *meta.Model,
+	set []*meta.Field,
+	rows int,
+	value func(i int, f *meta.Field, key bool) reflect.Value,
+) *qb.Update {
+	const alias = "ant_rows"
+
+	fields := slices.Concat(model.Keys, set)
+	values := &qb.Values{
+		Columns: make([]string, len(fields)),
+		Rows:    make([][]qb.Expr, rows),
+		Like:    model.Table,
+		Of:      make([]string, len(fields)),
+	}
+	stmt := &qb.Update{Table: model.Table, From: &qb.Source{Values: values, Alias: alias}}
+
+	for j, f := range fields {
+		// Names of their own, so that a filter's column can only be the table's.
+		name := "ant_" + strconv.Itoa(j)
+		values.Columns[j], values.Of[j] = name, f.Column
+
+		if j < len(model.Keys) {
+			stmt.Where = append(stmt.Where, qb.Compare{
+				Left:  model.ColumnOf(f),
+				Op:    qb.OpEq,
+				Right: qb.Column{Alias: alias, Name: name},
+			})
+		} else {
+			stmt.Set = append(stmt.Set, qb.Assignment{
+				Column: f.Column,
+				Value:  qb.Column{Alias: alias, Name: name},
+			})
+		}
+	}
+
+	block := newRowBlock(rows, len(fields))
+
+	for i := range rows {
+		for j, f := range fields {
+			block.put(i, j, f, value(i, f, j < len(model.Keys)).Interface())
+		}
+
+		values.Rows[i] = block.cellsOf(i)
+	}
+
+	return stmt
 }
 
 // missing returns the error of the first row of batch that an update did not find.

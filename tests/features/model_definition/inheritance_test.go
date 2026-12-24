@@ -202,8 +202,9 @@ type ConventionDB struct {
 func TestBulkConvention(t *testing.T) {
 	fixture.Serial(t) // conventions are process-wide
 
+	opened := false // once, for the first database: a model is configured once too
+
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
-		opened := false
 		rule := func(m *ant.ModelConvention) {
 			if m.Name() != "Lengthy" {
 				return

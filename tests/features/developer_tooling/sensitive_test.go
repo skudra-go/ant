@@ -198,7 +198,7 @@ func TestSensitiveValuesEverywhere(t *testing.T) {
 			"UpdateMany": func(s string) error {
 				_, err := db.Accounts.UpdateMany(
 					ctx,
-					[]*Account{{ID: a.ID, Password: s}},
+					[]*Account{{ID: a.ID, Password: s}, {ID: -1, Password: s}},
 					ant.F(&Accounts.Password),
 				)
 

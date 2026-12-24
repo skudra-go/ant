@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
@@ -1687,8 +1688,8 @@ func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, boo
 
 // UpdateMany writes the named columns of each entity to its own row, in one
 // transaction, and returns how many rows changed, which on MySQL and MariaDB
-// leaves out a row that already held the values, as Update does. Use it for
-// values that differ per row. Tracked entities keep their snapshots, so prefer SaveChanges for them.
+// leaves out a row that already held the values, as Update does. On PostgreSQL and
+// SQLite up to 200 rows share a statement. Use it for values that differ per row. Tracked entities keep their snapshots, so prefer SaveChanges for them.
 // As a bulk Update does, it moves the version on, sets UpdatedAt unless a field
 // names it, and skips rows the model's filters leave out, such as soft-deleted
 // ones. The entities themselves are not changed.
@@ -1758,27 +1759,55 @@ func (t *Table[T]) UpdateMany(
 
 	filters := modelFilters(source{model: model}, nil)
 
-	var total int64
+	// Without a transaction, rows before a failure must stay, so each goes alone.
+	together := 1
 
-	err = t.state.transact(ctx, len(entities) > 1, func(to exec.Executor) error {
-		for _, e := range entities {
-			entity := unsafe.Pointer(e)
-			stmt := &qb.Update{
-				Table: model.Table,
-				Where: append(
-					keyEquals(model, field, field.Value(entity).Interface()),
-					filters...,
-				),
-			}
+	if t.state.settings.autoTx && !uniqueAmong(model, named) {
+		together = sharedLimit(t.state.dialect, model, named)
+	}
 
-			for _, ref := range fields {
-				stmt.Set = append(stmt.Set, qb.Assignment{
-					Column: ref.field.Column,
-					Value:  fieldParam(ref.field, ref.field.Value(entity).Interface()),
-				})
+	var (
+		total  int64
+		shared bool
+	)
+
+	write := func(to exec.Executor) error {
+		total, shared = 0, false
+
+		for rest := entities; len(rest) > 0; {
+			batch := rest[:distinctRows(field, rest, together)]
+			rest = rest[len(batch):]
+
+			var stmt *qb.Update
+
+			if len(batch) > 1 {
+				shared = true
+
+				stmt = sharedUpdate(
+					model,
+					named,
+					len(batch),
+					func(i int, f *meta.Field, _ bool) reflect.Value {
+						return f.Value(unsafe.Pointer(batch[i]))
+					},
+				)
+			} else {
+				entity := unsafe.Pointer(batch[0])
+				stmt = &qb.Update{
+					Table: model.Table,
+					Where: keyEquals(model, field, field.Value(entity).Interface()),
+				}
+
+				for _, f := range named {
+					stmt.Set = append(stmt.Set, qb.Assignment{
+						Column: f.Column,
+						Value:  fieldParam(f, f.Value(entity).Interface()),
+					})
+				}
 			}
 
 			stmt.Set = append(stmt.Set, kept...)
+			stmt.Where = append(stmt.Where, filters...)
 
 			n, err := t.state.runOn(ctx, to, stmt)
 			if err != nil {
@@ -1789,12 +1818,90 @@ func (t *Table[T]) UpdateMany(
 		}
 
 		return nil
-	})
+	}
+
+	err = t.state.transact(ctx, len(entities) > 1, write)
+	if shared && refusedForItsTrigger(err) {
+		together = 1
+		err = t.state.transact(ctx, len(entities) > 1, write)
+	}
+
 	if err != nil {
 		return 0, err
 	}
 
 	return total, nil
+}
+
+// distinctRows returns how many entities at the start of rest, one or up to limit,
+// are sure to be different rows. One UPDATE writes a row once, with values it picks,
+// where one statement each leaves those of the last.
+func distinctRows[T any](key *meta.Field, rest []*T, limit int) int {
+	limit = min(limit, len(rest))
+	if limit <= 1 {
+		return 1
+	}
+
+	seen := make(map[any]bool, limit)
+
+	for i, e := range rest[:limit] {
+		k, ok := rowKey(key.Value(unsafe.Pointer(e)))
+		if !ok || seen[k] {
+			return max(i, 1)
+		}
+
+		seen[k] = true
+	}
+
+	return limit
+}
+
+// rowKey returns what tells the row of a key from others, and false for a key
+// that may name the same row as one that differs in Go. A database can compare
+// text without regard to case, spaces or punctuation, as citext and a uuid column
+// do, so keys that differ in no more than that get the same answer.
+func rowKey(v reflect.Value) (any, bool) {
+	stored, err := valuer.Of(v.Interface())
+	if err != nil {
+		return nil, false // the statement that binds it tells
+	}
+
+	v = reflect.ValueOf(stored)
+	for v.Kind() == reflect.Pointer {
+		v = v.Elem()
+	}
+
+	switch {
+	case v.CanInt():
+		return v.Int(), true
+	case v.CanUint():
+		return v.Uint(), true
+	case v.Kind() == reflect.String:
+		return plainText(v.String())
+	case v.Kind() == reflect.Array && v.Type().Elem().Kind() == reflect.Uint8:
+		return v.Interface(), true
+	}
+
+	return nil, false
+}
+
+// plainText returns the letters and digits of s in lower case, and false if s has
+// characters beyond ASCII, which a collation may take for others.
+func plainText(s string) (string, bool) {
+	out := make([]byte, 0, len(s))
+
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c >= utf8.RuneSelf:
+			return "", false
+		case 'A' <= c && c <= 'Z':
+			out = append(out, c-'A'+'a')
+		case 'a' <= c && c <= 'z', '0' <= c && c <= '9':
+			out = append(out, c)
+		}
+	}
+
+	return string(out), true
 }
 
 // Truncate removes every row, faster than Delete. On PostgreSQL, MySQL, MariaDB,
