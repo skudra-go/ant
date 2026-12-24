@@ -233,7 +233,7 @@ Speed is one part of the decision. [Why trust ant](https://skudra.net/proof) has
 - [Transactions](https://skudra.net/transactions) with savepoints, isolation levels, retries and read replicas.
 - [Lifecycle](https://skudra.net/lifecycle/soft-deletes): soft deletes, timestamps, global filters (a tenant per request, say) that guard writes by key as well as reads, hooks, validation and optimistic concurrency.
 - [Migrations](https://skudra.net/migrations/overview): plain SQL that `diff` writes from your structs and `drift` checks against the database, with no down migrations and no lock-in.
-- [Tooling](https://skudra.net/tooling/diagnostics): tests that fail on N+1 queries, `log/slog` logging, a `go vet` analyzer, metrics, OpenTelemetry, and test helpers in `anttest`.
+- [Tooling](https://skudra.net/tooling/diagnostics): tests that fail on N+1 queries, `log/slog` logging, a `go vet` analyzer, Prometheus metrics, OpenTelemetry spans and metrics, test helpers in `anttest`, and `anttest/containers`, which starts a database in Docker for a package's tests.
 
 ## In real code
 
