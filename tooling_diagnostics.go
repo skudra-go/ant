@@ -127,6 +127,35 @@ func (s *settings) freshScopes() {
 
 type watchKey struct{}
 
+type ownReadKey struct{}
+
+// ownRead returns ctx for a read that ant repeats itself, such as the next group
+// of a walk, or that is part of a write, which the N+1 warning leaves out: the
+// caller wrote one call, and Include cannot help (#639).
+func (s *state) ownRead(ctx context.Context) context.Context {
+	if s.settings.diagnostics == nil {
+		return ctx
+	}
+
+	return context.WithValue(ctx, ownReadKey{}, true)
+}
+
+// callersRead undoes ownRead, for the ctx a hook gets: what it reads is the
+// application's.
+func callersRead(ctx context.Context) context.Context {
+	if !isOwnRead(ctx) {
+		return ctx
+	}
+
+	return context.WithValue(ctx, ownReadKey{}, false)
+}
+
+func isOwnRead(ctx context.Context) bool {
+	own, _ := ctx.Value(ownReadKey{}).(bool)
+
+	return own
+}
+
 // watch counts one scope's statements.
 type watch struct {
 	mu      sync.Mutex
@@ -179,7 +208,7 @@ func (d *diagnostics) After(ctx context.Context, s *Statement, o Outcome) {
 	}
 
 	limit := d.config.repeatLimit()
-	read := readsRows(s.SQL)
+	read := readsRows(s.SQL) && !isOwnRead(ctx)
 
 	w.mu.Lock()
 	w.total += o.Duration

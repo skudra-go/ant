@@ -511,34 +511,42 @@ func TestDiagnosticsOfAntsOwnReads(t *testing.T) {
 			run  func(db *CabinetDB) error
 			want []string
 		}{
-			"Chunk": {run: func(db *CabinetDB) error {
-				return db.Cabinets.OrderBy(&Cabinets.ID).Include(&Cabinets.Books).
-					Chunk(ctx, 1, func([]*Cabinet) error { return nil })
-			}},
-			"ChunkByKey": {run: func(db *CabinetDB) error {
-				return db.Cabinets.Query().Include(&Cabinets.Books).
-					ChunkByKey(ctx, 1, func([]*Cabinet) error { return nil })
-			}},
-			"Insert": {run: func(db *CabinetDB) error {
-				for range 2 * limit {
-					if err := db.Cabinets.Insert(ctx, &Cabinet{Name: "b"}); err != nil {
-						return err
+			"Chunk": {
+				run: func(db *CabinetDB) error {
+					return db.Cabinets.OrderBy(&Cabinets.ID).Include(&Cabinets.Books).
+						Chunk(ctx, 1, func([]*Cabinet) error { return nil })
+				},
+			},
+			"ChunkByKey": {
+				run: func(db *CabinetDB) error {
+					return db.Cabinets.Query().Include(&Cabinets.Books).
+						ChunkByKey(ctx, 1, func([]*Cabinet) error { return nil })
+				},
+			},
+			"Insert": {
+				run: func(db *CabinetDB) error {
+					for range 2 * limit {
+						if err := db.Cabinets.Insert(ctx, &Cabinet{Name: "b"}); err != nil {
+							return err
+						}
 					}
-				}
 
-				return nil
-			}},
-			"SaveChanges": {run: func(db *CabinetDB) error {
-				session := ant.Session(db)
+					return nil
+				},
+			},
+			"SaveChanges": {
+				run: func(db *CabinetDB) error {
+					session := ant.Session(db)
 
-				for range 2 * limit {
-					if err := ant.Add(ctx, session, &Cabinet{Name: "c"}); err != nil {
-						return err
+					for range 2 * limit {
+						if err := ant.Add(ctx, session, &Cabinet{Name: "c"}); err != nil {
+							return err
+						}
 					}
-				}
 
-				return session.SaveChanges(ctx)
-			}},
+					return session.SaveChanges(ctx)
+				},
+			},
 			"a read in the callback of a walk": {
 				run: func(db *CabinetDB) error {
 					return db.Cabinets.Query().ChunkByKey(ctx, 1, func(cabinets []*Cabinet) error {
@@ -552,7 +560,9 @@ func TestDiagnosticsOfAntsOwnReads(t *testing.T) {
 			"a walk in a loop": {
 				run: func(db *CabinetDB) error {
 					for range limit + 1 {
-						err := db.Cabinets.Query().ChunkByKey(ctx, 100, func([]*Cabinet) error { return nil })
+						err := db.Cabinets.Query().ChunkByKey(ctx, 100, func([]*Cabinet) error {
+							return nil
+						})
 						if err != nil {
 							return err
 						}
@@ -570,7 +580,9 @@ func TestDiagnosticsOfAntsOwnReads(t *testing.T) {
 						return err
 					})
 
-					return db.Labelled.Query().ChunkByKey(ctx, 1, func([]*Labelled) error { return nil })
+					return db.Labelled.Query().ChunkByKey(ctx, 1, func([]*Labelled) error {
+						return nil
+					})
 				},
 				want: []string{"repeated"},
 			},
