@@ -164,7 +164,7 @@ type migrator struct {
 	db     *sql.DB
 	prefix string
 	made   int
-	reads  int
+	runs   int
 
 	models []*mTable
 	now    *schema.Schema                 // what the last migration made
@@ -175,6 +175,15 @@ func (m *migrator) name(kind string) string {
 	m.made++
 
 	return fmt.Sprintf("%s%d", kind, m.made)
+}
+
+// once makes a statement's text its own. A driver that caches statements by their
+// text would run a plan made before the table changed, or one that names an enum
+// type PostgreSQL has since made again.
+func (m *migrator) once(statement string) string {
+	m.runs++
+
+	return fmt.Sprintf("%s -- %d", statement, m.runs)
 }
 
 func (m *migrator) typeOf(c *mColumn, table string) (schema.EnumColumn, *schema.Enum) {
@@ -716,9 +725,12 @@ func (m *migrator) insert(t *mTable) error {
 			continue
 		}
 
+		// What the column holds is up to the table, which the models may have moved
+		// away from: a required one takes no NULL, and a unique one no value twice.
 		live := table.Column(c.was)
+		empty := live.Nullable && !unique(table, live.Name)
 
-		v := m.value(t, c, n)
+		v := m.value(t, c, n, empty)
 		if v == nil && !live.Nullable {
 			v = zero(c)
 		}
@@ -736,9 +748,7 @@ func (m *migrator) insert(t *mTable) error {
 			continue
 		}
 
-		if !live.Nullable || slices.ContainsFunc(table.Uniques, func(k *schema.Key) bool {
-			return slices.Contains(k.Columns, live.Name)
-		}) {
+		if !live.Nullable || unique(table, live.Name) {
 			return nil
 		}
 	}
@@ -749,12 +759,12 @@ func (m *migrator) insert(t *mTable) error {
 
 	_, err := m.db.ExecContext(
 		m.ctx,
-		fmt.Sprintf(
+		m.once(fmt.Sprintf(
 			"INSERT INTO %s (%s) VALUES (%s)",
 			m.d.Quote(t.was),
 			m.d.List(columns),
 			strings.Join(marks, ", "),
-		),
+		)),
 		args...,
 	)
 	if err != nil {
@@ -766,8 +776,16 @@ func (m *migrator) insert(t *mTable) error {
 	return nil
 }
 
-// value is what row n holds in c, different in every row where it can be.
-func (m *migrator) value(t *mTable, c *mColumn, n int) any {
+// unique reports whether the table refuses a value twice in a column.
+func unique(table *schema.Table, column string) bool {
+	return slices.ContainsFunc(table.Uniques, func(k *schema.Key) bool {
+		return slices.Contains(k.Columns, column)
+	})
+}
+
+// value is what row n holds in c, different in every row where it can be. Every
+// fourth is NULL if the table takes it, which empty says, and the models do.
+func (m *migrator) value(t *mTable, c *mColumn, n int, empty bool) any {
 	if c.ref {
 		for _, f := range t.foreign {
 			if f.column == c && len(m.rows[f.to]) > 0 && n%3 != 0 {
@@ -778,7 +796,7 @@ func (m *migrator) value(t *mTable, c *mColumn, n int) any {
 		return nil
 	}
 
-	if c.nullable && !c.unique && n%4 == 0 {
+	if empty && c.nullable && !c.unique && n%4 == 0 {
 		return nil
 	}
 
@@ -805,17 +823,12 @@ func (m *migrator) compare() error {
 			columns = append(columns, c.name)
 		}
 
-		// A driver that caches statements by their text would run a plan made
-		// before the table changed.
-		m.reads++
-
-		rows, err := m.db.QueryContext(m.ctx, fmt.Sprintf(
-			"SELECT %s FROM %s ORDER BY %s -- read %d",
+		rows, err := m.db.QueryContext(m.ctx, m.once(fmt.Sprintf(
+			"SELECT %s FROM %s ORDER BY %s",
 			m.d.List(columns),
 			m.d.Quote(t.name),
 			m.d.Quote("id"),
-			m.reads,
-		))
+		)))
 		if err != nil {
 			return err
 		}
