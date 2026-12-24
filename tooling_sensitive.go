@@ -148,6 +148,16 @@ func printed(v any, secret bool) any {
 	return v
 }
 
+// keyValue returns v, a key held by f, as it is bound: hidden from logs if f is
+// Sensitive.
+func keyValue(f *meta.Field, v any) any {
+	if _, done := v.(qb.Secret); done || !f.Sensitive {
+		return v
+	}
+
+	return qb.Secret{V: v}
+}
+
 // hidden binds v as a parameter, hidden from logs if secret.
 func hidden(v any, secret bool) qb.Param {
 	if secret {

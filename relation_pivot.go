@@ -680,7 +680,7 @@ func pivotInsert(
 		rows := make([][]qb.Expr, 0, len(keys))
 
 		for _, key := range keys {
-			rows = append(rows, []qb.Expr{qb.Param{Value: local}, qb.Param{Value: key}})
+			rows = append(rows, []qb.Expr{hidden(local, p.Sensitive), hidden(key, p.Sensitive)})
 		}
 
 		columns := []string{p.Local, p.Foreign}
@@ -883,11 +883,11 @@ func pivotPairs(p *meta.Pivot, local any, foreign []any) []qb.Cond {
 	values := make([]qb.Expr, len(foreign))
 
 	for i, key := range foreign {
-		values[i] = qb.Param{Value: key}
+		values[i] = hidden(key, p.Sensitive)
 	}
 
 	return []qb.Cond{
-		qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: qb.Param{Value: local}},
+		qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: hidden(local, p.Sensitive)},
 		qb.In{Left: qb.Column{Name: p.Foreign}, Values: values},
 	}
 }

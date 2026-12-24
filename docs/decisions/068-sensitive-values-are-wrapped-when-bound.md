@@ -2,11 +2,11 @@
 id: 68
 title: "Sensitive values are wrapped when bound"
 area: security
-status: active
+status: amended
 tags: [Sensitive, qb.Secret, redacted, readsSensitive, logging, LogValues]
 issues: [77]
 related: [46, 69]
-changed_by: []
+changed_by: [285]
 code: [tooling_sensitive.go, query_expr.go, query_cond.go, qb/qb.go]
 tests: [tests/features/developer_tooling/sensitive_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/developer_tooling/sensitive_test.go]
 # 68. Sensitive values are wrapped when bound
 
 **In short:** Sensitive field values are wrapped in qb.Secret as they enter a statement, and expressions that read a sensitive column are detected by readsSensitive, so logs show [redacted].
+
+> **Amended.** The keys ant binds by itself, and the keys of a relation with one Sensitive side, are wrapped too (decision 285).
 
 ## Decision
 

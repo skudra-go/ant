@@ -291,7 +291,7 @@ func TestSensitiveKeys(t *testing.T) {
 		db := fixture.OpenWith[SeatDB](t, target, ddl, ant.WithLogger(logger, ant.LogValues()))
 
 		one, two := &Seat{Token: "secret-1", Aisle: "a"}, &Seat{Token: "secret-2", Aisle: "b"}
-		require.NoError(t, db.Seats.Insert(ctx, one, two))
+		require.NoError(t, db.Seats.Insert(ctx, one, two, &Seat{Token: "secret-3", Aisle: "c"}))
 
 		first := &Pass{Name: "visible-name", SeatToken: one.Token}
 		require.NoError(t, db.Passes.Insert(ctx, first, &Pass{Name: "other", SeatToken: two.Token}))
@@ -396,7 +396,7 @@ func TestSensitiveKeys(t *testing.T) {
 
 				return session.SaveChanges(ctx)
 			}},
-			{"DeleteByID", func() error { return db.Seats.DeleteByID(ctx, two.Token) }},
+			{"DeleteByID", func() error { return db.Seats.DeleteByID(ctx, "secret-3") }},
 		} {
 			logs.Reset()
 			require.NoError(t, step.run(), step.name)
