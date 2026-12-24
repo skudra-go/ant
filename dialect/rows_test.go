@@ -1,7 +1,9 @@
 package dialect_test
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/skudra-go/ant/dialect"
@@ -66,6 +68,54 @@ func TestRenderUpdateFromValues(t *testing.T) {
 	for _, d := range []dialect.Dialect{mysql.Dialect, sqlserver.Dialect} {
 		if _, _, err := d.Render(stmt); err == nil {
 			t.Errorf("%s rendered what SaveChanges is not to send it", d.Name())
+		}
+	}
+}
+
+// PostgreSQL looks for a type in pg_catalog first, so only a table without a
+// schema that shares its name with a built-in type is read for its columns' types.
+func TestRenderTypedNullsOfTableNamedLikeType(t *testing.T) {
+	const (
+		cast = `(NULL::%s)."id"`
+		read = `(SELECT "id" FROM %s LIMIT 0)`
+	)
+
+	for _, c := range []struct {
+		table qb.TableRef
+		name  string
+		want  string
+	}{
+		{qb.TableRef{Name: "line"}, `"line"`, read},
+		{qb.TableRef{Name: "_line"}, `"_line"`, read},
+		{qb.TableRef{Name: "pg_lsn"}, `"pg_lsn"`, read},
+		{qb.TableRef{Schema: "app", Name: "line"}, `"app"."line"`, cast},
+		{qb.TableRef{Name: "Line"}, `"Line"`, cast},
+		{qb.TableRef{Name: "lines"}, `"lines"`, cast},
+	} {
+		sql, _, err := postgres.Dialect.Render(&qb.Update{
+			Table: &c.table,
+			Set:   []qb.Assignment{{Column: "id", Value: qb.Column{Alias: "r", Name: "a"}}},
+			From: &qb.Source{
+				Alias: "r",
+				Values: &qb.Values{
+					Columns: []string{"a"},
+					Rows:    [][]qb.Expr{{qb.Param{Value: 1}}},
+					Like:    &c.table,
+					Of:      []string{"id"},
+				},
+			},
+			Where: []qb.Cond{qb.Compare{
+				Left:  qb.Column{Name: "id"},
+				Op:    qb.OpEq,
+				Right: qb.Column{Alias: "r", Name: "a"},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if want := "(VALUES (" + fmt.Sprintf(c.want, c.name) + "), "; !strings.Contains(sql, want) {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, sql, want)
 		}
 	}
 }

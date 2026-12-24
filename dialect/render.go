@@ -1132,15 +1132,30 @@ func (r *renderer) source(s qb.Source) {
 // typedNulls writes the first row of a VALUES list with Like: the columns of a
 // NULL row of that table. PostgreSQL gives each column of a VALUES list the type
 // its typed values have, so the bound ones after it get the type they would get if
-// assigned to the table's column, whatever that is in the database.
+// assigned to the table's column, whatever that is in the database. A cast to a
+// name without a schema finds a built-in type before the table's, so the columns
+// of a table that shares its name with one are read from the table itself, which
+// needs SELECT on them (#625).
 func (r *renderer) typedNulls(v *qb.Values) {
 	if v.Like == nil || r.s.UntypedValues {
 		return
 	}
 
+	builtin := v.Like.Schema == "" && isBuiltinType(v.Like.Name)
+
 	r.write("(")
 
 	list(r, v.Of, func(column string) {
+		if builtin {
+			r.write("(SELECT ")
+			r.quote(column)
+			r.write(" FROM ")
+			r.table(v.Like)
+			r.write(" LIMIT 0)")
+
+			return
+		}
+
 		r.write("(NULL::")
 		r.table(v.Like)
 		r.write(").")
