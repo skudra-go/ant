@@ -47,12 +47,15 @@ type folders struct {
 }
 
 // FS returns a read-only Source over a file system, such as an embed.FS, that
-// holds versions and code folders at its root.
+// holds versions and code folders at its root. Both are read recursively.
+// Versions come from file names and must be unique across all subfolders.
+// Keep unrelated SQL outside versions, including when upgrading from a release
+// that ignored subfolders.
 func FS(fsys fs.FS) Source {
 	return folders{fsys, "versions", "code", parseFile, ""}
 }
 
-// Dir returns a Store over a folder on disk that holds versions and code folders.
+// Dir returns a Store over a folder on disk with the same layout as FS.
 func Dir(path string) Store {
 	return disk{folders{os.DirFS(path), "versions", "code", parseFile, path}, path}
 }
@@ -114,43 +117,42 @@ func (c creating) List(ctx context.Context) ([]Migration, error) {
 func (f folders) List(context.Context) ([]Migration, error) {
 	var out []Migration
 
-	entries, err := fs.ReadDir(f.fsys, f.versions)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, f.noFolder()
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".sql") ||
-			strings.HasSuffix(name, ".down.sql") {
-			continue
+	err := fs.WalkDir(f.fsys, f.versions, func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case name == f.versions && errors.Is(err, fs.ErrNotExist):
+			return f.noFolder()
+		case err != nil:
+			return err
+		case entry.IsDir() || !strings.HasSuffix(name, ".sql") || strings.HasSuffix(name, ".down.sql"):
+			return nil
 		}
 
-		version, label, ok := f.parse(name)
+		version, label, ok := f.parse(entry.Name())
 		if !ok {
-			return nil, fmt.Errorf(
+			return fmt.Errorf(
 				"%w: cannot read a version from %s: name it like 0001_create_users.up.sql",
 				ErrBadMigration,
-				path.Join(f.versions, name),
+				name,
 			)
 		}
 
-		text, err := fs.ReadFile(f.fsys, path.Join(f.versions, name))
+		text, err := fs.ReadFile(f.fsys, name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		out = append(out, Migration{
 			Kind:    Versioned,
 			Version: version,
 			Name:    label,
-			File:    name,
+			File:    strings.TrimPrefix(name, f.versions+"/"),
 			SQL:     string(text),
 		})
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	err = fs.WalkDir(f.fsys, f.code, func(name string, entry fs.DirEntry, err error) error {

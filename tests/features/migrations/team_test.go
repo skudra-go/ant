@@ -38,7 +38,7 @@ func TestCheck(t *testing.T) {
 func TestDuplicateVersions(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		p.write("versions/0002_from_alice.up.sql", "SELECT 1;")
-		p.write("versions/0002_from_bob.up.sql", "SELECT 2;")
+		p.write("versions/sub/0002_from_bob.up.sql", "SELECT 2;")
 
 		for _, command := range []string{"up", "status", "check"} {
 			_, err := run[V1DB](p, command)

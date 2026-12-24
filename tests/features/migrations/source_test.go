@@ -95,11 +95,70 @@ func TestCustomSourceIsValidated(t *testing.T) {
 	})
 }
 
+func TestVersionedSubfolders(t *testing.T) {
+	t.Parallel()
+
+	files := fstest.MapFS{
+		"versions/year/month/0001_one.up.sql":   {Data: []byte("SELECT 1;")},
+		"versions/year/month/0001_one.down.sql": {Data: []byte("DROP TABLE one;")},
+	}
+	source := migrate.FS(files)
+	list, err := source.List(t.Context())
+	require.NoError(t, err)
+
+	require.Equal(
+		t,
+		[]migrate.Migration{{
+			Kind:    migrate.Versioned,
+			Version: "0001",
+			Name:    "one",
+			File:    "year/month/0001_one.up.sql",
+			SQL:     "SELECT 1;",
+		}},
+		list,
+	)
+
+	files["versions/year/bad.sql"] = &fstest.MapFile{}
+	_, err = source.List(t.Context())
+	require.ErrorIs(t, err, migrate.ErrBadMigration)
+	require.ErrorContains(t, err, "versions/year/bad.sql")
+}
+
+type restrictedFS struct {
+	fs.FS
+	denied string
+}
+
+func (f restrictedFS) Open(name string) (fs.File, error) {
+	if name == f.denied {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+
+	return f.FS.Open(name)
+}
+
+// An unreadable subfolder or file must not silently skip a migration.
+func TestVersionedSubfolderErrors(t *testing.T) {
+	t.Parallel()
+
+	const file = "versions/sub/0001_one.up.sql"
+
+	files := fstest.MapFS{file: {Data: []byte("SELECT 1;")}}
+
+	for _, denied := range []string{"versions/sub", file} {
+		source := migrate.FS(restrictedFS{FS: files, denied: denied})
+		_, err := source.List(t.Context())
+		require.ErrorIs(t, err, fs.ErrPermission)
+		require.ErrorContains(t, err, denied)
+	}
+}
+
 // A read-only source can apply, and says plainly why it cannot generate.
 func TestEmbeddedMigrations(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
 		files := fstest.MapFS{
-			"versions/0001_one.up.sql": {Data: []byte("CREATE TABLE one (id int);")},
+			"versions/sub/0001_one.up.sql": {Data: []byte("CREATE TABLE one (id int);")},
+			"versions/0002_insert.up.sql":  {Data: []byte("INSERT INTO one (id) VALUES (1);")},
 			"code/view.sql": {
 				Data: []byte(p.view("v", "SELECT 1 AS n")),
 			},
