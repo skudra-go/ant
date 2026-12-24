@@ -456,6 +456,10 @@ default: // ant.KindInternal: log it as a server bug, 500
 On MySQL and MariaDB, a lock wait timeout (1205) gives `ant.KindRetry`.
 `ant.IsRetryable` stays false, so `ant.Attempts` leaves the retry to the caller.
 
+Also on MySQL and MariaDB, a write of one statement can still commit after its
+context ended and ant returned the error, because the server finishes it. Run a
+write that must not happen twice in `db.Tx`, where it is rolled back.
+
 ## Change tracking and sessions
 
 The context from `ant.Open` does not track: share it between requests, and read

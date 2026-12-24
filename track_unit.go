@@ -3291,6 +3291,11 @@ func (u *unit) remember(n *node) track.Change {
 // WithoutAutoTx, what was written before the failure stays saved, and only the
 // rest is pending. On a context with tracking off, such as the one Open
 // returns, it returns ErrNoTracking: use a Session.
+//
+// On MySQL and MariaDB a save that takes one statement can still be written after
+// ctx ended and SaveChanges returned its error: the driver only closes the
+// connection, and the server finishes the statement (#686). Save in a Tx where a
+// second write by a retry would do harm.
 func (c *Context) SaveChanges(ctx context.Context) error {
 	s := c.state
 

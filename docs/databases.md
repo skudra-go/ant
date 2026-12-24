@@ -74,6 +74,8 @@ Names, comments and strings are left alone as each database writes them: a name 
 
 **Retries.** `ant.IsRetryable`, and so `ant.Attempts`, take deadlocks and serialization failures on every database: `40001` and `40P01` on PostgreSQL, deadlocks on MySQL and MariaDB, error 1020 on MariaDB, which from 11.6 rolls a transaction back when a row it reads changed since its snapshot, deadlocks on SQL Server, and a busy database on SQLite.
 
+**A context that ends during a statement, on MySQL and MariaDB.** On PostgreSQL, SQL Server and SQLite the driver stops the statement. go-sql-driver only closes the connection, and the server finishes what it was doing. A slow `SELECT` keeps running there, unless the DSN sets a limit: `max_execution_time=1000` on MySQL, which covers `SELECT` alone, or `max_statement_time=1` on MariaDB, which covers every statement. A write that is one statement outside a transaction, such as a bulk `Update` or a `SaveChanges` with one changed row, can still commit after ant returned the error. In a `Tx` the server rolls it back, since no `COMMIT` follows (#686).
+
 **A nested read-only `Tx`.** A `Tx` inside another is a savepoint. On PostgreSQL `ant.ReadOnly()` holds there until the savepoint ends; MySQL, MariaDB, SQLite and SQL Server cannot make a transaction read-only once it has begun, so it returns `ant.ErrUnsupported`. `ant.Isolation` on a nested `Tx` is `ant.ErrNestedIsolation` everywhere.
 
 **A read-only `Tx`.** `ant.ReadOnly()` on a transaction of its own makes PostgreSQL, MySQL and MariaDB refuse a write in it, which `KindOf` reports as `KindUnavailable`. SQLite's driver begins it as any other transaction, so a write in it goes through. SQL Server's driver refuses to begin it.

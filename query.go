@@ -1216,6 +1216,10 @@ func (q *Query[T]) update(ctx context.Context, a []Assignment) (*qb.Update, *Que
 // them counts zero: don't read zero as "not found". A value given with Set is
 // checked against the field's rules first (see ModelBuilder.Validate), but the
 // model's Validate method needs an entity and does not run.
+//
+// On MySQL and MariaDB the rows can still change after ctx ended and Update
+// returned its error, because the server finishes the statement. In a Tx they do
+// not (#686).
 func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
 	stmt, n, err := q.update(ctx, a)
 	if err != nil {
@@ -1310,7 +1314,8 @@ func (q *Query[T]) delete(force bool) (qb.Statement, error) {
 // a DeletedAt field is soft-deleted. With Limit or Offset, it removes only the
 // rows the query selects. Tracked instances of those rows stay tracked, so prefer
 // Remove with SaveChanges for loaded entities. Table.Find no longer answers from
-// the instances tracked before it, and reads the row.
+// the instances tracked before it, and reads the row. On MySQL and MariaDB it can
+// still happen after ctx ended, as an Update can.
 func (q *Query[T]) Delete(ctx context.Context) (int64, error) {
 	n, err := q.deleteRows(ctx, false)
 	q.swept(n)
