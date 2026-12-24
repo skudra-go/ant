@@ -444,3 +444,146 @@ func TestDiagnoseSession(t *testing.T) {
 		require.Equal(t, []string{"repeated", "repeated"}, found.kinds())
 	})
 }
+
+// Cabinet's Label is filled by the database, which a write reads back.
+type Cabinet struct {
+	ID    int64
+	Name  string
+	Label string `ant:"default='new'"`
+	Books []Book
+}
+
+type Book struct {
+	ID        int64
+	CabinetID int64
+	Title     string
+}
+
+// Labelled counts its loads, and runs a read of its own in each.
+type Labelled struct {
+	ID   int64
+	Name string
+}
+
+func (Labelled) Configure(b *ant.ModelBuilder[Labelled]) { b.Table("cabinets") }
+
+// labelledReader is what the hook of Labelled reads with, taken from its context.
+type labelledReader struct{}
+
+func (l *Labelled) AfterLoad(ctx context.Context) error {
+	read, ok := ctx.Value(labelledReader{}).(func(context.Context) error)
+	if !ok {
+		return nil
+	}
+
+	return read(ctx)
+}
+
+var Cabinets = ant.Fields[Cabinet]()
+
+type CabinetDB struct {
+	ant.Context
+	Cabinets ant.Table[Cabinet]
+	Books    ant.Table[Book]
+	Labelled ant.Table[Labelled]
+}
+
+// The statements ant repeats itself are not N+1: the groups of one walk with what
+// they include, and the reads that follow a write. Those the application repeats
+// are, in the callback of a walk or a hook as anywhere (#639).
+func TestDiagnosticsOfAntsOwnReads(t *testing.T) {
+	const (
+		ddl = `CREATE TABLE cabinets (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, label VARCHAR(10) NOT NULL DEFAULT 'new');
+			CREATE TABLE books (id BIGSERIAL PRIMARY KEY, cabinet_id BIGINT NOT NULL, title TEXT NOT NULL)`
+		limit = 3
+	)
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+		db := fixture.OpenWith[CabinetDB](t, target, ddl)
+
+		for range 5 * limit {
+			cabinet := &Cabinet{Name: "a", Books: []Book{{Title: "one"}}}
+			require.NoError(t, db.Cabinets.Insert(ctx, cabinet))
+		}
+
+		for name, c := range map[string]struct {
+			run  func(db *CabinetDB) error
+			want []string
+		}{
+			"Chunk": {run: func(db *CabinetDB) error {
+				return db.Cabinets.OrderBy(&Cabinets.ID).Include(&Cabinets.Books).
+					Chunk(ctx, 1, func([]*Cabinet) error { return nil })
+			}},
+			"ChunkByKey": {run: func(db *CabinetDB) error {
+				return db.Cabinets.Query().Include(&Cabinets.Books).
+					ChunkByKey(ctx, 1, func([]*Cabinet) error { return nil })
+			}},
+			"Insert": {run: func(db *CabinetDB) error {
+				for range 2 * limit {
+					if err := db.Cabinets.Insert(ctx, &Cabinet{Name: "b"}); err != nil {
+						return err
+					}
+				}
+
+				return nil
+			}},
+			"SaveChanges": {run: func(db *CabinetDB) error {
+				session := ant.Session(db)
+
+				for range 2 * limit {
+					if err := ant.Add(ctx, session, &Cabinet{Name: "c"}); err != nil {
+						return err
+					}
+				}
+
+				return session.SaveChanges(ctx)
+			}},
+			"a read in the callback of a walk": {
+				run: func(db *CabinetDB) error {
+					return db.Cabinets.Query().ChunkByKey(ctx, 1, func(cabinets []*Cabinet) error {
+						_, err := db.Books.Where(ant.Eq(&Books.CabinetID, cabinets[0].ID)).All(ctx)
+
+						return err
+					})
+				},
+				want: []string{"repeated"},
+			},
+			"a walk in a loop": {
+				run: func(db *CabinetDB) error {
+					for range limit + 1 {
+						err := db.Cabinets.Query().ChunkByKey(ctx, 100, func([]*Cabinet) error { return nil })
+						if err != nil {
+							return err
+						}
+					}
+
+					return nil
+				},
+				want: []string{"repeated"},
+			},
+			"a read in a hook of a walk": {
+				run: func(db *CabinetDB) error {
+					ctx := context.WithValue(ctx, labelledReader{}, func(ctx context.Context) error {
+						_, err := db.Books.Query().Count(ctx)
+
+						return err
+					})
+
+					return db.Labelled.Query().ChunkByKey(ctx, 1, func([]*Labelled) error { return nil })
+				},
+				want: []string{"repeated"},
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				found := &alerts{}
+				watched := ant.Diagnose(db, ant.Diagnostics{RepeatLimit: limit, Alert: found.add})
+
+				require.NoError(t, c.run(watched))
+				require.ElementsMatch(t, c.want, found.kinds(), "%+v", found.got)
+			})
+		}
+	})
+}
+
+var Books = ant.Fields[Book]()
