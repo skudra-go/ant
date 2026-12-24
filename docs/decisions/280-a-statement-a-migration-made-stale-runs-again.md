@@ -25,4 +25,6 @@ pgx prepares each statement once per connection and keeps it. PostgreSQL refuses
 
 **Recognizing it.** Both codes stand for other errors too. Decision 45 rules out reading the error's text, which is also translated. PostgreSQL sends the name of the routine that raised an error as a field of its own, and `RevalidateCachedQuery` raises `0A000` for this only. pgjdbc and Rails check the same field. The names are PostgreSQL's internals: if a version renames one, the error comes back as it did before, and the feature test fails on that version.
 
+**Not covered:** a parameter keeps the type it was prepared with, so after `integer` becomes `bigint`, pgx refuses the first value over 2,147,483,647 on each connection before sending it. That error is the same as for a value that really does not fit, so ant does not run it again. Only a Go field wider than its declared column can hold such a value, and ant checks those against the declared width first.
+
 **Rejected:** turning off pgx's cache, which costs every statement a round trip or its parameters' types. Clearing a connection's whole cache after the first failure was rejected too: it would let a transaction get by with one retry, but needs pgx's own connection, which the core does not import.
