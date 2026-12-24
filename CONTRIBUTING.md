@@ -52,7 +52,7 @@ make fmt                       # lay out the code; lint fails on anything this w
 make lint                      # go vet, antvet, staticcheck and golangci-lint
 make vet                       # just the quick part of lint: go vet, antvet, antfmt -l -d (make layout alone prints what make fmt would change)
 make test                      # unit tests of every module; database tests skip
-make test-modules              # just the nested modules (tools/*, contrib/otel)
+make test-modules              # just the nested modules (tools/*, contrib/otel, anttest/containers)
 make tidy                      # go mod tidy in every module
 make deps                      # govulncheck, and a list of outdated dependencies
 
@@ -91,11 +91,11 @@ go test ./dialect -run '^$' -fuzz '^FuzzBind$' -fuzztime 2m
 
 ## Releases
 
-A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub release, unless the tag came from publishing one on GitHub, and asks the module proxy for the version. The nested modules are released with tags of their own, `contrib/otel/vX.Y.Z`, `tools/antvet/vX.Y.Z` and `tools/antfmt/vX.Y.Z`. A program that adds `contrib/otel` ignores its `replace` directive, so the ant it requires must be a release:
+A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub release, unless the tag came from publishing one on GitHub, and asks the module proxy for the version. The nested modules are released with tags of their own, `contrib/otel/vX.Y.Z`, `anttest/containers/vX.Y.Z`, `tools/antvet/vX.Y.Z` and `tools/antfmt/vX.Y.Z`. A program that adds `contrib/otel` or `anttest/containers` ignores its `replace` directive, so the ant it requires must be a release:
 
 1. Tag and push ant's `vX.Y.Z`.
-2. In a pull request, set the `github.com/skudra-go/ant` require of `contrib/otel/go.mod` to `vX.Y.Z` (the `replace` stays, for working in this repository), and run its tests.
-3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet` and `tools/antfmt` do not import ant, so they can be tagged at once. A `tools/antvet/vX.Y.Z` tag is also what users pin antvet's GitHub Action (`skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z`) and golangci-lint plugin to.
+2. In a pull request, set the `github.com/skudra-go/ant` require of `contrib/otel/go.mod` and `anttest/containers/go.mod` to `vX.Y.Z` (the `replace` stays, for working in this repository), and run its tests.
+3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` and `anttest/containers/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet` and `tools/antfmt` do not import ant, so they can be tagged at once. A `tools/antvet/vX.Y.Z` tag is also what users pin antvet's GitHub Action (`skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z`) and golangci-lint plugin to.
 4. In a pull request, run `go run ./tests/upgrade/write vX.Y.Z` and commit `tests/upgrade/testdata`: the migrations the release writes, which `tests/upgrade` checks that later changes leave clean. Never write them again to make that test pass.
 
 ## Conduct and security

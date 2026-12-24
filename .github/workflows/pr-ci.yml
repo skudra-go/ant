@@ -350,6 +350,14 @@ jobs:
           files: contrib/otel/coverage.txt
           flags: otel
           fail_ci_if_error: false
+      - name: Upload containers coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: anttest/containers/coverage.txt
+          flags: containers
+          fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6

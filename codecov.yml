@@ -49,3 +49,7 @@ flag_management:
       carryforward: true
       paths:
         - contrib/otel/
+    - name: containers
+      carryforward: true
+      paths:
+        - anttest/containers/

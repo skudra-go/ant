@@ -685,6 +685,11 @@ func TestSignup(t *testing.T) {
 }
 ```
 
+`anttest/containers`, a module of its own, starts that database in Docker for a
+package: `os.Exit(containers.Run(m, containers.Postgres("17"),
+containers.Migrate[AppDB](migrations.Files)))` in `TestMain`, and
+`anttest.Isolate(t, containers.Open[AppDB](t))` in a test.
+
 Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
 join of several one-to-many relations: load relations with `Include`, or pass
 `anttest.NoDiagnostics()` for a test that reads row by row on purpose. Each

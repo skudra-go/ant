@@ -8,6 +8,7 @@ updates:
       - /tools/antfmt
       - /tools/compare
       - /contrib/otel
+      - /anttest/containers
     schedule:
       interval: weekly
     commit-message:

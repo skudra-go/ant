@@ -88,7 +88,7 @@ The root also holds the in-package tests, which must stay there (see [Tests](#te
 | `qb`, `dialect`, `dialect/<name>` | the SQL AST; rendering, quoting, placeholders and per-database syntax |
 | `schema`, `migrate` | DDL model and diff; the parts each dialect implements (`schema.Dialect`) and their kit (`schema/schematest`); the migration engine and CLI |
 | `anttest`, `secure`, `ids`, `validate`, `metrics` | test helpers for users; encrypted values; ID generators; validation rules; metrics |
-| `contrib/otel`, `tools/antvet`, `tools/antfmt`, `tools/compare` | nested modules: OpenTelemetry tracing and metrics, the analyzer, the formatter, benchmarks against other ORMs |
+| `contrib/otel`, `anttest/containers`, `tools/antvet`, `tools/antfmt`, `tools/compare` | nested modules: OpenTelemetry tracing and metrics, a database in Docker for users' tests, the analyzer, the formatter, benchmarks against other ORMs |
 | `tools/antvet/analyzer`, `tools/antvet/cmd/antvet`, `tools/antvet/plugin`, `tools/antvet/action.yml` | antvet's analyzer; its `go vet` tool; its golangci-lint module plugin, with the sample module CI lints in `plugin/testdata`; the GitHub Action that runs it on a pull request |
 | `skills/ant/SKILL.md`, `.claude-plugin` | the skill that teaches coding agents ant's API, and its plugin manifest |
 | `docs/` | `decisions/` (why ant works as it does), `ROADMAP.md`, `databases.md`, `api.txt` (the exported API record). User docs live in ant-docs |

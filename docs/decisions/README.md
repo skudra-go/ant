@@ -396,6 +396,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [26](026-feature-examples-run-on-postgresql-only.md) | Feature examples run on PostgreSQL only | active | `features` `postgres` `fixture` `schema-per-test` `parallel` |
 | [86](086-combinations-are-tested-against-an-oracle.md) | Combinations are tested against an oracle | active | `matrix` `oracle` `three-valued-logic` `conformance` `sql-snapshots` `known-failures` |
 | [188](188-load-keeps-generated-keys-ahead.md) | Load keeps generated keys ahead of the rows it writes | active | `anttest` `Load` `fixtures` `sequence` `identity` `IDENTITY_INSERT` |
+| [278](278-test-containers-are-a-module-of-their-own.md) | Test containers are a module of their own | active | `anttest` `containers` `testcontainers` `Docker` `TestMain` `Migrate` `Isolate` `short` `dependencies` |
 
 #### Tooling
 
@@ -441,6 +442,10 @@ Before changing a file, read the decisions about it.
 | `Makefile` | [77](077-layout-is-enforced-by-tools.md) [83](083-antvet-judges-only-what-it-can-see.md) [191](191-ci-runs-vet-before-the-rest.md) |
 | `ant.go` | [12](012-additions-to-the-dialect-contract.md) [21](021-configuration-runs-when-a-context-opens.md) [29](029-sessions.md) [40](040-soft-deletes-are-a-filter.md) [61](061-sessions-take-options.md) [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [125](125-open-refuses-a-model-it-would-misread.md) [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [176](176-ants-structs-have-camelcase-json-keys.md) [216](216-unix-milliseconds.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) |
 | `anttest/anttest.go` | [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) |
+| `anttest/containers/containers.go` | [278](278-test-containers-are-a-module-of-their-own.md) |
+| `anttest/containers/containers_internal_test.go` | [278](278-test-containers-are-a-module-of-their-own.md) |
+| `anttest/containers/containers_test.go` | [278](278-test-containers-are-a-module-of-their-own.md) |
+| `anttest/containers/databases.go` | [278](278-test-containers-are-a-module-of-their-own.md) |
 | `contrib/otel` | [46](046-interceptors.md) [71](071-dependencies-stay-out-of-the-root-package.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
 | `contrib/otel/attributes_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `contrib/otel/error_redact_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
@@ -899,7 +904,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `AlterColumn`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [199](199-sql-server-defaults-dependents-and-identity.md)
 - `analyzer`: [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `ant:no-transaction`: [56](056-failure.md) [245](245-changes-that-refuse-a-transaction-get-their-own-file.md)
-- `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md)
+- `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) [278](278-test-containers-are-a-module-of-their-own.md)
 - `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `api`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
@@ -948,6 +953,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Delete`: [23](023-guarding-bulk-writes.md) [38](038-bulk-writes.md) [166](166-find-reads-the-row-after-a-bulk-delete.md)
 - `DeleteByID`: [40](040-soft-deletes-are-a-filter.md) [224](224-not-found-names-the-model-and-key.md)
 - `DeletedAt`: [40](040-soft-deletes-are-a-filter.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [151](151-deletedat-is-a-time-or-null-in-json.md) [229](229-upsert-and-merge-keep-soft-deletes-and-kinds.md)
+- `dependencies`: [71](071-dependencies-stay-out-of-the-root-package.md) [278](278-test-containers-are-a-module-of-their-own.md)
 - `derived-table`: [36](036-derived-tables-keep-the-models-name.md) [81](081-a-set-operations-members-keep-their-own-paging.md) [85](085-mysql-reads-the-table-it-writes-through-a-derived-table.md) [203](203-wide-joins-filter-a-derived-table.md)
 - `Diagnose`: [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md)
 - `Diagnostics`: [212](212-n-plus-one-warns-by-default-and-counts-reads.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md)
@@ -1034,7 +1040,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `Interceptor`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md)
 - `interval`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
 - `InTx`: [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
-- `Isolate`: [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md)
+- `Isolate`: [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) [278](278-test-containers-are-a-module-of-their-own.md)
 - `IsUniqueViolation`: [45](045-errors-are-classified-not-wrapped.md) [210](210-a-violation-names-its-constraint.md)
 - `join-on`: [39](039-global-filters-are-lazy.md) [203](203-wide-joins-filter-a-derived-table.md)
 - `join-table`: [44](044-many-to-many.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)

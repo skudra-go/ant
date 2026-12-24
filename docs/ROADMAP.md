@@ -580,6 +580,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Factory build and create
 - [x] Factory callbacks
 - [x] Transactional test isolation: `anttest.Isolate(t, db)`
+- [x] A database in Docker for a package's tests: module `anttest/containers`
 - [x] N+1 reads and cartesian joins fail a test: `anttest.Isolate`, through `ant.Diagnose`
 - [x] Testing guide: [testing](https://skudra.net/testing)
 - [ ] Reverse engineering structs from a database: `migrate scaffold`

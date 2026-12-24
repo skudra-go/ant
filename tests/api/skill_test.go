@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,7 +58,9 @@ func TestSkillNamesExist(t *testing.T) {
 	names := map[string]map[string]bool{}
 	methods := map[string]bool{}
 
-	for _, pkg := range packages {
+	// The skill also names the test containers, a module of their own, which
+	// api.txt leaves out.
+	for _, pkg := range append(slices.Clone(packages), "anttest/containers") {
 		short := filepath.Base(pkg)
 
 		if pkg == "." {
