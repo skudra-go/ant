@@ -174,8 +174,9 @@ type tableBinder interface {
 }
 
 // Open connects to a database and returns a populated context. DB must be a
-// struct that embeds Context. The application imports the database driver. The
-// context does not track changes, so it is safe to share; a Session is a unit
+// struct that embeds Context. Its tables are its own fields or those of structs it
+// embeds or holds, which can't be pointers. The application imports the database
+// driver. The context does not track changes, so it is safe to share; a Session is a unit
 // of work that does, and WithTracking(true) makes this one track.
 func Open[DB any](
 	ctx context.Context,
@@ -183,8 +184,8 @@ func Open[DB any](
 	dsn string,
 	options ...Option,
 ) (*DB, error) {
-	if _, ok := any(new(DB)).(Handle); !ok {
-		return nil, noContext[DB]()
+	if err := checkContext[DB](); err != nil {
+		return nil, err
 	}
 
 	if checker, ok := d.(dialect.DSNChecker); ok {
@@ -217,8 +218,8 @@ func Open[DB any](
 // Wrap returns a context on an existing pool. The pool stays yours, but Close
 // closes it, as with Open.
 func Wrap[DB any](d dialect.Dialect, pool *sql.DB, options ...Option) (*DB, error) {
-	if _, ok := any(new(DB)).(Handle); !ok {
-		return nil, noContext[DB]()
+	if err := checkContext[DB](); err != nil {
+		return nil, err
 	}
 
 	return wrap[DB](pool, exec.DB(pool), d, options)

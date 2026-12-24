@@ -1,6 +1,8 @@
 package model_definition
 
 import (
+	"database/sql"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -113,4 +115,195 @@ func TestUnexportedTablesAreRefused(t *testing.T) {
 		_ = HiddenFieldDB{}.custs
 		_ = HiddenGroupDB{}.sales
 	)
+}
+
+// ant makes a new context struct for each session and transaction, and fills no
+// pointer in it. Tables behind one panicked at first use, and the schema left them
+// out, so the next migration dropped them (#692).
+type (
+	EmbeddedPointerDB struct {
+		ant.Context
+		*BillingTables
+	}
+
+	NamedPointerDB struct {
+		ant.Context
+		Sales *SalesTables
+	}
+
+	UnexportedPointerDB struct {
+		ant.Context
+		sales *SalesTables
+	}
+
+	ShopTables struct {
+		Sales *SalesTables
+	}
+
+	PointerInGroupDB struct {
+		ant.Context
+		Shop ShopTables
+	}
+
+	PointerChain struct {
+		*BillingTables
+	}
+
+	PointerChainDB struct {
+		ant.Context
+		All *PointerChain
+	}
+
+	GroupInPointer struct {
+		Billing BillingTables
+	}
+
+	GroupInPointerDB struct {
+		ant.Context
+		All *GroupInPointer
+	}
+)
+
+func TestTablesBehindAPointerAreRefused(t *testing.T) {
+	_ = UnexportedPointerDB{}.sales
+
+	for _, c := range []struct {
+		name  string
+		check func(*testing.T) []error
+		want  []string
+	}{
+		{"embedded", refusals[EmbeddedPointerDB], []string{"BillingTables.Bills", "declare it as model_definition.BillingTables"}},
+		{"named", refusals[NamedPointerDB], []string{"Sales.Custs", "declare it as model_definition.SalesTables"}},
+		{"unexported", refusals[UnexportedPointerDB], []string{"sales.Custs"}},
+		{"in a group", refusals[PointerInGroupDB], []string{"Shop.Sales.Custs"}},
+		{"in a struct that embeds a pointer", refusals[PointerChainDB], []string{"All.BillingTables.Bills"}},
+		{"in a group behind a pointer", refusals[GroupInPointerDB], []string{"All.Billing.Bills"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, err := range c.check(t) {
+				require.ErrorIs(t, err, ant.ErrBadSchema)
+
+				for _, want := range c.want {
+					require.ErrorContains(t, err, want)
+				}
+			}
+		})
+	}
+}
+
+type (
+	PointerContextDB struct {
+		*ant.Context
+		Custs ant.Table[Cust]
+	}
+
+	BaseDB struct {
+		ant.Context
+	}
+
+	PointerBaseDB struct {
+		*BaseDB
+		Custs ant.Table[Cust]
+	}
+
+	pointerContext struct {
+		*ant.Context
+	}
+
+	DeepPointerDB struct {
+		pointerContext
+		Custs ant.Table[Cust]
+	}
+
+	InterfaceDB struct {
+		ant.Handle
+		Custs ant.Table[Cust]
+	}
+)
+
+func TestAContextBehindAPointerIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		check func(*testing.T) []error
+		want  string
+	}{
+		{
+			"the context",
+			refusals[PointerContextDB],
+			"model_definition.PointerContextDB embeds *ant.Context, a pointer that nothing fills: embed ant.Context",
+		},
+		{
+			"a struct that embeds it",
+			refusals[PointerBaseDB],
+			"model_definition.PointerBaseDB embeds *model_definition.BaseDB, a pointer that nothing fills: " +
+				"embed model_definition.BaseDB",
+		},
+		{
+			"in an embedded struct",
+			refusals[DeepPointerDB],
+			"model_definition.pointerContext embeds *ant.Context",
+		},
+		{
+			"an interface",
+			refusals[InterfaceDB],
+			"model_definition.InterfaceDB embeds ant.Handle, an interface that nothing fills: embed ant.Context",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, err := range c.check(t) {
+				require.ErrorIs(t, err, ant.ErrNoContext)
+				require.ErrorContains(t, err, c.want)
+			}
+		})
+	}
+}
+
+// refusals returns what each way in says to a context struct.
+func refusals[DB any](t *testing.T) []error {
+	t.Helper()
+
+	_, opened := ant.Open[DB](t.Context(), postgres.Dialect, "")
+	_, wrapped := ant.Wrap[DB](postgres.Dialect, nil)
+	_, schema := ant.SchemaOf[DB](postgres.Dialect)
+
+	return []error{opened, wrapped, schema}
+}
+
+// ReportsDB is a context of its own, opened on another database.
+type ReportsDB struct {
+	ant.Context
+	Bills ant.Table[Bill]
+}
+
+// Cache holds a table it was given, which is no group of the context's.
+type Cache struct {
+	custs *ant.Table[Cust]
+	next  *Cache
+}
+
+// OwnPointersDB has pointers that are the application's business.
+type OwnPointersDB struct {
+	ant.Context
+	*ReportsDB
+
+	Custs   ant.Table[Cust]
+	Log     *slog.Logger
+	Pool    *sql.DB
+	Replica *ReportsDB
+	Parent  *OwnPointersDB
+	Cache   *Cache
+}
+
+func TestPointersWithNoTablesOfTheContextAreAllowed(t *testing.T) {
+	cache := Cache{}
+	_, _ = cache.custs, cache.next
+
+	s, err := ant.SchemaOf[OwnPointersDB](postgres.Dialect)
+	require.NoError(t, err)
+	require.Len(t, s.Tables, 1)
+	require.Equal(t, "custs", s.Tables[0].Name)
+
+	db, err := ant.Wrap[OwnPointersDB](postgres.Dialect, nil)
+	require.NoError(t, err)
+	require.NotNil(t, ant.Session(db))
 }

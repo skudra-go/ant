@@ -304,7 +304,7 @@ func noKey(model *meta.Model) error {
 func noContext[DB any]() error {
 	t := reflect.TypeFor[DB]()
 	if t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct &&
-		t.Implements(reflect.TypeFor[Handle]()) {
+		t.Implements(handleType) {
 		return fmt.Errorf(
 			"%w: %s is a pointer: give the struct type, as Open[%s], which returns a %s",
 			ErrNoContext,

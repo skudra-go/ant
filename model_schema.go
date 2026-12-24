@@ -35,8 +35,8 @@ func (t *Table[T]) tableModel() *meta.Model { return configure[T]() }
 // and a program that needs their schema before it opens a context, such as the
 // migrate commands, passes them here.
 func SchemaOf[DB any](d dialect.Dialect, options ...Option) (*schema.Schema, error) {
-	if _, ok := any(new(DB)).(Handle); !ok {
-		return nil, noContext[DB]()
+	if err := checkContext[DB](); err != nil {
+		return nil, err
 	}
 
 	ddl, err := MigrationsOf(d, options...)
@@ -213,6 +213,7 @@ func plainValues(m *meta.Model, d dialect.Dialect) error {
 var (
 	tableType   = reflect.TypeFor[tableBinder]()
 	contextType = reflect.TypeFor[Context]()
+	handleType  = reflect.TypeFor[Handle]()
 )
 
 // eachTable calls visit with a pointer to each Table field of the context struct
@@ -258,6 +259,156 @@ func walkTables(v reflect.Value, path string, reachable bool, visit func(any) er
 	}
 
 	return nil
+}
+
+// checkContext reports what keeps ant from using DB as a context: a type that
+// does not embed Context, and a Context or a group of tables behind a pointer.
+// ant makes a new DB for each session and transaction, in which nothing fills
+// such a pointer. Using it panicked, and SchemaOf left its tables out, so the next
+// migration dropped them (#692).
+func checkContext[DB any]() error {
+	if _, ok := any(new(DB)).(Handle); !ok {
+		return noContext[DB]()
+	}
+
+	t := reflect.TypeFor[DB]()
+
+	if err := contextBehind(t); err != nil {
+		return err
+	}
+
+	return tablesBehind(t, "")
+}
+
+// contextBehind reports a t whose Context sits behind an embedded pointer or
+// interface. It looks where Go does, one level of embedding after the other, since
+// the Context closest to t is the one t uses.
+func contextBehind(t reflect.Type) error {
+	type part struct {
+		t    reflect.Type
+		past error
+	}
+
+	seen := map[reflect.Type]bool{}
+
+	for level := []part{{t: t}}; len(level) > 0; {
+		var next []part
+
+		for _, p := range level {
+			if seen[p.t] {
+				continue
+			}
+
+			seen[p.t] = true
+
+			for f := range p.t.Fields() {
+				if !f.Anonymous {
+					continue
+				}
+
+				in := part{f.Type, p.past}
+
+				switch f.Type.Kind() {
+				case reflect.Pointer:
+					in.t = f.Type.Elem()
+
+					if in.past == nil {
+						in.past = fmt.Errorf(
+							"%w: %s embeds %s, a pointer that nothing fills: embed %s",
+							ErrNoContext,
+							p.t,
+							f.Type,
+							in.t,
+						)
+					}
+				case reflect.Interface:
+					if f.Type.Implements(handleType) {
+						return cmp.Or(in.past, fmt.Errorf(
+							"%w: %s embeds %s, an interface that nothing fills: embed ant.Context",
+							ErrNoContext,
+							p.t,
+							f.Type,
+						))
+					}
+				}
+
+				switch {
+				case in.t == contextType:
+					return in.past
+				case in.t.Kind() == reflect.Struct:
+					next = append(next, in)
+				}
+			}
+		}
+
+		level = next
+	}
+
+	return nil
+}
+
+// tablesBehind reports a field of t, or of the structs it holds, that points to a
+// struct with tables in it. A pointer to another context is left alone: its tables
+// are bound where that one was opened.
+func tablesBehind(t reflect.Type, path string) error {
+	for f := range t.Fields() {
+		name := path + f.Name
+
+		switch {
+		case f.Type == contextType,
+			f.Type.Implements(tableType), // refused by walkTables
+			reflect.PointerTo(f.Type).Implements(tableType):
+		case f.Type.Kind() == reflect.Struct:
+			if err := tablesBehind(f.Type, name+"."); err != nil {
+				return err
+			}
+		case f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct:
+			if table := tableIn(f.Type.Elem(), map[reflect.Type]bool{}); table != "" {
+				return fmt.Errorf(
+					"%w: %s is a pointer, %s, so ant does not bind the table %s.%s: declare it as %s",
+					ErrBadSchema,
+					name,
+					f.Type,
+					name,
+					table,
+					f.Type.Elem(),
+				)
+			}
+		}
+	}
+
+	return nil
+}
+
+// tableIn returns the path of the first Table in t, in the structs it holds, or in
+// those it embeds by pointer, and "" for a t with none or with a Context.
+func tableIn(t reflect.Type, seen map[reflect.Type]bool) string {
+	if seen[t] || reflect.PointerTo(t).Implements(handleType) {
+		return ""
+	}
+
+	seen[t] = true
+
+	for f := range t.Fields() {
+		if reflect.PointerTo(f.Type).Implements(tableType) {
+			return f.Name
+		}
+
+		in := f.Type
+		if f.Anonymous && in.Kind() == reflect.Pointer {
+			in = in.Elem()
+		}
+
+		if in.Kind() != reflect.Struct {
+			continue
+		}
+
+		if table := tableIn(in, seen); table != "" {
+			return f.Name + "." + table
+		}
+	}
+
+	return ""
 }
 
 // sameTable refuses two models that reach one table by convention alone, as two

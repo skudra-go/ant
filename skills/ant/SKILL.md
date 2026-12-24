@@ -45,7 +45,8 @@ type Post struct {
 
 // The database: embeds ant.Context and holds one ant.Table per model. Tables
 // can also sit in an embedded or named struct field that groups a domain's
-// tables; a Table field must be exported.
+// tables. A Table field must be exported, and neither a Table, a group nor
+// ant.Context can be a pointer.
 type AppDB struct {
 	ant.Context
 	Users ant.Table[User]
