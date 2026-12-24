@@ -496,12 +496,19 @@ func (r *renderer) jsonLength(e qb.JSONLength) {
 }
 
 // mssqlOpens writes whether the value at a path is an object, with open {, or
-// an array, with open [. JSON_QUERY gives the text of either, and NULL for a
-// scalar or nothing.
+// an array, with open [.
 func (r *renderer) mssqlOpens(doc qb.Expr, keys []string, open string) {
-	r.write("LEFT(LTRIM(")
-	r.jsonCall("JSON_QUERY", doc, keys, "")
-	r.write("), 1) = '" + open + "'")
+	r.mssqlFirst(func() { r.jsonCall("JSON_QUERY", doc, keys, "") }, open)
+}
+
+// mssqlFirst writes whether the text of what query writes, a JSON_QUERY, starts
+// with open. JSON_QUERY gives the text of an object or an array, and NULL for a
+// scalar or nothing. On a json column, of SQL Server 2025, it gives json, which
+// LTRIM takes no argument of, so it is cast to text first (#680).
+func (r *renderer) mssqlFirst(query func(), open string) {
+	r.write("LEFT(LTRIM(CAST(")
+	query()
+	r.write(" AS nvarchar(max))), 1) = '" + open + "'")
 }
 
 // jsonHasKey writes whether the object at a path has a key, whatever its value.
@@ -659,9 +666,7 @@ func (s *jsonSpelled) is(p jsonPlace, open string) {
 		return
 	}
 
-	s.r.write("LEFT(LTRIM(")
-	s.call("JSON_QUERY", p)
-	s.r.write("), 1) = '" + open + "'")
+	s.r.mssqlFirst(func() { s.call("JSON_QUERY", p) }, open)
 }
 
 // contains writes whether the value at p contains want. top says p is the

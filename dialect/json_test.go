@@ -178,7 +178,7 @@ func TestRenderJSONContains(t *testing.T) {
 		"postgres":  `(("users"."meta" -> 'tags') @> CAST($1 AS jsonb))`,
 		"mysql":     "JSON_CONTAINS(`users`.`meta`, ?, '$.\"tags\"') = 1",
 		"sqlite":    `(json_type("users"."meta", '$."tags"') = 'array' AND EXISTS (SELECT 1 FROM json_each("users"."meta", '$."tags"') AS ant_json1 WHERE (json_type("users"."meta", ant_json1.fullkey) = 'text' AND json_extract("users"."meta", ant_json1.fullkey) = ?)))`,
-		"sqlserver": `(LEFT(LTRIM(JSON_QUERY(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$."tags"')), 1) = '[' AND EXISTS (SELECT 1 FROM OPENJSON(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$."tags"') AS ant_json1 WHERE (ant_json1.[type] = 1 AND ant_json1.[value] = @p1)))`,
+		"sqlserver": `(LEFT(LTRIM(CAST(JSON_QUERY(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$."tags"') AS nvarchar(max))), 1) = '[' AND EXISTS (SELECT 1 FROM OPENJSON(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$."tags"') AS ant_json1 WHERE (ant_json1.[type] = 1 AND ant_json1.[value] = @p1)))`,
 	}
 
 	for name, sql := range want {
@@ -189,6 +189,31 @@ func TestRenderJSONContains(t *testing.T) {
 			require.IsType(t, qb.Secret{}, args[0])
 		})
 	}
+}
+
+// On SQL Server JSONHasKey, which JSONHas renders as, and JSONLength tell an
+// object from an array by the text of JSON_QUERY, cast so that a json column's
+// works too (#680).
+func TestRenderJSONHasKeyAndLengthOnSQLServer(t *testing.T) {
+	doc := qb.Column{Table: &qb.TableRef{Name: "users"}, Name: "meta"}
+
+	got, _ := jsonWhere(t, sqlserver.Dialect, qb.JSONHasKey{Doc: doc, Key: "nick"})
+	require.Equal(
+		t,
+		`(LEFT(LTRIM(CAST(JSON_QUERY(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$') AS nvarchar(max))), 1) = '{' AND EXISTS (SELECT 1 FROM OPENJSON(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$') AS ant_json WHERE ant_json.[key] = N'nick'))`,
+		got,
+	)
+
+	got, _ = jsonWhere(t, sqlserver.Dialect, qb.Compare{
+		Left:  qb.JSONLength{Doc: doc, Path: []string{"tags"}},
+		Op:    qb.OpEq,
+		Right: qb.Param{Value: 2},
+	})
+	require.Equal(
+		t,
+		`CASE WHEN LEFT(LTRIM(CAST(JSON_QUERY(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$."tags"') AS nvarchar(max))), 1) = '[' THEN (SELECT COUNT(*) FROM OPENJSON(CASE WHEN DATALENGTH([users].[meta]) > 8 OR ISJSON([users].[meta]) = 1 THEN [users].[meta] END, N'$."tags"')) END = @p1`,
+		got,
+	)
 }
 
 // A place inside an array is reached on SQL Server by a path made of OPENJSON's

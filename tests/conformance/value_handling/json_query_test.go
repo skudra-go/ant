@@ -3,6 +3,7 @@ package value_handling
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"log/slog"
 	"testing"
 	"time"
@@ -947,6 +948,56 @@ func TestJSONNullDocument(t *testing.T) {
 
 				require.Equal(t, tc.want, ids)
 			})
+		}
+	})
+}
+
+// SQL Server 2025's json type, on a column made by hand or with Type("json"),
+// reads the same as the nvarchar(max) ant makes: JSON_QUERY gives json there,
+// which LTRIM does not take (#680).
+func TestJSONConditionsOnSQLServerJSONType(t *testing.T) {
+	testdb.ForOnly(t, []string{"sqlserver"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		var typeID sql.NullInt64
+
+		require.NoError(t, target.DB.QueryRowContext(ctx, "SELECT TYPE_ID(N'json')").Scan(&typeID))
+
+		if !typeID.Valid {
+			t.Skip("this server has no json type, which SQL Server has from 2025")
+		}
+
+		_, err := target.DB.ExecContext(
+			ctx,
+			"CREATE TABLE json_members (id bigint IDENTITY PRIMARY KEY, meta json NOT NULL)",
+		)
+		require.NoError(t, err)
+
+		db, _, _ := openMembers(t, target)
+
+		for name, c := range map[string]struct {
+			cond  ant.Cond
+			match []int64
+		}{
+			"JSONHas":    {ant.JSONHas(&Members.Meta.V.Address.Zip), []int64{1}},
+			"JSONHasKey": {ant.JSONHasKey(&Members.Meta, "nick"), []int64{1, 2}},
+			"JSONLength": {ant.JSONLength(&Members.Meta.V.Tags).Eq(2), []int64{1}},
+			"contains elements": {
+				ant.JSONContains(&Members.Meta.V.Tags, []string{"go"}),
+				[]int64{1},
+			},
+			"contains a scalar": {ant.JSONContains(&Members.Meta.V.Tags, "rust"), []int64{2}},
+			"contains an object": {
+				ant.JSONContains(
+					&Members.Meta,
+					map[string]any{"address": map[string]any{"city": "Tallinn"}},
+				),
+				[]int64{2},
+			},
+		} {
+			got, err := ant.Pluck(ctx, db.Members.Where(c.cond).OrderBy(&Members.ID), &Members.ID)
+			require.NoError(t, err, name)
+			require.Equal(t, c.match, got, name)
 		}
 	})
 }
