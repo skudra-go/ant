@@ -411,6 +411,7 @@ var unjudged = map[string]bool{
 	"MarkModified": true, // entity *T
 	"Remove":       true, // entity *T
 	"TrackGraph":   true, // root entity *T
+	"Validate":     true, // entity *E
 	"Begin":        true, // DB handle *DB
 	"DryRun":       true, // DB handle *DB
 	"Diagnose":     true, // DB handle *DB
