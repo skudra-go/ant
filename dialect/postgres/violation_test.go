@@ -32,3 +32,30 @@ func TestViolation(t *testing.T) {
 		t.Error("a plain error is no violation")
 	}
 }
+
+// A stale statement is told apart by the routine that raised the error, since both
+// codes stand for other errors too (#693).
+func TestStale(t *testing.T) {
+	for _, c := range []struct {
+		code, routine string
+		want          bool
+	}{
+		{"0A000", "RevalidateCachedQuery", true},
+		{"XX000", "getTypeInputInfo", true},
+		{"XX000", "getTypeBinaryInputInfo", true},
+		{"0A000", "transformWithClause", false},
+		{"XX000", "relation_open", false},
+		{"42P01", "RevalidateCachedQuery", false},
+		{"0A000", "", false},
+	} {
+		err := fmt.Errorf("select: %w", &pgconn.PgError{Code: c.code, Routine: c.routine})
+
+		if got := stale(err); got != c.want {
+			t.Errorf("%s from %q: got %v", c.code, c.routine, got)
+		}
+	}
+
+	if stale(nil) || stale(errors.New("cached plan must not change result type")) {
+		t.Error("an error that is not PostgreSQL's is not stale")
+	}
+}

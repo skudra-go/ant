@@ -88,9 +88,9 @@ func WithLooseScan() Option { return func(s *settings) { s.strict = false } }
 // from an error whether this is on or not.
 func WithDetailedErrors() Option { return func(s *settings) { s.detailed = true } }
 
-// Retry says how to run a transaction again after a deadlock or serialization
-// failure, which a database reports when two transactions collide and only one
-// can win.
+// Retry says how to run a transaction again after an error IsRetryable accepts:
+// mostly a deadlock or serialization failure, which a database reports when two
+// transactions collide and only one can win.
 type Retry struct {
 	// Attempts is the number of runs in all.
 	Attempts int

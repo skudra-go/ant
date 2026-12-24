@@ -52,11 +52,13 @@ func IsNotNullViolation(err error) bool { return SQLState(err) == "23502" }
 func IsCheckViolation(err error) bool { return SQLState(err) == "23514" }
 
 // IsRetryable reports whether a transaction failed from a deadlock or a
-// serialization conflict, and would likely work if run again.
+// serialization conflict, and would likely work if run again. On PostgreSQL so does
+// one with a statement that a connection prepared before a migration changed a
+// column's type.
 func IsRetryable(err error) bool {
 	state := SQLState(err)
 
-	return state == "40001" || state == "40P01"
+	return state == "40001" || state == "40P01" || exec.Stale(err)
 }
 
 // ErrorKind says what an app can do with an error, apart from a framework. A
@@ -77,8 +79,9 @@ const (
 	KindInvalid
 	// KindConflict is a row changed under the caller, or a unique constraint.
 	KindConflict
-	// KindRetry is a deadlock, a serialization failure, or a lock timeout, which
-	// would likely work if run again. Nothing was committed.
+	// KindRetry is a deadlock, a serialization failure, a lock timeout, or a
+	// statement prepared before a migration changed a column's type, which would
+	// likely work if run again. Nothing was committed.
 	KindRetry
 	// KindUnavailable is the database and not the request: the server's own
 	// deadline, SQLSTATE classes 08/53/57 (connection, resources, operator
@@ -139,6 +142,10 @@ func KindOf(err error) ErrorKind {
 
 	if errors.Is(err, context.DeadlineExceeded) {
 		return KindUnavailable
+	}
+
+	if exec.Stale(err) {
+		return KindRetry
 	}
 
 	if state := SQLState(err); state != "" {

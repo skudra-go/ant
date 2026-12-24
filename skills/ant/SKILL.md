@@ -457,6 +457,10 @@ default: // ant.KindInternal: log it as a server bug, 500
 On MySQL and MariaDB, a lock wait timeout (1205) gives `ant.KindRetry`.
 `ant.IsRetryable` stays false, so `ant.Attempts` leaves the retry to the caller.
 
+On PostgreSQL, a migration that changes a column's type makes each open connection
+refuse its prepared statements once. ant runs a statement outside a transaction
+again by itself. In a transaction the error is retryable: give it `ant.Attempts(n)`.
+
 Also on MySQL and MariaDB, a write of one statement can still commit after its
 context ended and ant returned the error, because the server finishes it. Run a
 write that must not happen twice in `db.Tx`, where it is rolled back.

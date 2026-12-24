@@ -267,6 +267,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [69](069-errors-carry-their-sql.md) | Errors carry their SQL | active | `FailedSQL` `WithDetailedErrors` `exec.Error` `error-message` `placeholders` |
 | [180](180-one-kind-tells-a-handler-what-an-error-is.md) | One kind tells a handler what an error is | amended by [209](209-mysql-data-errors-and-lock-wait-timeouts.md) | `KindOf` `ErrorKind` `KindNotFound` `KindInvalid` `KindConflict` `KindRetry` `KindUnavailable` `KindCanceled` `handler` `http` `status` |
 | [209](209-mysql-data-errors-and-lock-wait-timeouts.md) | MySQL data errors and lock wait timeouts | active | `KindOf` `SQLState` `mysql` `mariadb` `IsRetryable` |
+| [280](280-a-statement-a-migration-made-stale-runs-again.md) | A statement a migration made stale runs again | active | `KindOf` `IsRetryable` `Attempts` `WithRetry` `SQLState` `postgres` `pgx` `prepared-statements` `migrations` |
 
 #### Databases and dialects
 
@@ -495,8 +496,8 @@ Before changing a file, read the decisions about it.
 | `dialect/postgres/postgres.go` | [43](043-database-specific-helpers.md) [49](049-postgresql-first.md) [190](190-arithmetic-on-integers-stays-integer.md) |
 | `dialect/postgres/session.go` | [56](056-failure.md) [174](174-drift-checks-the-views-that-view-models-read.md) [184](184-the-migrate-commands-name-their-database.md) |
 | `dialect/postgres/split_test.go` | [57](057-drift-compares-what-the-server-stored.md) |
-| `dialect/postgres/violation.go` | [210](210-a-violation-names-its-constraint.md) |
-| `dialect/postgres/violation_test.go` | [210](210-a-violation-names-its-constraint.md) |
+| `dialect/postgres/violation.go` | [210](210-a-violation-names-its-constraint.md) [280](280-a-statement-a-migration-made-stale-runs-again.md) |
+| `dialect/postgres/violation_test.go` | [210](210-a-violation-names-its-constraint.md) [280](280-a-statement-a-migration-made-stale-runs-again.md) |
 | `dialect/render.go` | [36](036-derived-tables-keep-the-models-name.md) [38](038-bulk-writes.md) [39](039-global-filters-are-lazy.md) [44](044-many-to-many.md) [49](049-postgresql-first.md) [74](074-dialects-state-their-differences.md) [81](081-a-set-operations-members-keep-their-own-paging.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [85](085-mysql-reads-the-table-it-writes-through-a-derived-table.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [91](091-an-upsert-checks-a-copys-version-on-mysql-and-mariadb.md) [95](095-in-means-eq-and-other-value-rules.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [124](124-a-conflict-target-repeats-a-partial-indexs-predicate.md) [165](165-sql-server-orders-only-where-it-counts.md) [170](170-insertfrom-takes-a-conflict-clause.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md) [190](190-arithmetic-on-integers-stays-integer.md) [200](200-an-enum-is-cast-only-where-it-is-a-type.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) [211](211-literal-matches-escape-with-their-own-character.md) [217](217-a-probe-reaches-inside-a-json-column.md) [218](218-json-conditions-work-on-every-database.md) [235](235-sqlite-stores-what-its-own-functions-read.md) [243](243-a-filter-may-read-through-relations.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md) [259](259-firstorcreate-shares-the-lock-innodb-already-took.md) [260](260-mysql-stores-the-zero-time-as-the-first-of-january-of-year-one.md) [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [265](265-changed-rows-of-one-model-share-an-update.md) [266](266-writes-by-shape-and-comparisons-in-one-allocation.md) [268](268-date-predicates-use-a-clock-with-matching-precision.md) [272](272-relations-filter-the-join-model.md) [279](279-a-table-named-like-a-type-is-read-for-its-columns-types.md) |
 | `dialect/render_test.go` | [49](049-postgresql-first.md) [74](074-dialects-state-their-differences.md) [272](272-relations-filter-the-join-model.md) |
 | `dialect/rows_test.go` | [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [265](265-changed-rows-of-one-model-share-an-update.md) [279](279-a-table-named-like-a-type-is-read-for-its-columns-types.md) |
@@ -525,7 +526,7 @@ Before changing a file, read the decisions about it.
 | `docs/DECISIONS.md` | [8](008-step-1-file-count.md) |
 | `docs/api.txt` | [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md) |
 | `errors.go` | [17](017-implemented-ahead-of-the-skeleton.md) [18](018-wrong-model-detection.md) [31](031-failed-saves.md) [65](065-scoped-relations-use-the-same-filter-path.md) [110](110-a-version-the-application-sets-is-the-one-checked.md) [120](120-the-root-does-not-track-and-a-session-does.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [217](217-a-probe-reaches-inside-a-json-column.md) [224](224-not-found-names-the-model-and-key.md) |
-| `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) |
+| `errors_kind.go` | [45](045-errors-are-classified-not-wrapped.md) [69](069-errors-carry-their-sql.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) [280](280-a-statement-a-migration-made-stale-runs-again.md) |
 | `example_test.go` | [100](100-probes-are-named-after-their-model-in-the-plural.md) |
 | `exec.go` | [48](048-replicas.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [154](154-the-ctx-carries-the-transaction.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [207](207-outcome-reported-when-rows-finish.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `exec_internal_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
@@ -533,12 +534,14 @@ Before changing a file, read the decisions about it.
 | `ids/ids.go` | [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) |
 | `ids/ids_test.go` | [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) |
 | `internal/errs/errs.go` | [17](017-implemented-ahead-of-the-skeleton.md) [125](125-open-refuses-a-model-it-would-misread.md) [210](210-a-violation-names-its-constraint.md) |
-| `internal/exec/exec.go` | [69](069-errors-carry-their-sql.md) [207](207-outcome-reported-when-rows-finish.md) |
+| `internal/exec/exec.go` | [69](069-errors-carry-their-sql.md) [207](207-outcome-reported-when-rows-finish.md) [280](280-a-statement-a-migration-made-stale-runs-again.md) |
 | `internal/exec/observe.go` | [46](046-interceptors.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/exec/observe_rows_test.go` | [207](207-outcome-reported-when-rows-finish.md) |
 | `internal/exec/operation.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/exec/operation_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/exec/reader.go` | [267](267-pgxext-runs-queries-on-pgx-itself.md) |
+| `internal/exec/stale.go` | [280](280-a-statement-a-migration-made-stale-runs-again.md) |
+| `internal/exec/stale_test.go` | [280](280-a-statement-a-migration-made-stale-runs-again.md) |
 | `internal/jsontext/jsontext.go` | [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `internal/liveschema/liveschema.go` | [174](174-drift-checks-the-views-that-view-models-read.md) |
 | `internal/meta/interval.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
@@ -832,6 +835,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/transactions/replicas_test.go` | [48](048-replicas.md) [61](061-sessions-take-options.md) |
 | `tests/features/transactions/retry_policy_test.go` | [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) |
 | `tests/features/transactions/retry_test.go` | [31](031-failed-saves.md) [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [233](233-a-retry-puts-back-what-was-tracked-before.md) |
+| `tests/features/transactions/stale_statement_test.go` | [280](280-a-statement-a-migration-made-stale-runs-again.md) |
 | `tests/features/transactions/tx_test.go` | [2](002-tx-is-a-generic-method-on-context.md) [106](106-begin-inside-a-transaction-opens-a-savepoint.md) |
 | `tests/features/value_handling/json_query_test.go` | [217](217-a-probe-reaches-inside-a-json-column.md) [218](218-json-conditions-work-on-every-database.md) |
 | `tests/features/value_handling/json_test.go` | [42](042-converters-are-scanner-and-valuer.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) |
@@ -913,7 +917,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `api.txt`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
 - `arrays`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md)
 - `Attach`: [110](110-a-version-the-application-sets-is-the-one-checked.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md)
-- `Attempts`: [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [233](233-a-retry-puts-back-what-was-tracked-before.md)
+- `Attempts`: [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [233](233-a-retry-puts-back-what-was-tracked-before.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `b.Validate`: [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [240](240-bulk-writes-validate-by-default.md)
 - `backfill`: [131](131-a-foreign-key-column-follows-its-target.md) [183](183-unique-not-null-column-defers-not-null-until-filled.md)
 - `Base`: [25](025-scanning.md) [176](176-ants-structs-have-camelcase-json-keys.md) [214](214-a-base-structs-configure-runs-on-every-model-that-embeds-it.md)
@@ -1043,6 +1047,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `interval`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
 - `InTx`: [154](154-the-ctx-carries-the-transaction.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
 - `Isolate`: [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) [278](278-test-containers-are-a-module-of-their-own.md)
+- `IsRetryable`: [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `IsUniqueViolation`: [45](045-errors-are-classified-not-wrapped.md) [210](210-a-violation-names-its-constraint.md)
 - `join-on`: [39](039-global-filters-are-lazy.md) [203](203-wide-joins-filter-a-derived-table.md)
 - `join-table`: [44](044-many-to-many.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)
@@ -1051,7 +1056,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `jsonb`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
 - `keys`: [138](138-a-uint64-column-on-postgresql-is-numeric.md) [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md)
 - `keyset`: [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md)
-- `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
+- `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `LastInsertId`: [75](075-generated-values-without-returning.md) [122](122-what-the-database-fills-is-read-back-by-key.md)
 - `Latest`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md)
 - `LeftJoin`: [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
@@ -1071,7 +1076,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `metrics`: [176](176-ants-structs-have-camelcase-json-keys.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
 - `migrate`: [11](011-migration-model.md) [50](050-three-layers-for-migrations.md) [60](060-one-program-two-jobs.md) [113](113-a-missing-versions-folder-is-an-error.md) [184](184-the-migrate-commands-name-their-database.md)
 - `migrate-up`: [115](115-a-file-outside-a-transaction-is-recorded-before-it-runs.md) [116](116-code-files-rerun-after-versioned-migrations.md)
-- `migrations`: [49](049-postgresql-first.md) [58](058-squashing-needs-no-coordination.md) [82](082-a-rename-must-land-on-a-name-the-models-have.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [172](172-an-enum-value-renames-in-place.md) [173](173-drift-names-the-types-the-models-use-and-do-not-create.md) [174](174-drift-checks-the-views-that-view-models-read.md) [195](195-migrations-run-on-every-database.md)
+- `migrations`: [49](049-postgresql-first.md) [58](058-squashing-needs-no-coordination.md) [82](082-a-rename-must-land-on-a-name-the-models-have.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [172](172-an-enum-value-renames-in-place.md) [173](173-drift-names-the-types-the-models-use-and-do-not-create.md) [174](174-drift-checks-the-views-that-view-models-read.md) [195](195-migrations-run-on-every-database.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `MonthlyPartitions`: [72](072-partitions-are-not-migrations.md) [161](161-a-month-is-read-from-its-bounds.md)
 - `Morph`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md) [269](269-relations-refuse-plain-integer-to-text-keys.md)
 - `MySQL`: [140](140-an-update-that-changed-nothing-is-checked-against-the-row.md) [186](186-insertmany-reads-back-what-the-database-fills.md) [271](271-upsert-reads-an-insert-back-by-its-primary-key.md)
@@ -1109,13 +1114,14 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `partitions`: [72](072-partitions-are-not-migrations.md) [130](130-partitioning-is-part-of-the-table.md) [161](161-a-month-is-read-from-its-bounds.md)
 - `Past`: [145](145-helpers-take-a-field-of-any-type.md) [235](235-sqlite-stores-what-its-own-functions-read.md) [268](268-date-predicates-use-a-clock-with-matching-precision.md) [270](270-date-predicates-refuse-unix-integer-columns.md)
 - `pg_dump`: [59](059-adopting-an-existing-database.md) [128](128-adopt-leaves-out-roles.md)
+- `pgx`: [267](267-pgxext-runs-queries-on-pgx-itself.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `pgxext`: [71](071-dependencies-stay-out-of-the-root-package.md) [267](267-pgxext-runs-queries-on-pgx-itself.md)
 - `pivot`: [44](044-many-to-many.md) [64](064-through-relations-are-read-only-pivots.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)
 - `placeholders`: [69](069-errors-carry-their-sql.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md)
 - `PlainValues`: [152](152-open-refuses-values-the-driver-cannot-take.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md)
 - `pointer`: [7](007-eq-with-a-nil-pointer.md) [87](087-an-embedded-field-must-be-a-struct-value.md)
 - `pool`: [227](227-statements-name-their-table-for-spans-and-metrics.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
-- `postgres`: [26](026-feature-examples-run-on-postgresql-only.md) [43](043-database-specific-helpers.md) [49](049-postgresql-first.md) [50](050-three-layers-for-migrations.md) [72](072-partitions-are-not-migrations.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [114](114-an-identity-columns-default-is-not-ants-to-change.md) [137](137-stored-tsvector-columns-have-a-separate-match-helper.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [161](161-a-month-is-read-from-its-bounds.md) [225](225-relation-subqueries-alias-by-depth.md) [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [265](265-changed-rows-of-one-model-share-an-update.md) [267](267-pgxext-runs-queries-on-pgx-itself.md) [279](279-a-table-named-like-a-type-is-read-for-its-columns-types.md)
+- `postgres`: [26](026-feature-examples-run-on-postgresql-only.md) [43](043-database-specific-helpers.md) [49](049-postgresql-first.md) [50](050-three-layers-for-migrations.md) [72](072-partitions-are-not-migrations.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [114](114-an-identity-columns-default-is-not-ants-to-change.md) [137](137-stored-tsvector-columns-have-a-separate-match-helper.md) [158](158-drift-compares-two-explicit-serial-defaults.md) [161](161-a-month-is-read-from-its-bounds.md) [225](225-relation-subqueries-alias-by-depth.md) [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [265](265-changed-rows-of-one-model-share-an-update.md) [267](267-pgxext-runs-queries-on-pgx-itself.md) [279](279-a-table-named-like-a-type-is-read-for-its-columns-types.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `Prepare`: [199](199-sql-server-defaults-dependents-and-identity.md) [276](276-what-reads-a-renamed-column-is-made-again.md)
 - `primary-key`: [19](019-a-zero-generated-key-means-assign-one.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [250](250-mysql-numbers-a-column-only-while-it-has-a-key.md)
 - `probe`: [100](100-probes-are-named-after-their-model-in-the-plural.md) [101](101-probes-are-pinned.md) [217](217-a-probe-reaches-inside-a-json-column.md)
@@ -1176,7 +1182,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `SQLite`: [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) [235](235-sqlite-stores-what-its-own-functions-read.md)
 - `sqlite`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [160](160-sqlite-time-aggregates-read-text.md) [164](164-explain-reads-each-databases-plan-statement.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md) [170](170-insertfrom-takes-a-conflict-clause.md) [195](195-migrations-run-on-every-database.md) [197](197-sqlite-rebuilds-a-table-for-what-alter-cannot-change.md) [201](201-diff-writes-no-file-when-there-is-nothing-to-run.md) [265](265-changed-rows-of-one-model-share-an-update.md)
 - `sqlserver`: [76](076-one-clock-for-times-without-a-zone.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [88](088-sql-server-recurses-with-union-all-and-a-path-of-keys.md) [164](164-explain-reads-each-databases-plan-statement.md) [165](165-sql-server-orders-only-where-it-counts.md) [195](195-migrations-run-on-every-database.md) [199](199-sql-server-defaults-dependents-and-identity.md) [237](237-go-lines-run-as-sql-servers-tools-run-them.md) [238](238-sql-server-refuses-a-self-reference-that-cascades.md) [239](239-a-value-binds-as-what-its-column-holds.md) [251](251-a-migration-file-runs-one-statement-at-a-time.md) [276](276-what-reads-a-renamed-column-is-made-again.md)
-- `SQLState`: [45](045-errors-are-classified-not-wrapped.md) [206](206-driver-error-text-is-value-free-by-default.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md)
+- `SQLState`: [45](045-errors-are-classified-not-wrapped.md) [206](206-driver-error-text-is-value-free-by-default.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `stability`: [62](062-the-statement-ast-is-public.md) [230](230-the-core-query-api-changes-only-by-addition.md)
 - `Statement`: [70](070-dryrun-really-runs.md) [227](227-statements-name-their-table-for-spans-and-metrics.md)
 - `status`: [129](129-status-check-fails-a-deploy-gate.md) [180](180-one-kind-tells-a-handler-what-an-error-is.md) [261](261-up-refuses-tables-it-has-no-record-of.md)
@@ -1238,6 +1244,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `WithNaming`: [67](067-naming-and-conventions-are-global.md) [117](117-the-migrate-program-takes-the-applications-options.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [228](228-naming-callbacks-receive-the-default-name.md)
 - `WithoutAutoTx`: [31](031-failed-saves.md) [63](063-savechanges-batches-inserts.md)
 - `WithReplicas`: [48](048-replicas.md) [61](061-sessions-take-options.md) [187](187-reads-that-serve-a-write-use-the-primary.md)
+- `WithRetry`: [31](031-failed-saves.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `WithTracking`: [29](029-sessions.md) [61](061-sessions-take-options.md) [79](079-a-tracking-context-serves-one-operation-at-a-time.md) [120](120-the-root-does-not-track-and-a-session-does.md)
 - `wsl_v5`: [77](077-layout-is-enforced-by-tools.md) [191](191-ci-runs-vet-before-the-rest.md)
 - `zero-value`: [19](019-a-zero-generated-key-means-assign-one.md) [52](052-new-not-null-columns-fill-existing-rows.md) [119](119-an-upserts-update-writes-the-zero-a-default-field-holds.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [150](150-a-zero-key-nothing-fills-is-refused.md) [157](157-insert-validation-leaves-zero-default-fields-to-the-database.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) [183](183-unique-not-null-column-defers-not-null-until-filled.md)

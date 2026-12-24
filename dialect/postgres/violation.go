@@ -6,9 +6,37 @@ import (
 	"strings"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 )
 
-func init() { dialect.RegisterViolations(violation) }
+func init() {
+	dialect.RegisterViolations(violation)
+	exec.RegisterStale(stale)
+}
+
+// stale recognizes what PostgreSQL answers to a statement that pgx prepared before a
+// migration changed a column's type. It refuses one whose result would have other
+// types, and one with a parameter of a type that is gone, such as an enum that was
+// made again. Both codes also stand for other errors, so the routine that raised the
+// error, which PostgreSQL sends as a field of its own, tells them apart. pgjdbc and
+// Rails recognize the first in the same way.
+func stale(err error) bool {
+	pg := pgError(err, 0)
+	if !pg.IsValid() {
+		return false
+	}
+
+	routine := pg.FieldByName("Routine").String()
+
+	switch pg.FieldByName("Code").String() {
+	case "0A000":
+		return routine == "RevalidateCachedQuery"
+	case "XX000":
+		return routine == "getTypeInputInfo" || routine == "getTypeBinaryInputInfo"
+	}
+
+	return false
+}
 
 // violation reads the constraint a statement broke from pgx's *pgconn.PgError,
 // whose ConstraintName and ColumnName fields hold it apart from the message.

@@ -1017,8 +1017,8 @@ func (t *txState) abort(ctx context.Context) {
 	t.done = true
 }
 
-// Attempts retries a transaction that fails from a deadlock or serialization
-// conflict, up to n runs in all, waiting a little longer each time. f must be safe
+// Attempts retries a transaction that fails with an error IsRetryable accepts, such
+// as a deadlock, up to n runs in all, waiting a little longer each time. f must be safe
 // to run again, so it should not change anything outside the database. The
 // rollback of a failed attempt forgets what it loaded or added, as every
 // rollback does, so the next attempt reads its rows afresh. An entity tracked

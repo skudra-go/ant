@@ -37,7 +37,9 @@ type dbExecutor struct {
 }
 
 // DB adapts a *sql.DB to Executor. Its queries go past database/sql when a Reader
-// is registered for its driver.
+// is registered for its driver. A stale statement is run again, which is safe here
+// and not on the other executors, whose connection may be in a transaction that the
+// failure ended.
 func DB(db *sql.DB) Executor { return dbExecutor{db, ReaderOf(db)} }
 
 func (e dbExecutor) ExecContext(
@@ -45,10 +47,30 @@ func (e dbExecutor) ExecContext(
 	query string,
 	args ...any,
 ) (sql.Result, error) {
-	return e.db.ExecContext(ctx, query, args...)
+	result, err := e.db.ExecContext(ctx, query, args...)
+
+	for range e.reruns(err) {
+		if result, err = e.db.ExecContext(ctx, query, args...); !Stale(err) {
+			break
+		}
+	}
+
+	return result, err
 }
 
 func (e dbExecutor) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
+	rows, err := e.query(ctx, query, args)
+
+	for range e.reruns(err) {
+		if rows, err = e.query(ctx, query, args); !Stale(err) {
+			break
+		}
+	}
+
+	return rows, err
+}
+
+func (e dbExecutor) query(ctx context.Context, query string, args []any) (Rows, error) {
 	if rows, ok, err := e.read.onPool(ctx, e.db, query, args); ok {
 		return rows, err
 	}
