@@ -198,3 +198,119 @@ func TestDeletedNewestFile(t *testing.T) {
 		})
 	})
 }
+
+// Two programs that migrate one database need a history each. With one between
+// them, each takes the other's migrations for its own files, edited or gone, and
+// the repair it was told to run recorded a file that never ran, or removed the
+// other program's history (#404).
+func TestTwoProgramsWithOneHistory(t *testing.T) {
+	const (
+		users = "CREATE TABLE users (id int);"
+		audit = "CREATE TABLE audit_events (id int);"
+	)
+
+	for _, tt := range []struct {
+		name          string
+		first, second string
+		err           error
+	}{
+		{
+			"the same version and name",
+			"0001_init",
+			"0001_init",
+			migrate.ErrChecksum,
+		},
+		{
+			"the same version",
+			"0001_create_users",
+			"0001_create_audit",
+			migrate.ErrChecksum,
+		},
+		{
+			"versions of their own",
+			"20260101000000_init",
+			"20260202000000_init",
+			migrate.ErrMissing,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			each(t, func(t *testing.T, p *project) {
+				p.write("versions/"+tt.first+".up.sql", users)
+				must[V1DB](p, "up")
+
+				require.NoError(t, removeFile(p, "versions/"+tt.first+".up.sql"))
+				p.write("versions/"+tt.second+".up.sql", audit)
+
+				for _, args := range [][]string{{"up"}, {"repair"}, {"status", "--check"}} {
+					_, err := run[V1DB](p, args...)
+					require.ErrorIs(t, err, tt.err, args)
+					require.ErrorContains(t, err, "Config.HistoryTable", args)
+					require.NotContains(t, err.Error(), "run repair", args)
+				}
+
+				require.Contains(t, must[V1DB](p, "status"), "Config.HistoryTable")
+
+				require.Equal(
+					t,
+					1,
+					scalar[int](p, "SELECT count(*) FROM ant_migrations"),
+					"the first program's history is as it was",
+				)
+
+				p.config.HistoryTable = "ant_migrations_audit"
+
+				require.Contains(t, must[V1DB](p, "up"), "Applied "+tt.second)
+				require.Equal(t, []string{"id"}, p.columns("audit_events"))
+				require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
+			})
+		})
+	}
+}
+
+// A project whose only migration was edited isn't another program's: its tables
+// are here.
+func TestAnEditedFirstMigrationIsNotAnotherPrograms(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		must[V1DB](p, "diff", "init")
+		must[V1DB](p, "up")
+
+		written := p.read("versions/0001_init.up.sql")
+		p.write("versions/0001_init.up.sql", written+"\n-- The accounts.\n")
+
+		_, err := run[V1DB](p, "up")
+		require.ErrorIs(t, err, migrate.ErrChecksum)
+		require.NotContains(t, err.Error(), "HistoryTable")
+
+		require.Contains(t, must[V1DB](p, "repair"), "Accepted the current contents of 0001_init")
+		require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
+	})
+}
+
+// A migration written in Go has no contents to compare, so its name says
+// whether it is the one that ran. By version alone, a database that had run the
+// other branch's 0002 took this one as applied, and never ran it.
+func TestRenumberedGoMigration(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		must[V1DB](p, "diff", "start")
+		p.write("versions/0002_add_bee.up.sql", "ALTER TABLE accounts ADD bee int;")
+		must[V1DB](p, "up")
+
+		// GoDB registers 0002_shout_names, and after the merge bee is 0003.
+		require.NoError(t, removeFile(p, "versions/0002_add_bee.up.sql"))
+		p.write("versions/0003_add_bee.up.sql", "ALTER TABLE accounts ADD bee int;")
+
+		for _, command := range []string{"up", "repair"} {
+			_, err := run[GoDB](p, command)
+			require.ErrorIs(t, err, migrate.ErrChecksum, command)
+
+			require.ErrorContains(
+				t,
+				err,
+				"0002_shout_names was applied as 0002_add_bee, a different migration",
+				command,
+			)
+		}
+
+		require.Regexp(t, `0002_shout_names\s+changed`, must[GoDB](p, "status"))
+	})
+}

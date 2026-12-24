@@ -129,6 +129,24 @@ func TestMisreadModelsAreRefused(t *testing.T) {
 		want string
 	}{
 		{
+			"a pointer to a model",
+			open[struct {
+				ant.Context
+				T ant.Table[*Typo]
+			}],
+			ant.ErrBadSchema,
+			"*model_definition.Typo is a pointer to one: use model_definition.Typo",
+		},
+		{
+			"a model that is no struct",
+			open[struct {
+				ant.Context
+				T ant.Table[string]
+			}],
+			ant.ErrBadSchema,
+			"a model is a struct, and string isn't one",
+		},
+		{
 			"a misspelled tag key",
 			open[struct {
 				ant.Context

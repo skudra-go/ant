@@ -36,6 +36,15 @@ func (e *engine) repair(ctx context.Context) error {
 
 		entries := e.entries(c, rows)
 
+		foreign, err := e.foreign(ctx, conn, entries)
+		if err != nil {
+			return err
+		}
+
+		if foreign {
+			return notOurs(entries)
+		}
+
 		// A file that is another migration than the one applied is no edit to
 		// accept: it never ran here.
 		var others []error

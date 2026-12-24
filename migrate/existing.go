@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,7 +45,106 @@ func (e *engine) unrecorded(
 		return err
 	}
 
-	for _, table := range made {
+	table, err := e.present(ctx, q, names, made)
+	if err != nil || table == "" {
+		return err
+	}
+
+	return fmt.Errorf(
+		"%w: %s creates %s, which the database already has. If this database has that "+
+			"schema already, record the migration without running it: baseline %s",
+		ErrNotBaselined,
+		entries[i].ID,
+		table,
+		entries[i].migration.Version,
+	)
+}
+
+// foreign reports whether the history is another program's: migrations ran, none
+// of them is one of these files, and none of the tables these files create is
+// here. Two programs that migrate one database and leave Config.HistoryTable as
+// it is share a history, and each reads the other's rows as its own files,
+// edited or gone. Repair, which is what those need, then recorded a file as
+// applied that never ran, or removed the other program's history (#404).
+//
+// A project whose only migration was edited has its tables, so it is not taken
+// for one.
+func (e *engine) foreign(ctx context.Context, q schema.Querier, entries []Entry) (bool, error) {
+	var made []string
+
+	ran := false
+
+	for _, entry := range entries {
+		if entry.Kind != Versioned {
+			continue
+		}
+
+		switch entry.State {
+		case Changed, Missing:
+			ran = true
+		case Pending, Late, Skipped:
+		default:
+			return false, nil
+		}
+
+		if m := entry.migration; m != nil && m.run == nil {
+			made = append(made, e.creates(m.body())...)
+		}
+	}
+
+	if !ran || len(made) == 0 {
+		return false, nil
+	}
+
+	// The history is a table itself, so no names means a database that does not
+	// list them, and nothing to judge by.
+	names, err := e.tableNames(ctx, q)
+	if err != nil || len(names) == 0 {
+		return false, err
+	}
+
+	table, err := e.present(ctx, q, names, made)
+
+	return err == nil && table == "", err
+}
+
+// foreignAdvice is what to do about a history that is another program's.
+const foreignAdvice = "none of the migrations that ran on this database is one of these files, " +
+	"and none of the tables these files create is here. If another program migrates this " +
+	"database, give each program a Config.HistoryTable of its own. If none does and there is " +
+	"no data to keep, run reset"
+
+// notOurs is the error for a history that foreign finds to be another program's.
+// Each migration that ran is named without the advice for one of this program's
+// own.
+func notOurs(entries []Entry) error {
+	var problems []error
+
+	for _, entry := range entries {
+		switch {
+		case entry.State == Changed && entry.appliedAs != "":
+			problems = append(
+				problems,
+				fmt.Errorf("%w: %s was applied as %s", ErrChecksum, entry.ID, entry.appliedAs),
+			)
+		case entry.State == Changed:
+			problems = append(problems, fmt.Errorf("%w: %s", ErrChecksum, entry.ID))
+		case entry.State == Missing:
+			problems = append(problems, fmt.Errorf("%w: %s", ErrMissing, entry.ID))
+		}
+	}
+
+	return errors.Join(append(problems, errors.New("ant: "+foreignAdvice))...)
+}
+
+// present returns the first of tables, each as a script writes its name, that
+// the database has, or "". names are those tableNames gives.
+func (e *engine) present(
+	ctx context.Context,
+	q schema.Querier,
+	names, tables []string,
+) (string, error) {
+	for _, table := range tables {
 		if !slices.ContainsFunc(names, func(name string) bool {
 			return strings.EqualFold(name, lastName(table))
 		}) {
@@ -56,27 +156,20 @@ func (e *engine) unrecorded(
 		found, err := q.QueryContext(ctx, "SELECT 1 FROM "+table+" WHERE 1 = 0")
 		if err != nil {
 			if ctx.Err() != nil {
-				return err
+				return "", err
 			}
 
 			continue
 		}
 
 		if err := found.Close(); err != nil {
-			return err
+			return "", err
 		}
 
-		return fmt.Errorf(
-			"%w: %s creates %s, which the database already has. If this database has that "+
-				"schema already, record the migration without running it: baseline %s",
-			ErrNotBaselined,
-			entries[i].ID,
-			table,
-			entries[i].migration.Version,
-		)
+		return table, nil
 	}
 
-	return nil
+	return "", nil
 }
 
 // tableNames returns the names of the database's tables, in every schema it

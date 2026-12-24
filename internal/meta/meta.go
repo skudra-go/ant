@@ -1876,12 +1876,34 @@ func ofType(t reflect.Type) *Model {
 	return m
 }
 
+// notStruct is the error for a model type with no fields. A pointer to a struct
+// is the usual cause, from an ORM that takes one.
+func notStruct(t reflect.Type) error {
+	if t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+		return fmt.Errorf(
+			"%w: a model is a struct, and %s is a pointer to one: use %s",
+			errs.ErrBadSchema,
+			t,
+			t.Elem(),
+		)
+	}
+
+	return fmt.Errorf("%w: a model is a struct, and %s isn't one", errs.ErrBadSchema, t)
+}
+
 func build(t reflect.Type) *Model {
 	m := &Model{
 		Type:    t,
 		Table:   &qb.TableRef{Name: TableName(ModelName(t))},
 		columns: map[string]*Field{},
 	}
+
+	if t.Kind() != reflect.Struct {
+		m.err = notStruct(t)
+
+		return m
+	}
+
 	m.err = walk(m, t, 0, "", "", "")
 
 	for _, f := range m.Fields {

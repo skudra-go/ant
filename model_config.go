@@ -441,9 +441,10 @@ func (b *ModelBuilder[E]) Discriminator[V comparable](field *V, value V) {
 }
 
 // Validate adds a rule for a field, checked before a write stores a value in it
-// and by Query.Check. A failure is a *ValidationError that names the field by
-// its JSON name, a write that fails several fields returns one for each, joined,
-// and a write that fails sends nothing. Package validate has common rules.
+// and by Query.Check. The function Validate checks an entity on its own. A
+// failure is a *ValidationError that names the field by its JSON name, a write
+// that fails several fields returns one for each, joined, and a write that fails
+// sends nothing. Package validate has common rules.
 //
 // Writes of entities check them: Insert, Upsert, SaveChanges, InsertMany, and
 // UpdateMany, which checks the columns it names. So does a value given with Set,

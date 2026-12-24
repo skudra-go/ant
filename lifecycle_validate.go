@@ -12,6 +12,32 @@ import (
 	"github.com/skudra-go/ant/qb"
 )
 
+// Validate checks entity against its model's rules, those of
+// ModelBuilder.Validate, with no database and before any write, so that a handler
+// can answer a bad request before it opens a transaction or calls another
+// service. The error is the one Insert gives: a *ValidationError for each field
+// that fails, joined.
+//
+// It checks what an Insert checks. A field with a default passes when it is zero,
+// since the database fills it. Related entities are not checked, and neither is
+// entity's own Validate method, which takes a ctx and is yours to call.
+//
+//	if err := ant.Validate(&signup); err != nil {
+//		return err // ant: Signup.email: must be an email address
+//	}
+func Validate[E any](entity *E) error {
+	model := configure[E]()
+	if err := model.Err(); err != nil {
+		return err
+	}
+
+	if entity == nil {
+		return ErrNilEntity
+	}
+
+	return checkRules(model, unsafe.Pointer(entity), true)
+}
+
 // validateMany checks every entity of a bulk write before it sends anything, as
 // Insert checks the one it writes: the rules of its fields, then its Validate
 // method if they all pass. named limits the rules to the columns the write

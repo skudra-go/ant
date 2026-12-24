@@ -86,6 +86,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] A base struct's own `Configure` runs on every model that embeds it, so a key generator, column types and rules are said once
 - [x] Field validators: `b.Validate(&Users.Age, fn)`
 - [x] A failed rule names the field the client sent, by its JSON path including nested embedded paths, and `q.Check` runs the rules over stored rows: `ValidationError.Field`
+- [x] Check an entity's rules before a write, with no database: `ant.Validate(&user)`
 - [x] Built-in validators: package `validate`
 - [x] Immutable fields: `ant:"immutable"`
 - [x] Sensitive fields hidden from logs: `.Sensitive()`

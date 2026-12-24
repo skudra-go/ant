@@ -589,6 +589,7 @@ ant: func Upper[V any](field *V) Expr[V]
 ant: func UseConn[DB any](db *DB, conn *sql.Conn) (*DB, error)
 ant: func UseExecutor[DB any](db *DB, e Executor) (*DB, error)
 ant: func UseTx[DB any](db *DB, tx *sql.Tx) (*DB, error)
+ant: func Validate[E any](entity *E) error
 ant: func Values[T any](h Handle, rows ...T) *Query[T]
 ant: func Watch(ctx context.Context) context.Context
 ant: func WithConflict(c *Conflict) InsertOption

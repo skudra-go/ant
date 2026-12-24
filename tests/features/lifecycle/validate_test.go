@@ -312,3 +312,50 @@ func TestFieldRulesReportEveryField(t *testing.T) {
 		require.ElementsMatch(t, []string{"Name", "Email", "Age"}, fields)
 	})
 }
+
+// Validate runs a model's rules with no database, so a handler can refuse a
+// request before it opens a transaction or calls another service.
+func TestValidateBeforeAWrite(t *testing.T) {
+	t.Run("a good entity passes", func(t *testing.T) {
+		require.NoError(t, ant.Validate(&Signup{Name: "Ada", Email: "a@example.com", Age: 30}))
+	})
+
+	t.Run("a bad one gets the error Insert gives", func(t *testing.T) {
+		bad := Signup{Email: "not-an-email", Age: 999}
+		err := ant.Validate(&bad)
+
+		var joined interface{ Unwrap() []error }
+		require.ErrorAs(t, err, &joined)
+		require.Len(t, joined.Unwrap(), 3)
+		require.ErrorIs(t, err, validate.ErrRequired)
+		require.Equal(t, ant.KindInvalid, ant.KindOf(err))
+
+		fixture.RunTrackedWith(t, validDDL, func(t *testing.T, db *ValidDB) {
+			require.EqualError(t, db.Signups.Insert(t.Context(), &bad), err.Error())
+		})
+	})
+
+	t.Run("a zero the database fills passes", func(t *testing.T) {
+		require.NoError(t, ant.Validate(&DefaultedDoc{Title: "zero"}))
+
+		require.ErrorContains(
+			t,
+			ant.Validate(&DefaultedDoc{Title: "bad", Status: "invalid"}),
+			"Status",
+		)
+	})
+
+	t.Run("a model with no rules passes", func(t *testing.T) {
+		require.NoError(t, ant.Validate(&struct{ ID int64 }{}))
+	})
+
+	t.Run("nil and what is no struct are errors", func(t *testing.T) {
+		require.ErrorIs(t, ant.Validate[Signup](nil), ant.ErrNilEntity)
+
+		signup := &Signup{}
+		require.ErrorContains(t, ant.Validate(&signup), "use lifecycle.Signup")
+
+		_, _, err := ant.TableOf[*Signup]()
+		require.ErrorIs(t, err, ant.ErrBadSchema)
+	})
+}

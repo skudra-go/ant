@@ -427,6 +427,9 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   `Validate` method. `UpdateMany` checks the columns it names and then runs `Validate`
   on each entity, so give it whole ones. `ant.WithoutValidation(ctx)` opts out, for a
   backfill, and keeps the hooks; `ant.WithoutHooks(ctx)` skips both.
+- `ant.Validate(&signup)` runs the same rules with no database, for a handler that must
+  refuse a bad request before it calls another service or opens a transaction. It returns
+  the error `Insert` would, and doesn't run the model's own `Validate` method.
 - `FirstOrCreate(ctx, entity, conds...)` reads or inserts, safely under races when
   the condition is on a unique column. In a transaction, a row another writer
   inserted first is read `FOR UPDATE`, so changing it next cannot deadlock. On MySQL
@@ -640,6 +643,10 @@ it `-- ant:no-transaction`): if it fails partway, finish it by hand and run
 database that has the tables of the first migration and no history needs
 `migrate baseline <version>`: `up` refuses it with `migrate.ErrNotBaselined`. On SQLite most column changes rebuild the table; that long file is
 expected.
+
+Two programs that migrate one database each need a `HistoryTable` of their own in
+`migrate.Config`, and `Ignore` with the other's tables and its history table. `reset`
+drops the tables of both.
 
 When adopting a SQLite database, `drift` treats an `INTEGER PRIMARY KEY` that
 aliases the rowid as non-nullable. A model that expects `AUTOINCREMENT` still

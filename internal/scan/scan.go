@@ -38,10 +38,33 @@ func Projected[T any](
 	return reader[T](rows, zero)
 }
 
+// valueError is the error of scanning a row into t, which takes one column. For a
+// row with more, database/sql counts the destinations of a Scan the caller never
+// wrote. Columns is only asked for once a scan has failed, since it allocates.
+func valueError(rows Row, t reflect.Type, err error) error {
+	columns, columnsErr := rows.Columns()
+	if columnsErr != nil || len(columns) == 1 {
+		return err
+	}
+
+	use := "a struct with a field for each column"
+
+	if k := t.Kind(); (k == reflect.Pointer || k == reflect.Slice) && !meta.IsValue(t.Elem()) {
+		use = t.Elem().String()
+	}
+
+	return fmt.Errorf(
+		"ant: %s takes one column, and the result has %d: to read a row, use %s",
+		t,
+		len(columns),
+		use,
+	)
+}
+
 func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error) {
-	if meta.IsValue(reflect.TypeFor[T]()) {
-		utc := meta.InUTC(reflect.TypeFor[T]())
-		read := meta.ReaderFor(reflect.TypeFor[T]())
+	if t := reflect.TypeFor[T](); meta.IsValue(t) {
+		utc := meta.InUTC(t)
+		read := meta.ReaderFor(t)
 
 		// Reuse one one-element argument slice across rows: passing a single
 		// value to the variadic Scan through an interface builds a fresh []any
@@ -54,14 +77,18 @@ func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error
 			return func(dst *T) error {
 				arg[0] = dst
 
-				return rows.Scan(arg...)
+				if err := rows.Scan(arg...); err != nil {
+					return valueError(rows, t, err)
+				}
+
+				return nil
 			}, nil
 		case read != nil:
 			return func(dst *T) error {
 				arg[0] = read(unsafe.Pointer(dst))
 
 				if err := rows.Scan(arg...); err != nil {
-					return err
+					return valueError(rows, t, err)
 				}
 
 				if utc != nil {
@@ -76,7 +103,7 @@ func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error
 			arg[0] = dst
 
 			if err := rows.Scan(arg...); err != nil {
-				return err
+				return valueError(rows, t, err)
 			}
 
 			utc(unsafe.Pointer(dst))

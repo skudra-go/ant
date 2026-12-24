@@ -221,6 +221,13 @@ func (e *engine) entries(c *catalog, rows []record) []Entry {
 			entry.AppliedAt, entry.Duration, entry.Error = r.AppliedAt, r.Duration, r.Error
 		}
 
+		// A Go migration has no contents to compare, so only its name says
+		// whether it is the one that ran. By its version alone, one renumbered
+		// after a merge was taken as applied where another had run.
+		if ok && r.Success && m.run != nil && r.Name != m.Name {
+			entry.State = Changed
+		}
+
 		if entry.State == Changed && r.Name != m.Name {
 			entry.appliedAs = r.Key + "_" + r.Name
 		}
@@ -336,7 +343,21 @@ func (e *engine) statusFrom(ctx context.Context, source Source) ([]Entry, error)
 }
 
 // validate refuses to go on from a state that needs a person to look at it.
-func (e *engine) validate(entries []Entry, rows []record) error {
+func (e *engine) validate(
+	ctx context.Context,
+	q schema.Querier,
+	entries []Entry,
+	rows []record,
+) error {
+	foreign, err := e.foreign(ctx, q, entries)
+	if err != nil {
+		return err
+	}
+
+	if foreign {
+		return notOurs(entries)
+	}
+
 	var problems []error
 
 	for _, entry := range entries {
@@ -444,7 +465,7 @@ func (e *engine) up(ctx context.Context, to string) error {
 		e.clock.after(rows)
 
 		entries := e.entries(c, rows)
-		if err := e.validate(entries, rows); err != nil {
+		if err := e.validate(ctx, conn, entries, rows); err != nil {
 			return err
 		}
 

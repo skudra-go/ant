@@ -2,17 +2,19 @@
 id: 127
 title: "Commands refuse to guess which migration is meant"
 area: migrations
-status: active
+status: amended
 tags: [baseline, repair, diff, check, snapshot, renumber, ErrChecksum, ErrStaleSnapshot]
 issues: [178, 179, 190]
 related: [58, 59]
-changed_by: []
+changed_by: [281]
 code: [migrate/engine.go, migrate/operate.go, migrate/generate.go, migrate/cli.go]
 tests: [tests/features/migrations/team_test.go, tests/features/migrations/adopt_test.go]
 ---
 # 127. Commands refuse to guess which migration is meant
 
 **In short:** A version applied under another name and with other contents is a different migration, which repair refuses; diff and check refuse a snapshot written for a file that is gone; baseline with no version records one migration and asks for a version for more.
+
+> **Amended.** Decision 281 also compares a Go migration by its name, and refuses to repair a history that is another program's.
 
 ## Decision
 

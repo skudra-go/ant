@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -442,4 +443,30 @@ func TestAdoptDumpEncoding(t *testing.T) {
 			require.Empty(t, fresh.saved)
 		})
 	}
+}
+
+// unlisted is a database that can't list its tables.
+type unlisted struct{}
+
+func (unlisted) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	return nil, errors.New("no such table: information_schema.tables")
+}
+
+// Whether a history is another program's is judged by the tables that are there.
+// A dialect of someone else's may have no list of them, and a project whose only
+// migration was edited must not be refused for that.
+func TestAHistoryIsNotJudgedWithoutAListOfTables(t *testing.T) {
+	d, err := schema.Of(postgres.Dialect)
+	require.NoError(t, err)
+
+	e := &engine{d: d}
+
+	foreign, err := e.foreign(t.Context(), unlisted{}, []Entry{{
+		Kind:      Versioned,
+		ID:        "0001_init",
+		State:     Changed,
+		migration: &Migration{Kind: Versioned, SQL: "CREATE TABLE items (id int);"},
+	}})
+	require.NoError(t, err)
+	require.False(t, foreign)
 }

@@ -610,7 +610,14 @@ func (e *engine) printStatus(ctx context.Context, check bool) error {
 	// how its rows were lost (#469).
 	unrecorded := e.unrecorded(ctx, e.pool, entries, rows, "")
 
+	foreign, err := e.foreign(ctx, e.pool, entries)
+	if err != nil {
+		return err
+	}
+
 	switch {
+	case foreign:
+		e.say("\n%s", foreignAdvice)
 	case errors.Is(unrecorded, ErrNotBaselined):
 		e.say("\n%s", strings.TrimPrefix(unrecorded.Error(), "ant: "))
 
@@ -629,7 +636,7 @@ func (e *engine) printStatus(ctx context.Context, check bool) error {
 		problems = append(problems, fmt.Errorf("%w: %d waiting", ErrPending, waiting))
 	}
 
-	return errors.Join(append(problems, e.validate(entries, rows))...)
+	return errors.Join(append(problems, e.validate(ctx, e.pool, entries, rows))...)
 }
 
 type repeated []string

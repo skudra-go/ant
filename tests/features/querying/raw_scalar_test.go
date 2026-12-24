@@ -49,7 +49,25 @@ func TestRawScalar(t *testing.T) {
 
 		t.Run("several columns do not fit one value", func(t *testing.T) {
 			_, err := ant.Raw[int](db, `SELECT 1, 2`).First(ctx)
-			require.Error(t, err)
+			require.EqualError(
+				t,
+				err,
+				"ant: int takes one column, and the result has 2: "+
+					"to read a row, use a struct with a field for each column",
+			)
+		})
+
+		t.Run("a row is read into a struct, not a pointer to one", func(t *testing.T) {
+			_, err := ant.Raw[*fixture.User](db, `SELECT id, name FROM users`).All(ctx)
+			require.EqualError(
+				t,
+				err,
+				"ant: *fixture.User takes one column, and the result has 2: "+
+					"to read a row, use fixture.User",
+			)
+
+			_, err = ant.Raw[time.Time](db, `SELECT CURRENT_TIMESTAMP, 1`).First(ctx)
+			require.ErrorContains(t, err, "ant: time.Time takes one column")
 		})
 	})
 }
