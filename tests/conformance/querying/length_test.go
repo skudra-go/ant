@@ -81,6 +81,63 @@ func TestConformanceLength(t *testing.T) {
 	})
 }
 
+// A Filter on Length is kept: the length of a row that does not meet it is NULL.
+// PostgreSQL and SQLite take a FILTER for aggregates only, and refuse it (#646).
+func TestLengthKeepsItsFilter(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db := openPhrases(t, target)
+		ctx := t.Context()
+		require.NoError(t, db.Phrases.Insert(ctx, &phrase{Text: "héllo "}))
+
+		length := func(id int64) ant.Expr[int] {
+			return ant.Length(&phrases.Text).Filter(ant.Gt(&phrases.ID, id))
+		}
+
+		met, err := db.Phrases.Where(length(0).Eq(6)).Count(ctx)
+
+		if target.Name == "postgres" || target.Name == "sqlite" {
+			require.Error(t, err)
+
+			return
+		}
+
+		require.NoError(t, err)
+		require.EqualValues(t, 1, met)
+
+		counted, err := db.Phrases.Where(length(1000).Gte(0)).Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, counted)
+	})
+}
+
+// Length is not a window function, and an Over on it is refused, not left out (#646).
+func TestLengthDoesNotDropAWindow(t *testing.T) {
+	type size struct{ Length int }
+
+	sizes := ant.Fields[size]()
+
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db := openPhrases(t, target)
+		ctx := t.Context()
+		require.NoError(t, db.Phrases.Insert(ctx, &phrase{Text: "hello"}))
+
+		length := ant.Length(&phrases.Text)
+
+		rows, err := ant.Project[size](
+			db.Phrases.Limit(1),
+			ant.IntoExpr(&sizes.Length, length),
+		).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 5, rows[0].Length)
+
+		_, err = ant.Project[size](
+			db.Phrases.Limit(1),
+			ant.IntoExpr(&sizes.Length, length.Over(ant.PartitionBy(&phrases.ID))),
+		).All(ctx)
+		require.Error(t, err)
+	})
+}
+
 // The longest text a column of a fixed size holds is counted whole.
 func TestLengthOfAFullSQLServerColumn(t *testing.T) {
 	testdb.ForOnly(t, []string{"sqlserver"}, func(t *testing.T, target testdb.Target) {
