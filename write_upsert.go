@@ -416,7 +416,8 @@ func storedColumns(model *meta.Model) []qb.Selected {
 // DoNothing, it stays as it was and Upsert reports false. It offers e as a new
 // row, so it checks the Validate rules and runs Validate, BeforeInsert, and
 // AfterInsert whichever way the database goes, as GORM runs its create hooks.
-// It does not invoke SaveInterceptor or Observer callbacks.
+// It ignores relations, as InsertMany does, and does not invoke SaveInterceptor
+// or Observer callbacks.
 func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error) {
 	model, err := t.model()
 
