@@ -232,6 +232,9 @@ type Syntax struct {
 
 	// JSON is how the database reads inside a JSON document.
 	JSON JSONStyle
+	// CharLength, if set, is the number of characters in a text as SQL, with ? for
+	// the text, for a database whose LENGTH counts bytes or leaves some out.
+	CharLength string
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is

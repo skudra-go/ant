@@ -90,6 +90,9 @@ type Func struct {
 	Distinct bool
 	Filter   []Cond
 	Over     *Window
+	// Chars says that Name, a LENGTH of one argument, counts the characters of a
+	// text. It is written as Syntax.CharLength where LENGTH counts otherwise.
+	Chars bool
 }
 
 // Window is an OVER clause.

@@ -66,7 +66,10 @@ func TestConformanceLength(t *testing.T) {
 			}
 		}
 
-		require.NoError(t, db.Phrases.Insert(ctx, &phrase{Text: "no maybe", Bytes: []byte("héllo")}))
+		require.NoError(
+			t,
+			db.Phrases.Insert(ctx, &phrase{Text: "no maybe", Bytes: []byte("héllo")}),
+		)
 
 		n, err := db.Phrases.Where(ant.Length(&phrases.Maybe).Gte(0)).Count(ctx)
 		require.NoError(t, err)
@@ -85,8 +88,11 @@ func TestLengthOfAFullSQLServerColumn(t *testing.T) {
 
 		for column, size := range map[string]int{"NVARCHAR(4000)": 4000, "VARCHAR(8000)": 8000} {
 			t.Run(column, func(t *testing.T) {
-				_, err := target.DB.ExecContext(ctx, `DROP TABLE IF EXISTS phrases; CREATE TABLE phrases
-					(id BIGINT IDENTITY PRIMARY KEY, text `+column+` NOT NULL, maybe NVARCHAR(10), bytes VARBINARY(10))`)
+				_, err := target.DB.ExecContext(
+					ctx,
+					`DROP TABLE IF EXISTS phrases; CREATE TABLE phrases
+					(id BIGINT IDENTITY PRIMARY KEY, text `+column+` NOT NULL, maybe NVARCHAR(10), bytes VARBINARY(10))`,
+				)
 				require.NoError(t, err)
 
 				db, err := ant.Open[phraseDB](ctx, target.Dialect, target.DSN)
@@ -94,7 +100,10 @@ func TestLengthOfAFullSQLServerColumn(t *testing.T) {
 
 				defer func() { _ = db.Close() }()
 
-				require.NoError(t, db.Phrases.Insert(ctx, &phrase{Text: strings.Repeat("a ", size/2)}))
+				require.NoError(
+					t,
+					db.Phrases.Insert(ctx, &phrase{Text: strings.Repeat("a ", size/2)}),
+				)
 
 				found, err := db.Phrases.Where(ant.Length(&phrases.Text).Eq(size)).Exists(ctx)
 				require.NoError(t, err)
