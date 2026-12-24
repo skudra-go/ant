@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -223,5 +224,189 @@ func TestSensitiveValuesEverywhere(t *testing.T) {
 			require.NoError(t, run(secret), name)
 			require.NotContains(t, logs.String(), secret, name)
 		}
+	})
+}
+
+// Seat's key is a secret, such as a session token, and so is the key a Pass
+// refers to it by.
+type Seat struct {
+	Token     string
+	Aisle     string
+	Passes    []Pass
+	Clubs     []Club
+	UpdatedAt time.Time
+}
+
+func (Seat) Configure(b *ant.ModelBuilder[Seat]) {
+	b.Key(&Seats.Token)
+	b.Column(&Seats.Token).Sensitive()
+	b.HasMany(&Seats.Passes).ForeignKey(&Passes.SeatToken)
+	b.ManyToMany(&Seats.Clubs).Through("seat_clubs").PivotColumns("seat_token", "club_id")
+}
+
+type Pass struct {
+	ID        int64
+	Name      string
+	SeatToken string
+	Seat      *Seat
+}
+
+func (Pass) Configure(b *ant.ModelBuilder[Pass]) {
+	b.Column(&Passes.SeatToken).Sensitive()
+	b.BelongsTo(&Passes.Seat).ForeignKey(&Passes.SeatToken).Touch()
+}
+
+type Club struct {
+	ID   int64
+	Name string
+}
+
+var (
+	Seats  = ant.Fields[Seat]()
+	Passes = ant.Fields[Pass]()
+	Clubs  = ant.Fields[Club]()
+)
+
+type SeatDB struct {
+	ant.Context
+	Seats  ant.Table[Seat]
+	Passes ant.Table[Pass]
+	Clubs  ant.Table[Club]
+}
+
+// A sensitive key stays out of logs wherever ant binds it: in a lookup, a save,
+// an include, and the join table of a many-to-many (#638).
+func TestSensitiveKeys(t *testing.T) {
+	const ddl = `CREATE TABLE seats (token VARCHAR(40) PRIMARY KEY, aisle VARCHAR(40) NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
+		CREATE TABLE passes (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, seat_token VARCHAR(40) NOT NULL);
+		CREATE TABLE clubs (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL);
+		CREATE TABLE seat_clubs (seat_token VARCHAR(40) NOT NULL, club_id BIGINT NOT NULL, PRIMARY KEY (seat_token, club_id))`
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+
+		var logs bytes.Buffer
+
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		db := fixture.OpenWith[SeatDB](t, target, ddl, ant.WithLogger(logger, ant.LogValues()))
+
+		one, two := &Seat{Token: "secret-1", Aisle: "a"}, &Seat{Token: "secret-2", Aisle: "b"}
+		require.NoError(t, db.Seats.Insert(ctx, one, two))
+
+		first := &Pass{Name: "visible-name", SeatToken: one.Token}
+		require.NoError(t, db.Passes.Insert(ctx, first, &Pass{Name: "other", SeatToken: two.Token}))
+
+		club, other := &Club{Name: "club"}, &Club{Name: "other"}
+		require.NoError(t, db.Clubs.Insert(ctx, club, other))
+
+		for _, step := range []struct {
+			name string
+			run  func() error
+		}{
+			{"Find", func() error {
+				_, err := db.Seats.Find(ctx, one.Token)
+
+				return err
+			}},
+			{"Find again", func() error {
+				_, err := db.Seats.Find(ctx, two.Token)
+
+				return err
+			}},
+			{"FindKey", func() error {
+				_, err := db.Seats.FindKey(ctx, one.Token)
+
+				return err
+			}},
+			{"Reload", func() error { return db.Seats.Reload(ctx, one) }},
+			{"UpdateMany of one", func() error {
+				_, err := db.Seats.UpdateMany(ctx, []*Seat{one}, ant.F(&Seats.Aisle))
+
+				return err
+			}},
+			{"UpdateMany", func() error {
+				_, err := db.Seats.UpdateMany(ctx, []*Seat{one, two}, ant.F(&Seats.Aisle))
+
+				return err
+			}},
+			{"Include one key", func() error {
+				seat, err := db.Seats.Where(ant.Eq(&Seats.Aisle, "a")).
+					Include(&Seats.Passes).Include(&Seats.Clubs).First(ctx)
+				if err == nil {
+					require.Len(t, seat.Passes, 1)
+				}
+
+				return err
+			}},
+			{"Include", func() error {
+				seats, err := db.Seats.OrderBy(&Seats.Aisle).Include(&Seats.Passes).Include(&Seats.Clubs).All(ctx)
+				if err == nil {
+					require.Len(t, seats[0].Passes, 1)
+					require.Len(t, seats[1].Passes, 1)
+				}
+
+				return err
+			}},
+			{"IncludeOne", func() error {
+				passes, err := db.Passes.Query().IncludeOne(&Passes.Seat).All(ctx)
+				if err == nil {
+					require.NotNil(t, passes[0].Seat)
+					require.NotNil(t, passes[1].Seat)
+				}
+
+				return err
+			}},
+			{"Related", func() error {
+				_, err := ant.Related(db, one, &Seats.Passes).All(ctx)
+
+				return err
+			}},
+			{"Link", func() error { return ant.Link(ctx, db, one, &Seats.Clubs, club, other) }},
+			{"Unlink", func() error { return ant.Unlink(ctx, db, one, &Seats.Clubs, other) }},
+			{"SyncLinks", func() error {
+				return ant.SyncLinks(ctx, db, one, &Seats.Clubs, other)
+			}},
+			{"SaveChanges", func() error {
+				session := ant.Session(db)
+
+				seats, err := session.Seats.OrderBy(&Seats.Aisle).All(ctx)
+				if err != nil {
+					return err
+				}
+
+				seats[0].Aisle, seats[1].Aisle = "a2", "b2"
+
+				if err := session.SaveChanges(ctx); err != nil {
+					return err
+				}
+
+				seats[0].Aisle = "a"
+
+				return session.SaveChanges(ctx)
+			}},
+			{"SaveChanges that touches", func() error {
+				session := ant.Session(db)
+
+				pass, err := session.Passes.Find(ctx, first.ID)
+				if err != nil {
+					return err
+				}
+
+				pass.Name = "renamed"
+
+				return session.SaveChanges(ctx)
+			}},
+			{"DeleteByID", func() error { return db.Seats.DeleteByID(ctx, two.Token) }},
+		} {
+			logs.Reset()
+			require.NoError(t, step.run(), step.name)
+			require.NotEmpty(t, logs.String(), step.name)
+			require.NotContains(t, logs.String(), "secret-", step.name)
+			require.Contains(t, logs.String(), "[redacted]", step.name)
+		}
+
+		found, err := db.Passes.Find(ctx, first.ID)
+		require.NoError(t, err)
+		require.Equal(t, "renamed", found.Name)
 	})
 }
