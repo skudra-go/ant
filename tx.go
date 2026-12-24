@@ -674,6 +674,13 @@ func (t *txState) giveBack() {
 	}
 }
 
+// rollsBackCanceled reports whether a write of one statement with ctx needs a
+// transaction for the server to undo it when ctx ends (WithRollbackOnCancel).
+func (s *state) rollsBackCanceled(ctx context.Context) bool {
+	return s.settings.cancelable && s.settings.autoTx && ctx.Done() != nil && s.txOf(ctx) == nil &&
+		dialect.SyntaxOf(s.dialect).FinishesCanceled
+}
+
 // transact runs write. With several set, it uses a transaction of its own, or
 // a savepoint in an open one, so that it either finishes or leaves no trace. A
 // ctx bound to a transaction on s's pool puts it in that one.
@@ -707,6 +714,8 @@ func (s *state) transactHooked(
 	if hooked {
 		inner = s.bound(ctx)
 	}
+
+	several = several || s.rollsBackCanceled(ctx)
 
 	if !several || !s.settings.autoTx {
 		if err := write(inner, s.exec); err != nil {

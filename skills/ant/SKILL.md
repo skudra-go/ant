@@ -469,7 +469,8 @@ again by itself. In a transaction the error is retryable: give it `ant.Attempts(
 
 Also on MySQL and MariaDB, a write of one statement can still commit after its
 context ended and ant returned the error, because the server finishes it. Run a
-write that must not happen twice in `db.Tx`, where it is rolled back.
+write that must not happen twice in `db.Tx`, where it is rolled back, or open with
+`ant.WithRollbackOnCancel()`, which does it for every write but `ant.Raw` and `Truncate`.
 
 ## Change tracking and sessions
 

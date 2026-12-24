@@ -2,7 +2,6 @@ package transactions
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -21,8 +20,9 @@ type stock struct {
 }
 
 type bin struct {
-	ID   int64
-	Name string
+	ID        int64
+	Name      string
+	DeletedAt ant.DeletedAt
 }
 
 func (stock) Configure(b *ant.ModelBuilder[stock]) {
@@ -56,7 +56,8 @@ func slowly(t *testing.T, target testdb.Target, table string) {
 
 // With WithRollbackOnCancel, a write whose context ends while it runs is not
 // stored, however it is made. Without it the server finishes a write that is one
-// statement, which is what the option is for (#686).
+// statement, which is what the option is for (#686). InsertMany and an Upsert
+// that reads its row back have a transaction either way.
 func TestCanceledWriteIsRolledBack(t *testing.T) {
 	writes := map[string]func(ctx context.Context, db *stockDB, s *stock, b *bin) error{
 		"Update": func(ctx context.Context, db *stockDB, s *stock, _ *bin) error {
@@ -65,7 +66,11 @@ func TestCanceledWriteIsRolledBack(t *testing.T) {
 			return err
 		},
 		"UpdateMany": func(ctx context.Context, db *stockDB, s *stock, _ *bin) error {
-			_, err := db.Stocks.UpdateMany(ctx, []*stock{{ID: s.ID, Name: s.Name, Qty: 7}}, ant.F(&stocks.Qty))
+			_, err := db.Stocks.UpdateMany(
+				ctx,
+				[]*stock{{ID: s.ID, Name: s.Name, Qty: 7}},
+				ant.F(&stocks.Qty),
+			)
 
 			return err
 		},
@@ -97,6 +102,57 @@ func TestCanceledWriteIsRolledBack(t *testing.T) {
 
 			return err
 		},
+		"ForceDelete": func(ctx context.Context, db *stockDB, s *stock, _ *bin) error {
+			_, err := db.Stocks.Where(ant.Eq(&stocks.ID, s.ID)).ForceDelete(ctx)
+
+			return err
+		},
+		"soft Delete": func(ctx context.Context, db *stockDB, _ *stock, b *bin) error {
+			_, err := db.Bins.Where(ant.Eq(&bins.ID, b.ID)).Delete(ctx)
+
+			return err
+		},
+		"Restore": func(ctx context.Context, db *stockDB, _ *stock, b *bin) error {
+			_, err := db.Bins.Where(ant.Eq(&bins.ID, b.ID)).Restore(ctx)
+
+			return err
+		},
+		"Upsert": func(ctx context.Context, db *stockDB, s *stock, _ *bin) error {
+			_, err := db.Stocks.Upsert(
+				ctx,
+				&stock{ID: s.ID, Name: s.Name, Qty: 7},
+				ant.OnConflict(&stocks.ID).DoUpdate(ant.F(&stocks.Qty)),
+			)
+
+			return err
+		},
+		"InsertMany": func(ctx context.Context, db *stockDB, s *stock, _ *bin) error {
+			_, err := db.Stocks.InsertMany(ctx, []*stock{{Name: "new " + s.Name}})
+
+			return err
+		},
+		"InsertFrom": func(ctx context.Context, db *stockDB, _ *stock, b *bin) error {
+			_, err := db.Stocks.InsertFrom(ctx, ant.Project[stock](
+				db.Bins.Where(ant.Eq(&bins.ID, b.ID)),
+				ant.IntoExpr(&stocks.Name, ant.Func[string]("CONCAT", "new ", ant.Col(&bins.Name))),
+				ant.IntoExpr(&stocks.Qty, ant.Func[int]("LENGTH", ant.Col(&bins.Name))),
+			))
+
+			return err
+		},
+		"FirstOrCreate": func(ctx context.Context, db *stockDB, s *stock, _ *bin) error {
+			name := "new " + s.Name
+			_, _, err := db.Stocks.FirstOrCreate(
+				ctx,
+				&stock{Name: name},
+				ant.Eq(&stocks.Name, name),
+			)
+
+			return err
+		},
+		"Link": func(ctx context.Context, db *stockDB, s *stock, b *bin) error {
+			return ant.Link(ctx, db, s, &stocks.Bins, b)
+		},
 		"Unlink": func(ctx context.Context, db *stockDB, s *stock, b *bin) error {
 			return ant.Unlink(ctx, db, s, &stocks.Bins, b)
 		},
@@ -126,7 +182,15 @@ func TestCanceledWriteIsRolledBack(t *testing.T) {
 				r := row{&stock{Name: name + mode, Qty: 1}, &bin{Name: name + mode}}
 				require.NoError(t, plain.Stocks.Insert(ctx, r.s))
 				require.NoError(t, plain.Bins.Insert(ctx, r.b))
-				require.NoError(t, ant.Link(ctx, plain, r.s, &stocks.Bins, r.b))
+
+				if name != "Link" {
+					require.NoError(t, ant.Link(ctx, plain, r.s, &stocks.Bins, r.b))
+				}
+
+				if name == "Restore" {
+					_, err := plain.Bins.Where(ant.Eq(&bins.ID, r.b.ID)).Delete(ctx)
+					require.NoError(t, err)
+				}
 
 				rows[name+mode] = r
 			}
@@ -134,27 +198,42 @@ func TestCanceledWriteIsRolledBack(t *testing.T) {
 
 		slowly(t, target, "stocks")
 		slowly(t, target, "stock_bins")
+		slowly(t, target, "bins")
 
 		// stored is everything a write here can change.
 		stored := func(t *testing.T, r row) []int64 {
 			t.Helper()
 
-			kept, err := plain.Stocks.Where(ant.Eq(&stocks.ID, r.s.ID), ant.Eq(&stocks.Qty, 1)).Count(ctx)
+			kept, err := plain.Stocks.Where(ant.Eq(&stocks.ID, r.s.ID), ant.Eq(&stocks.Qty, 1)).
+				Count(ctx)
 			require.NoError(t, err)
 
 			added, err := plain.Stocks.Where(ant.Eq(&stocks.Name, "new "+r.s.Name)).Count(ctx)
 			require.NoError(t, err)
 
-			linked, err := plain.Stocks.Where(ant.Eq(&stocks.ID, r.s.ID), ant.Has(&stocks.Bins)).Count(ctx)
+			linked, err := plain.Stocks.Where(ant.Eq(&stocks.ID, r.s.ID), ant.Has(&stocks.Bins)).
+				Count(ctx)
 			require.NoError(t, err)
 
 			return []int64{kept, added, linked}
 		}
 
-		unchanged := []int64{1, 0, 1}
+		// finished reports whether the server is done with every write.
+		finished := func() bool {
+			var running int
+
+			err := target.DB.QueryRowContext(
+				ctx,
+				"SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE()"+
+					" AND command <> 'Sleep' AND info NOT LIKE 'SELECT%'",
+			).Scan(&running)
+
+			return err == nil && running == 0
+		}
 
 		for name, write := range writes {
-			if name == "DeleteReturning" && !dialect.Supports(target.Dialect, dialect.ReturningDelete) {
+			if name == "DeleteReturning" &&
+				!dialect.Supports(target.Dialect, dialect.ReturningDelete) {
 				continue
 			}
 
@@ -164,21 +243,25 @@ func TestCanceledWriteIsRolledBack(t *testing.T) {
 
 					r := rows[name+mode]
 
-					short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+					before := stored(t, r)
+
+					short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 					defer cancel()
 
 					require.ErrorIs(t, write(short, db, r.s, r.b), context.DeadlineExceeded)
 
-					if mode == "plain" {
-						require.Eventually(t, func() bool {
-							return !slices.Equal(stored(t, r), unchanged)
-						}, 5*time.Second, 50*time.Millisecond, "the server finishes the statement")
+					require.Eventually(t, finished, time.Minute, 20*time.Millisecond)
 
-						return
+					if mode == "safe" || name == "InsertMany" || name == "Upsert" {
+						require.Equal(t, before, stored(t, r))
+					} else {
+						require.NotEqual(
+							t,
+							before,
+							stored(t, r),
+							"the server finishes the statement",
+						)
 					}
-
-					time.Sleep(1500 * time.Millisecond)
-					require.Equal(t, unchanged, stored(t, r))
 				})
 			}
 		}

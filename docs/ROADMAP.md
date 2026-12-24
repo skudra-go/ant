@@ -390,6 +390,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Closure transactions: `db.Tx(ctx, func(tx *AppDB) error)`
 - [x] Implicit transaction per `SaveChanges`
 - [x] Disable implicit transactions: `ant.WithoutAutoTx()`
+- [x] Undo a write whose context ended, on MySQL and MariaDB: `ant.WithRollbackOnCancel()`
 - [x] Manual transactions: `ant.Begin(ctx, db)`, `tx.Commit()`, `tx.Rollback()`
 - [x] Savepoints: `tx.Savepoint(ctx, name)`, `RollbackTo`, `Release`
 - [x] Nested `Tx` as a savepoint

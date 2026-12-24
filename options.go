@@ -10,8 +10,10 @@ import (
 
 // settings holds what Open's options configure.
 type settings struct {
-	tracking     bool
-	autoTx       bool
+	tracking bool
+	autoTx   bool
+	// cancelable is WithRollbackOnCancel.
+	cancelable   bool
 	now          func() time.Time
 	interceptors []exec.Interceptor
 	replicas     []*sql.DB
@@ -118,3 +120,13 @@ func WithTracking(on bool) Option { return func(s *settings) { s.tracking = on }
 // only the rest. Use it only to control transactions yourself, or where a
 // transaction is unavailable.
 func WithoutAutoTx() Option { return func(s *settings) { s.autoTx = false } }
+
+// WithRollbackOnCancel has MySQL and MariaDB undo a write whose context ends while
+// it runs, so that an error of a deadline or a cancellation means that nothing
+// was stored, and the write can be tried again. By themselves they finish a write
+// that is one statement, and store it, after ant returned the error. The option
+// runs such a write in a transaction, which takes two more round trips, when its
+// context can end. The other databases stop the statement, so it changes nothing
+// there. WithoutAutoTx turns it off. A write in a Tx is rolled back with it, and
+// Raw and Truncate are left as they are.
+func WithRollbackOnCancel() Option { return func(s *settings) { s.cancelable = true } }
