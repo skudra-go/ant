@@ -218,6 +218,7 @@ func TestAColumnChangesTypeWhileTheAppRuns(t *testing.T) {
 	t.Run("in SaveChanges", func(t *testing.T) {
 		fixture.Postgres(t, reason, func(t *testing.T, target testdb.Target) {
 			ctx := t.Context()
+
 			db := fixture.OpenWith[CratesDB](
 				t,
 				target,
