@@ -681,22 +681,18 @@ func (r *renderer) node(e qb.Expr) {
 }
 
 func (r *renderer) function(f qb.Func) {
-	if f.Chars && r.s.CharLength != "" {
-		before, after, _ := strings.Cut(r.s.CharLength, "?")
-
-		r.write(before)
-		list(r, f.Args, r.expr)
-		r.write(after)
-
-		return
-	}
-
 	name := f.Name
 	if renamed, ok := r.s.Functions[name]; ok {
 		name = renamed
 	}
 
-	r.write(name + "(")
+	before, after := name+"(", ")"
+
+	if f.Chars && r.s.CharLength != "" {
+		before, after, _ = strings.Cut(r.s.CharLength, "?")
+	}
+
+	r.write(before)
 
 	if f.Distinct {
 		r.write("DISTINCT ")
@@ -719,7 +715,7 @@ func (r *renderer) function(f qb.Func) {
 		r.write(" AS FLOAT)")
 	}
 
-	r.write(")")
+	r.write(after)
 
 	if len(f.Filter) > 0 && !r.s.NoFilter {
 		r.write(" FILTER (WHERE ")
