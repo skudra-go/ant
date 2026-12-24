@@ -135,18 +135,56 @@ func hooksOf(m *meta.Model) hookKinds {
 // hookMethods names every hook by its method. Validate is not one of them: an
 // application often has a Validate() error of its own, for its forms or its API,
 // which ant was never meant to call.
+//
+// Each method is looked up by a constant name. Go's linker drops the methods a
+// program doesn't use, unless the program looks one up by a name the compiler
+// can't see: then it keeps every exported method of every type, the application's
+// and its other dependencies' too.
 var hookMethods = [...]struct {
 	name string
 	hook reflect.Type
+	find func(reflect.Type) (reflect.Method, bool)
 }{
-	{"BeforeInsert", reflect.TypeFor[BeforeInserter]()},
-	{"AfterInsert", reflect.TypeFor[AfterInserter]()},
-	{"BeforeUpdate", reflect.TypeFor[BeforeUpdater]()},
-	{"AfterUpdate", reflect.TypeFor[AfterUpdater]()},
-	{"BeforeDelete", reflect.TypeFor[BeforeDeleter]()},
-	{"AfterDelete", reflect.TypeFor[AfterDeleter]()},
-	{"AfterLoad", reflect.TypeFor[AfterLoader]()},
-	{"AfterInclude", reflect.TypeFor[AfterIncluder]()},
+	{
+		"BeforeInsert",
+		reflect.TypeFor[BeforeInserter](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeInsert") },
+	},
+	{
+		"AfterInsert",
+		reflect.TypeFor[AfterInserter](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterInsert") },
+	},
+	{
+		"BeforeUpdate",
+		reflect.TypeFor[BeforeUpdater](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeUpdate") },
+	},
+	{
+		"AfterUpdate",
+		reflect.TypeFor[AfterUpdater](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterUpdate") },
+	},
+	{
+		"BeforeDelete",
+		reflect.TypeFor[BeforeDeleter](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeDelete") },
+	},
+	{
+		"AfterDelete",
+		reflect.TypeFor[AfterDeleter](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterDelete") },
+	},
+	{
+		"AfterLoad",
+		reflect.TypeFor[AfterLoader](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterLoad") },
+	},
+	{
+		"AfterInclude",
+		reflect.TypeFor[AfterIncluder](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterInclude") },
+	},
 }
 
 // hookSignatures reports the methods of model type t that have a hook's name and
@@ -158,7 +196,7 @@ func hookSignatures(t reflect.Type) error {
 	p := reflect.PointerTo(t)
 
 	for _, h := range hookMethods {
-		method, ok := p.MethodByName(h.name)
+		method, ok := h.find(p)
 		if !ok || p.Implements(h.hook) || anotherLibrarys(method.Type) {
 			continue
 		}
