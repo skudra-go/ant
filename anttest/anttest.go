@@ -117,7 +117,8 @@ func NoDiagnostics() Option {
 //
 // Files load in the order given, so parents go first. Rows are written as they are,
 // with no hooks, defaults from Go, or timestamps. A nested object or array is
-// stored as JSON text, and an empty object, {}, is a row of the table's defaults.
+// stored as JSON text, except that PostgreSQL reads an array as the column's type,
+// such as text[]. An empty object, {}, is a row of the table's defaults.
 // Names are quoted for the context's database, and a value must be in a form that
 // database reads: MySQL and MariaDB take a time as "2026-01-01 00:00:00", which
 // the others read too, and not with T and Z.
@@ -354,7 +355,9 @@ func advanceSequences(
 }
 
 // insertRow writes one row's INSERT, with names quoted as d quotes them: a
-// double quote is a string to MySQL and MariaDB, which quote with backticks.
+// double quote is a string to MySQL and MariaDB, which quote with backticks. A null
+// is written as NULL, since SQL Server takes a bound nil for text, which a column
+// of bytes refuses. PostgreSQL reads an array as the type its column has.
 func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []any, error) {
 	if len(row) == 0 {
 		if dialect.SyntaxOf(d).EmptyValues {
@@ -371,20 +374,38 @@ func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []a
 	}
 
 	slices.Sort(columns)
-	args := make([]any, len(columns))
+	args := make([]any, 0, len(columns))
 
 	marks := make([]string, len(columns))
 
 	for i, column := range columns {
+		columns[i] = d.Quote(column)
+
+		given := row[column]
+		if given == nil {
+			marks[i] = "NULL"
+
+			continue
+		}
+
 		marks[i] = "?"
 
-		value, err := plain(row[column])
+		if _, ok := given.([]any); ok && d.Name() == "postgres" {
+			marks[i] = fmt.Sprintf(
+				"(SELECT %s FROM json_populate_record((SELECT t FROM %s AS t WHERE FALSE), ?::json))",
+				columns[i],
+				quoteTable(d, table),
+			)
+
+			given = map[string]any{column: given}
+		}
+
+		value, err := plain(given)
 		if err != nil {
 			return "", nil, err
 		}
 
-		args[i] = value
-		columns[i] = d.Quote(column)
+		args = append(args, value)
 	}
 
 	return fmt.Sprintf(

@@ -291,7 +291,9 @@ func TestConformanceAnttestLoadNull(t *testing.T) {
 		anttest.Load(
 			t,
 			tx,
-			fstest.MapFS{"attachments.json": {Data: []byte(`[{"id": 1, "data": null, "label": null}]`)}},
+			fstest.MapFS{
+				"attachments.json": {Data: []byte(`[{"id": 1, "data": null, "label": null}]`)},
+			},
 			"attachments.json",
 		)
 
@@ -346,11 +348,13 @@ func TestAnttestLoadPostgresArrays(t *testing.T) {
 			t,
 			tx,
 			fstest.MapFS{
-				"listings.json": {Data: []byte(`[
+				"listings.json": {
+					Data: []byte(`[
 					{"id": 1, "tags": ` + string(text) + `, "sizes": [9007199254740993, 2], "extra": ["x", "y"], "note": ["n"]},
 					{"id": 2, "tags": [], "sizes": null, "extra": []},
 					{"id": 3, "tags": "{go,db}", "grid": [[1, 2], [3, 4]]}
-				]`)},
+				]`),
+				},
 				// A table named like a type of PostgreSQL's own.
 				"name.json": {Data: []byte(`[{"id": 1, "tags": ["x"]}]`)},
 				qualified:   {Data: []byte(`[{"id": 1, "The Tags": ["a", null]}]`)},
