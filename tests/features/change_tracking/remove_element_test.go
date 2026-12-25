@@ -439,6 +439,7 @@ func TestAConflictKeepsTheRemovedRow(t *testing.T) {
 		require.NoError(t, ant.Remove(ctx, session, &basket.Fruits[0]))
 
 		basket.Fruits = slices.Delete(basket.Fruits, 0, 1)
+
 		for i := range basket.Fruits {
 			basket.Fruits[i].Weight = 5
 		}
