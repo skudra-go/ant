@@ -10,7 +10,8 @@
 // rows a SELECT returned in db.response.returned_rows. Values are never
 // recorded, and a failed span carries SafeErrorText rather than the driver's
 // raw message, which can quote a bound value; WithErrorValues opts into the
-// full text.
+// full text. A failed span also has the error.type and db.response.status_code
+// that NewMetrics records, ant.KindOf's name and the database's own code.
 //
 // NewMetrics records how long the same statements take, and ObservePool the
 // connections of a pool, both under the names OpenTelemetry's conventions give
@@ -187,6 +188,12 @@ func (t *Tracer) After(ctx context.Context, s *ant.Statement, o ant.Outcome) {
 	}
 
 	if o.Err != nil {
+		span.SetAttributes(attribute.String("error.type", ant.KindOf(o.Err).String()))
+
+		if code := statusCode(o.Err); code != "" {
+			span.SetAttributes(attribute.String("db.response.status_code", code))
+		}
+
 		if t.errorValues {
 			span.RecordError(o.Err)
 			span.SetStatus(codes.Error, o.Err.Error())
