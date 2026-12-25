@@ -1490,6 +1490,7 @@ func (q *Query[T]) FromCTE(name string, sub *Query[T]) *Query[T] {
 
 	n.with = append(n.with, qb.CTE{Name: name, Select: sub.statement(sub.selection())})
 	n.from = &qb.Source{Name: name, Alias: n.model().Table.Name}
+	n.inheritColumns(sub)
 	n.fromKey = sub.keyIndex() >= 0
 	n.fromFiltered = sub.narrowed()
 
@@ -1641,6 +1642,7 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	out.with = []qb.CTE{{Name: recursiveName, Select: seed, Key: q.keyColumns()}}
 	out.recursive = true
 	out.from = &qb.Source{Name: recursiveName, Alias: model.Table.Name}
+	out.inheritColumns(q)
 	out.fromKey = q.keyIndex() >= 0
 	out.fromFiltered = q.narrowed()
 

@@ -1,6 +1,7 @@
 package querying
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -61,6 +62,12 @@ func TestDerivedColumns(t *testing.T) {
 		require.Equal(t, "alice", row.Name)
 		require.Zero(t, row.ID)
 
+		row, err = app.Users.Query().FromCTE("n", names).
+			Where(ant.Eq(&users.Name, "alice")).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.Age)
+
 		partial := app.Users.Omit(&users.Age)
 		row, err = partial.Except(partial.Where(ant.Gt(&users.Age, 25))).Single(ctx)
 		require.NoError(t, err)
@@ -71,6 +78,39 @@ func TestDerivedColumns(t *testing.T) {
 		rows, err = alice.UnionAll(emails.Where(ant.Eq(&users.Name, "bob"))).All(ctx)
 		require.NoError(t, err)
 		require.ElementsMatch(t, []string{"alice", row.Email}, fixture.Names(rows))
+
+		_, err = target.DB.ExecContext(ctx, `CREATE TABLE conf_nodes (
+			id BIGINT PRIMARY KEY,
+			parent_id BIGINT NULL,
+			name VARCHAR(20) NOT NULL)`)
+		require.NoError(t, err)
+
+		t.Cleanup(func() {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_nodes")
+		})
+
+		db, err := ant.Open[fixture.NodeDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		nodes := fixture.Nodes
+
+		_, err = db.Nodes.InsertMany(ctx, []*fixture.Node{
+			{ID: 1, Name: "root"},
+			{ID: 2, ParentID: new(int64(1)), Name: "a"},
+		})
+		require.NoError(t, err)
+
+		down, err := db.Nodes.Column(&nodes.ID).Column(&nodes.Name).
+			Where(ant.Eq(&nodes.ID, 1)).
+			Recursive(&nodes.Children).OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*fixture.Node{{ID: 1, Name: "root"}, {ID: 2, Name: "a"}}, down)
+
+		up, err := db.Nodes.Omit(&nodes.Name).Where(ant.Eq(&nodes.ID, 2)).
+			RecursiveOne(&nodes.Parent).OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*fixture.Node{{ID: 1}, {ID: 2, ParentID: new(int64(1))}}, up)
 	})
 }
 
