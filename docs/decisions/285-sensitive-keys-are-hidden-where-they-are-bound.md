@@ -13,15 +13,15 @@ tests: [dialect/rows_test.go, tests/features/developer_tooling/sensitive_test.go
 
 # 285. Sensitive keys are hidden where they are bound
 
-**In short:** A key whose column is Sensitive is wrapped in `qb.Secret` by each lookup, save, include and join table write, and a key ant itself copies or matches across a relation is hidden if either side of it is Sensitive. The driver gets the value as it is.
+**In short:** A key whose column is Sensitive is wrapped in `qb.Secret` by each lookup, save, include and join table write, and a key ant itself copies or matches across a relation is hidden if either field is Sensitive, which does not make the other column Sensitive. The driver gets the value as it is.
 
 ## Decision
 
 Decision 68 wrapped the values the application compares and assigns. The keys ant binds by itself, in `Find`, `Reload`, `DeleteByID`, the `WHERE` of a save, `Include`, `Related`, `Touch` and `Link`, went to the log in clear (#638).
 
-Both sides of a relation hold the same key, so one Sensitive side hides it for both. A join table has columns and no fields, so its `meta.Pivot` takes the answer from the relation's link. A join table with a model of its own takes it too, for the two columns of the pair.
+When ant copies a key across a relation, or builds the condition that matches one, it hides the bound key if either of the two fields is Sensitive. This does not make the other column Sensitive: mark the foreign key too, to hide the values the application gives it in inserts, updates and filters. A join table has columns and no fields, so its `meta.Pivot` takes the answer from the relation's link. A join table with a model of its own takes it too, for the two columns of the pair.
 
-A save that copies a Sensitive key from a parent into a child's foreign key hides it there as well, on the word of the link it copies along. A foreign key the application sets itself, as in `Insert(&Pass{SeatToken: token})`, is hidden only if its own column is Sensitive.
+A save that copies a Sensitive key from a parent into a child's foreign key hides it in every statement it writes for the child, on the word of the link it copies along: also where the foreign key is part of the child's own key, or a concurrency token, and so finds the child's row, as in the `SELECT` that reads defaults back on MySQL. The `ConcurrencyError` of such a child leaves the key out of its text (decision 297). A save with nothing to copy, such as one of a loaded child whose parent stays, has no link to go by, so it hides that key only if the foreign key is Sensitive.
 
 A `qb.Secret` is taken off each argument after the interceptors have seen it, just before the driver. A `driver.Valuer` can only give the few types database/sql knows, so a Sensitive `netip.Addr` failed to encode, with the address in the error. A tracer set on the driver itself, such as pgx's, therefore sees the value, as it does for any other column; ant's log and interceptors do not.
 

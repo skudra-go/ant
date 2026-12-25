@@ -15,7 +15,7 @@ tests: [tests/features/developer_tooling/sensitive_test.go]
 
 **In short:** Sensitive field values are wrapped in qb.Secret as they enter a statement, and expressions that read a sensitive column are detected by readsSensitive, so logs show [redacted].
 
-> **Amended.** The keys ant binds by itself, and the keys of a relation with one Sensitive side, are wrapped too, and the wrapping comes off just before the driver (decision 285).
+> **Amended.** The keys ant binds by itself, and those it copies or matches across a relation with a Sensitive field, are wrapped too, and the wrapping comes off just before the driver (decision 285).
 
 ## Decision
 
