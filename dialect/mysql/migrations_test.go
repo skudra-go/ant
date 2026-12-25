@@ -126,7 +126,10 @@ func TestSplitEndWords(t *testing.T) {
 		{"nested block", "CREATE PROCEDURE p() BEGIN BEGIN SELECT 1; END; END;\nSELECT 2"},
 		{"column named end", "CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW " +
 			"BEGIN SET NEW.end = 1; END;\nSELECT 2"},
-		{"comment ending in a period", "CREATE PROCEDURE p() BEGIN SELECT 1; -- done.\nEND;\nSELECT 2"},
+		{
+			"comment ending in a period",
+			"CREATE PROCEDURE p() BEGIN SELECT 1; -- done.\nEND;\nSELECT 2",
+		},
 	}
 
 	for _, c := range cases {
