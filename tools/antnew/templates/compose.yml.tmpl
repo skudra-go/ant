@@ -1,0 +1,27 @@
+# docker compose up -d --wait
+services:
+{{- if not .DB.File}}
+  db:
+    image: {{.DB.Image}}
+    environment:
+{{- range .DB.Env}}
+      {{.}}
+{{- end}}
+    ports: ["127.0.0.1:{{.DB.Port}}:{{.DB.Inside}}"]
+{{- if .DB.InitSQL}}
+    volumes:
+      - ./docker/tests.sql:/docker-entrypoint-initdb.d/tests.sql:ro
+{{- end}}
+    healthcheck:
+      test: {{.DB.Health}}
+      interval: 2s
+      timeout: 5s
+      retries: 60
+{{- end}}
+{{- if .OTel}}
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686" # the web page
+      - "127.0.0.1:4318:4318" # where the server sends its traces
+{{- end}}

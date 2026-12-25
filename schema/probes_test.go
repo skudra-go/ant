@@ -218,6 +218,10 @@ func prDropSchemas(admin *sql.DB, main, p string) {
 		}
 	}
 
+	if rows.Err() != nil {
+		return
+	}
+
 	rows.Close()
 
 	for _, n := range names {

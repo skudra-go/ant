@@ -723,7 +723,7 @@ func (q *Query[T]) refreshLocked(ctx context.Context, instance, row *T) error {
 	if entry.State == track.Deleted || entry.Dirty() || entry.KeyChanged() {
 		key, _ := entry.OriginalKey()
 
-		return &ConcurrencyError{Model: q.model().Type.Name(), Key: key}
+		return concurrencyError(q.model(), key)
 	}
 
 	before := *instance

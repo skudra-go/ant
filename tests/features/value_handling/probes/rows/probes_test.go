@@ -158,7 +158,13 @@ func TestProbeBigBatches(t *testing.T) {
 		ctx := t.Context()
 		f := ant.Fields[probekit.PrRow[int64]]()
 
-		const total = 140_000
+		// Enough for a batch to reach every limit on parameters. MySQL gets these
+		// rows one by one (decision 75), so there more of them prove nothing.
+		total := 140_000
+
+		if probekit.Name(db) == "mysql" {
+			total = 2_000
+		}
 
 		rows := make([]*probekit.PrRow[int64], total)
 		for i := range rows {
@@ -185,6 +191,10 @@ func TestProbeBigBatches(t *testing.T) {
 
 		// Keys match their rows.
 		for _, i := range []int{0, 1, 999, 1000, 65534, 65535, 65536, total - 1} {
+			if i >= total {
+				continue
+			}
+
 			got, err := db.Rows.NoTracking().Find(ctx, rows[i].ID)
 			require.NoError(t, err)
 			require.EqualValues(t, i, got.V, "row %d got key %d", i, rows[i].ID)

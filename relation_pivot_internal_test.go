@@ -1,10 +1,8 @@
 package ant
 
 import (
-	"reflect"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"github.com/stretchr/testify/require"
 
@@ -104,25 +102,4 @@ func TestPivotDropDefaultColumnsAndMergeRender(t *testing.T) {
 	)
 
 	require.NotContains(t, text, "role")
-}
-
-// A nullable pointer pair column accepts the non-pointer relation key, and an
-// incompatible value still errors instead of panicking (#296).
-func TestSetPivotFieldPointerPair(t *testing.T) {
-	type ptrJoin struct {
-		StudentID *int64
-	}
-
-	f := &meta.Field{
-		Column: "student_id",
-		Type:   reflect.TypeFor[*int64](),
-		Offset: unsafe.Offsetof(ptrJoin{}.StudentID),
-	}
-
-	entity := &ptrJoin{}
-	require.NoError(t, setPivotField(f, unsafe.Pointer(entity), int64(42)))
-	require.NotNil(t, entity.StudentID)
-	require.Equal(t, int64(42), *entity.StudentID)
-
-	require.Error(t, setPivotField(f, unsafe.Pointer(entity), "not-a-key"))
 }

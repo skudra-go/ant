@@ -1,0 +1,62 @@
+// Package {{.StoreName}} holds the database: the DB type, which lists the tables, and the
+// models. After changing a model, write the migration and apply it:
+//
+//	go run ./cmd/migrate diff <what_changed>
+//	go run ./cmd/migrate up
+package {{.StoreName}}
+
+import (
+	"context"
+	"os"
+
+	_ "{{.DB.Driver}}"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/{{.DB.Package}}"
+{{- if .AntRules}}
+	"github.com/skudra-go/ant/validate"
+{{- end}}
+)
+
+// Dialect is the database this program runs on. cmd/migrate uses it too.
+var Dialect = {{.DB.Dialect}}
+
+// LocalDSN connects to the database on your machine. DATABASE_URL replaces it.
+const LocalDSN = "{{.DB.DSN "app"}}"
+
+// DB is the database. Open it once, in main, and share it.
+type DB struct {
+	ant.Context
+	Tasks ant.Table[Task]
+}
+
+// Open connects to DATABASE_URL, or to LocalDSN when that isn't set.
+func Open(ctx context.Context, options ...ant.Option) (*DB, error) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = LocalDSN
+	}
+
+	return ant.Open[DB](ctx, Dialect, dsn, options...)
+}
+
+// Task is a row of tasks. ant.Base is its key and its timestamps.
+type Task struct {
+	ant.Base
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
+}
+{{if .AntRules}}
+// Configure sets the rules a task is checked by before every write.
+func (Task) Configure(b *ant.ModelBuilder[Task]) {
+	b.Validate(
+		&Tasks.Title,
+		validate.All(
+			validate.Required[string](),
+			validate.MaxLength(200),
+		),
+	)
+}
+{{end}}
+// Tasks names the columns in queries: &Tasks.Done is tasks.done. It holds no data.
+var Tasks = ant.Fields[Task]()

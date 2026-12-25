@@ -205,6 +205,17 @@ func (s *state) runOn(ctx context.Context, to exec.Executor, stmt qb.Statement) 
 		return 0, err
 	}
 
+	return s.execOn(ctx, to, stmt, text, args)
+}
+
+// execOn runs stmt, rendered as text and args, and returns how many rows it wrote.
+func (s *state) execOn(
+	ctx context.Context,
+	to exec.Executor,
+	stmt qb.Statement,
+	text string,
+	args []any,
+) (int64, error) {
 	s.wrote()
 
 	result, err := to.ExecContext(s.withTable(ctx, tableOf(stmt)), text, args...)

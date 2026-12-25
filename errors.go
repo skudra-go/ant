@@ -157,6 +157,10 @@ type ConcurrencyError struct {
 	// by names the row by the columns an Upsert conflicted on, when the entity
 	// came without a key: its zero key is no row (#502).
 	by string
+
+	// redacted is set when the key has a Sensitive column, so Error prints
+	// [redacted] for the row rather than its key (#740).
+	redacted bool
 }
 
 // Error implements error.
@@ -165,7 +169,28 @@ func (e *ConcurrencyError) Error() string {
 		return fmt.Sprintf("%v: %s with %s", ErrConcurrency, e.Model, e.by)
 	}
 
+	if e.redacted {
+		return fmt.Sprintf("%v: %s [redacted]", ErrConcurrency, e.Model)
+	}
+
 	return fmt.Sprintf("%v: %s %v", ErrConcurrency, e.Model, e.Key)
+}
+
+// concurrencyError is the ConcurrencyError of a row of model with the given key.
+// The key stays in the Key field, but Error leaves it out when it is Sensitive.
+func concurrencyError(model *meta.Model, key any) *ConcurrencyError {
+	return &ConcurrencyError{Model: model.Type.Name(), Key: key, redacted: hasSensitiveKey(model)}
+}
+
+// hasSensitiveKey reports whether a column of the model's key is Sensitive.
+func hasSensitiveKey(model *meta.Model) bool {
+	for _, f := range model.Keys {
+		if f.Sensitive {
+			return true
+		}
+	}
+
+	return false
 }
 
 // Unwrap makes errors.Is(err, ErrConcurrency) true.
@@ -209,13 +234,9 @@ func (e *NotFoundError) Unwrap() error { return ErrNotFound }
 func notFound(model *meta.Model, key any) error {
 	e := &NotFoundError{Model: model.Type.Name(), Key: key}
 
-	if key != nil {
-		for _, f := range model.Keys {
-			if f.Sensitive {
-				e.Key = nil
-				e.redacted = true
-			}
-		}
+	if key != nil && hasSensitiveKey(model) {
+		e.Key = nil
+		e.redacted = true
 	}
 
 	return e

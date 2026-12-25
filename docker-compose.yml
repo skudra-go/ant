@@ -1,12 +1,23 @@
-# Databases for integration tests. Ports match internal/testdb. No volumes, so
-# make db-down discards all data.
+# Databases for integration tests. Ports match internal/testdb. The data lives in
+# memory and nothing waits for a disk, since the tests create thousands of small
+# databases: stopping a container discards its data.
 services:
   postgres:
     image: postgres:17
     # Test packages run side by side, each with PARALLEL tests that open pools
     # of their own, which on a machine with many CPUs passes the default limit
     # of 100 connections.
-    command: ["postgres", "-c", "max_connections=500"]
+    command:
+      - postgres
+      - -c
+      - max_connections=500
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+    tmpfs: ["/var/lib/postgresql/data"]
     environment:
       POSTGRES_USER: ant
       POSTGRES_PASSWORD: ant
@@ -22,7 +33,12 @@ services:
     image: mysql:8.4
     # As for PostgreSQL: a run of every package uses about 200 connections on
     # 32 CPUs, past the default limit of 151, which fails with error 1040.
-    command: ["--max-connections=500"]
+    command:
+      - --max-connections=500
+      - --skip-log-bin
+      - --innodb-doublewrite=OFF
+      - --innodb-flush-log-at-trx-commit=0
+    tmpfs: ["/var/lib/mysql"]
     environment:
       MYSQL_ROOT_PASSWORD: ant
       MYSQL_USER: ant
@@ -38,7 +54,11 @@ services:
   mariadb:
     image: mariadb:11.8
     # As for MySQL.
-    command: ["--max-connections=500"]
+    command:
+      - --max-connections=500
+      - --innodb-doublewrite=OFF
+      - --innodb-flush-log-at-trx-commit=0
+    tmpfs: ["/var/lib/mysql"]
     environment:
       MARIADB_ROOT_PASSWORD: ant
       MARIADB_USER: ant
@@ -53,6 +73,10 @@ services:
 
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    # The server runs as this user, which has to own its folders.
+    tmpfs:
+      - /var/opt/mssql/data:uid=10001,gid=0
+      - /var/opt/mssql/log:uid=10001,gid=0
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: Ant_test_1!

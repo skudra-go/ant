@@ -277,3 +277,41 @@ func TestAliasedRenamesARelationThatHasTheAlias(t *testing.T) {
 	require.Equal(t, "ant_related", orgs.From.Alias, "the original is not changed")
 	require.Equal(t, "ant_related_f1", owners.From.Alias)
 }
+
+// Aliased moves the columns of a relation subquery's ORDER BY too, which says the
+// row that a has-one picks, and gives the subquery another name if it has the one
+// the columns move to.
+func TestAliasedRelationSubqueryOrder(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	outer := qb.Column{Table: table, Name: "id"}
+
+	inner := func(alias string) qb.Column {
+		return qb.Column{Table: table, Alias: alias, Name: "rank"}
+	}
+
+	pick := func(alias string, outer qb.Column) qb.Compare {
+		return qb.Compare{
+			Left: outer,
+			Op:   qb.OpEq,
+			Right: qb.Subquery{
+				Relation: true,
+				Select: &qb.Select{
+					Columns: []qb.Selected{{Value: inner(alias)}},
+					From:    qb.Source{Table: table, Alias: alias},
+					Where:   []qb.Cond{qb.Compare{Left: inner(alias), Op: qb.OpEq, Right: outer}},
+					Order:   []qb.Order{{Value: inner(alias), Desc: true}},
+				},
+			},
+		}
+	}
+
+	moved := outer
+	moved.Alias = "ant_related"
+
+	require.Equal(t, pick("p", moved), qb.Aliased(pick("p", outer), table, "ant_related"))
+
+	require.Equal(
+		t,
+		pick("ant_related_f1", moved),
+		qb.Aliased(pick("ant_related", outer), table, "ant_related"))
+}

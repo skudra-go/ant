@@ -581,6 +581,12 @@ func (r *renderer) node(e qb.Expr) {
 		default:
 			r.write("CURRENT_TIMESTAMP")
 		}
+	case qb.CurrentDate:
+		if r.s.CurrentDate != "" {
+			r.write(r.s.CurrentDate)
+		} else {
+			r.write("CURRENT_DATE")
+		}
 	case qb.Default:
 		r.need(DefaultKeyword)
 		r.write("DEFAULT")

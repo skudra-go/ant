@@ -1,0 +1,31 @@
+# AGENTS.md
+
+{{.Name}} is a JSON API in Go: {{.RouterTitle}}, {{.DB.Title}}, and the ant ORM.
+
+## Commands
+
+```sh
+{{- if and .Docker (not .DB.File)}}
+docker compose up -d --wait              # the database, which the tests need too
+{{- end}}
+go run ./cmd/migrate diff <what_changed> # after changing a model: writes the SQL file
+go run ./cmd/migrate up                  # applies it
+go vet ./... && go run ./cmd/migrate check && go test ./...   # run before finishing
+```
+
+## Where code goes
+
+- Models and the `DB` type: `{{.Store}}`. A new model needs a line in `DB`, or it has no table.
+- What the program does: a package per subject, as `internal/tasks`. No HTTP in there.
+- Routes: `internal/httpapi`. A handler reads the request, calls a function, and answers. `answerTo` is the only place that turns an error into a status.
+- Decode a request into a struct of its own, never into a model.
+
+## ant
+
+ant isn't GORM, Bun or ent, and their APIs don't work here. The docs for agents are at <https://skudra.net/llms.txt>.
+
+- A column is a field pointer: `ant.Eq(&{{.StoreName}}.Tasks.Done, true)`, not a string.
+- `db` tracks nothing and is safe to share. To load a row, change it and save it, use `ant.Session(db)`, one for each request.
+- Never edit a migration that has been applied. Write a new one.
+- `ant.KindOf(err)` says what an error means, for ant's errors and the driver's.
+- An error's text can hold a row's values. Log `ant.SafeErrorText(err)`, and don't send `err.Error()` to a client.

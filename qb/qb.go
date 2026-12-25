@@ -76,6 +76,10 @@ type Star struct{}
 // or what Syntax.Now gives.
 type Now struct{}
 
+// CurrentDate is the database's current date, to compare the date of a stored time
+// with: CURRENT_DATE, or what Syntax.CurrentDate gives.
+type CurrentDate struct{}
+
 // Default is the DEFAULT keyword in an INSERT.
 type Default struct{}
 
@@ -152,20 +156,21 @@ type Cast struct {
 // Row is a parenthesized list of values, as in (a, b) IN ((1, 2)).
 type Row struct{ Values []Expr }
 
-func (Cast) expr()     {}
-func (Row) expr()      {}
-func (Column) expr()   {}
-func (Param) expr()    {}
-func (Star) expr()     {}
-func (Now) expr()      {}
-func (Default) expr()  {}
-func (Func) expr()     {}
-func (Fragment) expr() {}
-func (Binary) expr()   {}
-func (Subquery) expr() {}
-func (Case) expr()     {}
-func (Collate) expr()  {}
-func (Exists) expr()   {}
+func (Cast) expr()        {}
+func (Row) expr()         {}
+func (Column) expr()      {}
+func (Param) expr()       {}
+func (Star) expr()        {}
+func (Now) expr()         {}
+func (CurrentDate) expr() {}
+func (Default) expr()     {}
+func (Func) expr()        {}
+func (Fragment) expr()    {}
+func (Binary) expr()      {}
+func (Subquery) expr()    {}
+func (Case) expr()        {}
+func (Collate) expr()     {}
+func (Exists) expr()      {}
 
 // Op is a comparison operator.
 type Op int
@@ -388,6 +393,15 @@ func (q requalify) inside(s *Select) *Select {
 		for i, j := range s.Joins {
 			j.On = q.conds(j.On)
 			out.Joins[i] = j
+		}
+	}
+
+	if s.Order != nil {
+		out.Order = make([]Order, len(s.Order))
+
+		for i, o := range s.Order {
+			o.Value = q.expr(o.Value)
+			out.Order[i] = o
 		}
 	}
 

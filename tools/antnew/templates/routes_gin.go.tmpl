@@ -1,0 +1,158 @@
+// Package httpapi is the JSON API over HTTP.
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+{{- if .OTel}}
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+{{- end}}
+
+	"{{.Module}}/{{.Store}}"
+	"{{.Module}}/internal/tasks"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+type api struct{ db *{{.StoreName}}.DB }
+
+// New returns the routes. Every request shares db.
+func New(db *{{.StoreName}}.DB) http.Handler {
+	a := api{db}
+
+	r := gin.New()
+	r.Use(gin.Recovery(){{if .OTel}}, otelgin.Middleware("{{.Name}}"){{end}}, limitBody, answerErrors)
+
+	r.GET("/healthz", a.health)
+	r.GET("/tasks", a.list)
+	r.POST("/tasks", a.create)
+	r.GET("/tasks/:id", a.get)
+	r.PATCH("/tasks/:id", a.update)
+	r.DELETE("/tasks/:id", a.delete)
+
+	return r
+}
+
+func limitBody(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+}
+
+// answerErrors answers the error a handler left with c.Error.
+func answerErrors(c *gin.Context) {
+	c.Next()
+
+	if err := c.Errors.Last(); err != nil {
+		c.JSON(answerTo(err))
+	}
+}
+
+// health answers whether the database does.
+func (a api) health(c *gin.Context) {
+	if err := a.db.DB().PingContext(c.Request.Context()); err != nil {
+		c.JSON(http.StatusServiceUnavailable, problem{Error: "database unavailable"})
+
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+func (a api) list(c *gin.Context) {
+	page, err := readPage(c.Query("page"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	// The request's context and not c, which is never canceled: a query would go on
+	// after the client has left.
+	found, err := tasks.List(c.Request.Context(), a.db, page)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusOK, found)
+}
+
+func (a api) get(c *gin.Context) {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	task, err := tasks.Get(c.Request.Context(), a.db, id)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusOK, task)
+}
+
+func (a api) create(c *gin.Context) {
+	var in tasks.New
+	if c.ShouldBindJSON(&in) != nil {
+		_ = c.Error(errBadRequest)
+
+		return
+	}
+
+	task, err := tasks.Create(c.Request.Context(), a.db, in)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusCreated, task)
+}
+
+func (a api) update(c *gin.Context) {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	var in tasks.Changes
+	if c.ShouldBindJSON(&in) != nil {
+		_ = c.Error(errBadRequest)
+
+		return
+	}
+
+	task, err := tasks.Update(c.Request.Context(), a.db, id, in)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusOK, task)
+}
+
+func (a api) delete(c *gin.Context) {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	if err := tasks.Delete(c.Request.Context(), a.db, id); err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}

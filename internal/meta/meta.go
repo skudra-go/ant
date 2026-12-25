@@ -522,6 +522,9 @@ type Pivot struct {
 	// ReadOnly means the table is a model of its own, reached in passing by a
 	// through relation, and is never written through it.
 	ReadOnly bool
+	// Sensitive says the rows hold a key that is Sensitive on either side of the
+	// relation. It is known once the relation's Link is.
+	Sensitive bool
 }
 
 // Link is how a relation's rows connect. Local is on the relation's owner, and
@@ -533,13 +536,23 @@ type Link struct {
 	BelongsTo bool
 }
 
+// Sensitive reports whether either side of the link is Sensitive: both hold the
+// same key.
+func (l Link) Sensitive() bool { return l.Local.Sensitive || l.Foreign.Sensitive }
+
 // Link resolves the relation from configuration and conventions, once.
 // Configure both models first.
 func (r *Relation) Link() (Link, error) {
 	r.linkOnce.Do(func() {
 		r.link, r.linkErr = r.resolve()
 
-		if r.linkErr != nil || r.Pivot != nil {
+		if r.linkErr != nil {
+			return
+		}
+
+		if r.Pivot != nil {
+			r.Pivot.Sensitive = r.link.Sensitive()
+
 			return
 		}
 

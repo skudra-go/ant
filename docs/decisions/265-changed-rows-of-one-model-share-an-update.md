@@ -6,7 +6,7 @@ status: amended
 tags: [SaveChanges, UpdateMany, batch, UPDATE FROM, VALUES, UpdateFrom, unique, ConcurrencyError, postgres, sqlite]
 issues: [529, 630]
 related: [107, 252]
-changed_by: [279]
+changed_by: [279, 289]
 code: [track_unit.go, write_upsert.go, dialect/render.go, dialect/syntax.go]
 tests: [tests/features/change_tracking/batched_updates_test.go, tests/features/change_tracking/batched_updates_trigger_test.go, tests/features/writing/update_many_shared_test.go, write_upsert_internal_test.go, dialect/rows_test.go]
 ---
@@ -15,7 +15,7 @@ tests: [tests/features/change_tracking/batched_updates_test.go, tests/features/c
 
 **In short:** on PostgreSQL and SQLite, `SaveChanges` writes up to 200 rows whose same columns changed as `UPDATE ... FROM (VALUES ...)`, and `UpdateMany` the rows it is given; a row that needs a check, a hook or a read of its own is still written alone.
 
-> **Amended.** For a table without a schema that shares its name with a built-in type, the first row of the list selects each column from the table instead of casting to its row type: decision 279.
+> **Amended.** For a table without a schema that shares its name with a built-in type, the first row of the list selects each column from the table instead of casting to its row type: decision 279. A save whose shared `UPDATE` missed a row is run again with each row alone, rather than looking for the first one missing: decision 289.
 
 ## Decision
 

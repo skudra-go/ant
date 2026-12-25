@@ -16,7 +16,7 @@ PARALLEL ?= 8
 # integration runs the database tests on the packages given, unless TESTS says
 # otherwise.
 integration = go test -count=1 -parallel $(PARALLEL) $(TESTFLAGS) $(cover_flags) $(or $(TESTS),$(1))
-MODULES := . tools/antvet tools/antfmt tools/compare contrib/otel anttest/containers
+MODULES := . tools/antvet tools/antfmt tools/antnew tools/compare contrib/otel anttest/containers
 NESTED_MODULES := $(filter-out .,$(MODULES))
 
 .PHONY: build tidy deps bench budgets bench-compare test test-modules cover cover-modules lint vet govet layout golangci golangci-modules staticcheck fmt db-up db-down dialect-tests test-integration test-pg test-mysql test-mariadb test-sqlite test-mssql

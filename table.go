@@ -182,7 +182,8 @@ func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) erro
 
 	defer release()
 
-	// Again, with each changed row alone, if a trigger refused their one UPDATE.
+	// Again, with each changed row alone, if their one UPDATE missed a row or a
+	// trigger refused it.
 	for again := false; ; again = true {
 		u := newUnit(t.state)
 		u.alone, u.resumed = again, again

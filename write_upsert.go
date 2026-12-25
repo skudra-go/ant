@@ -506,7 +506,9 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			checked = !slices.Contains(n.stamped, model.Version) &&
 				t.versionCheck(model, unsafe.Pointer(e), clause)
 
-			t.guardSet(model, clause)
+			if err := t.guardSet(ctx, model, clause); err != nil {
+				return err
+			}
 
 			stmt := insertStatement(model, unsafe.Pointer(e))
 			stmt.Conflict = clause
@@ -557,11 +559,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		case missed && checked:
 			key, _ := model.KeyOf(unsafe.Pointer(e))
 
-			return false, &ConcurrencyError{
-				Model: model.Type.Name(),
-				Key:   key,
-				by:    conflictNames(model, conflict, unsafe.Pointer(e)),
-			}
+			ce := concurrencyError(model, key)
+			ce.by = conflictNames(model, conflict, unsafe.Pointer(e))
+
+			return false, ce
 		case missed:
 			return false, nil
 		}
@@ -574,11 +575,8 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 // versionCheck limits the conflict's update to the version e carries, if any, and
 // reports whether it did. A zero version is a new entity, which has none to
-// check. ON DUPLICATE KEY takes no condition, so there each assignment keeps the
-// stored value unless the version matches. MySQL and MariaDB run them in order,
-// each seeing what those before it set, and the version's comes last, so every
-// one reads the version the row had. A copy that is out of date then changes
-// nothing, which the row count tells.
+// check. A copy that is out of date then changes nothing, which the returned rows
+// or the row count tell.
 func (t *Table[T]) versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Conflict) bool {
 	v := model.Version
 
@@ -587,45 +585,179 @@ func (t *Table[T]) versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Confl
 		return false
 	}
 
-	same := qb.Compare{
+	c.Where = append(c.Where, qb.Compare{
 		Left:  qb.Column{Table: model.Table, Name: v.Column},
 		Op:    qb.OpEq,
 		Right: qb.Param{Value: v.Value(e).Interface()},
-	}
-
-	if dialect.Supports(t.state.dialect, dialect.ConflictWhere) {
-		c.Where = append(c.Where, same)
-
-		return true
-	}
-
-	for i, a := range c.Set {
-		c.Set[i].Value = qb.Case{
-			Whens: []qb.When{{If: same, Then: a.Value}},
-			Else:  qb.Column{Table: model.Table, Name: a.Column},
-		}
-	}
+	})
 
 	return true
 }
 
-// guardSet moves the conditions of a conflict's update into its assignments on a
-// database whose ON DUPLICATE KEY UPDATE takes no WHERE, as versionCheck does for
-// a version. Each assignment then keeps the stored value unless the conditions
-// hold, so an update of another model's row changes nothing.
-func (t *Table[T]) guardSet(model *meta.Model, c *qb.Conflict) {
+// guardSet moves the conditions of a conflict's update, the model's filters and a
+// copy's version, into its assignments on a database whose ON DUPLICATE KEY UPDATE
+// takes no WHERE. Each assignment then keeps the stored value unless the
+// conditions hold, so an update of a row they leave out changes nothing.
+//
+// MySQL and MariaDB run the assignments in order, each seeing what those before it
+// set, while the conditions are about the row as it was. An assignment to a column
+// they read therefore goes last. Where that isn't enough, as with two such
+// columns, the first assignment keeps the answer in a user variable, which the
+// others read. The filters are built here, once, and with ctx.
+func (t *Table[T]) guardSet(ctx context.Context, model *meta.Model, c *qb.Conflict) error {
 	if len(c.Where) == 0 || dialect.Supports(t.state.dialect, dialect.ConflictWhere) {
-		return
+		return nil
+	}
+
+	where := make([]qb.Cond, len(c.Where))
+	read, known := map[string]bool{}, true
+
+	for i, cond := range c.Where {
+		where[i] = cond
+
+		if lazy, ok := cond.(qb.Lazy); ok {
+			built, err := lazy.Build(ctx)
+			if err != nil {
+				return err
+			}
+
+			// It stays under its key, which keeps a filter that reads its own
+			// model from being applied inside itself.
+			lazy.Build = func(context.Context) (qb.Cond, error) { return built, nil }
+			where[i], cond = lazy, built
+		}
+
+		known = known && guardColumns(cond, read)
+	}
+
+	var holds qb.Cond = qb.And{Children: where}
+
+	first := holds
+
+	if !guardLast(c.Set, read, known) {
+		answer := qb.Case{Whens: []qb.When{{If: holds, Then: one}}, Else: qb.Fragment{SQL: "0"}}
+		first = qb.Fragment{SQL: "(@ant_guard := ?) = 1", Args: []qb.Expr{answer}}
+		holds = qb.Fragment{SQL: "@ant_guard = 1"}
 	}
 
 	for i, a := range c.Set {
+		held := holds
+
+		if i == 0 {
+			held = first
+		}
+
 		c.Set[i].Value = qb.Case{
-			Whens: []qb.When{{If: qb.And{Children: c.Where}, Then: a.Value}},
+			Whens: []qb.When{{If: held, Then: a.Value}},
 			Else:  qb.Column{Table: model.Table, Name: a.Column},
 		}
 	}
 
 	c.Where = nil
+
+	return nil
+}
+
+// guardLast puts the assignment to a column in read last in set, and reports
+// whether every assignment then sees the columns in read as they were. That fails
+// with two such assignments, or one whose value may read a column that another
+// assignment sets, which moving it would change. Known is false when the guard may
+// read columns that read doesn't hold.
+func guardLast(set []qb.Assignment, read map[string]bool, known bool) bool {
+	if len(set) == 1 {
+		return true
+	}
+
+	if !known {
+		return false
+	}
+
+	at := -1
+
+	for i, a := range set {
+		switch {
+		case !read[strings.ToLower(a.Column)]:
+		case at >= 0:
+			return false
+		default:
+			at = i
+		}
+	}
+
+	if at < 0 || at == len(set)-1 {
+		return true
+	}
+
+	moved := set[at]
+
+	if column, ok := moved.Value.(qb.Column); !ok || column.Alias != "excluded" {
+		if _, ok := qb.ParamOf(moved.Value); !ok {
+			return false
+		}
+	}
+
+	copy(set[at:], set[at+1:])
+	set[len(set)-1] = moved
+
+	return true
+}
+
+// guardColumns adds to read the columns, in lower case, that node reads, a
+// condition or an expression of one, and reports whether it can tell: it can't
+// for raw SQL and subqueries, which may read any.
+func guardColumns(node any, read map[string]bool) bool {
+	all := func(nodes ...any) bool {
+		known := true
+
+		for _, n := range nodes {
+			known = guardColumns(n, read) && known
+		}
+
+		return known
+	}
+
+	switch n := node.(type) {
+	case nil, qb.Param, *qb.Param:
+		return true
+	case qb.Column:
+		read[strings.ToLower(n.Name)] = true
+
+		return true
+	case qb.Compare:
+		return all(n.Left, n.Right)
+	case *qb.Compare:
+		return all(n.Left, n.Right)
+	case qb.IsNull:
+		return guardColumns(n.Left, read)
+	case qb.Between:
+		return all(n.Left, n.Low, n.High)
+	case qb.In:
+		known := n.Sub == nil && guardColumns(n.Left, read)
+
+		for _, v := range n.Values {
+			known = guardColumns(v, read) && known
+		}
+
+		return known
+	case qb.Not:
+		return guardColumns(n.Child, read)
+	case qb.And:
+		return guardChildren(n.Children, read)
+	case qb.Or:
+		return guardChildren(n.Children, read)
+	}
+
+	return false
+}
+
+func guardChildren(children []qb.Cond, read map[string]bool) bool {
+	known := true
+
+	for _, c := range children {
+		known = guardColumns(c, read) && known
+	}
+
+	return known
 }
 
 // upsertReturns reports whether an upsert returns the stored row itself, rather
@@ -742,9 +874,13 @@ func (t *Table[T]) upsertRows(
 		read.Where = conflictMatch
 	}
 
-	// A conflict on a row the filters hide, which the update left alone, is not
-	// this model's row to read back.
-	read.Where = append(read.Where, writeFilters(model)...)
+	// With no row changed, the conflict may be on a row the filters hide, which the
+	// update left alone, and that is not this model's row to read back. A row that
+	// was written is, even where the write put it outside the filters, as closing a
+	// task does under a filter for open ones.
+	if changed == 0 {
+		read.Where = append(read.Where, writeFilters(model)...)
+	}
 
 	return t.state.queryOn(ctx, to, read)
 }
@@ -1277,7 +1413,10 @@ func (t *Table[T]) readBackByKey(
 			return nil, fmt.Errorf(
 				"ant: insert returned no row for %s %v",
 				model.Type.Name(),
-				model.Keys[0].Value(unsafe.Pointer(batch[i])).Interface(),
+				printed(
+					model.Keys[0].Value(unsafe.Pointer(batch[i])).Interface(),
+					model.Keys[0].Sensitive,
+				),
 			)
 		}
 	}
@@ -1445,7 +1584,10 @@ func (t *Table[T]) insertBatch(
 			return 0, err
 		}
 
-		t.guardSet(model, clause)
+		if err := t.guardSet(ctx, model, clause); err != nil {
+			return 0, err
+		}
+
 		stmt.Conflict = clause
 
 		return t.state.runOn(ctx, to, stmt)
@@ -1578,7 +1720,10 @@ func (t *Table[T]) InsertFrom(
 			return 0, err
 		}
 
-		t.guardSet(model, clause)
+		if err := t.guardSet(ctx, model, clause); err != nil {
+			return 0, err
+		}
+
 		stmt.Conflict = clause
 	}
 
@@ -1779,32 +1924,43 @@ func (t *Table[T]) UpdateMany(
 			batch := rest[:distinctRows(field, rest, together)]
 			rest = rest[len(batch):]
 
-			var stmt *qb.Update
-
 			if len(batch) > 1 {
 				shared = true
 
-				stmt = sharedUpdate(
-					model,
-					named,
-					len(batch),
-					func(i int, f *meta.Field, _ bool) reflect.Value {
-						return f.Value(unsafe.Pointer(batch[i]))
-					},
-				)
-			} else {
-				entity := unsafe.Pointer(batch[0])
-				stmt = &qb.Update{
-					Table: model.Table,
-					Where: keyEquals(model, field, field.Value(entity).Interface()),
+				n, err := runShared(ctx, t.state, to, batch, func(rows []*T) *qb.Update {
+					stmt := sharedUpdate(
+						model,
+						named,
+						len(rows),
+						func(i int, f *meta.Field, _ bool) reflect.Value {
+							return f.Value(unsafe.Pointer(rows[i]))
+						},
+					)
+					stmt.Set = append(stmt.Set, kept...)
+					stmt.Where = append(stmt.Where, filters...)
+
+					return stmt
+				})
+				if err != nil {
+					return err
 				}
 
-				for _, f := range named {
-					stmt.Set = append(stmt.Set, qb.Assignment{
-						Column: f.Column,
-						Value:  fieldParam(f, f.Value(entity).Interface()),
-					})
-				}
+				total += n
+
+				continue
+			}
+
+			entity := unsafe.Pointer(batch[0])
+			stmt := &qb.Update{
+				Table: model.Table,
+				Where: keyEquals(model, field, field.Value(entity).Interface()),
+			}
+
+			for _, f := range named {
+				stmt.Set = append(stmt.Set, qb.Assignment{
+					Column: f.Column,
+					Value:  fieldParam(f, f.Value(entity).Interface()),
+				})
 			}
 
 			stmt.Set = append(stmt.Set, kept...)
@@ -1980,6 +2136,12 @@ func conflictNames(model *meta.Model, conflict *Conflict, e unsafe.Pointer) stri
 		f := model.Column(name)
 		if f == nil {
 			return ""
+		}
+
+		if f.Sensitive {
+			parts = append(parts, name+" [redacted]")
+
+			continue
 		}
 
 		value := f.Value(e)

@@ -2,11 +2,11 @@
 id: 268
 title: "Date predicates use a clock with matching precision"
 area: queries
-status: active
+status: amended
 tags: [Past, Future, Now, utc, time-zone, precision]
 issues: []
 related: [76, 235]
-changed_by: []
+changed_by: [284]
 code: [dialect/render.go, dialect/mysql/mysql.go, dialect/sqlite/sqlite.go, dialect/sqlserver/sqlserver.go, query_cond.go]
 tests: [dialect/sqlite/sqlite_test.go, tests/conformance/querying/dates_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [dialect/sqlite/sqlite_test.go, tests/conformance/querying/dates_test.go]
 # 268. Date predicates use a clock with matching precision
 
 **In short:** `Past` and `Future` use a clock that can be compared with the stored timestamp without losing its time zone or precision.
+
+> **Amended.** `Today` no longer uses the database's current date on MySQL and MariaDB, but the UTC one (decision 284).
 
 ## Decision
 

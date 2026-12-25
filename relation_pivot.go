@@ -472,14 +472,16 @@ func (s *state) showPairs(
 	for _, pair := range pairs {
 		switch pair.state {
 		case pairHidden:
+			secret := p.Sensitive || model.Column(p.Local).Sensitive || target.Sensitive
+
 			return fmt.Errorf(
 				"%w: a filter of %s, the model of the join table, hides the row that links %v to %v, "+
 					"so nothing was linked; insert or update that row as a %[2]s with the values "+
 					"its filters ask for",
 				ErrConcurrency,
 				model.Type.Name(),
-				local,
-				pair.target,
+				printed(local, secret),
+				printed(pair.target, secret),
 			)
 		case pairDeleted:
 			deleted = append(deleted, pair.row)
@@ -826,67 +828,18 @@ func pivotMergeStatement(p *meta.Pivot, columns []string, rows [][]qb.Expr) *qb.
 // columns. The pivot names the columns; the model fields carry the Go types.
 func fillPivotPair(m *meta.Model, p *meta.Pivot, entity unsafe.Pointer, local, foreign any) error {
 	if f := m.Column(p.Local); f != nil {
-		if err := setPivotField(f, entity, local); err != nil {
+		if err := setKey(f, entity, local, p.Sensitive); err != nil {
 			return fmt.Errorf("pivot %s column %s: %w", p.Table.Name, p.Local, err)
 		}
 	}
 
 	if f := m.Column(p.Foreign); f != nil {
-		if err := setPivotField(f, entity, foreign); err != nil {
+		if err := setKey(f, entity, foreign, p.Sensitive); err != nil {
 			return fmt.Errorf("pivot %s column %s: %w", p.Table.Name, p.Foreign, err)
 		}
 	}
 
 	return nil
-}
-
-func setPivotField(f *meta.Field, entity unsafe.Pointer, value any) error {
-	rv := reflect.ValueOf(value)
-	if !rv.IsValid() {
-		return fmt.Errorf("cannot assign nil to %s", f.Column)
-	}
-
-	target := f.Value(entity)
-
-	if rv.Type().AssignableTo(f.Type) {
-		target.Set(rv)
-
-		return nil
-	}
-
-	if rv.Type().ConvertibleTo(f.Type) {
-		target.Set(rv.Convert(f.Type))
-
-		return nil
-	}
-
-	// A nullable pair column is often a pointer field (*int64, *string).
-	// Allocate the pointer and set the converted key on its element.
-	if f.Type.Kind() == reflect.Pointer {
-		elem := f.Type.Elem()
-
-		ev := rv
-		if !ev.Type().AssignableTo(elem) {
-			if !ev.Type().ConvertibleTo(elem) {
-				return fmt.Errorf(
-					"column %s is %s but the relation key is %T",
-					f.Column,
-					f.Type,
-					value,
-				)
-			}
-
-			ev = ev.Convert(elem)
-		}
-
-		ptr := reflect.New(elem)
-		ptr.Elem().Set(ev)
-		target.Set(ptr)
-
-		return nil
-	}
-
-	return fmt.Errorf("column %s is %s but the relation key is %T", f.Column, f.Type, value)
 }
 
 // stampPivotEntity fills the system-managed values a normal Insert stamps for

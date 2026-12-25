@@ -573,13 +573,7 @@ func constant(def string) bool {
 			return true
 		case word:
 			switch list[0].upper() {
-			case "NULL",
-				"TRUE",
-				"FALSE",
-				"CURRENT_TIMESTAMP",
-				"CURRENT_DATE",
-				"CURRENT_TIME",
-				"NOW":
+			case "NULL", "TRUE", "FALSE", "CURRENT_TIMESTAMP", "NOW":
 				return true
 			}
 		}

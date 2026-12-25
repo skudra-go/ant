@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -140,6 +141,57 @@ func TestTableLabelEscaping(t *testing.T) {
 	if !strings.Contains(b.String(), want) {
 		t.Errorf("missing %s in\n%s", want, b.String())
 	}
+}
+
+// stalled is a client that takes nothing until it is let go.
+type stalled struct {
+	reached chan struct{}
+	let     chan struct{}
+	once    sync.Once
+}
+
+func (s *stalled) Write(p []byte) (int, error) {
+	s.once.Do(func() { close(s.reached) })
+	<-s.let
+
+	return len(p), nil
+}
+
+// Statements are counted, and totals read, while a slow client takes the metrics (#641).
+func TestSlowClientHoldsUpNothing(t *testing.T) {
+	m := New()
+	m.After(context.Background(), &ant.Statement{SQL: "SELECT 1"}, ant.Outcome{})
+
+	client := &stalled{reached: make(chan struct{}), let: make(chan struct{})}
+	written := make(chan struct{})
+
+	go func() {
+		defer close(written)
+
+		m.WritePrometheus(client)
+	}()
+
+	<-client.reached
+
+	counted := make(chan []Sample, 1)
+
+	go func() {
+		m.After(context.Background(), &ant.Statement{SQL: "SELECT 1"}, ant.Outcome{})
+
+		counted <- m.Snapshot()
+	}()
+
+	select {
+	case samples := <-counted:
+		if len(samples) != 1 || samples[0].Count != 2 {
+			t.Errorf("got %+v, want one kind counted twice", samples)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a statement waited for the client")
+	}
+
+	close(client.let)
+	<-written
 }
 
 // WithPool writes the connection pool's gauges and counters next to the

@@ -95,6 +95,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		HashComments:        true,
 		NoDollarQuotes:      true,
 		Now:                 "UTC_TIMESTAMP(6)",
+		CurrentDate:         "UTC_DATE()",
 	}
 }
 

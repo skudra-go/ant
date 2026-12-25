@@ -1,0 +1,38 @@
+name: Save the Go build cache
+description: >
+  Saves what setup-go restored and what the job added to it, without the entries
+  the job did not use. Each run starts from the cache the last one saved, so
+  without this the cache grows with every merge.
+
+inputs:
+  key:
+    description: setup-go's key output.
+    required: true
+  paths:
+    description: setup-go's paths output.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # setup-go dated what it restored two days back, and Go dates an entry again
+    # when it uses it, as the caches of golangci-lint and staticcheck do. An entry
+    # is a file, or a directory with an executable. Modules have no such dates.
+    - shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+      run: |
+        while IFS= read -r dir; do
+          dir=${dir/#\~/$HOME}
+
+          if [ -d "$dir" ] && [ "$dir" != "$(go env GOMODCACHE)" ]; then
+            before=$(du -sm "$dir" | cut -f1)
+            find "$dir" -mindepth 2 -maxdepth 2 -mmin +1440 -exec rm -rf {} +
+            echo "$dir: $before MB, of which the job used $(du -sm "$dir" | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+        done <<<"$PATHS"
+
+    - uses: actions/cache/save@v6
+      with:
+        path: ${{ inputs.paths }}
+        key: ${{ inputs.key }}

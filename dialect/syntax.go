@@ -181,6 +181,9 @@ type Syntax struct {
 	// Without an override, SQLite binds the host clock in
 	// TimeLayout; other dialects use CURRENT_TIMESTAMP.
 	Now string
+	// CurrentDate, if set, is the current date as SQL, on the clock times are
+	// stored in, for a database whose CURRENT_DATE is on another one.
+	CurrentDate string
 	// TimeLayout, if set, binds a time as text in this layout, after UTCTimes
 	// has put it in UTC, for a database that stores a time as text and whose
 	// own date functions read only some layouts.

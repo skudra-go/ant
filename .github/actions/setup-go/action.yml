@@ -2,7 +2,7 @@ name: Set up Go with a build cache per job
 description: >
   setup-go's own cache keys on go.sum alone, so every job restores what the first
   one saved. This keeps a cache per job, restores the newest one from main, and
-  leaves saving to the job, which does it only on main.
+  leaves saving to the job, which does it only on main, with save-go.
 
 inputs:
   key:
@@ -56,3 +56,18 @@ runs:
         restore-keys: |
           ${{ steps.dirs.outputs.prefix }}
           go-${{ runner.os }}-${{ inputs.key }}-
+
+    # Dates what was restored two days back, so that save-go can tell what the job
+    # used: Go dates an entry again when it uses one that is over an hour old. It
+    # also deletes entries over five days old, so they must not look older.
+    - shell: bash
+      env:
+        PATHS: ${{ steps.dirs.outputs.paths }}
+      run: |
+        while IFS= read -r dir; do
+          dir=${dir/#\~/$HOME}
+
+          if [ -d "$dir" ] && [ "$dir" != "$(go env GOMODCACHE)" ]; then
+            find "$dir" -mindepth 2 -maxdepth 2 -exec touch -d '2 days ago' {} +
+          fi
+        done <<<"$PATHS"

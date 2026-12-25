@@ -1,0 +1,40 @@
+name: antnew
+
+# antnew writes projects, and these are made for real: SQLite with every router,
+# and one for each database with a server. The projects take the latest release of
+# ant, the routers and the drivers, so a release of any of them can break a
+# template: hence the run each week.
+on:
+  pull_request:
+    paths: ["tools/antnew/**", ".github/workflows/antnew.yml"]
+  schedule:
+    - cron: "43 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  projects:
+    name: projects (${{ matrix.database }})
+    # A fork has no use for it every week.
+    if: github.event_name != 'schedule' || github.repository == 'skudra-go/ant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres, mysql, mariadb, sqlserver]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/antnew/go.mod
+          cache: false
+      - run: go test -C tools/antnew -run TestProjects -count=1 -v -timeout 15m ./...
+        env:
+          ANTNEW_PROJECTS: ${{ matrix.database }}

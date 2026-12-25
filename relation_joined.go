@@ -45,14 +45,8 @@ func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T] {
 
 	target := sourceOf[R]()
 
-	if r.Pick != nil && target.model.Key() == nil {
-		n.fail(fmt.Errorf(
-			"%w: IncludeJoined on %s.%s picks one row by its key, and %s has no single-column key; use IncludeOne",
-			ErrNotImplemented,
-			r.Owner.Type.Name(),
-			r.Name,
-			target.model.Type.Name(),
-		))
+	if err := pickable(r, link); err != nil {
+		n.fail(err)
 
 		return n
 	}
@@ -97,7 +91,15 @@ func (q *Query[T]) addJoined(stmt *qb.Select) {
 		on = append(on, modelFilters(j.source, nil)...)
 
 		if j.relation.Pick != nil {
-			on = append(on, picked(j))
+			row := pickedRow{
+				relation: j.relation,
+				link:     j.link,
+				owner:    j.relation.Owner.Col(j.link.Local),
+				alias:    j.source.alias + "_pick",
+			}
+
+			key := j.source.model.Key()
+			on = append(on, row.is(j.source.col(key), key, everyFilter))
 		}
 
 		stmt.Joins = append(stmt.Joins, qb.Join{
@@ -133,15 +135,40 @@ func joinedScope(r *meta.Relation, target source, owner bool) []qb.Cond {
 	return out
 }
 
-// picked returns the condition that keeps the one row a has-one's pick chooses
-// of the joined relation's rows, as IncludeOne reads it: the joined row's key is
-// the first key of the owner's rows in the pick's order, and the key breaks a tie.
-func picked(j joinedInclude) qb.Cond {
-	key := j.source.model.Key()
-	inner := source{model: j.source.model, alias: j.source.alias + "_pick"}
+// pickedRow is the one of its many rows that a has-one with Latest or Oldest is.
+type pickedRow struct {
+	relation *meta.Relation
+	link     meta.Link
+	owner    qb.Expr // what the rows are matched by, the owner's side of the link
+	alias    string  // what the subquery that finds the row calls its table
+}
+
+// pickable returns the error for a has-one that picks a row, whose target has no
+// single-column key to name the row by. It is nil for any other relation.
+func pickable(r *meta.Relation, link meta.Link) error {
+	if r.Pick == nil || link.Target.Key() != nil {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s on %s.%s picks one row by its key, and %s has no single-column key; use IncludeOne",
+		ErrNotImplemented,
+		calledName(),
+		r.Owner.Type.Name(),
+		r.Name,
+		link.Target.Type.Name(),
+	)
+}
+
+// is returns the condition that left is the field f of the picked row, the row
+// IncludeOne reads: the first of the owner's rows in the pick's order, where the
+// key breaks a tie. filters gives the global filters of the row's model.
+func (p pickedRow) is(left qb.Expr, f *meta.Field, filters func(source) []qb.Cond) qb.Cond {
+	key := p.link.Target.Key()
+	inner := source{model: p.link.Target, alias: p.alias}
 	one := 1
 
-	pick := *j.relation.Pick
+	pick := *p.relation.Pick
 	pick.Value = qb.Aliased(qb.Compare{Left: pick.Value}, inner.model.Table, inner.alias).(qb.Compare).Left
 
 	order := []qb.Order{pick}
@@ -151,30 +178,51 @@ func picked(j joinedInclude) qb.Cond {
 		order = append(order, qb.Order{Value: inner.col(key)})
 	}
 
-	where := append(
-		[]qb.Cond{
-			qb.Compare{
-				Left:  inner.col(j.link.Foreign),
-				Op:    qb.OpEq,
-				Right: j.relation.Owner.Col(j.link.Local),
-			},
-		},
-		joinedScope(j.relation, inner, false)...)
+	stmt := &qb.Select{
+		Columns: []qb.Selected{{Value: inner.col(f)}},
+		From:    qb.Source{Table: inner.model.Table, Alias: inner.alias},
+		Order:   order,
+		Limit:   &one,
+	}
 
-	return qb.Compare{
-		Left: j.source.col(key),
-		Op:   qb.OpEq,
-		Right: qb.Subquery{
-			Select: &qb.Select{
-				Columns: []qb.Selected{{Value: inner.col(key)}},
-				From:    qb.Source{Table: inner.model.Table, Alias: inner.alias},
-				Where:   append(where, modelFilters(inner, nil)...),
-				Order:   order,
-				Limit:   &one,
+	match := qb.Expr(inner.col(p.link.Foreign))
+
+	if pivot := p.relation.Pivot; pivot != nil {
+		alias := p.alias + "_pivot"
+
+		stmt.Joins = []qb.Join{
+			{
+				Source: relatedPivotSource(pivot, alias),
+				On: []qb.Cond{
+					qb.Compare{
+						Left:  qb.Column{Alias: alias, Name: pivot.Foreign},
+						Op:    qb.OpEq,
+						Right: match,
+					},
+				},
 			},
-		},
+		}
+
+		match = qb.Column{Alias: alias, Name: pivot.Local}
+	}
+
+	stmt.Where = append(
+		[]qb.Cond{qb.Compare{Left: match, Op: qb.OpEq, Right: p.owner}},
+		joinedScope(p.relation, inner, false)...)
+
+	stmt.Where = append(stmt.Where, filters(inner)...)
+
+	// It is part of a relation's subquery where that is one, and what it takes
+	// from the query around it moves with it.
+	return qb.Compare{
+		Left:  left,
+		Op:    qb.OpEq,
+		Right: qb.Subquery{Select: stmt, Relation: true},
 	}
 }
+
+// everyFilter returns the global filters of a source, none of them ignored.
+func everyFilter(s source) []qb.Cond { return modelFilters(s, nil) }
 
 // collectJoined reads rows that hold the root's columns, then each joined model's.
 func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T, err error) {

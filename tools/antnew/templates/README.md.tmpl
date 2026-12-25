@@ -1,0 +1,63 @@
+# {{.Name}}
+
+A JSON API on {{.DB.Title}}, with {{.RouterTitle}} and [ant](https://skudra.net).
+
+```sh
+{{- if .Docker}}{{if or .OTel (not .DB.File)}}
+docker compose up -d --wait{{end}}{{end}}
+go run ./cmd/migrate up
+go run ./cmd/server
+```
+
+```sh
+curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"title": "Water the plants"}'
+curl -X PATCH localhost:8080/tasks/1 -H 'Content-Type: application/json' -d '{"done": true}'
+curl localhost:8080/tasks
+```
+
+| Variable | What it sets | Without it |
+| --- | --- | --- |
+| `DATABASE_URL` | the database | `LocalDSN` in `{{.Store}}/store.go` |
+{{- if not .DB.File}}
+| `TEST_DATABASE_URL` | the tests' database | `app_test` on the same server |
+{{- end}}
+| `ADDR` | where the server listens | `localhost:8080` |
+{{- if .OTel}}
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | where traces go | `http://localhost:4318` |
+{{- end}}
+{{if .OTel}}
+{{if .Docker}}Every request makes a trace, with a span for each SQL statement. See them on <http://localhost:16686>.{{else}}Every request makes a trace, with a span for each SQL statement.{{end}}
+{{end}}{{if and (not .Docker) (not .DB.File)}}
+The server needs two databases, `app` and `app_test`, at the address in `LocalDSN`.
+{{end}}
+## Where things are
+
+| Path | What it holds |
+| --- | --- |
+| `{{.Store}}` | the models and the `DB` type |
+| `internal/tasks` | what the API does, with no HTTP in it |
+| `internal/httpapi` | the routes, and the one place that turns an error into a status |
+{{- if .OTel}}
+| `internal/telemetry` | where traces are sent |
+{{- end}}
+| `migrations/versions` | the SQL files |
+| `cmd/server`, `cmd/migrate` | the two programs |
+
+## Change a table
+
+Change its struct in `{{.Store}}`, then:
+
+```sh
+go run ./cmd/migrate diff add_due_date
+go run ./cmd/migrate up
+```
+
+Read the SQL file that `diff` writes before you apply it, and commit it with the model. There are no down migrations: a new migration undoes an old one.
+
+## Tests
+
+```sh
+go test ./...
+```
+
+{{if .DB.File}}They use a SQLite file of their own.{{else}}They use `app_test`, so they never meet your own rows.{{end}} Each one runs in a transaction that rolls back.

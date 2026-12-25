@@ -546,11 +546,19 @@ func Future[V any](field *V) Cond {
 	return dateColumn(field, "Future", "ant.Gt").GtExpr(Expr[V]{node: qb.Now{}})
 }
 
-// Today matches rows where a time column falls on the database's current date.
+// Today matches rows where a time column falls on the current date: in UTC on
+// MySQL and MariaDB, and in the session's time zone on PostgreSQL.
+// On MySQL and MariaDB the column must hold UTC, as the times ant writes do. A
+// time the server makes, such as DEFAULT CURRENT_TIMESTAMP, is UTC only when the
+// session's time_zone is, which the driver's loc does not set.
 // It returns ErrUnsupported on SQLite and SQL Server, and for UnixTime or
 // UnixMilli columns on any database.
 func Today[V any](field *V) Cond {
-	c := SQLCond("CAST(? AS date) = CURRENT_DATE", dateColumn(field, "Today", "ant.Gte and ant.Lt"))
+	c := SQLCond(
+		"CAST(? AS date) = ?",
+		dateColumn(field, "Today", "ant.Gte and ant.Lt"),
+		Expr[time.Time]{node: qb.CurrentDate{}},
+	)
 	c.node = needing(c.node, dialect.DateCast)
 
 	return c
@@ -773,7 +781,8 @@ func Has[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, fa
 func HasNone[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, true) }
 
 // HasOne matches rows with a related row in a many-to-one or one-to-one
-// relation that meets conds. See Has.
+// relation that meets conds. With Latest or Oldest that is the row it picks, not
+// any of the rows it picks from. See Has.
 func HasOne[R any](rel **R, conds ...Cond) Cond { return related[R](rel, conds, false) }
 
 func related[R, V any](rel *V, conds []Cond, negate bool) Cond {
@@ -865,8 +874,24 @@ func relatedSelect(
 		stmt.Where,
 		modelFilters(source{model: link.Target, alias: alias}, nil)...)
 
-	for _, c := range r.Scope {
-		stmt.Where = append(stmt.Where, qb.Aliased(c, link.Target.Table, alias))
+	related := source{model: link.Target, alias: alias}
+	stmt.Where = append(stmt.Where, joinedScope(r, related, true)...)
+
+	// The conditions are on the row a pick chooses. With none, any row will do.
+	if r.Pick != nil && len(conds) > 0 {
+		if err := pickable(r, link); err != nil {
+			return nil, nil, err
+		}
+
+		row := pickedRow{
+			relation: r,
+			link:     link,
+			owner:    r.Owner.Col(link.Local),
+			alias:    alias + "_pick",
+		}
+
+		key := link.Target.Key()
+		stmt.Where = append(stmt.Where, row.is(related.col(key), key, everyFilter))
 	}
 
 	refs := []*meta.Model{r.Owner}

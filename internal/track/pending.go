@@ -514,11 +514,15 @@ const maxSet = 1 << 14
 // distinctKeys reports whether every one of entities has a key, and no two the
 // same.
 func distinctKeys(m *meta.Model, entities []unsafe.Pointer) bool {
-	first, _, fast := m.IntKey(entities[0])
+	first, ok, fast := m.IntKey(entities[0])
 	if !fast {
 		return distinctBy(&anySets, entities, func(p unsafe.Pointer) (any, bool) {
 			return m.KeyOf(p)
 		})
+	}
+
+	if !ok {
+		return false
 	}
 
 	// In the order of their keys, up or down, as most queries read them.

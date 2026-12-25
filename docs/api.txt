@@ -958,6 +958,7 @@ qb: type Compare
 qb: type Cond
 qb: type Conflict
 qb: type Contextual
+qb: type CurrentDate
 qb: type Default
 qb: type Delete
 qb: type Exists

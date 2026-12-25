@@ -13,6 +13,7 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -161,10 +162,16 @@ func (m *Metrics) Snapshot() []Sample {
 	return out
 }
 
-// WritePrometheus writes the metrics in Prometheus text format.
-func (m *Metrics) WritePrometheus(w io.Writer) {
+// WritePrometheus writes the metrics in Prometheus text format. Statements are
+// counted meanwhile, however slowly w takes them.
+func (m *Metrics) WritePrometheus(w io.Writer) { _, _ = w.Write(m.prometheus()) }
+
+// prometheus returns the metrics in Prometheus text format.
+func (m *Metrics) prometheus() []byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	w := &bytes.Buffer{}
 
 	fmt.Fprintln(w, "# TYPE ant_statements_total counter")
 
@@ -201,6 +208,8 @@ func (m *Metrics) WritePrometheus(w io.Writer) {
 	if m.pool != nil {
 		writePool(w, m.pool.Stats())
 	}
+
+	return w.Bytes()
 }
 
 // labels returns the series' Prometheus labels, without the braces.

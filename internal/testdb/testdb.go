@@ -197,16 +197,46 @@ func (target *Target) Connect(t *testing.T) {
 		target.DSN = "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(60000)&_txlock=immediate"
 	}
 
-	db := target.open(t)
-
 	switch target.Name {
 	case "postgres":
-		db = target.isolate(t, db)
+		target.DB = target.isolate(t, target.admin(t))
 	case "mysql", "mariadb", "sqlserver":
-		db = target.ownDatabase(t, db)
+		target.DB = target.ownDatabase(t, target.admin(t))
+	default:
+		target.DB = target.open(t)
+	}
+}
+
+// admins holds the pool of each database that creates and drops what the tests
+// get for themselves, for as long as the process runs.
+var admins sync.Map
+
+// admin returns the pool that all tests of the package share to create and drop
+// their schemas or databases. With one for each test, a run opened thousands of
+// connections more, and Windows ran out of local ports: a closed connection
+// keeps its port for two minutes.
+func (target *Target) admin(t *testing.T) *sql.DB {
+	t.Helper()
+
+	open := sync.OnceValues(func() (*sql.DB, error) {
+		db, err := sql.Open(target.Dialect.DriverName(), target.DSN)
+		if err == nil {
+			db.SetMaxIdleConns(4)
+		}
+
+		return db, err
+	})
+
+	shared, _ := admins.LoadOrStore(target.Name, open)
+
+	db, err := shared.(func() (*sql.DB, error))()
+	if err != nil {
+		t.Fatalf("%s: %v", target.Name, err)
 	}
 
-	target.DB = db
+	target.ping(t, db)
+
+	return db
 }
 
 // uriPath escapes what a file: URI gives a meaning to in a path.
@@ -221,6 +251,13 @@ func (target *Target) open(t *testing.T) *sql.DB {
 	}
 
 	t.Cleanup(func() { db.Close() })
+	target.ping(t, db)
+
+	return db
+}
+
+func (target *Target) ping(t *testing.T, db *sql.DB) {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(t.Context(), connectTimeout)
 	defer cancel()
@@ -228,8 +265,6 @@ func (target *Target) open(t *testing.T) *sql.DB {
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("%s unreachable: %v", target.Name, err)
 	}
-
-	return db
 }
 
 // isolate moves the test into its own PostgreSQL schema, so tests can run in
@@ -238,10 +273,6 @@ func (target *Target) isolate(t *testing.T, admin *sql.DB) *sql.DB {
 	t.Helper()
 
 	schema := name()
-
-	// admin is used again only to drop the schema, so it keeps no connection
-	// open while the test runs.
-	admin.SetMaxIdleConns(0)
 
 	if _, err := admin.ExecContext(t.Context(), "CREATE SCHEMA "+schema); err != nil {
 		t.Fatalf("create schema: %v", err)
@@ -269,8 +300,6 @@ func (target *Target) ownDatabase(t *testing.T, admin *sql.DB) *sql.DB {
 
 	database := name()
 	drop := "DROP DATABASE " + database
-
-	admin.SetMaxIdleConns(0)
 
 	switch target.Name {
 	case "sqlserver":

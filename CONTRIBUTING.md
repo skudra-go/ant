@@ -78,7 +78,7 @@ go test ./dialect -run '^$' -fuzz '^FuzzBind$' -fuzztime 2m
 
 `make budgets` counts the allocations of the hot paths on a driver that answers from memory, so the counts are the same on every machine, and fails when one goes over its budget in `tests/benchmarks`. A required job runs it. If a feature is worth more allocations, raise the budget in the same pull request and say why. If a change takes some away, lower it.
 
-`make bench-compare` runs the benchmarks on your tree and on `origin/main` (`BASE=` picks another commit) in turn, and prints benchstat's table. It fails when a benchmark takes 10% more time, 5% more memory or 1% more allocations than before and benchstat calls the difference significant. The `benchmarks` job does the same on a pull request, with the table in its summary. It is not required, since a runner's speed moves: if it fails, run it on your own machine, with nothing else running, to see whether it is real. [`tools/compare`](tools/compare/README.md) compares ant with other libraries on PostgreSQL.
+`make bench-compare` runs the benchmarks on your tree and on `origin/main` (`BASE=` picks another commit) in turn, and prints benchstat's table. It fails when a benchmark takes 10% more time, 5% more memory or 1% more allocations than before and benchstat calls the difference significant, in two measurements in a row. The `benchmarks` job does the same on a pull request, with the table in its summary. It is not required, since a runner's speed moves: if it fails, run it on your own machine, with nothing else running, to see whether it is real. [`tools/compare`](tools/compare/README.md) compares ant with other libraries on PostgreSQL.
 
 ## What a change needs
 
@@ -91,11 +91,11 @@ go test ./dialect -run '^$' -fuzz '^FuzzBind$' -fuzztime 2m
 
 ## Releases
 
-A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub release, unless the tag came from publishing one on GitHub, and asks the module proxy for the version. The nested modules are released with tags of their own, `contrib/otel/vX.Y.Z`, `anttest/containers/vX.Y.Z`, `tools/antvet/vX.Y.Z` and `tools/antfmt/vX.Y.Z`. A program that adds `contrib/otel` or `anttest/containers` ignores its `replace` directive, so the ant it requires must be a release:
+A tag `vX.Y.Z` on `main` releases ant: the release workflow drafts the GitHub release, unless the tag came from publishing one on GitHub, and asks the module proxy for the version. The nested modules are released with tags of their own, `contrib/otel/vX.Y.Z`, `anttest/containers/vX.Y.Z`, `tools/antvet/vX.Y.Z`, `tools/antfmt/vX.Y.Z` and `tools/antnew/vX.Y.Z`. A program that adds `contrib/otel` or `anttest/containers` ignores its `replace` directive, so the ant it requires must be a release:
 
 1. Tag and push ant's `vX.Y.Z`.
 2. In a pull request, set the `github.com/skudra-go/ant` require of `contrib/otel/go.mod` and `anttest/containers/go.mod` to `vX.Y.Z` (the `replace` stays, for working in this repository), and run its tests.
-3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` and `anttest/containers/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet` and `tools/antfmt` do not import ant, so they can be tagged at once. A `tools/antvet/vX.Y.Z` tag is also what users pin antvet's GitHub Action (`skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z`) and golangci-lint plugin to.
+3. Once that is merged, tag and push `contrib/otel/vX.Y.Z` and `anttest/containers/vX.Y.Z` on it. The workflow refuses a nested tag whose `go.mod` requires a version that is not a release. `tools/antvet`, `tools/antfmt` and `tools/antnew` do not import ant, so they can be tagged at once. Before a `tools/antnew` tag, run its *antnew* workflow, which builds projects against the ant release that is out. A `tools/antvet/vX.Y.Z` tag is also what users pin antvet's GitHub Action (`skudra-go/ant/tools/antvet@tools/antvet/vX.Y.Z`) and golangci-lint plugin to.
 4. In a pull request, run `go run ./tests/upgrade/write vX.Y.Z` and commit `tests/upgrade/testdata`: the migrations the release writes, which `tests/upgrade` checks that later changes leave clean. Never write them again to make that test pass.
 
 ## Conduct and security

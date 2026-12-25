@@ -559,6 +559,33 @@ func TestWhatIsNotPostponed(t *testing.T) {
 	}
 }
 
+// A row with a NULL key has no entry, wherever it is among the others (#702).
+func TestRowsWithANilKeyAreNotPostponed(t *testing.T) {
+	type stray struct {
+		ID   *int64
+		Name string
+	}
+
+	m := meta.Of[stray]()
+
+	for _, at := range []int{0, 3, 7} {
+		rows := make([]stray, 8)
+		entities := make([]unsafe.Pointer, len(rows))
+
+		for i := range rows {
+			if i != at {
+				rows[i].ID = new(int64(i + 1))
+			}
+
+			entities[i] = unsafe.Pointer(&rows[i])
+		}
+
+		if New().postpone(m, entities) {
+			t.Errorf("the rows are postponed with a nil key at %d", at)
+		}
+	}
+}
+
 // snug fills the memory allocated for it, so that two of them allocated apart can
 // lie next to each other as the elements of a slice do.
 type snug struct{ ID, A, B, C, D, E, F, G int64 }
