@@ -456,3 +456,22 @@ func TestRenamedColumnRemakesTheComputedColumnThatReadsIt(t *testing.T) {
 
 	require.NotContains(t, script, "lines_note_idx")
 }
+
+// A default that is a single string literal is written with N, so SQL Server
+// keeps its accents. Other expressions stay as they are (#737).
+func TestDefaultTextKeepsItsAccents(t *testing.T) {
+	for def, want := range map[string]string{
+		"'Rīga'":            "(N'Rīga')",
+		" 'it''s' ":         "(N'it''s')",
+		"N'Rīga'":           "(N'Rīga')",
+		"n'x'":              "(n'x')",
+		"''":                "(N'')",
+		"'a' + 'b'":         "('a' + 'b')",
+		"lower('Rīga')":     "(lower('Rīga'))",
+		"2":                 "(2)",
+		"CURRENT_TIMESTAMP": "(CURRENT_TIMESTAMP)",
+	} {
+		got := defaultValue(&schema.Column{Name: "city", Type: "nvarchar(50)", Default: def})
+		require.Equal(t, want, got, def)
+	}
+}
