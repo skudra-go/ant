@@ -433,9 +433,10 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [221](221-antvet-checks-raw-select-columns-against-the-models.md) | antvet checks the columns of a raw SELECT against the models | superseded by [234](234-antvet-does-not-read-raw-sql.md) | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` `PostgreSQL` `antvet-ignore` `WithNaming` `WithConvention` `rawsql-flag` |
 | [224](224-not-found-names-the-model-and-key.md) | Not found names the model and the key | active | `ErrNotFound` `NotFoundError` `errors` `Find` `First` `Single` `DeleteByID` `Reload` `Sensitive` |
 | [231](231-probe-errors-name-the-call-and-the-fix.md) | Probe errors name the call and the fix | active | `ErrNotProbe` `ErrWrongModel` `ErrNotColumn` `ErrNotRelation` `ErrKeyType` `probes` `errors` `runtime.Callers` |
-| [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) | Probe mistakes are caught by antvet, not the compiler | active | `ErrWrongModel` `ErrNotProbe` `antvet` `generics` `generic-methods` `closures` `golangci-lint` |
+| [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) | Probe mistakes are caught by antvet, not the compiler | active by [290](290-go-test-can-run-antvet-from-a-go-vet-file.md) | `ErrWrongModel` `ErrNotProbe` `antvet` `generics` `generic-methods` `closures` `golangci-lint` |
 | [234](234-antvet-does-not-read-raw-sql.md) | antvet does not read raw SQL | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` |
 | [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) | A session is a diagnostics scope of its own | active | `Session` `Diagnose` `Diagnostics` `anttest` `Isolate` `N+1` `testing` |
+| [290](290-go-test-can-run-antvet-from-a-go-vet-file.md) | go test can run antvet from a go.vet file | active | `antvet` `ErrWrongModel` `ErrNotProbe` `go-test` `vetfiles` `analysis` |
 
 #### Process and history
 
@@ -904,6 +905,8 @@ Before changing a file, read the decisions about it.
 | `tools/antvet/analyzer/testdata/src/example/sessions.go` | [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) |
 | `tools/antvet/analyzer/testdata/src/example/variables.go` | [175](175-antvet-follows-a-query-built-up-in-a-variable.md) |
 | `tools/antvet/cmd` | [83](083-antvet-judges-only-what-it-can-see.md) |
+| `tools/antvet/gotest/gotest.go` | [290](290-go-test-can-run-antvet-from-a-go-vet-file.md) |
+| `tools/antvet/gotest/gotest_test.go` | [290](290-go-test-can-run-antvet-from-a-go-vet-file.md) |
 | `tools/antvet/plugin/plugin.go` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/plugin/plugin_test.go` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/plugin/testdata` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
@@ -939,7 +942,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `analyzer`: [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `ant:no-transaction`: [56](056-failure.md) [245](245-changes-that-refuse-a-transaction-get-their-own-file.md)
 - `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) [278](278-test-containers-are-a-module-of-their-own.md)
-- `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md)
+- `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md) [290](290-go-test-can-run-antvet-from-a-go-vet-file.md)
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `api`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md) [282](282-validate-checks-an-entity-before-any-write.md)
 - `api.txt`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
@@ -1014,13 +1017,13 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ErrNoColumnType`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [152](152-open-refuses-values-the-driver-cannot-take.md)
 - `ErrNoCondition`: [23](023-guarding-bulk-writes.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `ErrNotImplemented`: [17](017-implemented-ahead-of-the-skeleton.md) [293](293-a-condition-on-a-picked-has-one-is-about-the-picked-row.md)
-- `ErrNotProbe`: [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
+- `ErrNotProbe`: [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [290](290-go-test-can-run-antvet-from-a-go-vet-file.md)
 - `error`: [162](162-a-failed-migration-names-its-statement.md) [177](177-drift-names-what-it-compared.md) [207](207-outcome-reported-when-rows-finish.md)
 - `errors`: [143](143-paging-arguments-out-of-range-are-errpaging.md) [206](206-driver-error-text-is-value-free-by-default.md) [210](210-a-violation-names-its-constraint.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md) [297](297-errors-print-a-sensitive-value-as-redacted.md)
 - `ErrReadOnly`: [254](254-merge-has-the-guards-of-other-bulk-writes.md) [272](272-relations-filter-the-join-model.md)
 - `ErrTxDone`: [31](031-failed-saves.md) [155](155-a-bound-transaction-settles-what-its-contexts-did.md)
 - `ErrUnsupported`: [50](050-three-layers-for-migrations.md) [74](074-dialects-state-their-differences.md) [195](195-migrations-run-on-every-database.md) [270](270-date-predicates-refuse-unix-integer-columns.md)
-- `ErrWrongModel`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md)
+- `ErrWrongModel`: [4](004-conditions-are-not-tied-to-a-model.md) [18](018-wrong-model-detection.md) [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [290](290-go-test-can-run-antvet-from-a-go-vet-file.md)
 - `ErrZeroKey`: [150](150-a-zero-key-nothing-fills-is-refused.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md)
 - `Explain`: [162](162-a-failed-migration-names-its-statement.md) [164](164-explain-reads-each-databases-plan-statement.md)
 - `Expr`: [35](035-typed-expressions.md) [146](146-ne-matches-null-as-go-does.md) [190](190-arithmetic-on-integers-stays-integer.md)
