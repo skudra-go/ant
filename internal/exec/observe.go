@@ -128,10 +128,10 @@ func undefinedTable(err error) bool {
 // Unwrap returns the driver's error.
 func (e *Error) Unwrap() error { return e.Err }
 
-// bare returns args for the driver, with the value of each secret in its place: a
+// Bare returns args for the driver, with the value of each secret in its place: a
 // driver.Valuer cannot give a value that only the driver can encode, such as a
 // netip.Addr. args itself, which interceptors hold, is left as it is.
-func bare(args []any) []any {
+func Bare(args []any) []any {
 	out := args
 
 	for i, arg := range args {
@@ -162,7 +162,7 @@ type Plain struct {
 
 // ExecContext implements Executor.
 func (p *Plain) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	result, err := p.Executor.ExecContext(ctx, query, bare(args)...)
+	result, err := p.Executor.ExecContext(ctx, query, Bare(args)...)
 	if err != nil {
 		return nil, &Error{query, err, p.Detailed}
 	}
@@ -172,7 +172,7 @@ func (p *Plain) ExecContext(ctx context.Context, query string, args ...any) (sql
 
 // QueryContext implements Executor.
 func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (Rows, error) {
-	rows, err := p.Executor.QueryContext(ctx, query, bare(args)...)
+	rows, err := p.Executor.QueryContext(ctx, query, Bare(args)...)
 	if err != nil {
 		return nil, &Error{query, err, p.Detailed}
 	}
@@ -273,7 +273,7 @@ func (o *Observed) ExecContext(ctx context.Context, query string, args ...any) (
 		return nil, err
 	}
 
-	result, err := o.Executor.ExecContext(ctx, s.SQL, bare(s.Args)...)
+	result, err := o.Executor.ExecContext(ctx, s.SQL, Bare(s.Args)...)
 	outcome := Outcome{Duration: time.Since(start), Err: err}
 
 	if err != nil {
@@ -309,7 +309,7 @@ func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) 
 		return nil, err
 	}
 
-	rows, err := o.Executor.QueryContext(ctx, s.SQL, bare(s.Args)...)
+	rows, err := o.Executor.QueryContext(ctx, s.SQL, Bare(s.Args)...)
 
 	// Duration ends when the database answers, as the metrics docs state; the
 	// error is only known once the rows are read, so the final After is held
