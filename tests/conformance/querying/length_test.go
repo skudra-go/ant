@@ -15,7 +15,10 @@ type phrase struct {
 	Text  string
 	Maybe *string
 	Bytes []byte
+	Code  string
 }
+
+func (phrase) Configure(b *ant.ModelBuilder[phrase]) { b.Column(&phrases.Code).Fixed(10) }
 
 type phraseDB struct {
 	ant.Context
@@ -74,6 +77,17 @@ func TestConformanceLength(t *testing.T) {
 		n, err := db.Phrases.Where(ant.Length(&phrases.Maybe).Gte(0)).Count(ctx)
 		require.NoError(t, err)
 		require.EqualValues(t, 7, n)
+
+		for _, code := range []string{"ab", "hé"} {
+			p := &phrase{Code: code}
+			require.NoError(t, db.Phrases.Insert(ctx, p))
+
+			found, err := db.Phrases.
+				Where(ant.Eq(&phrases.ID, p.ID), ant.Length(&phrases.Code).Eq(2)).
+				Exists(ctx)
+			require.NoError(t, err)
+			require.True(t, found, "%q in a fixed-width column counts without its padding", code)
+		}
 
 		n, err = db.Phrases.Where(ant.Length(&phrases.Bytes).Eq(6)).Count(ctx)
 		require.NoError(t, err)
@@ -148,7 +162,7 @@ func TestLengthOfAFullSQLServerColumn(t *testing.T) {
 				_, err := target.DB.ExecContext(
 					ctx,
 					`DROP TABLE IF EXISTS phrases; CREATE TABLE phrases
-					(id BIGINT IDENTITY PRIMARY KEY, text `+column+` NOT NULL, maybe NVARCHAR(10), bytes VARBINARY(10))`,
+					(id BIGINT IDENTITY PRIMARY KEY, text `+column+` NOT NULL, maybe NVARCHAR(10), bytes VARBINARY(10), code NCHAR(10) NOT NULL)`,
 				)
 				require.NoError(t, err)
 
