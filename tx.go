@@ -761,8 +761,21 @@ func (s *state) transactHooked(
 	}
 
 	// What a hook did through its bound ctx is settled with the write: the
-	// tracker changes of its writes, and the entities it began tracking.
-	if err := write(inner, run); err != nil {
+	// tracker changes of its writes, and the entities it began tracking. A write
+	// that panics is rolled back as one that fails.
+	err = func() error {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				t.abort(ctx)
+				_ = t.rollback(ctx)
+
+				panic(recovered)
+			}
+		}()
+
+		return write(inner, run)
+	}()
+	if err != nil {
 		t.abort(ctx)
 
 		return joinCleanup(err, t.rollback(ctx))
@@ -1370,6 +1383,10 @@ func UseExecutor[DB any](db *DB, e Executor) (*DB, error) {
 // holding a session setting or an advisory lock. Everything it does, including
 // transactions, stays on conn, so use it from one goroutine at a time, as a
 // transaction. It shares db's tracker. The caller closes conn.
+//
+// Do not use it while a transaction begun with raw SQL is open on conn: ant
+// cannot see that one, and on MySQL and MariaDB the START TRANSACTION of a write
+// that needs a transaction commits it. Begin a *sql.Tx and pass it to UseTx.
 func UseConn[DB any](db *DB, conn *sql.Conn) (*DB, error) {
 	h, ok := any(db).(Handle)
 	if !ok {

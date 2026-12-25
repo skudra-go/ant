@@ -21,6 +21,8 @@ go-sql-driver closes the connection when a context ends and tells the server not
 
 The option gives a write of one statement a transaction as well. It is asked in one place, `rollsBackCanceled`, and only where it helps: on a dialect with `Syntax.FinishesCanceled`, outside a transaction, and for a context that can end. `WithoutAutoTx` still turns off every transaction ant opens by itself. `Raw` is left alone, as ant does not know what it holds, and so is `Truncate`, which these databases commit by itself.
 
+The guarantee is for a statement whose `COMMIT` was not sent yet. ant begins the transaction without the caller's cancellation, and `Commit` takes no context, so the DSN's `readTimeout` and `writeTimeout` are what bound them. `Prune` commits each batch, and a transaction begun with raw SQL under `UseConn` is committed by ant's `START TRANSACTION`, since ant cannot see it.
+
 It is an option, not the default, because it adds two round trips to nearly every write of a web service, whose contexts all can end.
 
 ## Alternatives
