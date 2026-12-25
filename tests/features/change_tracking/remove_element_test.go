@@ -295,7 +295,7 @@ func TestMarksFollowAMovedElement(t *testing.T) {
 		weigh := func(t *testing.T) {
 			t.Helper()
 
-			_, err := db.Fruits.Unfiltered().Update(t.Context(), ant.Set(&Fruits.Weight, 9))
+			_, err := db.Fruits.AllRows().Update(t.Context(), ant.Set(&Fruits.Weight, 9))
 			require.NoError(t, err)
 		}
 
