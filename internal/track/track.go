@@ -44,8 +44,8 @@ type Entry struct {
 	keyed    bool
 	gone     bool // let go of, as by Detach, until tracked again
 	listed   bool // in the tracker's order
-	// element says the entity lives in a relation slice, as Copy tracks it, so
-	// that an append can move it with the slice.
+	// element says the entity lives in a relation slice, as Copy and Member
+	// track it, so that an append can move it with the slice.
 	element bool
 	// Complete says a save inserted the entity with its relations, so those the
 	// tracker does not know in Members were empty, rather than never loaded.
@@ -964,6 +964,22 @@ func (t *Tracker) Copy(m *meta.Model, entity unsafe.Pointer) *Entry {
 	return e
 }
 
+// Member returns the entry of an entity that a save found in a relation slice, or
+// nil, and records that it lives there, as Copy does for a loaded one.
+func (t *Tracker) Member(entity unsafe.Pointer) *Entry {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.wake()
+
+	e := t.entries[entity]
+	if e != nil {
+		e.element = true
+	}
+
+	return e
+}
+
 // Track starts tracking entity in the given state, or changes its state.
 func (t *Tracker) Track(m *meta.Model, entity unsafe.Pointer, state State) *Entry {
 	t.mu.Lock()
@@ -975,7 +991,12 @@ func (t *Tracker) Track(m *meta.Model, entity unsafe.Pointer, state State) *Entr
 }
 
 func (t *Tracker) put(m *meta.Model, entity unsafe.Pointer, state State) *Entry {
-	if e, ok := t.entries[entity]; ok {
+	e := t.entries[entity]
+	if e != nil {
+		e = t.at(m, entity)
+	}
+
+	if e != nil {
 		if e.State != state && t.OnState != nil {
 			t.OnState(e, e.State, state)
 		}
@@ -1089,21 +1110,110 @@ func (t *Tracker) Rekey(e *Entry) {
 	t.identify(e)
 }
 
-// Move records that an entry's entity now lives at a new address, as happens
-// when appending to a relation slice reallocates it.
-func (t *Tracker) Move(e *Entry, entity unsafe.Pointer) {
+// Move points e at the entity's new address, after a slice moved. An entry it
+// finds there is of a row the memory held before, and keeps its own identity:
+//
+//   - One of the same row was made by a mark set on the element at its new
+//     address. The mark goes to e.
+//   - One marked Deleted goes to a private copy of its row and is returned, so
+//     that the removal is still written, and of that row, not of e's.
+//   - Any other is left without an address, for the caller to settle.
+func (t *Tracker) Move(e *Entry, entity unsafe.Pointer) *Entry {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	t.wake()
 
+	return t.move(e, entity)
+}
+
+// move is Move, with the tracker locked.
+func (t *Tracker) move(e *Entry, entity unsafe.Pointer) (displaced *Entry) {
 	if t.entries[e.Entity] == e {
 		delete(t.entries, e.Entity)
+	}
+
+	switch o := t.entries[entity]; {
+	case o == nil || o == e:
+	case o.keyed && e.keyed && o.id() == e.id():
+		if e.State == Unchanged || o.State == Deleted {
+			e.State = o.State
+		}
+
+		t.forget(o)
+	case o.State == Deleted && o.snapshot != nil:
+		t.setAside(o)
+
+		displaced = o
 	}
 
 	e.Entity = entity
 	t.entries[entity] = e
 	t.list(e)
+
+	return displaced
+}
+
+// setAside gives a removed entry a private copy of its row for an address, with
+// the tracker locked.
+func (t *Tracker) setAside(e *Entry) {
+	if t.entries[e.Entity] == e {
+		delete(t.entries, e.Entity)
+	}
+
+	e.Entity = e.Scratch()
+	t.entries[e.Entity] = e
+	t.list(e)
+}
+
+// SetAside gives a removed entry a private copy of its row for an address, if its
+// memory holds that row no longer. The memory is then free for what it holds now,
+// as a new row that a slice has where the removed one was.
+func (t *Tracker) SetAside(e *Entry) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if e.State == Deleted && e.snapshot != nil && !e.Holds(e.Entity) {
+		t.setAside(e)
+	}
+}
+
+// At returns the entry of the row that entity holds, or nil. When a relation
+// slice shifted, as slices.Delete does, the address of one element holds the row
+// of another, whose entry is still at its old address: that entry is moved here
+// first, so that what the application asks for goes to the row it sees.
+func (t *Tracker) At(m *meta.Model, entity unsafe.Pointer) *Entry {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.wake()
+
+	return t.at(m, entity)
+}
+
+// at is At, with the tracker locked.
+func (t *Tracker) at(m *meta.Model, entity unsafe.Pointer) *Entry {
+	e := t.entries[entity]
+	if e != nil && e.Holds(entity) {
+		return e
+	}
+
+	id, ok := keyOf(m, entity)
+	if !ok {
+		return e
+	}
+
+	// Another instance of the row, at an address that still holds it, stays
+	// there. A key that was changed in place finds no element, and e is asked for
+	// as before.
+	moved := t.first.get(id)
+	if moved == nil || !moved.element || moved.Holds(moved.Entity) {
+		return e
+	}
+
+	t.move(moved, entity)
+
+	return moved
 }
 
 // Get returns the entry for an entity, or nil.
@@ -1167,13 +1277,13 @@ func (t *Tracker) Swept(m *meta.Model) {
 }
 
 // Remove stops tracking an entity.
-func (t *Tracker) Remove(entity unsafe.Pointer) {
+func (t *Tracker) Remove(m *meta.Model, entity unsafe.Pointer) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	t.wake()
 
-	if e, ok := t.entries[entity]; ok {
+	if e := t.at(m, entity); e != nil {
 		t.forget(e)
 	}
 }

@@ -84,6 +84,7 @@ const (
 	addItem     op = "addItem"     // to owner A
 	editItem    op = "editItem"    // item B of owner A
 	removeItem  op = "removeItem"  // item B out of owner A's slice
+	markItem    op = "markItem"    // ant.Remove of item B, then out of the slice
 	moveItem    op = "moveItem"    // item B of owner A to owner C
 	shuffle     op = "shuffle"     // owner A's items move in memory
 	addNote     op = "addNote"     // to owner A
@@ -163,6 +164,7 @@ func randomSteps(r *rand.Rand, n, depth int) []step {
 		{addItem, 8},
 		{editItem, 6},
 		{removeItem, 5},
+		{markItem, 4},
 		{moveItem, 6},
 		{shuffle, 3},
 		{addNote, 6},
@@ -480,6 +482,22 @@ func (w *walker) step(s step) error {
 		if len(o.Items) > 0 {
 			w.item(s, o, s.B%len(o.Items))
 		}
+	case markItem:
+		if len(o.Items) == 0 {
+			return nil
+		}
+
+		// A row that was never saved can't be deleted.
+		i := s.B % len(o.Items)
+		if _, saved := w.stored.items[o.Items[i].Code]; !saved {
+			return nil
+		}
+
+		if err := ant.Remove(w.ctx, w.db, &o.Items[i]); err != nil {
+			return err
+		}
+
+		w.item(step{Op: removeItem}, o, i)
 	}
 
 	return nil
