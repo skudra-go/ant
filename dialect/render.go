@@ -688,8 +688,14 @@ func (r *renderer) function(f qb.Func) {
 
 	before, after := name+"(", ")"
 
-	if f.Chars && r.s.CharLength != "" {
-		before, after, _ = strings.Cut(r.s.CharLength, "?")
+	count := r.s.CharLength
+
+	if f.Fixed != nil && *f.Fixed && r.s.FixedCharLength != "" {
+		count = r.s.FixedCharLength
+	}
+
+	if f.Chars && count != "" {
+		before, after, _ = strings.Cut(count, "?")
 	}
 
 	r.write(before)

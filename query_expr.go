@@ -547,11 +547,21 @@ func Upper[V any](field *V) Expr[V] { return function[V]("UPPER", false, Col(fie
 // counts a character outside the Basic Multilingual Plane, such as an emoji, as
 // two, unless the column's collation is one of those for supplementary
 // characters, whose names end in _SC or have _SC_ in them.
+//
+// The spaces that pad a fixed-width column are not counted. SQL Server needs the
+// model to declare the column with Fixed for that: it counts the padding of a
+// CHAR or NCHAR column the model does not declare so.
 func Length[V any](field *V) Expr[int] {
+	column, _, err := readFieldOf(field)
+	if err != nil {
+		return Expr[int]{err: err}
+	}
+
 	length := function[int]("LENGTH", false, Col(field))
 
 	if f, ok := length.node.(qb.Func); ok {
 		f.Chars = !holdsBytes(reflect.TypeFor[V]())
+		f.Fixed = &column.Storage.Fixed
 		length.node = f
 	}
 

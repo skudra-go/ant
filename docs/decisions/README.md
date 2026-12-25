@@ -173,7 +173,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [270](270-date-predicates-refuse-unix-integer-columns.md) | Date predicates refuse Unix integer columns | active | `Past` `Future` `Today` `UnixTime` `UnixMilli` `ErrUnsupported` |
 | [275](275-a-cursor-bounds-its-first-column.md) | A cursor bounds its first column, so an index finds the page | active | `After` `ChunkByKey` `keyset` `cursor` `index` `performance` `paging` |
 | [284](284-today-is-the-utc-date-on-mysql-and-mariadb.md) | Today is the UTC date on MySQL and MariaDB | active | `Today` `UTC_DATE` `CURRENT_DATE` `time-zone` `utc` |
-| [288](288-length-counts-every-character.md) | Length counts every character | active | `Length` `CHAR_LENGTH` `LEN` `REPLACE` `trailing-spaces` `characters` |
+| [288](288-length-counts-every-character.md) | Length counts every character | active | `Length` `CHAR_LENGTH` `LEN` `REPLACE` `trailing-spaces` `characters` `Fixed` `padding` |
 | [293](293-a-condition-on-a-picked-has-one-is-about-the-picked-row.md) | A condition on a picked has-one is about the picked row | active | `HasOne` `Join` `LeftJoin` `Latest` `Oldest` `HasOneThrough` `Morph` `IgnoreFilters` `ErrNotImplemented` `has-one` |
 | [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md) | A cursor holds a value in a form that gives it back | active | `After` `cursor` `paging` `keyset` `ErrCursor` `Valuer` `Scanner` `JSON` |
 

@@ -132,7 +132,7 @@ Names, comments and strings are left alone as each database writes them: a name 
 
 **Timestamp defaults on MySQL and MariaDB.** A `time.Time` column is `datetime(6)`. With `ant:"default=CURRENT_TIMESTAMP"`, ant writes `DEFAULT CURRENT_TIMESTAMP(6)` to match that precision. The same rule applies to a bare `NOW` and to `timestamp(n)` columns. An explicit precision in the default stays as written.
 
-**Length.** `ant.Length` counts characters on every database: `LENGTH` on PostgreSQL and SQLite, `CHAR_LENGTH` on MySQL and MariaDB, whose `LENGTH` counts bytes, and `LEN` on SQL Server with each space replaced by another character, since `LEN` leaves out trailing spaces. SQL Server counts an emoji as two unless the column's collation is one for supplementary characters. `ant.Func[int]("LENGTH", ...)` is still the database's own function.
+**Length.** `ant.Length` counts characters on every database: `LENGTH` on PostgreSQL and SQLite, `CHAR_LENGTH` on MySQL and MariaDB, whose `LENGTH` counts bytes, and `LEN` on SQL Server with each space replaced by another character, since `LEN` leaves out trailing spaces. A column the model declares with `.Fixed(n)` keeps the plain `LEN` there, so its padding is not counted. A `CHAR` or `NCHAR` column the model does not declare with `.Fixed(n)` counts its padding on SQL Server, so its `Length` is always the full width. SQL Server counts an emoji as two unless the column's collation is one for supplementary characters. `ant.Func[int]("LENGTH", ...)` is still the database's own function.
 
 **Text comparison.** Each database compares text by the column's collation, and the defaults differ, so the same `Eq`, `Like` and unique index match different rows. Measured on each server's default, with `José` and `ant` stored:
 

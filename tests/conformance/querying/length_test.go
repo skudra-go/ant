@@ -27,6 +27,9 @@ type phraseDB struct {
 
 var phrases = ant.Fields[phrase]()
 
+// codeLength is built before Configure runs, and still knows its column is fixed.
+var codeLength = ant.Length(&phrases.Code)
+
 func openPhrases(t *testing.T, target testdb.Target) *phraseDB {
 	t.Helper()
 
@@ -82,11 +85,16 @@ func TestConformanceLength(t *testing.T) {
 			p := &phrase{Code: code}
 			require.NoError(t, db.Phrases.Insert(ctx, p))
 
-			found, err := db.Phrases.
-				Where(ant.Eq(&phrases.ID, p.ID), ant.Length(&phrases.Code).Eq(2)).
-				Exists(ctx)
-			require.NoError(t, err)
-			require.True(t, found, "%q in a fixed-width column counts without its padding", code)
+			row := db.Phrases.Where(ant.Eq(&phrases.ID, p.ID))
+
+			for name, length := range map[string]ant.Expr[int]{
+				"built in the query":     ant.Length(&phrases.Code),
+				"built at package level": codeLength,
+			} {
+				found, err := row.Where(length.Eq(2)).Exists(ctx)
+				require.NoError(t, err)
+				require.True(t, found, "%q without its padding, %s", code, name)
+			}
 		}
 
 		n, err = db.Phrases.Where(ant.Length(&phrases.Bytes).Eq(6)).Count(ctx)
