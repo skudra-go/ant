@@ -527,6 +527,12 @@ type Pivot struct {
 	Sensitive bool
 }
 
+// Hides reports whether column of the join table holds a Sensitive key of the
+// relation.
+func (p *Pivot) Hides(column string) bool {
+	return p.Sensitive && (column == p.Local || column == p.Foreign)
+}
+
 // Link is how a relation's rows connect. Local is on the relation's owner, and
 // Foreign is on its target. BelongsTo means the owner holds the foreign key.
 type Link struct {

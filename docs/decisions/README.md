@@ -623,7 +623,7 @@ Before changing a file, read the decisions about it.
 | `query_expr_internal_test.go` | [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md) |
 | `query_join.go` | [5](005-select-closures-run-client-side.md) [9](009-owner-review-of-step-1.md) [34](034-self-joins.md) [145](145-helpers-take-a-field-of-any-type.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) |
 | `query_paging.go` | [81](081-a-set-operations-members-keep-their-own-paging.md) [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [176](176-ants-structs-have-camelcase-json-keys.md) [217](217-a-probe-reaches-inside-a-json-column.md) [275](275-a-cursor-bounds-its-first-column.md) |
-| `query_plan.go` | [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [266](266-writes-by-shape-and-comparisons-in-one-allocation.md) |
+| `query_plan.go` | [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [266](266-writes-by-shape-and-comparisons-in-one-allocation.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) |
 | `query_plan_internal_test.go` | [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [266](266-writes-by-shape-and-comparisons-in-one-allocation.md) |
 | `query_projection.go` | [5](005-select-closures-run-client-side.md) [35](035-typed-expressions.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [169](169-a-join-and-a-projection-count-and-show-their-sql.md) [224](224-not-found-names-the-model-and-key.md) |
 | `query_raw.go` | [24](024-raw-sql-arguments.md) [27](027-all-returns-t.md) [87](087-an-embedded-field-must-be-a-struct-value.md) [207](207-outcome-reported-when-rows-finish.md) [224](224-not-found-names-the-model-and-key.md) |
@@ -683,6 +683,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/developer_tooling/not_found_test.go` | [224](224-not-found-names-the-model-and-key.md) |
 | `tests/conformance/developer_tooling/safe_error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
 | `tests/conformance/developer_tooling/sensitive_errors_test.go` | [297](297-errors-print-a-sensitive-value-as-redacted.md) |
+| `tests/conformance/developer_tooling/sensitive_keys_test.go` | [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) |
 | `tests/conformance/developer_tooling/statement_table_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `tests/conformance/developer_tooling/transaction_interceptor_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) |
 | `tests/conformance/keys_and_identity/unsigned_keys_test.go` | [138](138-a-uint64-column-on-postgresql-is-numeric.md) |

@@ -551,7 +551,7 @@ func (u *unit) insertSQL(
 
 	for i, f := range writable {
 		if !filled.has(i) {
-			values = append(values, fieldParam(f, f.Value(n.entity).Interface()).Value)
+			values = append(values, n.param(f).Value)
 		}
 	}
 

@@ -104,6 +104,20 @@ func (n *node) linked() []*meta.Field {
 	return n.writing.linked
 }
 
+// takesSecret reports whether f is a foreign key of n that takes the Sensitive key
+// of a parent.
+func (n *node) takesSecret(f *meta.Field) bool {
+	return slices.ContainsFunc(n.links(), func(l fkLink) bool {
+		return l.field == f && l.source.Sensitive
+	})
+}
+
+// param binds n's value of f, hidden from logs if f is Sensitive or takes a
+// Sensitive key.
+func (n *node) param(f *meta.Field) qb.Param {
+	return hidden(f.Bound(f.Value(n.entity).Interface()), f.Sensitive || n.takesSecret(f))
+}
+
 // scoped returns the relation's Eq values assigned to n.
 func (n *node) scoped() []*meta.Field {
 	if n.writing == nil {
@@ -2171,7 +2185,7 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 
 		for i, f := range writable {
 			if !filled.has(i) {
-				values = append(values, fieldParam(f, f.Value(n.entity).Interface()).Value)
+				values = append(values, n.param(f).Value)
 			}
 		}
 
@@ -2453,6 +2467,12 @@ func (u *unit) createMany(ctx context.Context, to exec.Executor, batch []*node) 
 		u.stamp(n)
 
 		stmt.Rows[i] = values.row(i, columns, n.entity)
+
+		for j, f := range columns {
+			if n.takesSecret(f) {
+				hideBare(stmt.Rows[i][j : j+1])
+			}
+		}
 	}
 
 	if !generated {
@@ -2909,7 +2929,7 @@ func (u *unit) update(ctx context.Context, to exec.Executor, n *node) error {
 	w := rowWrite{match: match, set: n.changed, values: make([]any, len(n.changed))}
 
 	for i, f := range n.changed {
-		w.values[i] = fieldParam(f, f.Value(n.entity).Interface()).Value
+		w.values[i] = n.param(f).Value
 	}
 
 	// An untracked copy with no version does not know the stored one, so the
