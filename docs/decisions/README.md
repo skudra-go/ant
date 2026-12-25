@@ -437,6 +437,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [234](234-antvet-does-not-read-raw-sql.md) | antvet does not read raw SQL | active | `antvet` `analyzer` `Raw` `FromRaw` `RawFile` `raw-sql` |
 | [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) | A session is a diagnostics scope of its own | active | `Session` `Diagnose` `Diagnostics` `anttest` `Isolate` `N+1` `testing` |
 | [290](290-go-test-can-run-antvet-from-a-go-vet-file.md) | go test can run antvet from a go.vet file | active | `antvet` `ErrWrongModel` `ErrNotProbe` `go-test` `vetfiles` `analysis` |
+| [298](298-antnew-writes-a-project-and-pins-no-versions.md) | antnew writes a project and pins no versions | active | `antnew` `templates` `scaffolding` `setup` `routers` `go-mod-tidy` |
 
 #### Process and history
 
@@ -456,6 +457,7 @@ Before changing a file, read the decisions about it.
 | `.github/actions/save-go/action.yml` | [296](296-ci-saves-only-the-cache-entries-a-job-used.md) |
 | `.github/actions/setup-go/action.yml` | [296](296-ci-saves-only-the-cache-entries-a-job-used.md) |
 | `.github/scripts/bench_compare.py` | [296](296-ci-saves-only-the-cache-entries-a-job-used.md) |
+| `.github/workflows/antnew.yml` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
 | `.github/workflows/pr-ci.yml` | [15](015-integration-failures-do-not-fail-ci-yet.md) [191](191-ci-runs-vet-before-the-rest.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [296](296-ci-saves-only-the-cache-entries-a-job-used.md) [299](299-test-databases-keep-their-data-in-memory.md) |
 | `.golangci.yml` | [77](077-layout-is-enforced-by-tools.md) |
 | `Makefile` | [77](077-layout-is-enforced-by-tools.md) [83](083-antvet-judges-only-what-it-can-see.md) [191](191-ci-runs-vet-before-the-rest.md) |
@@ -895,6 +897,10 @@ Before changing a file, read the decisions about it.
 | `tools/antfmt/format.go` | [77](077-layout-is-enforced-by-tools.md) |
 | `tools/antfmt/format_test.go` | [77](077-layout-is-enforced-by-tools.md) |
 | `tools/antfmt/main.go` | [77](077-layout-is-enforced-by-tools.md) |
+| `tools/antnew/add.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
+| `tools/antnew/main.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
+| `tools/antnew/main_test.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
+| `tools/antnew/project.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
 | `tools/antvet` | [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `tools/antvet/action.yml` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/analyzer` | [4](004-conditions-are-not-tied-to-a-model.md) |

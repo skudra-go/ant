@@ -575,6 +575,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Analyzer in `go test`, with a line in the project's `go.vet` file (Go 1.28, `GOEXPERIMENT=vetfiles`): `tools/antvet/gotest`
 - [ ] Analyzer in the `go test` of every program that imports ant, with nothing to set up
   - Skipped: Go has not settled the format of `go.vet` files, and plans them for 1.29. Decision 290 says what ant needs before it can ship one.
+- [x] A program that starts a project, or adds ant to one: module `tools/antnew`
 - [x] Fixtures in `anttest`: `anttest.Load(t, db, fs)`
 - [x] Factories in `anttest`: `anttest.Factory[T]`
 - [x] Factory states and overrides

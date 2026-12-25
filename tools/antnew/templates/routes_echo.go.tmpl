@@ -1,0 +1,138 @@
+// Package httpapi is the JSON API over HTTP.
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
+{{- if .OTel}}
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+{{- end}}
+
+	"{{.Module}}/{{.Store}}"
+	"{{.Module}}/internal/tasks"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+type api struct{ db *{{.StoreName}}.DB }
+
+// New returns the routes. Every request shares db.
+func New(db *{{.StoreName}}.DB) http.Handler {
+	a := api{db}
+
+	e := echo.New()
+	e.HTTPErrorHandler = answerErrors
+	e.Use(middleware.Recover(), middleware.BodyLimit(maxBody))
+
+	e.GET("/healthz", a.health)
+	e.GET("/tasks", a.list)
+	e.POST("/tasks", a.create)
+	e.GET("/tasks/:id", a.get)
+	e.PATCH("/tasks/:id", a.update)
+	e.DELETE("/tasks/:id", a.delete)
+
+	{{if .OTel}}return otelhttp.NewHandler(e, "{{.Name}}"){{else}}return e{{end}}
+}
+
+// answerErrors answers every error a handler returns, Echo's own included: a route
+// that isn't there, or a body it can't read.
+func answerErrors(c *echo.Context, err error) {
+	status, body := http.StatusInternalServerError, problem{}
+
+	var own echo.HTTPStatusCoder
+	if errors.As(err, &own) {
+		status = own.StatusCode()
+		body.Error = http.StatusText(status)
+	} else {
+		status, body = answerTo(err)
+	}
+
+	_ = c.JSON(status, body) // the client is gone if this fails
+}
+
+// health answers whether the database does.
+func (a api) health(c *echo.Context) error {
+	if err := a.db.DB().PingContext(c.Request().Context()); err != nil {
+		return c.JSON(http.StatusServiceUnavailable, problem{Error: "database unavailable"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a api) list(c *echo.Context) error {
+	page, err := readPage(c.QueryParam("page"))
+	if err != nil {
+		return err
+	}
+
+	found, err := tasks.List(c.Request().Context(), a.db, page)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, found)
+}
+
+func (a api) get(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	task, err := tasks.Get(c.Request().Context(), a.db, id)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, task)
+}
+
+func (a api) create(c *echo.Context) error {
+	var in tasks.New
+	if err := c.Bind(&in); err != nil {
+		return err
+	}
+
+	task, err := tasks.Create(c.Request().Context(), a.db, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusCreated, task)
+}
+
+func (a api) update(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	var in tasks.Changes
+	if err := c.Bind(&in); err != nil {
+		return err
+	}
+
+	task, err := tasks.Update(c.Request().Context(), a.db, id, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, task)
+}
+
+func (a api) delete(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	if err := tasks.Delete(c.Request().Context(), a.db, id); err != nil {
+		return err
+	}
+
+	return c.NoContent(http.StatusNoContent)
+}

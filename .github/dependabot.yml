@@ -6,6 +6,7 @@ updates:
       - /
       - /tools/antvet
       - /tools/antfmt
+      - /tools/antnew
       - /tools/compare
       - /contrib/otel
       - /anttest/containers

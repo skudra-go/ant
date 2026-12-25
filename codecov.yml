@@ -45,6 +45,10 @@ flag_management:
       carryforward: true
       paths:
         - tools/antfmt/
+    - name: antnew
+      carryforward: true
+      paths:
+        - tools/antnew/
     - name: otel
       carryforward: true
       paths:

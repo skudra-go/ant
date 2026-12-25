@@ -1,0 +1,152 @@
+// Package httpapi is the JSON API over HTTP.
+package httpapi
+
+import (
+	"context"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+{{- if .OTel}}
+	"go.opentelemetry.io/otel"
+{{- end}}
+
+	"{{.Module}}/{{.Store}}"
+	"{{.Module}}/internal/tasks"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+type api struct{ db *{{.StoreName}}.DB }
+
+// New returns the routes. Every request shares db.
+func New(db *{{.StoreName}}.DB) *fiber.App {
+	a := api{db}
+
+	app := fiber.New(fiber.Config{ErrorHandler: answerErrors, BodyLimit: maxBody})
+	app.Use(recover.New(), deadline)
+
+	app.Get("/healthz", a.health)
+	app.Get("/tasks", a.list)
+	app.Post("/tasks", a.create)
+	app.Get("/tasks/:id", a.get)
+	app.Patch("/tasks/:id", a.update)
+	app.Delete("/tasks/:id", a.delete)
+
+	return app
+}
+
+// deadline gives every request a context that ends. Fiber runs on fasthttp, which
+// doesn't tell a handler that the client has left, so without a deadline a slow
+// query runs to its end.
+{{- if .OTel}} It also starts the request's span, which the statements go under.{{end}}
+func deadline(c fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+{{if .OTel}}
+	ctx, span := otel.Tracer("httpapi").Start(ctx, c.Method())
+	defer func() {
+		span.SetName(c.Method() + " " + c.Route().Path)
+		span.End()
+	}()
+{{end}}
+	c.SetContext(ctx)
+
+	return c.Next()
+}
+
+// answerErrors answers every error a handler returns, Fiber's own included.
+func answerErrors(c fiber.Ctx, err error) error {
+	if own, ok := err.(*fiber.Error); ok {
+		return c.Status(own.Code).JSON(problem{Error: own.Message})
+	}
+
+	status, body := answerTo(err)
+
+	return c.Status(status).JSON(body)
+}
+
+// health answers whether the database does.
+func (a api) health(c fiber.Ctx) error {
+	if err := a.db.DB().PingContext(c.Context()); err != nil {
+		return c.Status(fiber.StatusServiceUnavailable).
+			JSON(problem{Error: "database unavailable"})
+	}
+
+	return c.JSON(fiber.Map{"status": "ok"})
+}
+
+func (a api) list(c fiber.Ctx) error {
+	page, err := readPage(c.Query("page"))
+	if err != nil {
+		return err
+	}
+
+	found, err := tasks.List(c.Context(), a.db, page)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(found)
+}
+
+func (a api) get(c fiber.Ctx) error {
+	id, err := readID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+
+	task, err := tasks.Get(c.Context(), a.db, id)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(task)
+}
+
+func (a api) create(c fiber.Ctx) error {
+	var in tasks.New
+	if c.Bind().JSON(&in) != nil {
+		return errBadRequest
+	}
+
+	task, err := tasks.Create(c.Context(), a.db, in)
+	if err != nil {
+		return err
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(task)
+}
+
+func (a api) update(c fiber.Ctx) error {
+	id, err := readID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+
+	var in tasks.Changes
+	if c.Bind().JSON(&in) != nil {
+		return errBadRequest
+	}
+
+	task, err := tasks.Update(c.Context(), a.db, id, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(task)
+}
+
+func (a api) delete(c fiber.Ctx) error {
+	id, err := readID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+
+	if err := tasks.Delete(c.Context(), a.db, id); err != nil {
+		return err
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
