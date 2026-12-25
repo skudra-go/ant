@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,62 @@ func TestCounts(t *testing.T) {
 
 	if len(m.Snapshot()) != 2 {
 		t.Fatalf("snapshot: %+v", m.Snapshot())
+	}
+}
+
+type blockingWriter struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	return len(p), nil
+}
+
+// A slow client reading /metrics must not hold the lock statements need.
+func TestSlowClientDoesNotBlockWrites(t *testing.T) {
+	m := New()
+	ctx := context.Background()
+	m.After(ctx, &ant.Statement{SQL: "SELECT 1"}, ant.Outcome{})
+
+	w := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(w.release) }) }
+	defer release()
+
+	written := make(chan struct{})
+	go func() {
+		m.WritePrometheus(w)
+		close(written)
+	}()
+
+	select {
+	case <-w.started:
+	case <-time.After(time.Second):
+		t.Fatal("WritePrometheus did not write")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		m.After(ctx, &ant.Statement{SQL: "SELECT 1"}, ant.Outcome{})
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("statement waited for the slow /metrics client")
+	}
+
+	release()
+
+	select {
+	case <-written:
+	case <-time.After(time.Second):
+		t.Fatal("WritePrometheus did not finish")
 	}
 }
 

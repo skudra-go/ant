@@ -13,6 +13,7 @@
 package metrics
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -163,29 +164,30 @@ func (m *Metrics) Snapshot() []Sample {
 
 // WritePrometheus writes the metrics in Prometheus text format.
 func (m *Metrics) WritePrometheus(w io.Writer) {
+	var buf bytes.Buffer
+
 	m.mu.Lock()
-	defer m.mu.Unlock()
 
-	fmt.Fprintln(w, "# TYPE ant_statements_total counter")
-
-	for key, c := range m.counts {
-		fmt.Fprintf(w, "ant_statements_total{%s} %d\n", key.labels(), c.total)
-	}
-
-	fmt.Fprintln(w, "# TYPE ant_statement_errors_total counter")
+	fmt.Fprintln(&buf, "# TYPE ant_statements_total counter")
 
 	for key, c := range m.counts {
-		fmt.Fprintf(w, "ant_statement_errors_total{%s} %d\n", key.labels(), c.errors)
+		fmt.Fprintf(&buf, "ant_statements_total{%s} %d\n", key.labels(), c.total)
 	}
 
-	fmt.Fprintln(w, "# TYPE ant_statement_seconds histogram")
+	fmt.Fprintln(&buf, "# TYPE ant_statement_errors_total counter")
+
+	for key, c := range m.counts {
+		fmt.Fprintf(&buf, "ant_statement_errors_total{%s} %d\n", key.labels(), c.errors)
+	}
+
+	fmt.Fprintln(&buf, "# TYPE ant_statement_seconds histogram")
 
 	for key, c := range m.counts {
 		labels := key.labels()
 
 		for i, bound := range buckets {
 			fmt.Fprintf(
-				w,
+				&buf,
 				"ant_statement_seconds_bucket{%s,le=\"%g\"} %d\n",
 				labels,
 				bound,
@@ -193,14 +195,18 @@ func (m *Metrics) WritePrometheus(w io.Writer) {
 			)
 		}
 
-		fmt.Fprintf(w, "ant_statement_seconds_bucket{%s,le=\"+Inf\"} %d\n", labels, c.total)
-		fmt.Fprintf(w, "ant_statement_seconds_sum{%s} %g\n", labels, c.seconds)
-		fmt.Fprintf(w, "ant_statement_seconds_count{%s} %d\n", labels, c.total)
+		fmt.Fprintf(&buf, "ant_statement_seconds_bucket{%s,le=\"+Inf\"} %d\n", labels, c.total)
+		fmt.Fprintf(&buf, "ant_statement_seconds_sum{%s} %g\n", labels, c.seconds)
+		fmt.Fprintf(&buf, "ant_statement_seconds_count{%s} %d\n", labels, c.total)
 	}
 
 	if m.pool != nil {
-		writePool(w, m.pool.Stats())
+		writePool(&buf, m.pool.Stats())
 	}
+
+	m.mu.Unlock()
+
+	_, _ = w.Write(buf.Bytes())
 }
 
 // labels returns the series' Prometheus labels, without the braces.
