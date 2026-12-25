@@ -228,3 +228,174 @@ func TestSensitiveKeyCopiedToUnmarkedColumns(t *testing.T) {
 		visits("secret-3")
 	})
 }
+
+// Drawer's key holds the key of its Vault, and its State is filled by the database.
+type Drawer struct {
+	VaultToken string
+	Number     int64
+	Name       string
+	State      string
+}
+
+func (Drawer) Configure(b *ant.ModelBuilder[Drawer]) {
+	b.CompositeKey(ant.F(&Drawers.VaultToken), ant.F(&Drawers.Number))
+	b.Column(&Drawers.State).Default("'free'")
+}
+
+type Vault struct {
+	Token   string
+	Drawers []Drawer
+}
+
+func (Vault) Configure(b *ant.ModelBuilder[Vault]) {
+	b.Key(&Vaults.Token)
+	b.Column(&Vaults.Token).Sensitive()
+	b.HasMany(&Vaults.Drawers).ForeignKey(&Drawers.VaultToken)
+}
+
+// Loan is checked against the Vault it was loaded with.
+type Loan struct {
+	ID         int64
+	VaultToken string `ant:"token"`
+	Vault      *Vault
+}
+
+func (Loan) Configure(b *ant.ModelBuilder[Loan]) {
+	b.BelongsTo(&Loans.Vault).ForeignKey(&Loans.VaultToken)
+}
+
+var (
+	Vaults  = ant.Fields[Vault]()
+	Drawers = ant.Fields[Drawer]()
+	Loans   = ant.Fields[Loan]()
+)
+
+type VaultDB struct {
+	ant.Context
+	Vaults  ant.Table[Vault]
+	Drawers ant.Table[Drawer]
+	Loans   ant.Table[Loan]
+}
+
+// A save that copies a sensitive key into a child hides it in every statement it
+// writes for the child, those that find the child's row included, and in the error if
+// the row is gone (#638).
+func TestSensitiveKeyThatFindsAChild(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		var logs bytes.Buffer
+
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+		db, err := ant.Open[VaultDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithLogger(logger, ant.LogValues()),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		hidden := func(t *testing.T, run func() error) {
+			t.Helper()
+
+			logs.Reset()
+			require.NoError(t, run())
+			require.NotContains(t, logs.String(), "secret-")
+			require.Contains(t, logs.String(), "[redacted]")
+		}
+
+		stored := func(t *testing.T, want ...*Drawer) {
+			t.Helper()
+
+			rows, err := db.Drawers.OrderBy(&Drawers.Number).All(ctx)
+			require.NoError(t, err)
+			require.Equal(t, want, rows)
+		}
+
+		vault := &Vault{Token: "secret-1", Drawers: []Drawer{{Number: 1, Name: "a"}}}
+
+		t.Run("Insert reads a default back", func(t *testing.T) {
+			hidden(t, func() error { return db.Vaults.Insert(ctx, vault) })
+
+			want := Drawer{
+				VaultToken: "secret-1",
+				Number:     1,
+				Name:       "a",
+				State:      "free",
+			}
+			require.Equal(t, []Drawer{want}, vault.Drawers)
+			stored(t, &want)
+		})
+
+		save := func(d Drawer) error {
+			session := ant.Session(db)
+			sent := &Vault{Token: d.VaultToken, Drawers: []Drawer{d}}
+
+			err := ant.TrackGraph(ctx, session, sent, func(n ant.GraphNode) ant.State {
+				if n.Parent == nil {
+					return ant.Unchanged
+				}
+
+				return ant.Modified
+			})
+			if err != nil {
+				return err
+			}
+
+			return session.SaveChanges(ctx)
+		}
+
+		used := Drawer{
+			VaultToken: "secret-1",
+			Number:     1,
+			Name:       "b",
+			State:      "used",
+		}
+
+		t.Run("SaveChanges of a graph from outside", func(t *testing.T) {
+			hidden(t, func() error { return save(used) })
+			stored(t, &used)
+		})
+
+		t.Run("SaveChanges of a child that is gone", func(t *testing.T) {
+			gone := used
+			gone.Number = 9
+
+			err := save(gone)
+			require.ErrorIs(t, err, ant.ErrConcurrency)
+			require.NotContains(t, err.Error(), "secret-")
+			require.Contains(t, err.Error(), "[redacted]")
+		})
+
+		t.Run("SaveChanges that checks the key it replaces", func(t *testing.T) {
+			other := &Vault{Token: "secret-2"}
+			require.NoError(t, db.Vaults.Insert(ctx, other))
+
+			loan := &Loan{VaultToken: "secret-1"}
+			require.NoError(t, db.Loans.Insert(ctx, loan))
+
+			hidden(t, func() error {
+				session := ant.Session(db)
+
+				loaded, err := session.Loans.Find(ctx, loan.ID)
+				if err != nil {
+					return err
+				}
+
+				loaded.Vault, err = session.Vaults.Find(ctx, other.Token)
+				if err != nil {
+					return err
+				}
+
+				return session.SaveChanges(ctx)
+			})
+
+			moved, err := db.Loans.Find(ctx, loan.ID)
+			require.NoError(t, err)
+			require.Equal(t, "secret-2", moved.VaultToken)
+		})
+	})
+}
