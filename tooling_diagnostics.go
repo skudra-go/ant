@@ -29,10 +29,12 @@ type Diagnostics struct {
 	// Budget alerts when statements in a scope spend longer than this in total,
 	// which a slow-query log cannot see if each one is fast. Zero is no budget.
 	Budget time.Duration
-	// RepeatLimit alerts when one read runs more than this many times in a
+	// RepeatLimit alerts when the same read runs more than this many times in a
 	// scope, which is what an N+1 pattern looks like. Zero means
-	// DefaultRepeatLimit, and a negative value turns the warning off. Writes do
-	// not count: inserting rows one at a time in a loop is not N+1 (#356).
+	// DefaultRepeatLimit, and a negative value turns the warning off. A chunked
+	// walk and a split include each count once. Writes, and the reads ant runs to
+	// complete them, do not count: inserting rows one at a time in a loop is not
+	// N+1 (#356).
 	RepeatLimit int
 	// Alert receives warnings. The default logs them with slog.
 	Alert func(ctx context.Context, a Alert)

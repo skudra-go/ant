@@ -23,6 +23,8 @@ ant now marks the context of those statements. The first group of a walk and the
 
 A hook gets the context without the mark: a read it runs for each row is the application's N+1, in a walk as anywhere. So does the callback of a walk, which uses the application's own context.
 
+A model filter receives the context of the statement it builds. If it queries the database with that context, its reads in later groups of a walk also escape the N+1 warning.
+
 ## Alternatives
 
 - **Count the calls of the application, not statements.** An interceptor sees statements only, and raw ones have no call to count.
