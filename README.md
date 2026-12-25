@@ -123,6 +123,14 @@ Happy birthday, Alice
 
 The first run takes about 30 seconds, mostly compiling the SQLite driver. To read or change the code, clone [ant-examples](https://github.com/skudra-go/ant-examples) and run `go run .` in `examples/hello`. The [quick start](https://skudra.net/quick-start) walks through the same program.
 
+To start a web service, let `antnew` write one. It asks for the router (`net/http`, chi, Gin, Echo or Fiber) and the database, and leaves a JSON API with a migrate command and tests that pass:
+
+```sh
+go run github.com/skudra-go/ant/tools/antnew@latest shop
+```
+
+With `-add` it adds ant to the module you are in.
+
 ## Next to GORM, Bun and ent
 
 The same query in each: users over 18 with their posts, sorted by name, 10 at a time. A [test](tools/compare) checks that all four return the same rows.
