@@ -2640,7 +2640,9 @@ func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) 
 		u.stampUpdate(n)
 	}
 
-	affected, err := runShared(ctx, u.s, to, batch, func(rows []*node) *qb.Update {
+	bound := len(model.Keys) + len(batch[0].changed)
+
+	affected, err := runShared(ctx, u.s, to, batch, bound, func(rows []*node) qb.Statement {
 		stmt := sharedUpdate(
 			model,
 			rows[0].changed,
@@ -2674,15 +2676,17 @@ func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) 
 	return nil
 }
 
-// runShared runs the shared UPDATE that build makes of rows, and returns how many
-// rows it wrote. sharedLimit cannot tell what the model's filters bind, so if the
-// statement has more parameters than the database takes, runShared splits it (#698).
+// runShared runs the statement that build makes of rows, and returns how many rows
+// it wrote. Each row binds bound values. The caller sized rows by those alone, as it
+// cannot tell what the model's filters bind, so if the statement has more parameters
+// than the database takes, runShared splits it (#698, #739).
 func runShared[R any](
 	ctx context.Context,
 	s *state,
 	to exec.Executor,
 	rows []R,
-	build func(rows []R) *qb.Update,
+	bound int,
+	build func(rows []R) qb.Statement,
 ) (int64, error) {
 	stmt := build(rows)
 
@@ -2697,13 +2701,12 @@ func runShared[R any](
 	}
 
 	// Leaving out as many rows as bind what is over makes room.
-	bound := len(stmt.From.Values.Columns)
 	size := max(1, len(rows)-(over+bound-1)/bound)
 
 	var total int64
 
 	for part := range slices.Chunk(rows, size) {
-		n, err := runShared(ctx, s, to, part, build)
+		n, err := runShared(ctx, s, to, part, bound, build)
 		if err != nil {
 			return 0, err
 		}
