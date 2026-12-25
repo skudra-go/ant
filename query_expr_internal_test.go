@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,9 +12,15 @@ import (
 	_ "modernc.org/sqlite" // driver "sqlite"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/qb"
 )
+
+type lengthSummary struct{ Longest int }
+
+var lengthSummaries = Fields[lengthSummary]()
 
 type money struct{ decimal.Decimal }
 
@@ -25,6 +32,44 @@ func (o over) Value() (driver.Value, error) { return decimal.Decimal(o).String()
 
 // A compare is marked as a decimal by the type of the expression it was built
 // on, so every shape that holds a decimal is marked and no other type is (#384).
+// Length counts characters on every database. MySQL and MariaDB use
+// CHAR_LENGTH, and SQL Server keeps trailing spaces by measuring one extra
+// character and subtracting it.
+func TestLengthUsesCharacters(t *testing.T) {
+	cases := map[string]struct {
+		dialect dialect.Dialect
+		want    string
+	}{
+		"sqlite":    {sqlite.Dialect, "LENGTH("},
+		"mysql":     {mysql.Dialect, "CHAR_LENGTH("},
+		"mariadb":   {mysql.MariaDB, "CHAR_LENGTH("},
+		"sqlserver": {sqlserver.Dialect, "LEN("},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			db := shapeContext(t, c.dialect)
+			q := Project[lengthSummary](
+				db.Rows.Query(),
+				IntoExpr(&lengthSummaries.Longest, Length(&shapeRows.Name)),
+			)
+
+			text, _, err := q.ToSQL()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(text, c.want) {
+				t.Fatalf("got %s, want %s", text, c.want)
+			}
+
+			if name == "sqlserver" && !strings.Contains(text, " + N'.') - 1") {
+				t.Fatalf("got %s, want a trailing-space fix", text)
+			}
+		})
+	}
+}
+
 func TestIsDecimal(t *testing.T) {
 	yes := []reflect.Type{
 		reflect.TypeFor[decimal.Decimal](),

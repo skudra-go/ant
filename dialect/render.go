@@ -686,6 +686,17 @@ func (r *renderer) function(f qb.Func) {
 		name = renamed
 	}
 
+	// SQL Server's LEN leaves trailing spaces out. Add a character and subtract
+	// it so Length counts them, as the other databases do.
+	if f.Name == "LENGTH" && name == "LEN" && len(f.Args) == 1 &&
+		!f.Distinct && len(f.Filter) == 0 && f.Over == nil {
+		r.write("LEN(")
+		r.expr(f.Args[0])
+		r.write(" + N'.') - 1")
+
+		return
+	}
+
 	r.write(name + "(")
 
 	if f.Distinct {

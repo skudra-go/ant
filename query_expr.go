@@ -542,7 +542,9 @@ func Lower[V any](field *V) Expr[V] { return function[V]("LOWER", false, Col(fie
 // Upper uppercases a text column.
 func Upper[V any](field *V) Expr[V] { return function[V]("UPPER", false, Col(field)) }
 
-// Length returns the length of a text column, in characters.
+// Length returns the length of a text column, in characters. SQL Server counts
+// a character outside the basic plane, such as an emoji, as two unless the
+// column uses a supplementary-character collation.
 func Length[V any](field *V) Expr[int] { return function[int]("LENGTH", false, Col(field)) }
 
 // Collate applies a collation to a text column.
