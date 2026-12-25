@@ -206,6 +206,12 @@ func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation,
 	}
 
 	if p := r.Pivot; p != nil {
+		if kind != qb.InnerJoin {
+			joinOuterPivot(b, kind, owner, s, r, link)
+
+			return
+		}
+
 		alias := "ant_pivot" + strconv.Itoa(len(b.joins))
 		b.joined = append(b.joined, source{})
 
@@ -251,6 +257,90 @@ func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation,
 			},
 			scope...),
 	})
+}
+
+// joinOuterPivot outer-joins a many-to-many target through a derived
+// pivot-and-target join so filtered-out targets do not leave empty rows behind
+// (#726).
+func joinOuterPivot(
+	b *builder,
+	kind qb.JoinKind,
+	owner, s source,
+	r *meta.Relation,
+	link meta.Link,
+) {
+	p := r.Pivot
+	pivotAlias := "ant_pivot" + strconv.Itoa(len(b.joins))
+	joinKey := pivotJoinKey(s.model)
+
+	columns := make([]qb.Selected, 0, len(s.model.Fields)+1)
+	columns = append(columns, qb.Selected{
+		Value: qb.Column{Alias: pivotAlias, Name: p.Local},
+		Alias: joinKey,
+	})
+
+	for _, f := range s.model.Fields {
+		if f.Computed {
+			continue
+		}
+
+		columns = append(columns, qb.Selected{Value: s.model.Col(f)})
+	}
+
+	on := make([]qb.Cond, 0, 1+len(r.Scope))
+	on = append(on, qb.Compare{
+		Left:  qb.Column{Alias: pivotAlias, Name: p.Foreign},
+		Op:    qb.OpEq,
+		Right: s.model.Col(link.Foreign),
+	})
+	on = append(on, r.Scope...)
+
+	derived := &qb.Select{
+		Columns: columns,
+		From:    relatedPivotSource(p, pivotAlias),
+		Joins: []qb.Join{
+			{
+				Kind:   qb.InnerJoin,
+				Source: qb.Source{Table: s.model.Table},
+				On:     on,
+			},
+		},
+		Where: b.innerFilters(s),
+	}
+
+	alias := s.alias
+	if alias == "" {
+		alias = s.model.Table.Name
+	}
+
+	b.joined = append(b.joined, source{})
+
+	b.joins = append(b.joins, qb.Join{
+		Kind:   kind,
+		Source: qb.Source{Sub: derived, Alias: alias},
+		On: []qb.Cond{
+			qb.Compare{
+				Left:  owner.col(link.Local),
+				Op:    qb.OpEq,
+				Right: qb.Column{Alias: alias, Name: joinKey},
+			},
+		},
+	})
+}
+
+func pivotJoinKey(m *meta.Model) string {
+	const base = "ant_pivot_key"
+
+	if m.Column(base) == nil {
+		return base
+	}
+
+	for i := 1; ; i++ {
+		name := base + "_" + strconv.Itoa(i)
+		if m.Column(name) == nil {
+			return name
+		}
+	}
 }
 
 // joinOn joins target on conditions, or unconditionally for a cross join.
