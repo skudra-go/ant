@@ -146,7 +146,7 @@ Names, comments and strings are left alone as each database writes them: a name 
 
 **Updates in `SaveChanges`.** On PostgreSQL and SQLite, rows of one model whose same columns changed are written up to 200 at a time, as `UPDATE ... FROM` a list of values. On MySQL, MariaDB and SQL Server each changed row is a statement of its own.
 
-**Parameters.** Limits differ: 65,535 on PostgreSQL and MySQL, 32,766 on SQLite, and about 2,100 on SQL Server, where ant stays at 2,000. `InsertMany`, `SaveChanges`, and `Include` split their work to fit. On PostgreSQL an `Include` binds its keys as one array, except Sensitive ones, which it binds one by one. Your own `In` with a long list does not.
+**Parameters.** Limits differ: 65,535 on PostgreSQL and MySQL, 32,766 on SQLite, and about 2,100 on SQL Server, where ant stays at 2,000. `InsertMany`, `SaveChanges`, and `Include` split their work to fit. On PostgreSQL an `Include` binds its keys as one array. Your own `In` with a long list does not.
 
 **JSON.** A probe into an `ant.JSON` column, as `&Users.Meta.V.Address.City`, and `ant.JSONText`, `JSONContains`, `JSONHasKey`, `JSONHas` and `JSONLength` work on all five databases, each in its own syntax (decisions 217 and 218): `->`/`->>` and jsonb operators on PostgreSQL, `JSON_EXTRACT`, `JSON_VALUE` and `JSON_CONTAINS` on MySQL (8.0.21 or later) and MariaDB, `json_extract`, `json_type` and `json_each` on SQLite, and `JSON_VALUE`, `JSON_QUERY` and `OPENJSON` on SQL Server. A missing key and a JSON null read as NULL everywhere. What still differs:
 

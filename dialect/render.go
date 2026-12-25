@@ -2435,11 +2435,18 @@ func (r *renderer) in(c qb.In) {
 }
 
 // plainArray is arrayOf for values that all convert to integers, or all to text,
-// which a driver binds as an array of the column's type whatever that is.
+// which a driver binds as an array of the column's type whatever that is. Hidden
+// values give a hidden array.
 func plainArray(values []qb.Expr) (any, bool) {
 	first, ok := qb.ParamOf(values[0])
 	if !ok {
 		return nil, false
+	}
+
+	if _, hidden := first.Value.(qb.Secret); hidden {
+		array, ok := plainArray(revealed(values))
+
+		return qb.Secret{V: array}, ok
 	}
 
 	// The keys of most models, with no reflection.
@@ -2461,6 +2468,23 @@ func plainArray(values []qb.Expr) (any, bool) {
 	}
 
 	return nil, false
+}
+
+// revealed returns values with those that secrets hold in their place.
+func revealed(values []qb.Expr) []qb.Expr {
+	out := make([]qb.Expr, len(values))
+
+	for i, e := range values {
+		out[i] = e
+
+		if p, ok := qb.ParamOf(e); ok {
+			if secret, ok := p.Value.(qb.Secret); ok {
+				out[i] = qb.Param{Value: secret.V}
+			}
+		}
+	}
+
+	return out
 }
 
 // arrayAs returns values as a slice of V, or false if one is not a V.
