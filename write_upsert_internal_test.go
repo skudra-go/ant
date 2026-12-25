@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/skudra-go/ant/qb"
 )
 
 // Two keys a database can take for one row must never pass for two.
@@ -62,5 +64,93 @@ func TestRowKeyTellsRowsApart(t *testing.T) {
 	} {
 		_, known := key(v)
 		require.False(t, known, "%#v", v)
+	}
+}
+
+// An assignment to a column the guard reads goes last where that is enough, which
+// keeps the statement free of user variables.
+func TestGuardLast(t *testing.T) {
+	excluded := func(name string) qb.Assignment {
+		return qb.Assignment{Column: name, Value: qb.Column{Alias: "excluded", Name: name}}
+	}
+
+	sum := qb.Assignment{
+		Column: "Tenant",
+		Value:  qb.Binary{Left: qb.Column{Name: "title"}, Op: "+", Right: one},
+	}
+
+	tenant := []qb.Cond{qb.CompareValue(qb.Column{Name: "tenant"}, qb.OpEq, 7)}
+
+	tests := map[string]struct {
+		set   []qb.Assignment
+		where []qb.Cond
+		want  []string // the columns in order, or nil when order is not enough
+	}{
+		"one read column": {
+			[]qb.Assignment{excluded("Tenant"), excluded("title"), excluded("body")},
+			tenant,
+			[]string{"title", "body", "Tenant"},
+		},
+		"no read column": {
+			[]qb.Assignment{excluded("title"), excluded("body")},
+			tenant,
+			[]string{"title", "body"},
+		},
+		"already last, whatever its value": {
+			[]qb.Assignment{excluded("title"), sum},
+			tenant,
+			[]string{"title", "Tenant"},
+		},
+		"moved, its value would read a new title": {
+			[]qb.Assignment{sum, excluded("title")},
+			tenant,
+			nil,
+		},
+		"two read columns": {
+			[]qb.Assignment{excluded("tenant"), excluded("title"), excluded("status")},
+			[]qb.Cond{qb.Or{
+				Children: []qb.Cond{
+					tenant[0],
+					qb.Not{
+						Child: qb.In{
+							Left:   qb.Column{Name: "status"},
+							Values: []qb.Expr{qb.Param{Value: "closed"}},
+						},
+					},
+				},
+			}},
+			nil,
+		},
+		"raw SQL": {
+			[]qb.Assignment{excluded("title"), excluded("body")},
+			[]qb.Cond{qb.And{Children: []qb.Cond{qb.Fragment{SQL: "tenant = 7"}}}},
+			nil,
+		},
+		"a single assignment": {
+			[]qb.Assignment{excluded("tenant")},
+			[]qb.Cond{qb.Fragment{SQL: "tenant = 7"}},
+			[]string{"tenant"},
+		},
+		"a filter that is no condition": {
+			[]qb.Assignment{excluded("title"), excluded("body")},
+			[]qb.Cond{nil},
+			[]string{"title", "body"},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			read, known := map[string]bool{}, true
+
+			for _, c := range tt.where {
+				known = guardColumns(c, read) && known
+			}
+
+			require.Equal(t, tt.want != nil, guardLast(tt.set, read, known))
+
+			if tt.want != nil {
+				require.Equal(t, tt.want, assignedColumns(tt.set))
+			}
+		})
 	}
 }

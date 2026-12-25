@@ -59,7 +59,12 @@ func TestWaitingMessageIsWrittenBeforeReturning(t *testing.T) {
 
 	out := &slowOutput{begun: make(chan struct{})}
 	d := &schema.Dialect{Names: plainNames{}, Runner: lateLock{begun: out.begun}}
-	e := &engine{pool: pool, d: d, history: history{d: d}, config: Config{Out: out}}
+	e := &engine{
+		pool:    pool,
+		d:       d,
+		history: history{d: d},
+		config:  Config{Out: out},
+	}
 
 	require.NoError(t, e.locked(t.Context(), func(*sql.Conn) error { return nil }))
 	require.Equal(t, "Waiting for another migrator to finish...\n", out.written)
