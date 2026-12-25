@@ -87,3 +87,69 @@ func (c countReads) Before(ctx context.Context, _ *ant.Statement) (context.Conte
 }
 
 func (countReads) After(context.Context, *ant.Statement, ant.Outcome) {}
+
+// subscriber has a key the database draws, which an upsert reads back by SELECT on
+// MySQL and MariaDB.
+type subscriber struct {
+	ID    int64
+	Email string `ant:"unique"`
+	Name  string
+}
+
+type subscriberDB struct {
+	ant.Context
+	Subscribers ant.Table[subscriber]
+}
+
+var subscribers = ant.Fields[subscriber]()
+
+// The SELECT that reads the row of an upsert back is part of the write, so upserts
+// in a loop are not N+1, and reads the application repeats after them still are (#639).
+func TestDiagnosticsLeavesOutTheReadBackOfAnUpsert(t *testing.T) {
+	testdb.ForOnly(t, []string{"mysql", "mariadb"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		db, err := ant.Open[subscriberDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		var alerts []ant.Alert
+
+		watched := ant.Diagnose(db, ant.Diagnostics{
+			RepeatLimit: 1,
+			Alert:       func(_ context.Context, a ant.Alert) { alerts = append(alerts, a) },
+		})
+
+		var first int64
+
+		for _, name := range []string{"a", "b", "c"} {
+			s := &subscriber{Email: "one@example.com", Name: name}
+
+			_, err := watched.Subscribers.Upsert(
+				ctx,
+				s,
+				ant.OnConflict(&subscribers.Email).DoUpdate(ant.F(&subscribers.Name)),
+			)
+			require.NoError(t, err)
+			require.NotZero(t, s.ID)
+
+			if first == 0 {
+				first = s.ID
+			}
+
+			require.Equal(t, first, s.ID)
+		}
+
+		require.Empty(t, alerts)
+
+		for range 2 {
+			stored, err := watched.Subscribers.Where(ant.Eq(&subscribers.ID, first)).Single(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "c", stored.Name)
+		}
+
+		require.Len(t, alerts, 1)
+		require.Equal(t, "repeated", alerts[0].Kind)
+	})
+}
