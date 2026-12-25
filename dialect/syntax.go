@@ -176,6 +176,10 @@ type Syntax struct {
 	// UTCTimes binds times in UTC, for a database whose columns drop the zone, so
 	// that every stored time is on one clock.
 	UTCTimes bool
+	// KeepsDay, with UTCTimes, binds a time for a column that a model declares
+	// date as the day the time shows in its own zone. In UTC, a midnight east
+	// of Greenwich is the day before.
+	KeepsDay bool
 	// Now, if set, is the current time as SQL, in the layout times are stored
 	// in, for a database whose CURRENT_TIMESTAMP compares wrongly with them.
 	// Without an override, SQLite binds the host clock in
