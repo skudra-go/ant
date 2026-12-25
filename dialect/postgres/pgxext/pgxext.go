@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/internal/exec"
 )
 
 // Database is a context that embeds ant.Context.
@@ -100,7 +101,7 @@ type Batch struct {
 // Exec queues a statement. Its text and arguments can come from ToSQL, UpdateSQL,
 // or DeleteSQL.
 func (b *Batch) Exec(query string, args ...any) *Batch {
-	b.batch.Queue(query, args...)
+	b.batch.Queue(query, exec.Bare(args)...)
 
 	return b
 }

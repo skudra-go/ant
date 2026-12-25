@@ -233,7 +233,7 @@ func (s *state) debugStatement(ctx context.Context, stmt qb.Statement) {
 		return
 	}
 
-	slog.InfoContext(ctx, "ant: query", "sql", text, "values", args)
+	slog.InfoContext(ctx, "ant: query", "sql", text, "values", loggedArgs(args))
 }
 
 // checkColumns enforces WithStrict.

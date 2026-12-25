@@ -139,6 +139,30 @@ func TestRenderKeysAsAnArray(t *testing.T) {
 		"one":      {[]any{int64(1)}, true, `"id" IN ($1)`, []any{int64(1)}},
 		"mixed":    {[]any{int64(1), "b"}, true, `"id" IN ($1, $2)`, []any{int64(1), "b"}},
 		"floats":   {[]any{1.5, 2.5}, true, `"id" IN ($1, $2)`, []any{1.5, 2.5}},
+		"hidden integers": {
+			[]any{qb.Secret{V: int64(1)}, qb.Secret{V: int64(2)}},
+			true,
+			`"id" = ANY($1)`,
+			[]any{qb.Secret{V: []int64{1, 2}}},
+		},
+		"hidden text": {
+			[]any{qb.Secret{V: "a"}, qb.Secret{V: "b"}},
+			true,
+			`"id" = ANY($1)`,
+			[]any{qb.Secret{V: []string{"a", "b"}}},
+		},
+		"hidden named": {
+			[]any{qb.Secret{V: key(1)}, qb.Secret{V: key(2)}},
+			true,
+			`"id" IN ($1, $2)`,
+			[]any{qb.Secret{V: key(1)}, qb.Secret{V: key(2)}},
+		},
+		"hidden, asked by the application": {
+			[]any{qb.Secret{V: "a"}, qb.Secret{V: "b"}},
+			false,
+			`"id" IN ($1, $2)`,
+			[]any{qb.Secret{V: "a"}, qb.Secret{V: "b"}},
+		},
 		"asked by the application": {
 			[]any{int64(1), int64(2)}, false, `"id" IN ($1, $2)`, []any{int64(1), int64(2)},
 		},
