@@ -149,6 +149,13 @@ func (s *state) record(ctx context.Context, changes ...track.Change) {
 	}
 }
 
+// recordRestore hands a value-restore closure to the transaction the write
+// runs in, so a rollback takes back values a bulk write filled without adding
+// the rows to the tracker. Outside a transaction the closure is not retained.
+func (s *state) recordRestore(ctx context.Context, restore func()) {
+	s.record(ctx, track.Restore(restore))
+}
+
 // boundKey is the context.Context key for the transaction a ctx is bound to on
 // one pool, by InTx or by ant for a hook. Each pool has its own, so a binding on
 // one leaves another's in place.

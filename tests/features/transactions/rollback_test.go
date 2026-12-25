@@ -218,3 +218,73 @@ func TestRollbackForgetsWhatItTracked(t *testing.T) {
 		})
 	})
 }
+
+// InsertMany fills generated keys and automatic values before it returns. A
+// transaction that rolls back must take those values back, so the same rows can
+// run again with the generated key left to the database.
+func TestInsertManyRollbackRestoresFilledValues(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		for _, tracking := range []bool{false, true} {
+			name := "without tracking"
+
+			if tracking {
+				name = "with tracking"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				db := fixture.Open[AppDB](t, target, ant.WithTracking(tracking))
+				ctx := t.Context()
+				_, err := db.Users.AllRows().Delete(ctx)
+				require.NoError(t, err)
+
+				rows := []*User{user("many-one"), user("many-two")}
+
+				err = db.Tx(ctx, func(tx *AppDB) error {
+					n, err := tx.Users.InsertMany(ctx, rows)
+					require.NoError(t, err)
+					require.EqualValues(t, 2, n)
+
+					for _, row := range rows {
+						require.NotZero(t, row.ID)
+						require.False(t, row.CreatedAt.IsZero())
+						require.False(t, row.UpdatedAt.IsZero())
+					}
+
+					return errStop
+				})
+				require.ErrorIs(t, err, errStop)
+				require.Zero(t, count(t, db), "the rolled-back rows are absent")
+
+				for _, row := range rows {
+					require.Zero(t, row.ID, "the rolled-back key was taken back")
+
+					require.True(
+						t,
+						row.CreatedAt.IsZero(),
+						"the rolled-back timestamp was taken back",
+					)
+
+					require.True(
+						t,
+						row.UpdatedAt.IsZero(),
+						"the rolled-back timestamp was taken back",
+					)
+				}
+
+				err = db.Tx(ctx, func(tx *AppDB) error {
+					n, err := tx.Users.InsertMany(ctx, rows)
+					require.NoError(t, err)
+					require.EqualValues(t, 2, n)
+
+					return nil
+				})
+				require.NoError(t, err)
+				require.Equal(t, 2, count(t, db))
+
+				for _, row := range rows {
+					require.NotZero(t, row.ID)
+				}
+			})
+		}
+	})
+}
