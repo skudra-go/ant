@@ -139,9 +139,7 @@ func validateSet(ctx context.Context, model *meta.Model, set []qb.Assignment) er
 // ruleValue returns a pointer to a copy of v as a value of f's type, for a rule to
 // read, or false if it is not one.
 func ruleValue(f *meta.Field, v any) (unsafe.Pointer, bool) {
-	if secret, ok := v.(qb.Secret); ok {
-		v = secret.V
-	}
+	v = given(v)
 
 	out := reflect.New(f.Type)
 

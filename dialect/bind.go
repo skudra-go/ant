@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -246,15 +247,44 @@ func bind(d Dialect, query string, args []any) (string, []any, error) {
 // utc returns v with its time in UTC, for a database whose columns drop the
 // zone, wherever the time is held: directly, behind a pointer, in sql.NullTime
 // or an sql.Null that holds one, or a type built on either, such as
-// ant.DeletedAt, or in a qb.Secret, which stays one. Anything else, and NULL,
-// comes back as it was.
-func utc(v any) any { return utcAt(v, 0) }
+// ant.DeletedAt, in a slice, which is an array on PostgreSQL, or in a qb.Secret,
+// which stays one. Anything else, and NULL, comes back as it was. to puts one time
+// in UTC: time.Time.UTC, or sameClock for a day.
+func utc(v any, to func(time.Time) time.Time) any { return utcAt(v, to, 0) }
+
+// sameClock returns t's date and clock in UTC, which is another instant if t is
+// in another zone, but the same day.
+func sameClock(t time.Time) time.Time {
+	if t.Location() == time.UTC {
+		return t
+	}
+
+	year, month, day := t.Date()
+	hour, minute, second := t.Clock()
+
+	return time.Date(year, month, day, hour, minute, second, t.Nanosecond(), time.UTC)
+}
+
+// unmarked returns v without the mark of a value for a date column, which may
+// be inside a secret, and whether it had one.
+func unmarked(v any) (any, bool) {
+	switch t := v.(type) {
+	case valuer.Day:
+		return t.V, true
+	case qb.Secret:
+		if day, ok := t.V.(valuer.Day); ok {
+			return qb.Secret{V: day.V}, true
+		}
+	}
+
+	return v, false
+}
 
 // maxDepth bounds how deep utc follows secrets in secrets, which could hold
 // themselves.
 const maxDepth = 64
 
-func utcAt(v any, depth int) any {
+func utcAt(v any, to func(time.Time) time.Time, depth int) any {
 	if depth > maxDepth {
 		return failed{fmt.Errorf("ant: %T holds itself", v)}
 	}
@@ -262,20 +292,32 @@ func utcAt(v any, depth int) any {
 	switch t := v.(type) {
 	case time.Time:
 		// A time that is in UTC already goes on as it is, not as a copy.
-		if at := t.UTC(); at != t {
+		if at := to(t); at != t {
 			return at
 		}
 
 		return v
 	case *time.Time:
 		if t != nil {
-			return t.UTC()
+			return to(*t)
 		}
+	case []time.Time:
+		return eachTime(t, func(at *time.Time) { *at = to(*at) })
+	case []*time.Time:
+		return eachTime(t, func(at **time.Time) {
+			if *at != nil {
+				*at = new(to(**at))
+			}
+		})
+	case []sql.NullTime:
+		return eachTime(t, func(at *sql.NullTime) { at.Time = to(at.Time) })
+	case []sql.Null[time.Time]:
+		return eachTime(t, func(at *sql.Null[time.Time]) { at.V = to(at.V) })
 	case qb.Secret:
-		return qb.Secret{V: utcAt(t.V, depth+1)}
+		return qb.Secret{V: utcAt(t.V, to, depth+1)}
 	case *qb.Secret:
 		if t != nil {
-			return &qb.Secret{V: utcAt(t.V, depth+1)}
+			return &qb.Secret{V: utcAt(t.V, to, depth+1)}
 		}
 	case driver.Valuer:
 		// database/sql treats a nil pointer as NULL without calling Value.
@@ -297,7 +339,7 @@ func utcAt(v any, depth int) any {
 		case err != nil:
 			return failed{err}
 		case ok:
-			value = at.UTC()
+			value = to(at)
 		}
 
 		if secret {
@@ -310,6 +352,13 @@ func utcAt(v any, depth int) any {
 		// value, so ant does too, and a time found there goes on in place of
 		// the chain.
 		rv := reflect.ValueOf(v)
+
+		if rv.Kind() == reflect.Slice {
+			if times, ok := timeSlice(rv); ok {
+				return utcAt(times, to, depth+1)
+			}
+		}
+
 		if rv.Kind() != reflect.Pointer {
 			return v
 		}
@@ -354,19 +403,54 @@ func utcAt(v any, depth int) any {
 		_, valuer := elem.(driver.Valuer)
 		asked := valuer && givesTime(reflect.ValueOf(elem), &trail{})
 
-		out := utcAt(elem, depth+1)
+		out := utcAt(elem, to, depth+1)
 
 		if asked {
 			return out
 		}
 
 		switch out.(type) {
-		case time.Time, qb.Secret, *qb.Secret:
+		case time.Time, qb.Secret, *qb.Secret,
+			[]time.Time, []*time.Time, []sql.NullTime, []sql.Null[time.Time]:
 			return out
 		}
 	}
 
 	return v
+}
+
+// timeSlice returns v, a slice of a type of its own, as the plain slice of times
+// it is, or false if it holds something else.
+func timeSlice(v reflect.Value) (any, bool) {
+	for _, plain := range timeSlices {
+		if v.Type() != plain && v.Type().Elem() == plain.Elem() {
+			return v.Convert(plain).Interface(), true
+		}
+	}
+
+	return nil, false
+}
+
+var timeSlices = []reflect.Type{
+	reflect.TypeFor[[]time.Time](),
+	reflect.TypeFor[[]*time.Time](),
+	reflect.TypeFor[[]sql.NullTime](),
+	reflect.TypeFor[[]sql.Null[time.Time]](),
+}
+
+// eachTime returns a copy of times, an array, with put applied to each: the
+// application's own slice stays as it is.
+func eachTime[T any](times []T, put func(*T)) any {
+	if times == nil {
+		return times
+	}
+
+	out := slices.Clone(times)
+	for i := range out {
+		put(&out[i])
+	}
+
+	return out
 }
 
 // failed is a Valuer that gives the error another Valuer gave, so that the
