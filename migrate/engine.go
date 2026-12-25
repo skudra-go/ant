@@ -144,6 +144,9 @@ func (e *engine) say(format string, args ...any) {
 	fmt.Fprintf(e.config.Out, format+"\n", args...)
 }
 
+// waitingAfter is how long the migration lock is waited for in silence.
+const waitingAfter = 2 * time.Second
+
 // locked runs body on one connection, holding the migration lock.
 func (e *engine) locked(ctx context.Context, body func(conn *sql.Conn) error) (err error) {
 	conn, err := e.pool.Conn(ctx)
@@ -156,14 +159,23 @@ func (e *engine) locked(ctx context.Context, body func(conn *sql.Conn) error) (e
 		return body(conn)
 	}
 
+	said := make(chan struct{})
 	waiting := time.AfterFunc(
-		2*time.Second,
-		func() { e.say("Waiting for another migrator to finish...") },
+		waitingAfter,
+		func() {
+			defer close(said)
+
+			e.say("Waiting for another migrator to finish...")
+		},
 	)
 
 	release, err := e.d.Runner.Lock(ctx, e.d, conn, "ant_migrate:"+e.history.name())
 
-	waiting.Stop()
+	// Stop doesn't wait for a message that is being written, and the caller may use
+	// Config.Out as soon as this returns.
+	if !waiting.Stop() {
+		<-said
+	}
 
 	if err != nil {
 		return fmt.Errorf("ant: take migration lock: %w", err)
