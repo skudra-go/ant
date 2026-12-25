@@ -423,3 +423,37 @@ func TestAMovedElementKeepsItsRelationsChanges(t *testing.T) {
 		}
 	})
 }
+
+// A save that finds one of its changed rows gone runs again, row by row, to name
+// it. The removal still belongs to the row that was removed, in that second run
+// and in a save after the missing row is let go.
+func TestAConflictKeepsTheRemovedRow(t *testing.T) {
+	eachBasketDB(t, func(t *testing.T, db *BasketDB) {
+		ctx := t.Context()
+		session, basket := fillBasket(t, db)
+
+		gone := basket.Fruits[2].ID
+		_, err := db.Fruits.Where(ant.Eq(&Fruits.ID, gone)).Delete(ctx)
+		require.NoError(t, err)
+
+		require.NoError(t, ant.Remove(ctx, session, &basket.Fruits[0]))
+
+		basket.Fruits = slices.Delete(basket.Fruits, 0, 1)
+		for i := range basket.Fruits {
+			basket.Fruits[i].Weight = 5
+		}
+
+		var conflict *ant.ConcurrencyError
+
+		require.ErrorAs(t, session.SaveChanges(ctx), &conflict)
+		require.Equal(t, gone, conflict.Key)
+		require.Equal(t, []string{"f0", "f1", "f3"}, fruitNames(t, db), "the save was undone")
+
+		require.NoError(t, ant.Detach(ctx, session, &basket.Fruits[1]))
+
+		basket.Fruits = slices.Delete(basket.Fruits, 1, 2)
+
+		require.NoError(t, session.SaveChanges(ctx))
+		require.Equal(t, []string{"f1", "f3"}, fruitNames(t, db))
+	})
+}
