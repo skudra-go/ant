@@ -224,15 +224,37 @@ func (docLabel) Configure(b *ant.ModelBuilder[docLabel]) {
 	})
 }
 
+type docLabelLink struct {
+	ID        int64
+	LabelID   int64
+	Label     *docLabel
+	RelatedID int64
+	Related   *docLabel
+}
+
+func (docLabelLink) Configure(b *ant.ModelBuilder[docLabelLink]) {
+	b.Table("doc_label_links")
+
+	b.BelongsTo(&DocLabelLinks.Label).
+		ForeignKey(&DocLabelLinks.LabelID).
+		OnDelete(ant.Cascade)
+
+	b.BelongsTo(&DocLabelLinks.Related).
+		ForeignKey(&DocLabelLinks.RelatedID).
+		OnDelete(ant.NoAction)
+}
+
 var (
-	TaggedDocs = ant.Fields[taggedDoc]()
-	DocLabels  = ant.Fields[docLabel]()
+	TaggedDocs    = ant.Fields[taggedDoc]()
+	DocLabels     = ant.Fields[docLabel]()
+	DocLabelLinks = ant.Fields[docLabelLink]()
 )
 
 type taggedDocDB struct {
 	ant.Context
-	Docs   ant.Table[taggedDoc]
-	Labels ant.Table[docLabel]
+	Docs       ant.Table[taggedDoc]
+	Labels     ant.Table[docLabel]
+	LabelLinks ant.Table[docLabelLink]
 }
 
 // LeftJoinMany over a many-to-many relation must not turn a filtered-out or
@@ -258,7 +280,11 @@ func TestConformanceLeftJoinManyTargetFilters(t *testing.T) {
 		foreign := &docLabel{Name: "foreign", TenantID: 2, Active: true}
 		require.NoError(t, db.Labels.Insert(ctx, kept, dormant, goneOne, goneTwo, foreign))
 
-		require.NoError(t, ant.Link(ctx, db, alpha, &TaggedDocs.Labels, kept, dormant, goneOne, foreign))
+		require.NoError(
+			t,
+			ant.Link(ctx, db, alpha, &TaggedDocs.Labels, kept, dormant, goneOne, foreign),
+		)
+
 		require.NoError(t, ant.Link(ctx, db, beta, &TaggedDocs.Labels, goneOne, goneTwo, foreign))
 		require.NoError(t, ant.Link(ctx, db, kept, &DocLabels.Related, dormant, goneOne, foreign))
 
@@ -273,7 +299,7 @@ func TestConformanceLeftJoinManyTargetFilters(t *testing.T) {
 			return d.Title + ":" + l.Name
 		}
 
-		t.Run("soft delete and tenant filter drop hidden targets without empty rows", func(t *testing.T) {
+		t.Run("soft delete and tenant filter drop hidden targets", func(t *testing.T) {
 			got, err := db.Docs.LeftJoinMany(&TaggedDocs.Labels).
 				Order(ant.Col(&TaggedDocs.Title).Asc(), ant.Col(&DocLabels.Name).Asc()).
 				Select(labelPair).
