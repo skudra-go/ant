@@ -51,6 +51,11 @@ func TestDerivedColumns(t *testing.T) {
 		require.Equal(t, "alice", row.Name)
 		require.Zero(t, row.ID)
 
+		row, err = app.Users.Column(&users.Name).From(pair).OrderBy(&users.Name).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.ID)
+
 		row, err = app.Users.Query().From(pair.Intersect(alice)).Omit(&users.ID).Single(ctx)
 		require.NoError(t, err)
 		require.Equal(t, "alice", row.Name)
