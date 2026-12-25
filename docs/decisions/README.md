@@ -556,7 +556,7 @@ Before changing a file, read the decisions about it.
 | `ids/ids_test.go` | [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) |
 | `internal/errs/errs.go` | [17](017-implemented-ahead-of-the-skeleton.md) [125](125-open-refuses-a-model-it-would-misread.md) [210](210-a-violation-names-its-constraint.md) |
 | `internal/exec/exec.go` | [69](069-errors-carry-their-sql.md) [207](207-outcome-reported-when-rows-finish.md) [280](280-a-statement-a-migration-made-stale-runs-again.md) |
-| `internal/exec/observe.go` | [46](046-interceptors.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
+| `internal/exec/observe.go` | [46](046-interceptors.md) [207](207-outcome-reported-when-rows-finish.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) |
 | `internal/exec/observe_rows_test.go` | [207](207-outcome-reported-when-rows-finish.md) |
 | `internal/exec/operation.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `internal/exec/operation_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) |
@@ -682,6 +682,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/developer_tooling/explain_test.go` | [164](164-explain-reads-each-databases-plan-statement.md) |
 | `tests/conformance/developer_tooling/not_found_test.go` | [224](224-not-found-names-the-model-and-key.md) |
 | `tests/conformance/developer_tooling/safe_error_text_test.go` | [206](206-driver-error-text-is-value-free-by-default.md) |
+| `tests/conformance/developer_tooling/sensitive_driver_test.go` | [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) |
 | `tests/conformance/developer_tooling/sensitive_errors_test.go` | [297](297-errors-print-a-sensitive-value-as-redacted.md) |
 | `tests/conformance/developer_tooling/sensitive_keys_test.go` | [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) |
 | `tests/conformance/developer_tooling/statement_table_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |

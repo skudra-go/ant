@@ -7,8 +7,8 @@ tags: [Sensitive, qb.Secret, LogValues, keys, foreign-key, Include, Link]
 issues: [638]
 related: [68]
 changed_by: []
-code: [tooling_sensitive.go, table.go, query.go, query_plan.go, relation_include.go, relation_pivot.go, track_unit.go, internal/meta/meta.go]
-tests: [tests/features/developer_tooling/sensitive_test.go, tests/conformance/developer_tooling/sensitive_keys_test.go]
+code: [internal/exec/observe.go, tooling_sensitive.go, table.go, query.go, query_plan.go, relation_include.go, relation_pivot.go, track_unit.go, internal/meta/meta.go]
+tests: [tests/features/developer_tooling/sensitive_test.go, tests/conformance/developer_tooling/sensitive_keys_test.go, tests/conformance/developer_tooling/sensitive_driver_test.go]
 ---
 
 # 285. Sensitive keys are hidden where they are bound
@@ -23,8 +23,10 @@ Both sides of a relation hold the same key, so one Sensitive side hides it for b
 
 A save that copies a Sensitive key from a parent into a child's foreign key hides it there as well, on the word of the link it copies along. The foreign key's own field is not changed: a relation is resolved on first use, on metadata every context shares, so a flag set then would depend on what ran before. A foreign key the application sets itself, as in `Insert(&Pass{SeatToken: token})`, is hidden only if its own column is Sensitive.
 
-On PostgreSQL an `Include` binds its keys as one array, which a driver cannot read out of a `qb.Secret`. Hidden keys are bound one by one instead, as they are on every other database. ant reads at most 10,000 keys a statement, in an include as in the check of a graph's children, so they fit.
+A `qb.Secret` is taken off each argument after the interceptors have seen it, just before the driver. A `driver.Valuer` can only give the few types database/sql knows, so a Sensitive `netip.Addr` failed to encode, with the address in the error. A tracer set on the driver itself, such as pgx's, therefore sees the value, as it does for any other column; ant's log and interceptors do not.
+
+On PostgreSQL an `Include` binds its keys as one array. Hidden keys are bound one by one instead, as they are on every other database. ant reads at most 10,000 keys a statement, in an include as in the check of a graph's children, so they fit.
 
 ## Alternatives
 
-- **Hide the array as one value.** pgx encodes a slice by its Go type, and `qb.Secret` is a `driver.Valuer`, which cannot give one.
+- **Hide the array as one value.** ant could take the array out before the driver, but `ToSQL` gives its arguments to the application, whose driver cannot encode a slice inside a `qb.Secret`.
