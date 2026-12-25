@@ -84,3 +84,60 @@ func TestCurrentTimestampDefault(t *testing.T) {
 		require.Contains(t, out.String(), "No drift")
 	})
 }
+
+type Invoice struct {
+	ID    int64
+	Due   time.Time `ant:"default=CURRENT_DATE"`
+	At    string    `ant:"default=CURRENT_TIME"`
+	Token string    `ant:"default=UUID()"`
+}
+
+func (Invoice) Configure(b *ant.ModelBuilder[Invoice]) {
+	fields := ant.Fields[Invoice]()
+	b.Column(&fields.Due).Type("date")
+	b.Column(&fields.At).Type("time")
+}
+
+type InvoiceDB struct {
+	ant.Context
+	Invoices ant.Table[Invoice]
+}
+
+// MySQL needs parentheses around expression defaults, even when they are
+// written as a single keyword. The server's spelling must not drift (#738).
+func TestExpressionDefaults(t *testing.T) {
+	testdb.ForOnly(t, []string{"mysql", "mariadb"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Open[InvoiceDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		invoice := &Invoice{}
+		require.NoError(t, db.Invoices.Insert(ctx, invoice))
+		require.False(t, invoice.Due.IsZero())
+		require.NotEmpty(t, invoice.At)
+		require.NotEmpty(t, invoice.Token)
+
+		var out bytes.Buffer
+
+		config := migrate.Config{
+			Dir:    t.TempDir(),
+			DSN:    target.DSN,
+			Out:    &out,
+			Ignore: []string{"posts", "users"},
+		}
+		run := func(args ...string) string {
+			t.Helper()
+			out.Reset()
+
+			err := migrate.Run[InvoiceDB](ctx, target.Dialect, args, config)
+			require.NoError(t, err, out.String())
+
+			return out.String()
+		}
+		run("diff", "create_invoices")
+		require.Contains(t, run("diff", "unchanged"), "No changes")
+		require.Contains(t, run("drift"), "No drift")
+	})
+}
