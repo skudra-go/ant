@@ -1430,8 +1430,6 @@ func (t *Table[T]) insertBatch(
 	conflict *Conflict,
 	generated bool,
 ) (int64, error) {
-	stmt := insertRows(model, batch, columns)
-
 	if conflict != nil {
 		// The rows of a batch leave the same columns to their defaults, so the
 		// first one's values there are every row's.
@@ -1446,10 +1444,16 @@ func (t *Table[T]) insertBatch(
 		}
 
 		t.guardSet(model, clause)
-		stmt.Conflict = clause
 
-		return t.state.runOn(ctx, to, stmt)
+		return runShared(ctx, t.state, to, batch, len(columns), func(rows []*T) qb.Statement {
+			stmt := insertRows(model, rows, columns)
+			stmt.Conflict = clause
+
+			return stmt
+		})
 	}
+
+	stmt := insertRows(model, batch, columns)
 
 	if !generated {
 		return t.state.runOn(ctx, to, stmt)
@@ -1782,7 +1786,9 @@ func (t *Table[T]) UpdateMany(
 			if len(batch) > 1 {
 				shared = true
 
-				n, err := runShared(ctx, t.state, to, batch, func(rows []*T) *qb.Update {
+				bound := len(model.Keys) + len(named)
+
+				n, err := runShared(ctx, t.state, to, batch, bound, func(rows []*T) qb.Statement {
 					stmt := sharedUpdate(
 						model,
 						named,
