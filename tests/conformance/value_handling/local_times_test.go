@@ -389,6 +389,15 @@ func TestLocalDayAsAKey(t *testing.T) {
 		visit := &Visit{HolidayDay: day}
 		require.NoError(t, db.Visits.Insert(ctx, visit))
 
+		var stored string
+
+		require.NoError(t, target.DB.QueryRowContext(
+			ctx,
+			`SELECT h.day || ' ' || v.holiday_day FROM holidays h, visits v`,
+		).Scan(&stored))
+
+		require.Equal(t, "2026-01-02 2026-01-02", stored)
+
 		fresh := openShifts(t, target)
 
 		found, err := fresh.Holidays.Find(ctx, day)
@@ -429,5 +438,133 @@ func TestLocalDayAsAKey(t *testing.T) {
 		left, err := fresh.Holidays.Count(ctx)
 		require.NoError(t, err)
 		require.Zero(t, left)
+	})
+}
+
+// OnDay is a mixin that shows only the rows of one day, given as a local time.
+type OnDay struct {
+	Day time.Time
+}
+
+// ConfigureMixin implements ant.MixinConfigurer.
+func (OnDay) ConfigureMixin(m *ant.Mixin) {
+	m.Filter("day", func(context.Context) ant.Cond {
+		return m.Eq("day", time.Date(2026, 1, 2, 0, 0, 0, 0, east))
+	})
+}
+
+// Rota embeds it.
+type Rota struct {
+	ID int64
+	OnDay
+}
+
+func (Rota) Configure(b *ant.ModelBuilder[Rota]) {
+	b.Column(&Rotas.Day).Type("date")
+}
+
+var Rotas = ant.Fields[Rota]()
+
+type RotaDB struct {
+	ant.Context
+	Rotas ant.Table[Rota]
+}
+
+// The filter of a mixin names its column by text, and compares a date as a day too.
+func TestLocalDayInAMixin(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		db, err := ant.Open[RotaDB](t.Context(), target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+		require.NoError(t, db.EnsureCreated(t.Context()))
+
+		// In UTC, so that a write that moved the day could not hide a filter that did.
+		day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+		_, err = db.Rotas.InsertMany(t.Context(), []*Rota{
+			{OnDay: OnDay{Day: day}},
+			{OnDay: OnDay{Day: day.AddDate(0, 0, 1)}},
+		})
+		require.NoError(t, err)
+
+		n, err := db.Rotas.Count(t.Context())
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	})
+}
+
+// What a function gives from a date column is a day as well: an aggregate, one
+// with a FILTER, and a window over the rows beside it.
+func TestLocalDayFromAFunction(t *testing.T) {
+	type result struct {
+		Rows  int64
+		Match sql.Null[int64]
+	}
+
+	results := ant.Fields[result]()
+
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openShifts(t, target)
+
+		first, second := newShift(1), newShift(2)
+		second.Day = first.Day.AddDate(0, 0, 1)
+		_, err := db.Shifts.InsertMany(ctx, []*Shift{first, second})
+		require.NoError(t, err)
+
+		// Past ant, so that a write that moved the days could not hide a condition
+		// that did.
+		_, err = target.DB.ExecContext(ctx, `UPDATE shifts SET day = DATE '2026-01-01' + id::int`)
+		require.NoError(t, err)
+
+		all := ant.Gt(&Shifts.ID, 0)
+
+		null := func(day time.Time) sql.Null[time.Time] {
+			return sql.Null[time.Time]{V: day, Valid: true}
+		}
+
+		for name, cond := range map[string]ant.Cond{
+			"Min":      ant.Min(&Shifts.Day).Eq(first.Day),
+			"Max":      ant.Max(&Shifts.Day).Eq(second.Day),
+			"Filter":   ant.Max(&Shifts.Day).Filter(all).Eq(second.Day),
+			"Nullable": ant.Nullable(ant.Max(&Shifts.Day)).Eq(null(second.Day)),
+		} {
+			got, err := ant.Project[result](
+				db.Shifts.GroupBy(&Shifts.MaybeDay).Having(cond),
+				ant.IntoExpr(&results.Rows, ant.Count()),
+			).All(ctx)
+			require.NoError(t, err, name)
+			require.Equal(t, []result{{Rows: 2}}, got, name)
+		}
+
+		// The row whose window gives the day answers with its ID, the other with NULL.
+		byID := ant.OrderedBy(ant.Col(&Shifts.ID).Asc())
+
+		for name, tt := range map[string]struct {
+			cond ant.Cond
+			want int64
+		}{
+			"Lag":  {ant.Lag(&Shifts.Day).Over(byID).Eq(null(first.Day)), 2},
+			"Lead": {ant.Lead(&Shifts.Day).Over(byID).Eq(null(second.Day)), 1},
+			"Max":  {ant.Max(&Shifts.Day).Over(byID).Eq(first.Day), 1},
+		} {
+			got, err := ant.Project[result](
+				db.Shifts.OrderBy(&Shifts.ID),
+				ant.IntoExpr(
+					&results.Match,
+					ant.Case[int64]().WhenExpr(tt.cond, ant.Col(&Shifts.ID)).End(),
+				),
+			).All(ctx)
+			require.NoError(t, err, name)
+
+			matched := make([]int64, 0, len(got))
+
+			for _, row := range got {
+				if row.Match.Valid {
+					matched = append(matched, row.Match.V)
+				}
+			}
+
+			require.Equal(t, []int64{tt.want}, matched, name)
+		}
 	})
 }
