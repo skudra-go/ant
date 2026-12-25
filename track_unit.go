@@ -49,11 +49,7 @@ type node struct {
 	// scratch says entity is a private copy of the entry's row, as orphan and
 	// vacate make, which the unit may write into as into the entity itself.
 	scratch bool
-	// first says the node's statement runs before every other: the row a
-	// has-one relation let go of gives its foreign key up before the row that
-	// replaces it takes the key, which a unique key on it needs.
-	first  bool
-	walked bool // its relations were followed, as InsertOnly's are not
+	walked  bool // its relations were followed, as InsertOnly's are not
 	// reconciled says its relations were matched with what they held, which is
 	// done once for each entry, wherever its entity moves after.
 	reconciled bool
@@ -81,7 +77,14 @@ type nodeWrite struct {
 	// it holds. Only that key and the scope are written, so a save checks that
 	// nothing else the application set there is lost.
 	child bool
+	// first says the node's statement runs before every other: the row a
+	// has-one relation let go of gives its foreign key up before the row that
+	// replaces it takes the key, which a unique key on it needs.
+	first bool
 }
+
+// first reports whether n's statement runs before every other.
+func (n *node) first() bool { return n.writing != nil && n.writing.first }
 
 // links returns the foreign keys to fill before writing n.
 func (n *node) links() []fkLink {
@@ -739,7 +742,7 @@ func (u *unit) letGo(link meta.Link, key any) error {
 	}
 
 	if !held[rowID{link.Target, key}] {
-		u.orphan(link, entry).first = true
+		u.writing(u.orphan(link, entry)).first = true
 	}
 
 	return nil
@@ -1205,7 +1208,7 @@ func (u *unit) sorted() ([]*node, error) {
 	}
 
 	for _, n := range u.order {
-		if !n.remove && n.first {
+		if !n.remove && n.first() {
 			if err := visit(n); err != nil {
 				return nil, err
 			}
@@ -1213,7 +1216,7 @@ func (u *unit) sorted() ([]*node, error) {
 	}
 
 	for _, n := range u.order {
-		if !n.remove && !n.first {
+		if !n.remove && !n.first() {
 			if err := visit(n); err != nil {
 				return nil, err
 			}
@@ -1902,7 +1905,7 @@ func (u *unit) saved(ctx context.Context) {
 // remove deletes the rows of the removals that run first, or of the others.
 func (u *unit) remove(ctx context.Context, to exec.Executor, removals []*node, first bool) error {
 	for _, n := range removals {
-		if n.first != first {
+		if n.first() != first {
 			continue
 		}
 
