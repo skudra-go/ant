@@ -22,6 +22,53 @@ func TestConformanceSets(t *testing.T) {
 	})
 }
 
+// A derived query reads only the columns its source returns. As in SQL, the
+// first member names the columns and the others contribute by position (#734).
+func TestDerivedColumns(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenAndSeed(t, target)
+		ctx := t.Context()
+		users := fixture.Users
+		names := app.Users.Column(&users.ID).Column(&users.Name)
+		alice := names.Where(ant.Eq(&users.Name, "alice"))
+		bob := names.Where(ant.Eq(&users.Name, "bob"))
+		pair := bob.Union(alice)
+
+		rows, err := pair.OrderBy(&users.Name).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"alice", "bob"}, fixture.Names(rows))
+		require.NotZero(t, rows[0].ID)
+		require.Zero(t, rows[0].Age)
+
+		post := &fixture.Post{UserID: rows[0].ID, Title: "Hello"}
+		require.NoError(t, app.Posts.Insert(ctx, post))
+		row, err := pair.Omit(&users.ID).Include(&users.Posts).OrderBy(&users.Name).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"Hello"}, fixture.Titles(row.Posts))
+
+		row, err = pair.Column(&users.Name).OrderBy(&users.Name).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.ID)
+
+		row, err = app.Users.Query().From(pair.Intersect(alice)).Omit(&users.ID).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.ID)
+
+		partial := app.Users.Omit(&users.Age)
+		row, err = partial.Except(partial.Where(ant.Gt(&users.Age, 25))).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "bob", row.Name)
+		require.Zero(t, row.Age)
+
+		emails := app.Users.Column(&users.ID).Column(&users.Email)
+		rows, err = alice.UnionAll(emails.Where(ant.Eq(&users.Name, "bob"))).All(ctx)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"alice", row.Email}, fixture.Names(rows))
+	})
+}
+
 // A set operation's members keep their own ordering and paging: the youngest
 // two users, united with the oldest one, are three users, not the youngest of
 // all six. Every pair of member shapes is checked against the same rows worked

@@ -26,6 +26,7 @@ type Query[T any] struct {
 	noTracking bool
 	resolved   bool          // one instance per row, even with no tracking
 	inSlice    bool          // results become copies in a relation, tracked there
+	inherited  bool          // selected is the source's list, not an explicit Column
 	selected   []*meta.Field // chosen columns, or nil for all
 	omitted    []*meta.Field
 	computed   []qb.Selected
@@ -326,6 +327,12 @@ func (q *Query[T]) Column[V any](field *V) *Query[T] {
 	}
 
 	n.refs = append(n.refs, model)
+
+	if n.inherited {
+		n.selected = nil
+		n.inherited = false
+	}
+
 	n.selected = append(n.selected, f)
 
 	return n
@@ -1437,6 +1444,21 @@ func (b *builder) writable() error {
 	return err
 }
 
+// inheritColumns makes a derived table's fields the default selection. A
+// set's first member names its columns; the rest match them by position.
+func (q *Query[T]) inheritColumns(sub *Query[T]) {
+	if len(q.selected) > 0 && !q.inherited {
+		return
+	}
+
+	q.selected = nil
+	q.inherited = len(sub.selected) > 0 || len(sub.omitted) > 0
+
+	if q.inherited {
+		q.selected = sub.columns()
+	}
+}
+
 // From reads from sub instead of the table. Conditions, ordering, and paging
 // apply to its results, and they are not tracked.
 func (q *Query[T]) From(sub *Query[T]) *Query[T] {
@@ -1449,6 +1471,7 @@ func (q *Query[T]) From(sub *Query[T]) *Query[T] {
 	}
 
 	n.from = &qb.Source{Sub: sub.statement(sub.selection()), Alias: n.model().Table.Name}
+	n.inheritColumns(sub)
 	n.fromKey = sub.keyIndex() >= 0
 	n.fromFiltered = sub.narrowed()
 
@@ -1503,6 +1526,7 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 	out := newQuery[T](q.state)
 	out.noTracking = q.noTracking
 	out.from = &qb.Source{Sub: combined, Alias: q.model().Table.Name}
+	out.inheritColumns(q)
 	out.fromKey = q.keyIndex() >= 0 && q.keyIndex() == other.keyIndex()
 	out.fromFiltered = setFiltered(kind, q.narrowed(), other.narrowed())
 
