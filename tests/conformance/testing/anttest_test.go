@@ -385,3 +385,46 @@ func TestAnttestLoadPostgresArrays(t *testing.T) {
 }
 
 var listings = ant.Fields[listing]()
+
+// The other columns of the table do not matter to an array: not one named like
+// what ant writes around it, nor one whose type refuses NULL (#650).
+func TestAnttestLoadPostgresArraysBesideOtherColumns(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		_, err := target.DB.ExecContext(ctx, `
+			CREATE DOMAIN title AS TEXT NOT NULL;
+			CREATE DOMAIN tag_set AS TEXT[] CHECK (cardinality(VALUE) > 0);
+			CREATE TABLE letters (t TEXT, r TEXT, v TEXT, tags TEXT[]);
+			CREATE TABLE books (title title, tags TEXT[], extra JSONB, codes VARCHAR(3)[], kinds tag_set)`)
+		require.NoError(t, err)
+
+		db, err := ant.Open[listingDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		tx := anttest.Isolate(t, db)
+		anttest.Load(
+			t,
+			tx,
+			fstest.MapFS{
+				"letters.json": {
+					Data: []byte(`[{"t": "example", "r": "x", "v": "y", "tags": ["go"]}]`),
+				},
+				"books.json": {
+					Data: []byte(
+						`[{"title": "Go", "tags": ["go"], "extra": ["x"], "codes": ["abc"], "kinds": ["k"]}]`,
+					),
+				},
+			},
+			"letters.json",
+			"books.json",
+		)
+
+		texts, err := ant.Raw[string](tx, `
+			SELECT concat_ws(' ', t, r, v, tags) FROM letters
+			UNION ALL SELECT concat_ws(' ', title, tags, extra, codes, kinds) FROM books`).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{`example x y {go}`, `Go {go} ["x"] {abc} {k}`}, texts)
+	})
+}
