@@ -241,6 +241,7 @@ func TestConformanceUpsertWritesARowOutsideTheFilters(t *testing.T) {
 				[]string{"new", "closed", "new"},
 				[]string{got.Title, got.Status, got.Body},
 			)
+
 			require.EqualValues(t, 2, got.Version, "the second copy meets a closed row")
 			require.Equal(t, held, db.task(t, "bulk2"), "a hidden row stays as it is")
 			require.Equal(t, "new", db.task(t, "bulk3").Title)

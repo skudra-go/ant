@@ -396,6 +396,15 @@ func (q requalify) inside(s *Select) *Select {
 		}
 	}
 
+	if s.Order != nil {
+		out.Order = make([]Order, len(s.Order))
+
+		for i, o := range s.Order {
+			o.Value = q.expr(o.Value)
+			out.Order[i] = o
+		}
+	}
+
 	return &out
 }
 

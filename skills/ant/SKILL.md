@@ -517,7 +517,8 @@ err = session.SaveChanges(ctx)
   loaded has-one pointer works the same way: replacing or clearing
   `user.Profile` deletes the old profile (or clears its key), unless another parent
   holds it now. A has-one with `Latest` or `Oldest` is a view of many rows, so
-  replacing or clearing it deletes nothing. A soft-deleted old row keeps its key,
+  replacing or clearing it deletes nothing, and `HasOne` and `Join` on it read the row
+  it picks. A soft-deleted old row keeps its key,
   so a unique index on that key must leave deleted rows out
   (`WHERE deleted_at IS NULL`). A target-side `Eq` in a relation `Where` assigns its
   value when the relation gains a row; other scope conditions only filter reads.

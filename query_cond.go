@@ -781,7 +781,8 @@ func Has[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, fa
 func HasNone[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, true) }
 
 // HasOne matches rows with a related row in a many-to-one or one-to-one
-// relation that meets conds. See Has.
+// relation that meets conds. With Latest or Oldest that is the row it picks, not
+// any of the rows it picks from. See Has.
 func HasOne[R any](rel **R, conds ...Cond) Cond { return related[R](rel, conds, false) }
 
 func related[R, V any](rel *V, conds []Cond, negate bool) Cond {
@@ -873,8 +874,24 @@ func relatedSelect(
 		stmt.Where,
 		modelFilters(source{model: link.Target, alias: alias}, nil)...)
 
-	for _, c := range r.Scope {
-		stmt.Where = append(stmt.Where, qb.Aliased(c, link.Target.Table, alias))
+	related := source{model: link.Target, alias: alias}
+	stmt.Where = append(stmt.Where, joinedScope(r, related, true)...)
+
+	// The conditions are on the row a pick chooses. With none, any row will do.
+	if r.Pick != nil && len(conds) > 0 {
+		if err := pickable(r, link); err != nil {
+			return nil, nil, err
+		}
+
+		row := pickedRow{
+			relation: r,
+			link:     link,
+			owner:    r.Owner.Col(link.Local),
+			alias:    alias + "_pick",
+		}
+
+		key := link.Target.Key()
+		stmt.Where = append(stmt.Where, row.is(related.col(key), key, everyFilter))
 	}
 
 	refs := []*meta.Model{r.Owner}

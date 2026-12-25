@@ -1092,8 +1092,8 @@ func (r *RelationBuilder) Morph[V comparable](field *V, value V) *RelationBuilde
 	return r
 }
 
-// Latest makes a has-one relation the newest of many, by field: Include reads
-// that row for each parent.
+// Latest makes a has-one relation the newest of many, by field: Include, HasOne
+// and Join read that row for each parent.
 func (r *RelationBuilder) Latest[V any](field *V) *RelationBuilder {
 	return r.pick(Col(field).Desc())
 }
