@@ -232,6 +232,10 @@ type Syntax struct {
 
 	// JSON is how the database reads inside a JSON document.
 	JSON JSONStyle
+	// FinishesCanceled says the server finishes a statement whose context ended,
+	// and commits it if it is outside a transaction, as the driver only closes
+	// the connection.
+	FinishesCanceled bool
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is

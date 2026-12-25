@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -57,6 +58,19 @@ func (p panicOn) Before(ctx context.Context, s *ant.Statement) (context.Context,
 
 func (p panicOn) After(_ context.Context, s *ant.Statement, _ ant.Outcome) {
 	if s.SQL == p.sql && p.after {
+		panic("interceptor panic")
+	}
+}
+
+// panicAfterInsert panics once the server has run an INSERT.
+type panicAfterInsert struct{}
+
+func (panicAfterInsert) Before(ctx context.Context, _ *ant.Statement) (context.Context, error) {
+	return ctx, nil
+}
+
+func (panicAfterInsert) After(_ context.Context, s *ant.Statement, _ ant.Outcome) {
+	if strings.HasPrefix(s.SQL, "INSERT") {
 		panic("interceptor panic")
 	}
 }
@@ -274,6 +288,64 @@ func TestTransactionInterceptors(t *testing.T) {
 
 					require.True(t, panicked)
 					require.Zero(t, panicDB.DB().Stats().InUse)
+				})
+			}
+		})
+
+		t.Run("panic in a write rolls back the transaction it opened", func(t *testing.T) {
+			users := func(name string) []*fixture.User {
+				return []*fixture.User{
+					{Name: name, Email: name + "-1@x"},
+					{Name: name, Email: name + "-2@x"},
+				}
+			}
+
+			writes := map[string]func(ctx context.Context, db *fixture.AppDB) error{
+				"InsertMany": func(ctx context.Context, db *fixture.AppDB) error {
+					_, err := db.Users.InsertMany(ctx, users("panic-many"))
+
+					return err
+				},
+				"SaveChanges": func(ctx context.Context, db *fixture.AppDB) error {
+					for _, user := range users("panic-save") {
+						if err := ant.Add(ctx, db, user); err != nil {
+							return err
+						}
+					}
+
+					return db.SaveChanges(ctx)
+				},
+			}
+
+			for name, write := range writes {
+				t.Run(name, func(t *testing.T) {
+					writeLog := &transactionLog{}
+					panicDB, err := ant.Open[fixture.AppDB](
+						ctx,
+						target.Dialect,
+						target.DSN,
+						ant.WithTracking(true),
+						ant.WithInterceptor(writeLog),
+						ant.WithInterceptor(panicAfterInsert{}),
+					)
+					require.NoError(t, err)
+					t.Cleanup(func() { panicDB.Close() })
+
+					before := fixture.CountRows(t, target.DB, "users")
+
+					live, cancel := context.WithCancel(ctx)
+					defer cancel()
+
+					require.PanicsWithValue(t, "interceptor panic", func() {
+						_ = write(live, panicDB)
+					})
+
+					require.Zero(t, panicDB.DB().Stats().InUse)
+
+					statements := writeLog.statements()
+					require.Equal(t, "BEGIN", statements[0])
+					require.Equal(t, "ROLLBACK", statements[len(statements)-1])
+					require.Equal(t, before, fixture.CountRows(t, target.DB, "users"))
 				})
 			}
 		})
