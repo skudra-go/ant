@@ -111,6 +111,32 @@ SELECT 1;`)
 	)
 }
 
+// END CASE closes the CASE statement it ends, a nested BEGIN ... END; closes its
+// own block, and a word after a dot is a column, so END in NEW.end is no keyword.
+// Each of them, read as one, leaves the routine open and the next statement in it (#735).
+func TestSplitEndWords(t *testing.T) {
+	d := migrations(t, Dialect)
+
+	cases := []struct {
+		name, script string
+	}{
+		{"end case", "CREATE PROCEDURE p(x INT)\nBEGIN\n" +
+			"  CASE x WHEN 1 THEN SELECT 1; ELSE SELECT 2; END CASE;\nEND;\n" +
+			"INSERT INTO t VALUES (1)"},
+		{"nested block", "CREATE PROCEDURE p() BEGIN BEGIN SELECT 1; END; END;\nSELECT 2"},
+		{"column named end", "CREATE TRIGGER tr BEFORE UPDATE ON t FOR EACH ROW " +
+			"BEGIN SET NEW.end = 1; END;\nSELECT 2"},
+		{"comment ending in a period", "CREATE PROCEDURE p() BEGIN SELECT 1; -- done.\nEND;\nSELECT 2"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := d.Runner.Split(d, c.script)
+			require.Len(t, got, 2, "%q", got)
+		})
+	}
+}
+
 // A dump's version comment is a statement where the server runs it. One it skips
 // is not, as the server answers it with error 1065, and neither is a plain
 // comment, or a version comment in a string or in a line comment.
