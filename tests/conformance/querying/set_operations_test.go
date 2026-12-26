@@ -334,3 +334,61 @@ func TestConformanceSetMembers(t *testing.T) {
 		})
 	})
 }
+
+// Scored is a model with a field that only a query fills.
+type Scored struct {
+	ID    int64
+	Name  string
+	Score int64 `ant:"computed"`
+}
+
+type ScoredDB struct {
+	ant.Context
+	Scored ant.Table[Scored]
+}
+
+var Scores = ant.Fields[Scored]()
+
+// A derived query reads the columns its source computes, as it reads the
+// source's stored ones (#780).
+func TestDerivedComputedColumns(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		target.Connect(t)
+
+		db, err := ant.Wrap[ScoredDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		ann, bob := &Scored{Name: "ann"}, &Scored{Name: "bob"}
+		require.NoError(t, db.Scored.Insert(ctx, ann))
+		require.NoError(t, db.Scored.Insert(ctx, bob))
+
+		scored := db.Scored.With(&Scores.Score, ant.Coalesce(&Scores.ID, 0))
+		first := scored.Where(ant.Eq(&Scores.Name, "ann"))
+		second := scored.Where(ant.Eq(&Scores.Name, "bob"))
+
+		both := []*Scored{
+			{ID: ann.ID, Name: "ann", Score: ann.ID},
+			{ID: bob.ID, Name: "bob", Score: bob.ID},
+		}
+
+		for name, c := range map[string]struct {
+			query *ant.Query[Scored]
+			want  []*Scored
+		}{
+			"union":     {first.Union(second), both},
+			"union all": {first.UnionAll(second), both},
+			"intersect": {scored.Intersect(second), both[1:]},
+			"except":    {scored.Except(second), both[:1]},
+			"from":      {db.Scored.Query().From(scored), both},
+			"from CTE":  {db.Scored.Query().FromCTE("scores", scored), both},
+		} {
+			t.Run(name, func(t *testing.T) {
+				rows, err := c.query.OrderBy(&Scores.ID).All(ctx)
+				require.NoError(t, err)
+				require.Equal(t, c.want, rows)
+			})
+		}
+	})
+}

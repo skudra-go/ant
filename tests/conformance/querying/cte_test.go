@@ -241,3 +241,41 @@ func TestConformanceRecursiveRelationScope(t *testing.T) {
 		require.ErrorContains(t, err, "Folder.Newest picks one row")
 	})
 }
+
+// Recursive reads the columns it follows the relation by, though Column or Omit
+// left them out (#780).
+func TestConformanceRecursiveReadsItsKeys(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		target.Connect(t)
+
+		db, err := ant.Wrap[fixture.NodeDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		root := &fixture.Node{Name: "root"}
+		require.NoError(t, db.Nodes.Insert(ctx, root))
+
+		kid := &fixture.Node{Name: "kid", ParentID: &root.ID}
+		require.NoError(t, db.Nodes.Insert(ctx, kid))
+
+		nodes := fixture.Nodes
+		top := db.Nodes.Where(ant.Eq(&nodes.Name, "root"))
+		leaf := db.Nodes.Where(ant.Eq(&nodes.Name, "kid"))
+
+		for name, query := range map[string]*ant.Query[fixture.Node]{
+			"children, Column": top.Column(&nodes.Name).Recursive(&nodes.Children),
+			"children, Omit":   top.Omit(&nodes.ID).Recursive(&nodes.Children),
+			"parent, Column":   leaf.Column(&nodes.ID).Column(&nodes.Name).RecursiveOne(&nodes.Parent),
+			"parent, Omit":     leaf.Omit(&nodes.ParentID).RecursiveOne(&nodes.Parent),
+		} {
+			t.Run(name, func(t *testing.T) {
+				rows, err := query.OrderBy(&nodes.Name).All(ctx)
+				require.NoError(t, err)
+				require.Len(t, rows, 2)
+				require.Equal(t, "kid", rows[0].Name)
+				require.Equal(t, "root", rows[1].Name)
+			})
+		}
+	})
+}
