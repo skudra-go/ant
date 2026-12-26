@@ -3293,6 +3293,12 @@ func (u *unit) commit(ctx context.Context) {
 			if added != nil && n.insert {
 				n.entry = added
 			}
+		case entry == nil && wrote && !u.s.settings.tracking:
+			// Without tracking no entry carries the undo, but a transaction that
+			// rolls back still has to take back the values the write filled in.
+			if restore := u.undoing(n); restore != nil {
+				undo = append(undo, track.Restore(func() { restore(n.entity) }))
+			}
 		}
 	}
 

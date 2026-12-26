@@ -527,7 +527,17 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			return n.afterInsert(ctx)
 		},
 		func(ctx context.Context) {
-			if !t.state.settings.tracking || model.Key() == nil {
+			if !t.state.settings.tracking {
+				// As Insert does: without an entry, hand the restore to the
+				// transaction so a rollback takes back the key and stamps.
+				if restore := u.undoing(n); restore != nil {
+					t.state.recordRestore(ctx, func() { restore(n.entity) })
+				}
+
+				return
+			}
+
+			if model.Key() == nil {
 				return
 			}
 
@@ -1068,6 +1078,8 @@ func (t *Table[T]) InsertMany(
 
 	stamped := node{model: model}
 
+	// One flat slice holds every row's filled values; the transaction gets one
+	// closure that restores them all.
 	var undo []bulkInsertUndo
 
 	if recordUndo {
@@ -1077,40 +1089,46 @@ func (t *Table[T]) InsertMany(
 	for _, e := range entities {
 		ptr := unsafe.Pointer(e)
 
-		if !recordUndo {
-			stamped.entity, stamped.stamped = ptr, stamped.stamped[:0]
-			stamper.stamp(&stamped)
+		stamped.entity, stamped.stamped = ptr, stamped.stamped[:0]
+		stamper.stamp(&stamped)
 
+		if !recordUndo {
 			continue
 		}
 
-		n := &node{model: model, entity: ptr}
-		stamper.stamp(n)
-
-		restore := bulkInsertUndo{entity: ptr}
-		seen := make(map[*meta.Field]struct{})
-		add := func(field *meta.Field, old reflect.Value) {
-			if _, ok := seen[field]; ok {
-				return
-			}
-
-			seen[field] = struct{}{}
-			restore.fields = append(restore.fields, bulkInsertField{field: field, old: old})
-		}
-
-		for _, field := range n.stamped {
-			add(field, reflect.Zero(field.Type))
+		for _, field := range stamped.stamped {
+			undo = append(undo, bulkInsertUndo{
+				entity: ptr,
+				field:  field,
+				old:    reflect.Zero(field.Type),
+			})
 		}
 
 		// Conflict rows are not read back, so only the stamp values changed on
 		// their structs before the write.
 		if o.conflict == nil {
 			for _, field := range databaseFills(model, ptr) {
-				add(field, copyOf(field, ptr))
+				// Stamped fields were appended above; databaseFills only overlaps
+				// them for a read-only field the stamp also sets.
+				if slices.Contains(stamped.stamped, field) {
+					continue
+				}
+
+				// databaseFills picks zero fields; only a non-zero read-only value
+				// needs its old copy kept.
+				old := reflect.Zero(field.Type)
+
+				if current := field.Value(ptr); !current.IsZero() {
+					old = copyOf(field, ptr)
+				}
+
+				undo = append(undo, bulkInsertUndo{
+					entity: ptr,
+					field:  field,
+					old:    old,
+				})
 			}
 		}
-
-		undo = append(undo, restore)
 	}
 
 	var (
@@ -1194,22 +1212,17 @@ func (t *Table[T]) InsertMany(
 			}
 		}
 
-		for _, restore := range undo {
-			if len(restore.fields) == 0 {
-				continue
-			}
+		for i := range undo {
+			undo[i].filled = copyOf(undo[i].field, undo[i].entity)
+		}
 
-			assigned := make([]reflect.Value, len(restore.fields))
-
-			for i, item := range restore.fields {
-				assigned[i] = copyOf(item.field, restore.entity)
-			}
-
+		if len(undo) > 0 {
 			t.state.recordRestore(ctx, func() {
-				for i, item := range restore.fields {
-					current := item.field.Value(restore.entity)
-					if reflect.DeepEqual(current.Interface(), assigned[i].Interface()) {
-						item.field.Value(restore.entity).Set(item.old)
+				for i := range undo {
+					item := &undo[i]
+					current := item.field.Value(item.entity)
+					if reflect.DeepEqual(current.Interface(), item.filled.Interface()) {
+						item.field.Value(item.entity).Set(item.old)
 					}
 				}
 			})
@@ -1243,17 +1256,14 @@ type filledRows[T any] struct {
 	rows   []*T
 }
 
-// bulkInsertUndo is the original value of fields InsertMany filled on one row.
-// The assigned copies let a rollback leave values the application changed after
-// the insert alone.
+// bulkInsertUndo is a value InsertMany filled on one row. old is its value
+// before the write and filled the value read back after it. The restore leaves
+// the field alone when the application changed it after the insert.
 type bulkInsertUndo struct {
 	entity unsafe.Pointer
-	fields []bulkInsertField
-}
-
-type bulkInsertField struct {
-	field *meta.Field
-	old   reflect.Value
+	field  *meta.Field
+	old    reflect.Value
+	filled reflect.Value
 }
 
 // databaseFills lists the fields the database fills in the row at entity, which

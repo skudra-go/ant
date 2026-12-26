@@ -2,6 +2,7 @@ package transactions
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -276,6 +277,38 @@ func TestInsertManyRollbackRestoresFilledValues(t *testing.T) {
 					require.NoError(t, err)
 					require.EqualValues(t, 2, n)
 
+					for _, row := range rows {
+						require.NotZero(t, row.ID)
+						require.False(t, row.CreatedAt.IsZero())
+						require.False(t, row.UpdatedAt.IsZero())
+					}
+
+					return errStop
+				})
+				require.ErrorIs(t, err, errStop)
+				require.Zero(t, count(t, db), "the rolled-back rows are absent")
+
+				for _, row := range rows {
+					require.Zero(t, row.ID, "the rolled-back key was taken back")
+
+					require.True(
+						t,
+						row.CreatedAt.IsZero(),
+						"the rolled-back timestamp was taken back",
+					)
+
+					require.True(
+						t,
+						row.UpdatedAt.IsZero(),
+						"the rolled-back timestamp was taken back",
+					)
+				}
+
+				err = db.Tx(ctx, func(tx *AppDB) error {
+					n, err := tx.Users.InsertMany(ctx, rows)
+					require.NoError(t, err)
+					require.EqualValues(t, 2, n)
+
 					return nil
 				})
 				require.NoError(t, err)
@@ -284,6 +317,124 @@ func TestInsertManyRollbackRestoresFilledValues(t *testing.T) {
 				for _, row := range rows {
 					require.NotZero(t, row.ID)
 				}
+			})
+		}
+	})
+}
+
+// Insert and Upsert fill the generated key and stamps as InsertMany does.
+// With tracking off, which is the default, a rollback of the transaction around
+// them must still take those values back, so Attempts can run the write again
+// without sending an explicit identity key (SQL Server 544).
+func TestInsertAndUpsertRollbackRestoresFilledValues(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		for _, tracking := range []bool{false, true} {
+			name := "without tracking"
+
+			if tracking {
+				name = "with tracking"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				db := fixture.Open[AppDB](t, target, ant.WithTracking(tracking))
+				ctx := t.Context()
+
+				for _, kind := range []string{"insert", "upsert"} {
+					t.Run(kind, func(t *testing.T) {
+						_, err := db.Users.AllRows().Delete(ctx)
+						require.NoError(t, err)
+
+						row := user("retried-" + kind)
+						runs := 0
+						var keyBeforeRetry int64
+						var createdBeforeRetry time.Time
+
+						err = db.Tx(
+							ctx,
+							func(tx *AppDB) error {
+								runs++
+
+								if runs == 2 {
+									keyBeforeRetry = row.ID
+									createdBeforeRetry = row.CreatedAt
+								}
+
+								if kind == "insert" {
+									if err := tx.Users.Insert(ctx, row); err != nil {
+										return err
+									}
+								} else {
+									_, err := tx.Users.Upsert(
+										ctx,
+										row,
+										ant.OnConflict(&Users.Email).DoNothing(),
+									)
+									if err != nil {
+										return err
+									}
+								}
+
+								if runs == 1 {
+									return conflict{}
+								}
+
+								return nil
+							},
+							ant.Attempts(3),
+						)
+						require.NoError(t, err)
+						require.Equal(t, 2, runs)
+						require.Zero(t, keyBeforeRetry, "the rolled-back key was taken back")
+
+						require.True(
+							t,
+							createdBeforeRetry.IsZero(),
+							"the rolled-back timestamp was taken back",
+						)
+
+						require.NotZero(t, row.ID)
+						require.Equal(t, 1, count(t, db))
+					})
+				}
+			})
+		}
+	})
+}
+
+// A value the application changes after InsertMany fills it stays as changed
+// through a rollback; only values the write left as the database or stamp set
+// are taken back.
+func TestInsertManyRollbackKeepsAChangedValue(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		for _, tracking := range []bool{false, true} {
+			name := "without tracking"
+
+			if tracking {
+				name = "with tracking"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				db := fixture.Open[AppDB](t, target, ant.WithTracking(tracking))
+				ctx := t.Context()
+				_, err := db.Users.AllRows().Delete(ctx)
+				require.NoError(t, err)
+
+				row := user("changed-after-insert")
+				changed := time.Time{}
+
+				err = db.Tx(ctx, func(tx *AppDB) error {
+					n, err := tx.Users.InsertMany(ctx, []*User{row})
+					require.NoError(t, err)
+					require.EqualValues(t, 1, n)
+
+					changed = row.CreatedAt.Add(time.Hour)
+					row.CreatedAt = changed
+
+					return errStop
+				})
+				require.ErrorIs(t, err, errStop)
+				require.Zero(t, row.ID, "the rolled-back key was taken back")
+				require.Equal(t, changed, row.CreatedAt, "the changed value stays")
 			})
 		}
 	})
