@@ -943,10 +943,12 @@ qb: const OpNe
 qb: const RightJoin
 qb: func (Secret) LogValue() slog.Value
 qb: func (Secret) String() string
+qb: func (d *Deferred) Origin() *Deferred
 qb: func (s Secret) Value() (driver.Value, error)
 qb: func Aliased(c Cond, table *TableRef, alias string) Cond
 qb: func CompareOf(c Cond) (Compare, bool)
 qb: func CompareValue(left Expr, op Op, v any) *Compare
+qb: func DeferredIn(conds []Cond) []*Deferred
 qb: func MatchesAll(c Cond) bool
 qb: func ParamOf(e Expr) (Param, bool)
 qb: type And
@@ -964,6 +966,7 @@ qb: type Conflict
 qb: type Contextual
 qb: type CurrentDate
 qb: type Default
+qb: type Deferred
 qb: type Delete
 qb: type Exists
 qb: type Expr

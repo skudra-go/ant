@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
@@ -806,8 +807,7 @@ func merge(conds []Cond) ([]qb.Cond, Cond) {
 }
 
 // Has matches rows with at least one related row in a one-to-many relation
-// that meets conds. Build it at run time, not in a package variable, because
-// it needs the related model's configuration.
+// that meets conds.
 func Has[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, false) }
 
 // HasNone matches rows with no related row that meets conds.
@@ -819,43 +819,99 @@ func HasNone[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds
 func HasOne[R any](rel **R, conds ...Cond) Cond { return related[R](rel, conds, false) }
 
 func related[R, V any](rel *V, conds []Cond, negate bool) Cond {
-	r, link, err := linkOf[R](rel)
-	if err != nil {
-		return Cond{err: err}
-	}
-
-	depth := 1
-
-	for _, c := range conds {
-		if c.depth+1 > depth {
-			depth = c.depth + 1
-		}
-	}
-
-	stmt, refs, err := relatedSelect(r, link, conds, depth)
+	sub, err := rowsOf(rel, conds, func(string) qb.Expr { return qb.Fragment{SQL: "1"} })
 	if err != nil {
 		return Cond{err: err}
 	}
 
 	return Cond{
-		node:  qb.Exists{Select: stmt, Negate: negate, Relation: true},
-		refs:  refs,
-		depth: depth,
+		node: qb.Exists{
+			Select:   sub.stmt,
+			Deferred: sub.deferred,
+			Negate:   negate,
+			Relation: true,
+		},
+		refs:  sub.refs,
+		depth: sub.depth,
 	}
+}
+
+// relationRows is a subquery for the rows related to the outer row: stmt, or
+// deferred if a model it reads is not configured yet.
+type relationRows struct {
+	stmt     *qb.Select
+	deferred *qb.Deferred
+	refs     []*meta.Model // the outer models it refers to
+	depth    int
+}
+
+// rowsOf returns the subquery for the rows of rel that meet conds, which
+// selects value of them.
+func rowsOf[V any](
+	rel *V,
+	conds []Cond,
+	value func(alias string) qb.Expr,
+) (relationRows, error) {
+	r, err := relation(rel)
+	if err != nil {
+		return relationRows{}, err
+	}
+
+	var on Cond
+
+	if len(conds) > 0 {
+		on = And(conds...)
+	}
+
+	target := meta.OfType(r.Target)
+	out := relationRows{refs: []*meta.Model{r.Owner}, depth: on.depth + 1}
+
+	for _, ref := range on.refs {
+		if ref != target {
+			out.refs = append(out.refs, ref)
+		}
+	}
+
+	if r.Owner.Configured() && target.Configured() {
+		out.stmt, err = relatedSelect(r, on, out.depth, value)
+
+		return out, err
+	}
+
+	if on.err != nil {
+		return relationRows{}, on.err
+	}
+
+	out.deferred = &qb.Deferred{
+		Build: sync.OnceValues(func() (*qb.Select, error) {
+			return relatedSelect(r, on, out.depth, value)
+		}),
+	}
+
+	return out, nil
 }
 
 // relatedAlias names the inner table of a relation subquery, which is needed
 // when a relation refers to its own table.
 const relatedAlias = "ant_related"
 
-// relatedSelect returns SELECT 1 for the rows related to the outer row, and
-// the outer models the subquery refers to.
+// relatedSelect returns SELECT value for the rows related to the outer row that
+// meet on, if it has a condition.
 func relatedSelect(
 	r *meta.Relation,
-	link meta.Link,
-	conds []Cond,
+	on Cond,
 	depth int,
-) (*qb.Select, []*meta.Model, error) {
+	value func(alias string) qb.Expr,
+) (*qb.Select, error) {
+	link, err := linkFor(r)
+	if err != nil {
+		return nil, err
+	}
+
+	if on.err != nil {
+		return nil, on.err
+	}
+
 	alias := relatedAlias
 
 	if depth > 1 {
@@ -870,7 +926,7 @@ func relatedSelect(
 	inner.Alias = alias
 
 	stmt := &qb.Select{
-		Columns: []qb.Selected{{Value: qb.Fragment{SQL: "1"}}},
+		Columns: []qb.Selected{{Value: value(alias)}},
 		From:    qb.Source{Table: link.Target.Table, Alias: alias},
 		Where:   []qb.Cond{qb.Compare{Left: inner, Op: qb.OpEq, Right: r.Owner.Col(link.Local)}},
 	}
@@ -911,9 +967,9 @@ func relatedSelect(
 	stmt.Where = append(stmt.Where, joinedScope(r, related, true)...)
 
 	// The conditions are on the row a pick chooses. With none, any row will do.
-	if r.Pick != nil && len(conds) > 0 {
+	if r.Pick != nil && on.node != nil {
 		if err := pickable(r, link); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		row := pickedRow{
@@ -927,22 +983,9 @@ func relatedSelect(
 		stmt.Where = append(stmt.Where, row.is(related.col(key), key, everyFilter))
 	}
 
-	refs := []*meta.Model{r.Owner}
-
-	merged := And(conds...)
-	if merged.err != nil {
-		return nil, nil, merged.err
+	if on.node != nil {
+		stmt.Where = append(stmt.Where, qb.Aliased(on.node, link.Target.Table, alias))
 	}
 
-	for _, ref := range merged.refs {
-		if ref != link.Target {
-			refs = append(refs, ref)
-		}
-	}
-
-	if len(conds) > 0 {
-		stmt.Where = append(stmt.Where, qb.Aliased(merged.node, link.Target.Table, alias))
-	}
-
-	return stmt, refs, nil
+	return stmt, nil
 }

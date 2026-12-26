@@ -131,6 +131,8 @@ type Subquery struct {
 	Select *Select
 	// Relation is Exists.Relation, for the rows of a relation read as a value.
 	Relation bool
+	// Deferred is Exists.Deferred.
+	Deferred *Deferred
 }
 
 // When is one branch of a Case.
@@ -270,6 +272,35 @@ type Exists struct {
 	Negate bool
 	// Relation marks a subquery built for a relation condition, which correlates to the query around it, so a rename of that query's table must reach it.
 	Relation bool
+	// Deferred, if set, builds the subquery, and Select is nil.
+	Deferred *Deferred
+}
+
+// Deferred is a relation's subquery that is built when the statement is written,
+// as the models it reads are not configured before.
+type Deferred struct {
+	Build func() (*Select, error)
+
+	origin *Deferred
+}
+
+// Origin returns the Deferred that d is a renamed copy of, or d itself.
+func (d *Deferred) Origin() *Deferred {
+	if d.origin != nil {
+		return d.origin
+	}
+
+	return d
+}
+
+// DeferredIn returns the deferred subqueries among conds, those inside a
+// relation's subquery that is built already included.
+func DeferredIn(conds []Cond) []*Deferred {
+	var found []*Deferred
+
+	requalify{found: &found}.conds(conds)
+
+	return found
 }
 
 // Lazy is a condition built at render time, when the call's context is known.
@@ -356,6 +387,7 @@ type requalify struct {
 	table *TableRef
 	from  string
 	to    string
+	found *[]*Deferred // if set, gets each deferred subquery met
 }
 
 func (q requalify) matches(c Column) bool {
@@ -364,6 +396,29 @@ func (q requalify) matches(c Column) bool {
 	}
 
 	return c.Table == q.table && c.Alias == ""
+}
+
+// subquery is related for a subquery that may be deferred, which it stays.
+func (q requalify) subquery(s *Select, d *Deferred) (*Select, *Deferred) {
+	if d == nil {
+		return q.related(s), nil
+	}
+
+	if q.found != nil {
+		*q.found = append(*q.found, d)
+	}
+
+	return nil, &Deferred{
+		origin: d.Origin(),
+		Build: func() (*Select, error) {
+			built, err := d.Build()
+			if err != nil {
+				return nil, err
+			}
+
+			return q.related(built), nil
+		},
+	}
 }
 
 // related returns a relation's subquery with the columns it takes from outside
@@ -484,7 +539,7 @@ func (q requalify) cond(c Cond) Cond {
 			return c
 		}
 
-		c.Select = q.related(c.Select)
+		c.Select, c.Deferred = q.subquery(c.Select, c.Deferred)
 
 		return c
 	}
@@ -532,7 +587,7 @@ func (q requalify) expr(e Expr) Expr {
 		return e
 	case Subquery:
 		if e.Relation {
-			e.Select = q.related(e.Select)
+			e.Select, e.Deferred = q.subquery(e.Select, e.Deferred)
 		}
 
 		return e

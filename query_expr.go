@@ -370,27 +370,15 @@ type Number interface {
 }
 
 func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(alias string) qb.Expr) Expr[O] {
-	r, link, err := linkOf[R](rel)
+	sub, err := rowsOf(rel, conds, value)
 	if err != nil {
 		return Expr[O]{err: err}
 	}
 
-	depth := 1
-
-	for _, c := range conds {
-		if c.depth+1 > depth {
-			depth = c.depth + 1
-		}
+	return Expr[O]{
+		node: qb.Subquery{Select: sub.stmt, Deferred: sub.deferred, Relation: true},
+		refs: sub.refs,
 	}
-
-	stmt, refs, err := relatedSelect(r, link, conds, depth)
-	if err != nil {
-		return Expr[O]{err: err}
-	}
-
-	stmt.Columns = []qb.Selected{{Value: value(stmt.From.Alias)}}
-
-	return Expr[O]{node: qb.Subquery{Select: stmt, Relation: true}, refs: refs}
 }
 
 // CountRelated counts the rows related through a one-to-many relation that

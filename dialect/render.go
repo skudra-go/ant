@@ -608,7 +608,7 @@ func (r *renderer) node(e qb.Expr) {
 		r.binary(e)
 	case qb.Subquery:
 		r.write("(")
-		r.subquery(e.Select, false)
+		r.related(e.Select, e.Deferred, false)
 		r.write(")")
 	case qb.Case:
 		r.write("CASE")
@@ -2008,6 +2008,25 @@ func (r *renderer) writes(table *qb.TableRef, body func()) {
 	body()
 }
 
+// related writes the subquery of an Exists or a Subquery, and builds it first if
+// it is deferred.
+func (r *renderer) related(s *qb.Select, d *qb.Deferred, exists bool) {
+	if d != nil {
+		built, err := d.Build()
+		if err != nil {
+			if r.err == nil {
+				r.err = err
+			}
+
+			return
+		}
+
+		s = built
+	}
+
+	r.subquery(s, exists)
+}
+
 // subquery writes the SELECT of IN, EXISTS, or a scalar subquery. MySQL refuses
 // an UPDATE or DELETE whose subquery reads the table being written, at any
 // depth, but reads a derived table, which it materializes before writing. So
@@ -2321,7 +2340,7 @@ func (r *renderer) cond(c qb.Cond) {
 		}
 
 		r.write("EXISTS (")
-		r.subquery(c.Select, true)
+		r.related(c.Select, c.Deferred, true)
 		r.write(")")
 	case qb.Fragment:
 		r.write("(")
