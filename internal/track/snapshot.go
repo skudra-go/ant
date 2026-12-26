@@ -2,6 +2,8 @@ package track
 
 import (
 	"bytes"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"reflect"
 	"strconv"
@@ -157,6 +159,12 @@ func deepCopy(v reflect.Value) reflect.Value {
 			return v
 		}
 
+		if meta.ValuerOpaque(v.Type()) {
+			if copied, ok := cloneValuer(v); ok {
+				return copied
+			}
+		}
+
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
 
@@ -170,6 +178,59 @@ func deepCopy(v reflect.Value) reflect.Value {
 	}
 
 	return v
+}
+
+func cloneValuer(v reflect.Value) (reflect.Value, bool) {
+	val, ok := driverValue(v)
+	if !ok {
+		return reflect.Value{}, false
+	}
+
+	if b, isBytes := val.([]byte); isBytes {
+		val = bytes.Clone(b)
+	}
+
+	dst := reflect.New(v.Type())
+	if err := dst.Interface().(sql.Scanner).Scan(val); err != nil {
+		return reflect.Value{}, false
+	}
+
+	return dst.Elem(), true
+}
+
+func driverValue(v reflect.Value) (driver.Value, bool) {
+	var iface any
+
+	switch {
+	case v.CanAddr():
+		iface = reflect.NewAt(v.Type(), v.Addr().UnsafePointer()).Interface()
+	case v.CanInterface():
+		tmp := reflect.New(v.Type())
+		tmp.Elem().Set(v)
+		iface = tmp.Interface()
+	default:
+		return nil, false
+	}
+
+	valuer, ok := iface.(driver.Valuer)
+	if !ok {
+		return nil, false
+	}
+
+	val, err := valuer.Value()
+	if err != nil {
+		return nil, false
+	}
+
+	return val, true
+}
+
+func sameDriverValue(a, b driver.Value) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	return sameValue(reflect.ValueOf(a), reflect.ValueOf(b))
 }
 
 var timeType = reflect.TypeFor[time.Time]()
@@ -322,6 +383,14 @@ func sameValue(a, b reflect.Value) bool {
 
 		return true
 	case reflect.Struct:
+		if meta.ValuerOpaque(a.Type()) {
+			if va, oka := driverValue(a); oka {
+				if vb, okb := driverValue(b); okb {
+					return sameDriverValue(va, vb)
+				}
+			}
+		}
+
 		for i := range a.NumField() {
 			if !sameValue(a.Field(i), b.Field(i)) {
 				return false

@@ -267,6 +267,10 @@ func Indirect(t reflect.Type) bool {
 	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
 		return true
 	case reflect.Struct:
+		if ValuerOpaque(t) {
+			return true
+		}
+
 		for sf := range t.Fields() {
 			if sf.IsExported() && Indirect(sf.Type) {
 				return true
@@ -274,6 +278,66 @@ func Indirect(t reflect.Type) bool {
 		}
 	case reflect.Array:
 		return Indirect(t.Elem())
+	}
+
+	return false
+}
+
+// ValuerOpaque reports whether t is a struct that keeps indirect state in
+// unexported fields and implements driver.Valuer and sql.Scanner, so its
+// snapshot must round-trip through Value and Scan instead of copying fields.
+func ValuerOpaque(t reflect.Type) bool {
+	if t == timeType || t.Kind() != reflect.Struct {
+		return false
+	}
+
+	ptr := reflect.PointerTo(t)
+	if !ptr.Implements(scannerType) || (!t.Implements(valuerType) && !ptr.Implements(valuerType)) {
+		return false
+	}
+
+	return hasUnexportedIndirect(t)
+}
+
+func hasUnexportedIndirect(t reflect.Type) bool {
+	if t == timeType {
+		return false
+	}
+
+	switch t.Kind() {
+	case reflect.Struct:
+		for sf := range t.Fields() {
+			if !sf.IsExported() && anyIndirect(sf.Type) {
+				return true
+			}
+
+			if sf.IsExported() && hasUnexportedIndirect(sf.Type) {
+				return true
+			}
+		}
+	case reflect.Array:
+		return hasUnexportedIndirect(t.Elem())
+	}
+
+	return false
+}
+
+func anyIndirect(t reflect.Type) bool {
+	if t == timeType {
+		return false
+	}
+
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+		return true
+	case reflect.Struct:
+		for sf := range t.Fields() {
+			if anyIndirect(sf.Type) {
+				return true
+			}
+		}
+	case reflect.Array:
+		return anyIndirect(t.Elem())
 	}
 
 	return false
