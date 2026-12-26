@@ -268,7 +268,12 @@ func TestDatePredicatesWithPostgresSessionClock(t *testing.T) {
 
 						require.NoError(t, tx.Visits.Insert(
 							ctx,
-							&zonedVisit{ID: first + id, Zoned: at, Plain: at, Spaced: &at},
+							&zonedVisit{
+								ID:     first + id,
+								Zoned:  at,
+								Plain:  at,
+								Spaced: &at,
+							},
 						))
 					}
 
@@ -307,8 +312,17 @@ func TestDatePredicatesWithPostgresSessionClock(t *testing.T) {
 					add(6, midnight.Add(24*time.Hour))
 
 					late := ant.Gt(&zonedVisits.ID, first+2)
-					require.Equal(t, []int64{4, 5}, ids(ant.And(late, ant.Today(&zonedVisits.Plain))))
-					require.Equal(t, []int64{4, 5}, ids(ant.And(late, ant.Today(&zonedVisits.Spaced))))
+					require.Equal(
+						t,
+						[]int64{4, 5},
+						ids(ant.And(late, ant.Today(&zonedVisits.Plain))),
+					)
+
+					require.Equal(
+						t,
+						[]int64{4, 5},
+						ids(ant.And(late, ant.Today(&zonedVisits.Spaced))),
+					)
 
 					// A column that keeps the zone is read in the session's.
 					local := now.In(time.FixedZone(zone, []int{-12, 14}[i]*60*60))

@@ -2,11 +2,11 @@
 id: 303
 title: "PostgreSQL binds times in UTC, and a date keeps its day"
 area: values
-status: active
+status: amended
 tags: [utc, time, timestamp, timestamptz, date, postgres, arrays, raw-query, Batch]
 issues: [721]
 related: [76, 84]
-changed_by: []
+changed_by: [304]
 code: [dialect/bind.go, dialect/render.go, dialect/syntax.go, dialect/postgres/postgres.go, dialect/postgres/pgxext/pgxext.go, internal/meta/json.go, internal/valuer/day.go, write_assign.go, query_expr.go]
 tests: [dialect/utc_test.go, tests/conformance/value_handling/local_times_test.go, tests/features/lifecycle/local_times_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [dialect/utc_test.go, tests/conformance/value_handling/local_times_test.g
 # 303. PostgreSQL binds times in UTC, and a date keeps its day
 
 **In short:** on PostgreSQL ant now binds every time in UTC, as on the other databases, so a `timestamp` column gives back the instant it was given. A column declared `date` keeps the day the time shows.
+
+> **Amended.** A `date` keeps its day on every database, and it is bound without its clock (decision 304). `KeepsDay` is gone.
 
 ## Decision
 

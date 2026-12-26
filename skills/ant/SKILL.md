@@ -286,15 +286,16 @@ on a plain one. Model money as `decimal.Decimal`. A comparison with a nil pointe
 matches nothing, as in SQL: only `Eq`, `Ne` and `In` turn nil into `IS NULL`.
 `Past` and `Future` compare to a UTC clock on MySQL, MariaDB and SQL Server.
 SQLite binds the host time when it renders each statement.
-`Today` is the UTC date on MySQL and MariaDB, and the session's on PostgreSQL.
+`Today` is the UTC date on MySQL and MariaDB, and the session's on PostgreSQL. A
+PostgreSQL column declared `.Type("timestamp")` uses the UTC clock for all three.
 On MySQL and MariaDB, a column the server fills (`default=CURRENT_TIMESTAMP`)
 needs a session in UTC for all three: set `time_zone` in the DSN.
 `Past`, `Future`, and `Today` refuse `UnixTime` and `UnixMilli` columns: use
 `Lt` or `Gt` with a cutoff of the field's type, or `Gte` and `Lt` for a day range.
 Times are stored in UTC on every database, also in a PostgreSQL `timestamp`
-column, which keeps no zone. For a PostgreSQL column declared
+column, which keeps no zone. For a column declared
 `b.Column(&T.Day).Type("date")`, a time stands for the day it shows in its own
-zone. An argument of raw SQL has no column, so give a `date` there a time in UTC.
+zone, on every database, in writes, conditions and keys. An argument of raw SQL has no column, so give a `date` there a time in UTC.
 `ant.Inc(&Posts.Votes, 1)` on a `Votes *int` counts a NULL from 0, and
 `SumOf` over no rows returns the zero value (nil for a pointer field).
 
