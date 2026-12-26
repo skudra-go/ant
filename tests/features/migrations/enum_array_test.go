@@ -27,6 +27,19 @@ func (LabelV2) Configure(b *ant.ModelBuilder[LabelV2]) {
 	b.Column(&LabelV2s.Tags).Enum("tag_kind", "red", "blue")
 }
 
+// LabelV3 has an enum without blue, and a second array of it that is required.
+type LabelV3 struct {
+	ID    int64
+	Tags  []string
+	Extra []string
+}
+
+func (LabelV3) Configure(b *ant.ModelBuilder[LabelV3]) {
+	b.Table("labels")
+	b.Column(&LabelV3s.Tags).Enum("tag_kind", "green", "red")
+	b.Column(&LabelV3s.Extra).Enum("tag_kind", "green", "red").NotNull()
+}
+
 type LabelV1DB struct {
 	ant.Context
 	Labels ant.Table[LabelV1]
@@ -37,9 +50,14 @@ type LabelV2DB struct {
 	Labels ant.Table[LabelV2]
 }
 
+type LabelV3DB struct {
+	ant.Context
+	Labels ant.Table[LabelV3]
+}
+
 var (
-	LabelV1s = ant.Fields[LabelV1]()
 	LabelV2s = ant.Fields[LabelV2]()
+	LabelV3s = ant.Fields[LabelV3]()
 )
 
 func labelTags(t *testing.T, p *project, columnType string) {
@@ -104,5 +122,90 @@ func TestTextArrayBecomesAnEnumArrayAndBack(t *testing.T) {
 		require.Contains(t, must[LabelV1DB](p, "drift"), "No drift")
 		labelTags(t, p, "text[]")
 		kept(t)
+	})
+}
+
+// An enum that loses a value is made again under its arrays too, and a new array
+// that is required is empty in the rows that are there.
+func TestEnumOfAnArrayLosesAValue(t *testing.T) {
+	eachPostgres(t, func(t *testing.T, p *project) {
+		must[LabelV2DB](p, "diff", "start")
+		must[LabelV2DB](p, "up")
+		p.sql("INSERT INTO labels (tags) VALUES ('{red,red}'), ('{}')")
+
+		must[LabelV3DB](p, "diff", "fewer")
+		must[LabelV3DB](p, "up")
+		require.Contains(t, must[LabelV3DB](p, "drift"), "No drift")
+		labelTags(t, p, "tag_kind[]")
+
+		require.Equal(t, "{red,red}{} {}{}", scalar[string](
+			p,
+			"SELECT string_agg(tags::text || extra::text, ' ' ORDER BY id) FROM labels",
+		))
+	})
+}
+
+// PosterV1 has an array of an enum whose name needs quotes, and a code that a
+// check compares.
+type PosterV1 struct {
+	ID    int64
+	Tones []string
+	Code  string
+}
+
+func (PosterV1) Configure(b *ant.ModelBuilder[PosterV1]) {
+	b.Table("posters")
+	b.Column(&PosterV1s.Tones).Enum("Poster Tone", "loud", "quiet")
+	b.Check("posters_code", "code <> '0'")
+}
+
+// PosterV2 loses a value of the enum, and its code becomes a number.
+type PosterV2 struct {
+	ID    int64
+	Tones []string
+	Code  int64
+}
+
+func (PosterV2) Configure(b *ant.ModelBuilder[PosterV2]) {
+	b.Table("posters")
+	b.Column(&PosterV2s.Tones).Enum("Poster Tone", "loud")
+	b.Check("posters_code", "code <> '0'")
+}
+
+type PosterV1DB struct {
+	ant.Context
+	Posters ant.Table[PosterV1]
+}
+
+type PosterV2DB struct {
+	ant.Context
+	Posters ant.Table[PosterV2]
+}
+
+var (
+	PosterV1s = ant.Fields[PosterV1]()
+	PosterV2s = ant.Fields[PosterV2]()
+)
+
+// One plan makes an enum again under an array of it and gives another column of
+// the table a new type.
+func TestEnumArrayAndAnotherColumnChangeTogether(t *testing.T) {
+	eachPostgres(t, func(t *testing.T, p *project) {
+		must[PosterV1DB](p, "diff", "start")
+		must[PosterV1DB](p, "up")
+		require.Contains(t, must[PosterV1DB](p, "drift"), "No drift")
+		p.sql("INSERT INTO posters (tones, code) VALUES ('{loud}', '7')")
+
+		must[PosterV2DB](p, "diff", "both")
+		must[PosterV2DB](p, "up")
+		require.Contains(t, must[PosterV2DB](p, "drift"), "No drift")
+
+		require.Equal(t, `{loud} 7 "Poster Tone"[] bigint`, scalar[string](
+			p,
+			"SELECT concat_ws(' ', tones, code, pg_typeof(tones), pg_typeof(code)) FROM posters",
+		))
+
+		_, err := p.target.DB.ExecContext(t.Context(), "INSERT INTO posters (code) VALUES (0)")
+		require.ErrorContains(t, err, "posters_code", "the check is back")
 	})
 }
