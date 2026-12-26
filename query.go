@@ -38,6 +38,7 @@ type Query[T any] struct {
 // the column of a derived source that already holds it.
 type computedColumn struct {
 	qb.Selected
+	field     *meta.Field
 	inherited bool // the source's, not an explicit With
 }
 
@@ -397,7 +398,10 @@ func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 	default:
 		n.refs = append(append(n.refs, model), value.refs...)
 
-		column := computedColumn{Selected: qb.Selected{Value: value.node, Alias: f.Column}}
+		column := computedColumn{
+			Selected: qb.Selected{Value: value.node, Alias: f.Column},
+			field:    f,
+		}
 
 		if i := n.computedIndex(f.Column); i >= 0 {
 			n.computed = slices.Clone(n.computed)
@@ -1540,6 +1544,7 @@ func (q *Query[T]) inheritColumns(sub *Query[T]) {
 				Value: qb.Column{Table: q.model().Table, Name: c.Alias, Alias: q.sources[0].alias},
 				Alias: c.Alias,
 			},
+			field:     c.field,
 			inherited: true,
 		})
 	}
@@ -1675,9 +1680,9 @@ func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", fa
 // relation's Where conditions hold for every row it reaches, not for the rows q
 // starts from. The key and the columns the relation is followed by are read even
 // if Column or Omit left them out. It returns ErrNotImplemented for a
-// many-to-many or HasManyThrough relation, and for a field that a From source
-// computed, which the rows it reaches do not have: call With after From, or Omit
-// the field.
+// many-to-many or HasManyThrough relation, and for a field that the source of
+// From or a set operation computed, which the rows it reaches do not have: call
+// With before Recursive, or Omit the field.
 func (q *Query[T]) Recursive(rel *[]T) *Query[T] { return recursive(q, rel) }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
@@ -1725,10 +1730,11 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	for _, c := range q.computed {
 		if c.inherited {
 			out.fail(fmt.Errorf(
-				"%w: Recursive and RecursiveOne reach rows of the table, which have no %s: "+
-					"the source of From computed it. Call With after From, or Omit the field",
+				"%w: Recursive and RecursiveOne reach rows of the table, which have no %s.%s: "+
+					"the source they start from computed it. Call With before Recursive, or Omit the field",
 				ErrNotImplemented,
-				c.Alias,
+				model.Type.Name(),
+				c.field.Name,
 			))
 
 			return out

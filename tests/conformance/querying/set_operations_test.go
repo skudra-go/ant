@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
@@ -456,5 +458,38 @@ func TestDerivedComputedColumnsReplaced(t *testing.T) {
 		row, err := derived.Single(ctx)
 		require.NoError(t, err)
 		require.Equal(t, &Scored{ann.ID, "ann", ann.ID}, row)
+	})
+}
+
+// IncludeJoined reads the joined row after the computed columns of a derived
+// query (#780).
+func TestDerivedComputedColumnsWithIncludeJoined(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := fixture.OpenTickets(t, target)
+		tickets := fixture.Tickets
+
+		require.NoError(t, db.Tickets.Insert(ctx, &fixture.Ticket{
+			ID:     1,
+			Ref:    uuid.New(),
+			Amount: decimal.NewFromInt(1),
+		}))
+
+		require.NoError(t, db.TicketNotes.Insert(ctx, &fixture.TicketNote{
+			ID:       10,
+			TicketID: 1,
+			Cost:     decimal.NewFromInt(4),
+		}))
+
+		totaled := db.Tickets.With(
+			&tickets.NoteTotal,
+			ant.SumRelated(&tickets.Notes, &fixture.TicketNotes.Cost),
+		)
+
+		got, err := db.Tickets.Query().From(totaled).IncludeJoined(&tickets.LastNote).Single(ctx)
+		require.NoError(t, err)
+		require.True(t, got.NoteTotal.Equal(decimal.NewFromInt(4)), got.NoteTotal.String())
+		require.NotNil(t, got.LastNote)
+		require.EqualValues(t, 10, got.LastNote.ID)
 	})
 }

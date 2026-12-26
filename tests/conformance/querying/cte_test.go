@@ -403,7 +403,7 @@ func TestConformanceRecursiveComputedColumns(t *testing.T) {
 
 		_, err = derived.Recursive(&nodes.Children).All(ctx)
 		require.ErrorIs(t, err, ant.ErrNotImplemented)
-		require.ErrorContains(t, err, "score")
+		require.ErrorContains(t, err, "ScoredNode.Score")
 
 		rows, err = derived.With(&nodes.Score, id).Recursive(&nodes.Children).
 			OrderBy(&nodes.ID).All(ctx)
