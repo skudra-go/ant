@@ -18,6 +18,8 @@ type Venue struct {
 	Name string
 	Acts []Act
 	Gigs []Gig
+	// Closer is one of Gigs.
+	Closer *Gig
 	// Encores have no key of their own.
 	Encores []Encore
 }
@@ -26,6 +28,7 @@ func (Venue) Configure(b *ant.ModelBuilder[Venue]) {
 	b.Table("conf_venues")
 	b.ManyToMany(&Venues.Acts).Through("conf_venue_acts").PivotColumns("venue_id", "act_id")
 	b.HasManyThrough(&Venues.Gigs, &Stages.VenueID, &Gigs.StageID)
+	b.HasOneThrough(&Venues.Closer, &Stages.VenueID, &Gigs.StageID)
 	b.HasManyThrough(&Venues.Encores, &Stages.VenueID, &Encores.StageID)
 }
 
