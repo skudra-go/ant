@@ -150,6 +150,11 @@ func TestSensitiveValuesEverywhere(t *testing.T) {
 
 				return err
 			},
+			"In with multiple passwords": func(s string) error {
+				_, err := db.Accounts.Where(ant.In(&Accounts.Password, s, s+"2")).All(ctx)
+
+				return err
+			},
 			"In with nil on a nullable column": func(s string) error {
 				_, err := db.Accounts.Where(ant.In(&Accounts.Hint, nil, &s)).All(ctx)
 

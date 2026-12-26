@@ -199,11 +199,17 @@ func membership[V any](field *V, values []V, negate bool) Cond {
 	}
 
 	column := model.ColumnOf(f)
+	nullable := canBeNull(f)
 
 	nodes := make([]qb.Expr, 0, len(values))
+
+	var params []qb.Param
+
 	null := false
 
-	for _, v := range values {
+	for i := range values {
+		v := any(values[i])
+
 		if isNull(v) {
 			null = true
 
@@ -216,10 +222,21 @@ func membership[V any](field *V, values []V, negate bool) Cond {
 			value = qb.Secret{V: value}
 		}
 
-		nodes = append(nodes, qb.Param{Value: value})
+		if nullable || len(values) == 1 {
+			nodes = append(nodes, qb.Param{Value: value})
+
+			continue
+		}
+
+		if len(params) == 0 {
+			params = make([]qb.Param, min(32, len(values)-i))
+		}
+
+		params[0].Value = value
+		nodes = append(nodes, &params[0])
+		params = params[1:]
 	}
 
-	nullable := canBeNull(f)
 	c := Cond{node: inList(column, nodes, null, negate, nullable), refs: model.Self()}
 
 	if nullable && !null && len(nodes) > 0 {
