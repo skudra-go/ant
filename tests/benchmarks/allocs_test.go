@@ -2,6 +2,7 @@ package benchmarks
 
 import (
 	"database/sql"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,8 @@ func TestAllocationBudgets(t *testing.T) {
 	skipWhenInstrumented(t)
 
 	db := unconnected(t)
+	ids := membershipIDs(128, 1000)
+	small := membershipIDs(128, 0)
 
 	cases := []struct {
 		name   string
@@ -55,6 +58,16 @@ func TestAllocationBudgets(t *testing.T) {
 		run    func()
 	}{
 		{"a condition", 1, func() { _ = ant.Eq(&Users.Age, 18) }},
+		{"In with 128 IDs", 155, func() {
+			if _, _, err := db.Users.Where(ant.In(&Users.ID, ids...)).ToSQL(); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"NotIn with 128 small IDs", 25, func() {
+			if _, _, err := db.Users.Where(ant.NotIn(&Users.ID, small...)).ToSQL(); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{"building a query", 16, func() {
 			_ = db.Users.Where(ant.Eq(&Users.Age, 18), ant.Like(&Users.Name, "A%")).
 				OrderBy(&Users.Name).
@@ -78,6 +91,92 @@ func TestAllocationBudgets(t *testing.T) {
 			require.LessOrEqual(t, got, c.budget)
 		})
 	}
+}
+
+func membershipIDs(n int, first int64) []int64 {
+	ids := make([]int64, n)
+
+	for i := range ids {
+		ids[i] = first + int64(i)
+	}
+
+	return ids
+}
+
+func BenchmarkMembership(b *testing.B) {
+	db := unconnected(b)
+
+	render := func(b *testing.B, condition ant.Cond, count int) {
+		_, args, err := db.Users.Where(condition).ToSQL()
+		if err != nil || len(args) != count {
+			b.Fatalf("want %d arguments, got %d: %v", count, len(args), err)
+		}
+	}
+
+	for _, n := range []int{0, 1, 2, 16, 32, 33, 128, 1024} {
+		ids := membershipIDs(n, 1000)
+
+		b.Run("build/"+strconv.Itoa(n), func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_ = ant.In(&Users.ID, ids...)
+			}
+		})
+
+		b.Run("render/"+strconv.Itoa(n), func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				render(b, ant.In(&Users.ID, ids...), n)
+			}
+		})
+	}
+
+	small := membershipIDs(128, 0)
+	names := make([]string, 128)
+	sparse := make([]*string, 128)
+	empty := make([]*string, 128)
+
+	for i := range names {
+		names[i] = "name " + strconv.Itoa(i)
+
+		if i%10 == 0 {
+			sparse[i] = &names[i]
+		}
+	}
+
+	b.Run("small-IDs", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			render(b, ant.In(&Users.ID, small...), len(small))
+		}
+	})
+
+	b.Run("strings", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			render(b, ant.In(&Users.Name, names...), len(names))
+		}
+	})
+
+	b.Run("mostly-null", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			render(b, ant.NotIn(&Users.Bio, sparse...), 13)
+		}
+	})
+
+	b.Run("all-null", func(b *testing.B) {
+		b.ReportAllocs()
+
+		for b.Loop() {
+			render(b, ant.NotIn(&Users.Bio, empty...), 0)
+		}
+	})
 }
 
 // BenchmarkBuildQuery measures building and rendering with no database.
