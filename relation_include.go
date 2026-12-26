@@ -371,6 +371,7 @@ func fetchRelated[R any](
 		}
 
 		out = append(out, found...)
+		ctx = sub.state.ownRead(ctx)
 	}
 
 	return out, nil
@@ -527,6 +528,8 @@ func loadPivot[R any](
 		if err != nil {
 			return nil, nil, err
 		}
+
+		ctx = sub.state.ownRead(ctx)
 
 		pairs, err := collectKeys(rows, link.Local, field)
 		if err != nil {
