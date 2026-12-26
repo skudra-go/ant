@@ -1153,9 +1153,23 @@ func (t *Table[T]) InsertMany(
 	}
 
 	err = t.state.transact(ctx, true, func(to exec.Executor) error {
+		// Asked once, by the first group that has enough rows.
+		step, asked := int64(0), false
+
 		for _, group := range groups {
 			generated := key != nil && key.Generated && key.Value(unsafe.Pointer(group[0])).IsZero()
 			columns := insertColumns(model, generated)
+
+			if generated && o.conflict == nil && !asked && len(group) >= keyStepRows &&
+				o.batch > 1 && !t.state.dialect.SupportsReturning() {
+				var err error
+
+				if step, err = t.state.keyStep(ctx, to, model); err != nil {
+					return err
+				}
+
+				asked = true
+			}
 
 			if noDefault {
 				columns = withoutZeroDefaults(columns, unsafe.Pointer(group[0]))
@@ -1177,6 +1191,7 @@ func (t *Table[T]) InsertMany(
 					columns,
 					fills,
 					o.batch,
+					step,
 					&filled[len(filled)-1].rows,
 				)
 				if err != nil {
@@ -1193,22 +1208,23 @@ func (t *Table[T]) InsertMany(
 				dialect.SyntaxOf(t.state.dialect).ParameterLimit()/max(len(columns), 1),
 			)
 
-			if generated && o.conflict == nil && !t.state.dialect.SupportsReturning() ||
+			if generated && o.conflict == nil && step == 0 &&
+				!t.state.dialect.SupportsReturning() ||
 				len(columns) == 0 {
 				size = 1 // LastInsertId reports one key; DEFAULT VALUES is one row
 			}
 
 			for batch := range slices.Chunk(group, size) {
-				n, err := t.insertBatch(ctx, to, model, batch, columns, o.conflict, generated)
+				if generated && o.conflict == nil {
+					assigned = append(assigned, batch...)
+				}
+
+				n, err := t.insertBatch(ctx, to, model, batch, columns, o.conflict, generated, step)
 				if err != nil {
 					return err
 				}
 
 				total += n
-
-				if generated && o.conflict == nil {
-					assigned = append(assigned, batch...)
-				}
 			}
 		}
 
@@ -1267,6 +1283,106 @@ type bulkInsertUndo struct {
 	filled reflect.Value
 }
 
+// keyStepRows is the fewest rows worth asking for a keyStep, which takes about as
+// long as three inserts.
+const keyStepRows = 5
+
+// keyStep returns the distance between the keys the database gives the rows of one
+// INSERT into model's table, as Syntax.KeyStep says, or 0 if only the key of one
+// row can be known. It is asked on the connection that inserts, as a session has
+// its own, and again by each write, as the table can change between them.
+func (s *state) keyStep(ctx context.Context, to exec.Executor, model *meta.Model) (int64, error) {
+	query := dialect.SyntaxOf(s.dialect).KeyStep
+	if query == "" {
+		return 0, nil
+	}
+
+	rows, err := to.QueryContext(
+		s.withTable(s.ownRead(ctx), model.Table),
+		query,
+		model.Table.Schema,
+		model.Table.Name,
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	steps, err := collect[int64](rows)
+	if err != nil || len(steps) == 0 {
+		return 0, err
+	}
+
+	return steps[0], nil
+}
+
+// insertKeys runs stmt, whose rows leave key to the database, and returns their keys
+// in the order of the rows. Without RETURNING, they are step apart from
+// LastInsertId on, and a step of 0 is for a statement with one row.
+func (s *state) insertKeys(
+	ctx context.Context,
+	to exec.Executor,
+	stmt *qb.Insert,
+	key *meta.Field,
+	step int64,
+) ([]int64, error) {
+	returning := s.dialect.SupportsReturning()
+
+	if returning {
+		stmt.Returning = []qb.Selected{{Value: qb.Column{Name: key.Column}}}
+	}
+
+	text, args, err := s.dialect.Render(stmt)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx = s.withTable(ctx, stmt.Table)
+
+	if !returning {
+		result, err := to.ExecContext(ctx, text, args...)
+		if err != nil {
+			return nil, err
+		}
+
+		first, err := result.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+
+		keys := make([]int64, len(stmt.Rows))
+
+		for i := range keys {
+			keys[i] = first + int64(i)*step
+		}
+
+		return keys, nil
+	}
+
+	rows, err := to.QueryContext(ctx, text, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	keys, err := collect[int64](rows)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(keys) != len(stmt.Rows) {
+		return nil, fmt.Errorf(
+			"ant: insert returned %d keys for %d rows",
+			len(keys),
+			len(stmt.Rows),
+		)
+	}
+
+	// One statement draws its sequence values in row order, while RETURNING
+	// promises no order, so ascending keys match rows in order.
+	slices.Sort(keys)
+
+	return keys, nil
+}
+
 // databaseFills lists the fields the database fills in the row at entity, which
 // an insert reads back: those left zero that have a default or are generated,
 // and the read-only ones a trigger or an expression keeps.
@@ -1290,12 +1406,12 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 
 // insertReadingBack writes a group whose rows leave fills to the database, and
 // reads them back into the structs, as Insert does. Rows go in batches when each
-// stored row can be tied to its struct: by a key the application gave, which
-// one SELECT after the insert matches in the database, so the database compares
-// keys its own way; or by a generated key through RETURNING, which one statement
-// draws in row order. Otherwise, as for a key the database fills from a default,
-// a model with no key, or a generated key without RETURNING, which LastInsertId
-// reports one at a time, the rows go in one by one the way Insert writes them,
+// stored row can be tied to its struct: by a key the application gave, or one that
+// step gives, as keyStep says, which one SELECT after the insert matches in the
+// database, so the database compares keys its own way; or by a generated key through
+// RETURNING, which one statement draws in row order. Otherwise, as for a key the
+// database fills from a default, a model with no key, or a generated key with neither
+// RETURNING nor a step, the rows go in one by one the way Insert writes them,
 // refusals included. Written collects the rows whose fills may have been set.
 func (t *Table[T]) insertReadingBack(
 	ctx context.Context,
@@ -1305,6 +1421,7 @@ func (t *Table[T]) insertReadingBack(
 	columns []*meta.Field,
 	fills []*meta.Field,
 	size int,
+	step int64,
 	written *[]*T,
 ) (int64, error) {
 	key := model.Key()
@@ -1315,7 +1432,10 @@ func (t *Table[T]) insertReadingBack(
 			return slices.Contains(fills, f)
 		})
 
-	if !given && (!generated || !t.state.dialect.SupportsReturning()) {
+	// The rows of a statement have keys a step apart, which then find them.
+	counted := generated && step > 0
+
+	if !given && !counted && (!generated || !t.state.dialect.SupportsReturning()) {
 		u := newUnit(t.state)
 
 		for _, e := range group {
@@ -1340,19 +1460,28 @@ func (t *Table[T]) insertReadingBack(
 		size = 1 // DEFAULT VALUES is one row
 	}
 
-	if given {
+	if given || counted {
 		// The SELECT binds each key twice: to find the row, and to name it.
 		size = min(size, limit/(2*len(model.Keys)))
 	}
 
 	for batch := range slices.Chunk(group, size) {
-		read := t.readBackGenerated
-
-		if given {
-			read = t.readBackByKey
+		if counted {
+			// Before the write, which sets the keys and can fail after that.
+			*written = append(*written, batch...)
 		}
 
-		stored, err := read(ctx, to, model, batch, columns, fills)
+		var (
+			stored []*T
+			err    error
+		)
+
+		if given || counted {
+			stored, err = t.readBackByKey(ctx, to, model, batch, columns, fills, step)
+		} else {
+			stored, err = t.readBackGenerated(ctx, to, model, batch, columns, fills)
+		}
+
 		if err != nil {
 			return 0, err
 		}
@@ -1364,7 +1493,9 @@ func (t *Table[T]) insertReadingBack(
 			}
 		}
 
-		*written = append(*written, batch...)
+		if !counted {
+			*written = append(*written, batch...)
+		}
 	}
 
 	return int64(len(group)), nil
@@ -1429,8 +1560,8 @@ func (t *Table[T]) readBackGenerated(
 	return stored, nil
 }
 
-// readBackByKey inserts batch, whose keys the application gave, and reads its
-// stored rows back in the order of batch. The SELECT finds them by their keys
+// readBackByKey inserts batch, whose keys the application gave or step gives, and
+// reads its stored rows back in the order of batch. The SELECT finds them by their keys
 // and names each by its place in batch, so the database compares the keys its
 // own way, as it stored them: a time at the column's precision, a fixed-width
 // text padded, a value its driver.Valuer wrote, a uuid in its own form.
@@ -1441,8 +1572,11 @@ func (t *Table[T]) readBackByKey(
 	batch []*T,
 	columns []*meta.Field,
 	fills []*meta.Field,
+	step int64,
 ) (stored []*T, err error) {
-	if _, err := t.state.runOn(ctx, to, insertRows(model, batch, columns)); err != nil {
+	generated := slices.Contains(fills, model.Keys[0])
+
+	if _, err := t.insertBatch(ctx, to, model, batch, columns, nil, generated, step); err != nil {
 		return nil, err
 	}
 
@@ -1660,6 +1794,7 @@ func (t *Table[T]) insertBatch(
 	columns []*meta.Field,
 	conflict *Conflict,
 	generated bool,
+	step int64,
 ) (int64, error) {
 	if conflict != nil {
 		// The rows of a batch leave the same columns to their defaults, so the
@@ -1694,48 +1829,10 @@ func (t *Table[T]) insertBatch(
 
 	key := model.Key()
 
-	if !t.state.dialect.SupportsReturning() {
-		text, args, err := t.state.dialect.Render(stmt)
-		if err != nil {
-			return 0, err
-		}
-
-		result, err := to.ExecContext(t.state.withTable(ctx, stmt.Table), text, args...)
-		if err != nil {
-			return 0, err
-		}
-
-		id, err := result.LastInsertId()
-		if err != nil {
-			return 0, err
-		}
-
-		return 1, assignKey(key, unsafe.Pointer(batch[0]), id)
-	}
-
-	stmt.Returning = []qb.Selected{{Value: qb.Column{Name: key.Column}}}
-
-	text, args, err := t.state.dialect.Render(stmt)
+	keys, err := t.state.insertKeys(ctx, to, stmt, key, step)
 	if err != nil {
 		return 0, err
 	}
-
-	rows, err := to.QueryContext(t.state.withTable(ctx, stmt.Table), text, args...)
-	if err != nil {
-		return 0, err
-	}
-
-	keys, err := collect[int64](rows)
-	if err != nil {
-		return 0, err
-	}
-
-	if len(keys) != len(batch) {
-		return 0, fmt.Errorf("ant: insert returned %d keys for %d rows", len(keys), len(batch))
-	}
-	// One statement draws its sequence values in row order, while RETURNING
-	// promises no order, so ascending keys match rows in order.
-	slices.SortFunc(keys, func(a, b int64) int { return cmp.Compare(a, b) })
 
 	for i, e := range batch {
 		if err := assignKey(key, unsafe.Pointer(e), keys[i]); err != nil {

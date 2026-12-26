@@ -6,7 +6,7 @@ status: active
 tags: [InsertMany, RETURNING, default, readonly, generated, read-back, MySQL]
 issues: [371]
 related: [38, 63, 75, 122]
-changed_by: []
+changed_by: [306]
 code: [write_upsert.go]
 tests: [tests/conformance/writing/insert_many_readback_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/writing/insert_many_readback_test.go]
 # 186. InsertMany reads back what the database fills
 
 **In short:** `InsertMany` reads back into the structs what the database filled, as `Insert` does since decision 122: generated keys, columns with a default a row leaves zero, and read-only columns. Rows go in batches whenever a stored row can be matched to its struct, and one at a time where nothing ties them together.
+
+> **Amended.** On MySQL, rows with a generated key and defaults go in batches too since decision 306, and are read back by the keys it works out.
 
 ## Decision
 

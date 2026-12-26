@@ -231,6 +231,13 @@ type Syntax struct {
 	// EXPLAIN QUERY PLAN. The plan's text is in the last column of each row it
 	// returns. Empty is EXPLAIN.
 	Explain string
+	// KeyStep is a query for the distance between the keys that one INSERT draws for
+	// its rows, in their order, where LastInsertId is the first of them. It takes a
+	// schema, empty for the current one, and a table, and gives no row for a table
+	// whose keys may be others. It is set on a database that has no RETURNING and
+	// reserves the keys of a statement together. Empty is a database where
+	// LastInsertId gives the key of one row.
+	KeyStep string
 	// Truncate is the command put before a table name to empty it, such as
 	// DELETE FROM for SQLite, which has no TRUNCATE TABLE statement. Empty is
 	// TRUNCATE TABLE.

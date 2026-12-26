@@ -282,6 +282,8 @@ type unit struct {
 	// by the first insert in a transaction that may, and not kept in the unit
 	// itself, which would then be on the heap for every save.
 	elements *elements
+	// steps holds what keyStep said of each table, where the database has one.
+	steps map[*meta.Model]int64
 	// spare and given are where writing takes the write parts of nodes from:
 	// blocks that double in size, made only once a node needs one. A block is
 	// never moved, so a part keeps its address for the unit's life.
@@ -1598,7 +1600,12 @@ func (u *unit) run(ctx context.Context) error {
 			}
 
 			for i := 0; i < len(order); {
-				if batch := u.insertBatch(ctx, order[i:]); len(batch) > 1 {
+				batch, err := u.insertBatch(ctx, to, order[i:])
+				if err != nil {
+					return err
+				}
+
+				if len(batch) > 1 {
 					if err := u.createMany(ctx, to, batch); err != nil {
 						return err
 					}
@@ -2351,28 +2358,32 @@ const insertBatchLimit = 200
 // new rows of one model, none depending on another in the batch, with no hook that
 // needs each row written by itself, and with the same columns. Only a generated
 // key may come back, because keys are matched to rows by sorting them.
-func (u *unit) insertBatch(ctx context.Context, order []*node) []*node {
+func (u *unit) insertBatch(
+	ctx context.Context,
+	to exec.Executor,
+	order []*node,
+) ([]*node, error) {
 	first := order[0]
 	// Without a transaction, rows before a failure must stay, so each goes alone.
 	if !first.insert || first.model.ReadOnly || !u.s.settings.autoTx {
-		return nil
+		return nil, nil
 	}
 
 	hooks := hooksOf(first.model)
 
 	if ctx.Value(skipHooks{}) == nil &&
 		(hooks.validate || hooks.beforeInsert || hooks.afterInsert) {
-		return nil
+		return nil, nil
 	}
 
 	for _, f := range first.model.Fields {
 		if (f.ReadOnly && !f.Computed && !f.WriteOnly) || f.Default {
-			return nil
+			return nil, nil
 		}
 	}
 
 	if len(first.model.Keys) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	key := first.model.Key() // nil for a composite key, which is never generated
@@ -2380,11 +2391,15 @@ func (u *unit) insertBatch(ctx context.Context, order []*node) []*node {
 	generated := key != nil && key.Generated && key.Value(first.entity).IsZero()
 
 	if slices.ContainsFunc(first.model.Relations, func(r *meta.Relation) bool { return r.Touch }) {
-		return nil
+		return nil, nil
 	}
 
-	if generated && !u.s.dialect.SupportsReturning() {
-		return nil // LastInsertId reports one key, so each row goes alone
+	// LastInsertId reports one key, so without a step to the others each row goes
+	// alone.
+	counted := generated && !u.s.dialect.SupportsReturning()
+
+	if step, asked := u.steps[first.model]; counted && asked && step == 0 {
+		return nil, nil
 	}
 
 	limit := min(
@@ -2408,7 +2423,32 @@ func (u *unit) insertBatch(ctx context.Context, order []*node) []*node {
 		members[n] = true
 	}
 
-	return batch
+	if !counted {
+		return batch, nil
+	}
+
+	if _, asked := u.steps[first.model]; !asked {
+		if len(batch) < keyStepRows {
+			return nil, nil
+		}
+
+		step, err := u.s.keyStep(ctx, to, first.model)
+		if err != nil {
+			return nil, err
+		}
+
+		if u.steps == nil {
+			u.steps = map[*meta.Model]int64{}
+		}
+
+		u.steps[first.model] = step
+
+		if step == 0 {
+			return nil, nil
+		}
+	}
+
+	return batch, nil
 }
 
 // createMany inserts a batch in one statement.
@@ -2453,28 +2493,10 @@ func (u *unit) createMany(ctx context.Context, to exec.Executor, batch []*node) 
 		return err
 	}
 
-	stmt.Returning = []qb.Selected{{Value: qb.Column{Name: key.Column}}}
-
-	text, args, err := u.s.dialect.Render(stmt)
+	keys, err := u.s.insertKeys(ctx, to, stmt, key, u.steps[model])
 	if err != nil {
 		return err
 	}
-
-	rows, err := to.QueryContext(u.s.withTable(ctx, tableOf(stmt)), text, args...)
-	if err != nil {
-		return err
-	}
-
-	keys, err := collect[int64](rows)
-	if err != nil {
-		return err
-	}
-
-	if len(keys) != len(batch) {
-		return fmt.Errorf("ant: insert returned %d keys for %d rows", len(keys), len(batch))
-	}
-	// As in InsertMany, ascending keys match rows in order.
-	slices.Sort(keys)
 
 	// Every node of the batch got the key alone, so they share the list.
 	generatedKey := []*meta.Field{key}
