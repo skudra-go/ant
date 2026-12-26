@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -341,6 +342,10 @@ func TestInsertAndUpsertRollbackRestoresFilledValues(t *testing.T) {
 
 				for _, kind := range []string{"insert", "upsert"} {
 					t.Run(kind, func(t *testing.T) {
+						if kind == "upsert" && !dialect.Supports(target.Dialect, dialect.OnConflict) {
+							t.Skip("no ON CONFLICT")
+						}
+
 						_, err := db.Users.AllRows().Delete(ctx)
 						require.NoError(t, err)
 
