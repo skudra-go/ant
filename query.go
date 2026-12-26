@@ -29,9 +29,16 @@ type Query[T any] struct {
 	inherited  bool          // selected is the source's list, not an explicit Column
 	selected   []*meta.Field // chosen columns, or nil for all
 	omitted    []*meta.Field
-	computed   []qb.Selected
+	computed   []computedColumn
 	includes   []include
 	inJoin     []joinedInclude // relations read in the main statement
+}
+
+// computedColumn is the value of a computed field: the expression With gave, or
+// the column of a derived source that already holds it.
+type computedColumn struct {
+	qb.Selected
+	inherited bool // the source's, not an explicit With
 }
 
 func newQuery[T any](s *state) *Query[T] {
@@ -333,6 +340,8 @@ func (q *Query[T]) Column[V any](field *V) *Query[T] {
 		n.inherited = false
 	}
 
+	n.dropInherited(func(computedColumn) bool { return true })
+
 	n.selected = append(n.selected, f)
 
 	return n
@@ -353,14 +362,28 @@ func (q *Query[T]) Omit[V any](field *V) *Query[T] {
 
 	n.refs = append(n.refs, model)
 	n.omitted = append(n.omitted, f)
+	n.dropInherited(func(c computedColumn) bool { return c.Alias == f.Column })
 
 	return n
+}
+
+// dropInherited removes the computed columns of q's source that match. q is the
+// caller's own copy, and the list is copied, since q shares it with others.
+func (q *Query[T]) dropInherited(match func(computedColumn) bool) {
+	if len(q.computed) == 0 {
+		return
+	}
+
+	q.computed = slices.DeleteFunc(slices.Clone(q.computed), func(c computedColumn) bool {
+		return c.inherited && match(c)
+	})
 }
 
 // With fills a field tagged ant:"computed" from an expression, such as a count
 // of related rows. The rows are whole, so a session tracks them: the computed
 // field is neither compared nor written, and an entity the session already
-// holds gets the new value and keeps its unsaved changes.
+// holds gets the new value and keeps its unsaved changes. A later With of the
+// same field replaces an earlier one, and the value a From source gave it.
 func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 	n := q.next()
 
@@ -373,10 +396,24 @@ func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 		n.fail(value.err)
 	default:
 		n.refs = append(append(n.refs, model), value.refs...)
-		n.computed = append(n.computed, qb.Selected{Value: value.node, Alias: f.Column})
+
+		column := computedColumn{Selected: qb.Selected{Value: value.node, Alias: f.Column}}
+
+		if i := n.computedIndex(f.Column); i >= 0 {
+			n.computed = slices.Clone(n.computed)
+			n.computed[i] = column
+		} else {
+			n.computed = append(n.computed, column)
+		}
 	}
 
 	return n
+}
+
+// computedIndex returns the position in q.computed of the field stored under
+// column, or -1.
+func (q *Query[T]) computedIndex(column string) int {
+	return slices.IndexFunc(q.computed, func(c computedColumn) bool { return c.Alias == column })
 }
 
 // tracked reports whether results go to the change tracker. A partial row
@@ -466,7 +503,11 @@ func (q *Query[T]) selection() []qb.Selected {
 		out = append(out, qb.Selected{Value: root.col(f)})
 	}
 
-	return append(out, q.computed...)
+	for _, c := range q.computed {
+		out = append(out, c.Selected)
+	}
+
+	return out
 }
 
 // ready is the builder's ready, which names a field of a model outside the
@@ -1147,7 +1188,7 @@ func (q *Query[T]) keyIndex() int {
 	switch {
 	case key == nil, q.from != nil && !q.fromKey:
 		return -1
-	case slices.ContainsFunc(q.computed, func(c qb.Selected) bool { return c.Alias == key.Column }):
+	case q.computedIndex(key.Column) >= 0:
 		return -1
 	}
 
@@ -1468,9 +1509,12 @@ func (b *builder) writable() error {
 	return err
 }
 
-// inheritColumns makes a derived table's fields the default selection. A
-// set's first member names its columns; the rest match them by position.
+// inheritColumns makes a derived table's fields the default selection, those it
+// computes included, which are read by name and not computed again. A set's
+// first member names its columns; the rest match them by position.
 func (q *Query[T]) inheritColumns(sub *Query[T]) {
+	q.dropInherited(func(computedColumn) bool { return true })
+
 	if len(q.selected) > 0 && !q.inherited {
 		return
 	}
@@ -1480,6 +1524,24 @@ func (q *Query[T]) inheritColumns(sub *Query[T]) {
 
 	if q.inherited {
 		q.selected = sub.columns()
+	}
+
+	for _, c := range sub.computed {
+		omitted := slices.ContainsFunc(q.omitted, func(f *meta.Field) bool {
+			return f.Column == c.Alias
+		})
+
+		if omitted || q.computedIndex(c.Alias) >= 0 {
+			continue
+		}
+
+		q.computed = append(q.computed, computedColumn{
+			Selected: qb.Selected{
+				Value: qb.Column{Table: q.model().Table, Name: c.Alias, Alias: q.sources[0].alias},
+				Alias: c.Alias,
+			},
+			inherited: true,
+		})
 	}
 }
 
