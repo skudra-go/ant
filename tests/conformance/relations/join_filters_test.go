@@ -175,3 +175,224 @@ func TestConformanceWideJoinFilters(t *testing.T) {
 		})
 	})
 }
+
+type labelTenantKey struct{}
+
+type taggedDoc struct {
+	ant.Base
+	Title        string
+	Labels       []docLabel
+	ActiveLabels []docLabel
+}
+
+func (taggedDoc) Configure(b *ant.ModelBuilder[taggedDoc]) {
+	b.Table("tagged_docs")
+
+	b.ManyToMany(&TaggedDocs.Labels).
+		Through("tagged_doc_labels").
+		PivotColumns("doc_id", "label_id")
+
+	b.ManyToMany(&TaggedDocs.ActiveLabels).
+		Through("tagged_doc_labels").
+		PivotColumns("doc_id", "label_id").
+		Where(ant.Eq(&DocLabels.Active, true))
+}
+
+type docLabel struct {
+	ant.Base
+	Name      string
+	TenantID  int64
+	Active    bool
+	DeletedAt ant.DeletedAt
+	Related   []docLabel
+}
+
+func (docLabel) Configure(b *ant.ModelBuilder[docLabel]) {
+	b.Table("doc_labels")
+
+	b.ManyToMany(&DocLabels.Related).
+		Through("doc_label_links").
+		PivotColumns("label_id", "related_id")
+
+	b.Filter("tenant", func(ctx context.Context) ant.Cond {
+		tenantID, ok := ctx.Value(labelTenantKey{}).(int64)
+		if !ok {
+			tenantID = 1
+		}
+
+		return ant.Eq(&DocLabels.TenantID, tenantID)
+	})
+}
+
+type docLabelLink struct {
+	ID        int64
+	LabelID   int64
+	Label     *docLabel
+	RelatedID int64
+	Related   *docLabel
+}
+
+func (docLabelLink) Configure(b *ant.ModelBuilder[docLabelLink]) {
+	b.Table("doc_label_links")
+
+	b.BelongsTo(&DocLabelLinks.Label).
+		ForeignKey(&DocLabelLinks.LabelID).
+		OnDelete(ant.Cascade)
+
+	b.BelongsTo(&DocLabelLinks.Related).
+		ForeignKey(&DocLabelLinks.RelatedID).
+		OnDelete(ant.NoAction)
+}
+
+var (
+	TaggedDocs    = ant.Fields[taggedDoc]()
+	DocLabels     = ant.Fields[docLabel]()
+	DocLabelLinks = ant.Fields[docLabelLink]()
+)
+
+type taggedDocDB struct {
+	ant.Context
+	Docs       ant.Table[taggedDoc]
+	Labels     ant.Table[docLabel]
+	LabelLinks ant.Table[docLabelLink]
+}
+
+// LeftJoinMany over a many-to-many relation must not turn a filtered-out or
+// soft-deleted target row into an extra empty row for the parent (#726).
+func TestConformanceLeftJoinManyTargetFilters(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		db, err := ant.Open[taggedDocDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		alpha := &taggedDoc{Title: "alpha"}
+		beta := &taggedDoc{Title: "beta"}
+		gamma := &taggedDoc{Title: "gamma"}
+		require.NoError(t, db.Docs.Insert(ctx, alpha, beta, gamma))
+
+		kept := &docLabel{Name: "keep", TenantID: 1, Active: true}
+		dormant := &docLabel{Name: "dormant", TenantID: 1, Active: false}
+		goneOne := &docLabel{Name: "gone-1", TenantID: 1, Active: true}
+		goneTwo := &docLabel{Name: "gone-2", TenantID: 1, Active: true}
+		foreign := &docLabel{Name: "foreign", TenantID: 2, Active: true}
+		require.NoError(t, db.Labels.Insert(ctx, kept, dormant, goneOne, goneTwo, foreign))
+
+		require.NoError(
+			t,
+			ant.Link(ctx, db, alpha, &TaggedDocs.Labels, kept, dormant, goneOne, foreign),
+		)
+
+		require.NoError(t, ant.Link(ctx, db, beta, &TaggedDocs.Labels, goneOne, goneTwo, foreign))
+		require.NoError(t, ant.Link(ctx, db, kept, &DocLabels.Related, dormant, goneOne, foreign))
+
+		require.NoError(t, db.Labels.DeleteByID(ctx, goneOne.ID))
+		require.NoError(t, db.Labels.DeleteByID(ctx, goneTwo.ID))
+
+		labelPair := func(d *taggedDoc, l *docLabel) string {
+			if l == nil {
+				return d.Title + ":none"
+			}
+
+			return d.Title + ":" + l.Name
+		}
+
+		t.Run("soft delete and tenant filter drop hidden targets", func(t *testing.T) {
+			got, err := db.Docs.LeftJoinMany(&TaggedDocs.Labels).
+				Order(ant.Col(&TaggedDocs.Title).Asc(), ant.Col(&DocLabels.Name).Asc()).
+				Select(labelPair).
+				All(ctx)
+			require.NoError(t, err)
+
+			require.Equal(
+				t,
+				[]string{
+					"alpha:dormant",
+					"alpha:keep",
+					"beta:none",
+					"gamma:none",
+				},
+				got,
+			)
+
+			n, err := db.Docs.LeftJoinMany(&TaggedDocs.Labels).Count(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, 4, n)
+		})
+
+		t.Run("relation scope drops non-matching targets without empty rows", func(t *testing.T) {
+			got, err := db.Docs.LeftJoinMany(&TaggedDocs.ActiveLabels).
+				Order(ant.Col(&TaggedDocs.Title).Asc(), ant.Col(&DocLabels.Name).Asc()).
+				Select(labelPair).
+				All(ctx)
+			require.NoError(t, err)
+
+			require.Equal(
+				t,
+				[]string{
+					"alpha:keep",
+					"beta:none",
+					"gamma:none",
+				},
+				got,
+			)
+		})
+
+		t.Run("WithDeleted reveals soft-deleted targets", func(t *testing.T) {
+			got, err := db.Docs.WithDeleted().LeftJoinMany(&TaggedDocs.ActiveLabels).
+				Order(ant.Col(&TaggedDocs.Title).Asc(), ant.Col(&DocLabels.Name).Asc()).
+				Select(labelPair).
+				All(ctx)
+			require.NoError(t, err)
+
+			require.Equal(
+				t,
+				[]string{
+					"alpha:gone-1",
+					"alpha:keep",
+					"beta:gone-1",
+					"beta:gone-2",
+					"gamma:none",
+				},
+				got,
+			)
+		})
+
+		t.Run("context tenant switch applies inside derived join", func(t *testing.T) {
+			otherTenant := context.WithValue(ctx, labelTenantKey{}, int64(2))
+
+			got, err := db.Docs.LeftJoinMany(&TaggedDocs.Labels).
+				Order(ant.Col(&TaggedDocs.Title).Asc(), ant.Col(&DocLabels.Name).Asc()).
+				Select(labelPair).
+				All(otherTenant)
+			require.NoError(t, err)
+
+			require.Equal(
+				t,
+				[]string{
+					"alpha:foreign",
+					"beta:foreign",
+					"gamma:none",
+				},
+				got,
+			)
+		})
+
+		t.Run("self-referential many-to-many left join keeps target filters", func(t *testing.T) {
+			got, err := db.Labels.LeftJoinMany(&DocLabels.Related).
+				Where(ant.Eq(&DocLabels.Name, "keep")).
+				Select(func(owner *docLabel, related *docLabel) string {
+					if related == nil {
+						return owner.Name + ":none"
+					}
+
+					return owner.Name + ":" + related.Name
+				}).
+				All(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"keep:dormant"}, got)
+		})
+	})
+}
