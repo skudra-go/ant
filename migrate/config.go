@@ -125,7 +125,8 @@ type Config struct {
 	SeedHooks bool
 
 	// Out receives progress messages. Up is silent by default, and the CLI uses
-	// standard output.
+	// standard output. The CLI colors states, warnings and its reset question
+	// only when Out is an *os.File that is a terminal and NO_COLOR is not set.
 	Out io.Writer
 	// OnApply runs after each migration is applied, for logs and metrics.
 	OnApply func(Applied)

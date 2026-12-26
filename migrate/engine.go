@@ -62,6 +62,7 @@ type engine struct {
 	seeders    []seeder
 	clock      clock
 	output     sync.Mutex // the lock timer can print alongside the main path
+	colors     palette
 }
 
 // opened is what every context has, through its embedded ant.Context.

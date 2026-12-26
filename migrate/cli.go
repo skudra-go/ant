@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -72,7 +73,8 @@ The program does not read .env, so load it in your code or export DATABASE_URL.
 
 // Main is the CLI. Call it from a main function in your module, and run that with
 // go run ./cmd/migrate, or build it for deployment. It exits with status 1 on
-// failure. The application imports the database driver as usual.
+// failure. The application imports the database driver as usual. In a terminal
+// it colors the states status lists, errors and warnings, unless NO_COLOR is set.
 func Main[DB any](d dialect.Dialect, config ...Config) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := Run[DB](ctx, d, os.Args[1:], config...)
@@ -83,7 +85,7 @@ func Main[DB any](d dialect.Dialect, config ...Config) {
 	case errors.Is(err, flag.ErrHelp):
 		fmt.Print(usage)
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "Error:", err)
+		fmt.Fprintln(os.Stderr, colors(os.Stderr).paint(red, "Error:"), err)
 		os.Exit(1)
 	}
 }
@@ -118,6 +120,7 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 		registered: registeredMigrations[DB](),
 		models:     func() (*schema.Schema, error) { return ant.SchemaOf[DB](d, c.Options...) },
 		ask:        terminalQuestions(os.Stdin, c.Out),
+		colors:     colors(c.Out),
 	}
 
 	command, rest := args[0], args[1:]
@@ -248,7 +251,9 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 			cat,
 			plain,
 			from,
-			func(warning string) { fmt.Fprintln(os.Stderr, "Warning:", warning) },
+			func(warning string) {
+				fmt.Fprintln(os.Stderr, colors(os.Stderr).paint(yellow, "Warning:"), warning)
+			},
 		)
 		if err != nil {
 			return err
@@ -296,6 +301,8 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 	if err != nil {
 		return err
 	}
+
+	e.colors = colors(c.Out)
 
 	targetCommands := []string{"status", "baseline", "repair", "seed"}
 
@@ -435,6 +442,59 @@ func interactive(in *os.File) bool {
 	return err != nil || !os.SameFile(info, null)
 }
 
+// The colors the CLI paints with. Each code has two digits, so text/tabwriter,
+// which counts the codes as width, sees text painted with one as wide as with
+// another.
+const (
+	red    = "31"
+	green  = "32"
+	yellow = "33"
+	gray   = "90"
+	// unpainted is the terminal's own color, for a header that has to be as wide
+	// as the painted cells under it.
+	unpainted = "39"
+)
+
+// palette paints text when it is on. Off, it leaves the text as it is, so output
+// that goes to a file or a CI log stays byte for byte the same.
+type palette bool
+
+// colors is on for out only when out is an *os.File that is a terminal, NO_COLOR
+// is not set and TERM is not dumb. An old Windows console prints the codes as
+// text, so there it also has to be a terminal that says what it is.
+func colors(out io.Writer) palette {
+	f, ok := out.(*os.File)
+	if !ok || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" || !interactive(f) {
+		return false
+	}
+
+	return runtime.GOOS != "windows" || os.Getenv("WT_SESSION") != "" ||
+		os.Getenv("TERM") != "" || os.Getenv("TERM_PROGRAM") != ""
+}
+
+func (p palette) paint(code, text string) string {
+	if !p {
+		return text
+	}
+
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
+
+// stateColor is green for a migration that ran, yellow for one that waits to run,
+// red for one a person has to look at, and gray for the rest.
+func stateColor(s State) string {
+	switch s {
+	case Done:
+		return green
+	case Pending, Late, Outdated, Absorbed:
+		return yellow
+	case Failed, Changed, Missing:
+		return red
+	}
+
+	return gray
+}
+
 // confirmReset asks for the database's name, which is hard to type by accident,
 // and proves the operator knows which database this is.
 func confirmReset(given string, in *os.File, out io.Writer) func(string) error {
@@ -451,11 +511,8 @@ func confirmReset(given string, in *os.File, out io.Writer) func(string) error {
 			return fmt.Errorf("%w: pass --confirm %s", ErrUnconfirmed, database)
 		}
 
-		fmt.Fprintf(
-			out,
-			"This deletes everything in database %s. Type its name to continue: ",
-			database,
-		)
+		question := "This deletes everything in database " + database + ". Type its name to continue:"
+		fmt.Fprint(out, colors(out).paint(red, question), " ")
 
 		line, err := bufio.NewReader(in).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -576,26 +633,8 @@ func (e *engine) printStatus(ctx context.Context, check bool) error {
 		return nil
 	}
 
-	w := tabwriter.NewWriter(e.config.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "MIGRATION\tSTATE\tAPPLIED")
-
-	waiting := 0
-
-	for _, entry := range entries {
-		when := ""
-
-		if !entry.AppliedAt.IsZero() {
-			when = entry.AppliedAt.UTC().Format("2006-01-02 15:04:05 UTC")
-		}
-
-		fmt.Fprintf(w, "%s\t%s\t%s\n", entry.ID, entry.State, when)
-
-		if slices.Contains([]State{Pending, Late, Outdated, Absorbed}, entry.State) {
-			waiting++
-		}
-	}
-
-	if err := w.Flush(); err != nil {
+	waiting, err := writeStatus(e.config.Out, entries, e.colors)
+	if err != nil {
 		return err
 	}
 
@@ -637,6 +676,33 @@ func (e *engine) printStatus(ctx context.Context, check bool) error {
 	}
 
 	return errors.Join(append(problems, e.validate(ctx, e.pool, entries, rows))...)
+}
+
+// writeStatus lays out the table of entries and returns how many wait to run.
+// text/tabwriter counts color codes as width, so every state, and the header
+// above them, is painted with a code of the same length (#750).
+func writeStatus(out io.Writer, entries []Entry, p palette) (int, error) {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(w, "MIGRATION\t%s\tAPPLIED\n", p.paint(unpainted, "STATE"))
+
+	waiting := 0
+
+	for _, entry := range entries {
+		when := ""
+
+		if !entry.AppliedAt.IsZero() {
+			when = entry.AppliedAt.UTC().Format("2006-01-02 15:04:05 UTC")
+		}
+
+		state := p.paint(stateColor(entry.State), string(entry.State))
+		fmt.Fprintf(w, "%s\t%s\t%s\n", entry.ID, state, when)
+
+		if slices.Contains([]State{Pending, Late, Outdated, Absorbed}, entry.State) {
+			waiting++
+		}
+	}
+
+	return waiting, w.Flush()
 }
 
 type repeated []string

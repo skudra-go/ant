@@ -23,7 +23,8 @@ type tool struct {
 	registered []Migration
 	models     func() (*schema.Schema, error)
 	// ask puts a yes or no question to a person, if one is there.
-	ask func(question string) bool
+	ask    func(question string) bool
+	colors palette
 }
 
 func (t *tool) say(format string, args ...any) { fmt.Fprintf(t.config.Out, format+"\n", args...) }
@@ -202,7 +203,7 @@ func (t *tool) diff(ctx context.Context, name string, renames []string, empty, d
 	for _, f := range files {
 		for _, change := range f.plan.Changes {
 			if warning := t.d.Warning(change); warning != "" {
-				t.say("Warning: %s", warning)
+				t.say("%s %s", t.colors.paint(yellow, "Warning:"), warning)
 			}
 		}
 
@@ -1049,7 +1050,8 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 
 	if !keep {
 		t.say(
-			"Warning: a squash keeps what the models describe. Anything written by hand, such as extensions, types, triggers, or data, is gone from this file. Add it back, or squash with --keep to join the old files instead.",
+			"%s a squash keeps what the models describe. Anything written by hand, such as extensions, types, triggers, or data, is gone from this file. Add it back, or squash with --keep to join the old files instead.",
+			t.colors.paint(yellow, "Warning:"),
 		)
 	}
 

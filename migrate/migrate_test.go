@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,6 +90,30 @@ func TestChangeBecomesSQLWithNoDatabase(t *testing.T) {
 	require.Equal(t, "0002", store.migrations[1].Version)
 	require.Contains(t, store.migrations[1].SQL, `ALTER TABLE "users" ADD COLUMN "bio" text;`)
 	require.NoError(t, migrate.Run[secondDB](ctx, postgres.Dialect, []string{"check"}, config))
+}
+
+// Output that goes to a file, which is an *os.File but no terminal, has no
+// colors, so a warning reads as it always has (#750).
+func TestOutputToAFileHasNoColors(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "out.txt"))
+	require.NoError(t, err)
+
+	defer out.Close()
+
+	config := migrate.Config{Source: new(memory), Out: out}
+	ctx := t.Context()
+
+	require.NoError(
+		t,
+		migrate.Run[firstDB](ctx, postgres.Dialect, []string{"diff", "init"}, config),
+	)
+
+	require.NoError(t, migrate.Run[firstDB](ctx, postgres.Dialect, []string{"squash"}, config))
+
+	text, err := os.ReadFile(out.Name())
+	require.NoError(t, err)
+	require.Contains(t, string(text), "\nWarning: a squash keeps what the models describe.")
+	require.NotContains(t, string(text), "\x1b[")
 }
 
 // A dialect of a project's own with no migration support, which only embeds
