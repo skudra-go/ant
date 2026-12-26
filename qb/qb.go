@@ -90,6 +90,13 @@ type Func struct {
 	Distinct bool
 	Filter   []Cond
 	Over     *Window
+	// Chars says that Name, a LENGTH of one argument, counts the characters of a
+	// text. It is written as Syntax.CharLength where LENGTH counts otherwise.
+	Chars bool
+	// Fixed, if set, says whether the text Chars counts is a column of a fixed
+	// width, which Syntax.FixedCharLength counts without its padding. It is a
+	// pointer so that model configuration reaches nodes built before it ran.
+	Fixed *bool
 }
 
 // Window is an OVER clause.

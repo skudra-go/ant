@@ -691,7 +691,19 @@ func (r *renderer) function(f qb.Func) {
 		name = renamed
 	}
 
-	r.write(name + "(")
+	before, after := name+"(", ")"
+
+	count := r.s.CharLength
+
+	if f.Fixed != nil && *f.Fixed && r.s.FixedCharLength != "" {
+		count = r.s.FixedCharLength
+	}
+
+	if f.Chars && count != "" {
+		before, after, _ = strings.Cut(count, "?")
+	}
+
+	r.write(before)
 
 	if f.Distinct {
 		r.write("DISTINCT ")
@@ -714,7 +726,7 @@ func (r *renderer) function(f qb.Func) {
 		r.write(" AS FLOAT)")
 	}
 
-	r.write(")")
+	r.write(after)
 
 	if len(f.Filter) > 0 && !r.s.NoFilter {
 		r.write(" FILTER (WHERE ")

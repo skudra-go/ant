@@ -55,6 +55,8 @@ var syntax = dialect.Syntax{
 	BareCollation:   true,
 	LateErrors:      true,
 	SwapsGUIDs:      true,
+	CharLength:      "LEN(REPLACE(?, ' ', '.'))",
+	FixedCharLength: "LEN(?)",
 	Functions:       map[string]string{"LENGTH": "LEN", "RANDOM": "NEWID"},
 	MaxParameters:   2000, // 2100, less what the driver's sp_executesql call uses
 	NoArrayParams:   true,

@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
@@ -582,8 +583,42 @@ func Lower[V any](field *V) Expr[V] { return function[V]("LOWER", false, Col(fie
 // Upper uppercases a text column.
 func Upper[V any](field *V) Expr[V] { return function[V]("UPPER", false, Col(field)) }
 
-// Length returns the length of a text column, in characters.
-func Length[V any](field *V) Expr[int] { return function[int]("LENGTH", false, Col(field)) }
+// Length returns the length of a text column, in characters. SQL Server
+// counts a character outside the Basic Multilingual Plane, such as an emoji, as
+// two, unless the column's collation is one of those for supplementary
+// characters, whose names end in _SC or have _SC_ in them.
+//
+// The spaces that pad a fixed-width column are not counted. SQL Server needs the
+// model to declare the column with Fixed for that: it counts the padding of a
+// CHAR or NCHAR column the model does not declare so.
+func Length[V any](field *V) Expr[int] {
+	column, _, err := readFieldOf(field)
+	if err != nil {
+		return Expr[int]{err: err}
+	}
+
+	length := function[int]("LENGTH", false, Col(field))
+
+	if f, ok := length.node.(qb.Func); ok {
+		f.Chars = !holdsBytes(reflect.TypeFor[V]())
+		f.Fixed = &column.Storage.Fixed
+		length.node = f
+	}
+
+	return length
+}
+
+// holdsBytes reports whether t is a []byte, or a pointer to or sql.Null of one.
+func holdsBytes(t reflect.Type) bool {
+	switch {
+	case t.Kind() == reflect.Pointer:
+		return holdsBytes(t.Elem())
+	case t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null["):
+		return holdsBytes(t.Field(0).Type)
+	}
+
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+}
 
 // Collate applies a collation to a text column.
 func Collate[V any](field *V, collation string) Expr[V] {
