@@ -342,7 +342,8 @@ func TestInsertAndUpsertRollbackRestoresFilledValues(t *testing.T) {
 
 				for _, kind := range []string{"insert", "upsert"} {
 					t.Run(kind, func(t *testing.T) {
-						if kind == "upsert" && !dialect.Supports(target.Dialect, dialect.OnConflict) {
+						if kind == "upsert" &&
+							!dialect.Supports(target.Dialect, dialect.OnConflict) {
 							t.Skip("no ON CONFLICT")
 						}
 
@@ -351,8 +352,11 @@ func TestInsertAndUpsertRollbackRestoresFilledValues(t *testing.T) {
 
 						row := user("retried-" + kind)
 						runs := 0
-						var keyBeforeRetry int64
-						var createdBeforeRetry time.Time
+
+						var (
+							keyBeforeRetry     int64
+							createdBeforeRetry time.Time
+						)
 
 						err = db.Tx(
 							ctx,

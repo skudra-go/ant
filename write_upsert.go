@@ -1220,6 +1220,7 @@ func (t *Table[T]) InsertMany(
 			t.state.recordRestore(ctx, func() {
 				for i := range undo {
 					item := &undo[i]
+
 					current := item.field.Value(item.entity)
 					if reflect.DeepEqual(current.Interface(), item.filled.Interface()) {
 						item.field.Value(item.entity).Set(item.old)
