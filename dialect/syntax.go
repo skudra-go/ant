@@ -174,13 +174,19 @@ type Syntax struct {
 	RunsWhileStreaming bool
 
 	// UTCTimes binds times in UTC, for a database whose columns drop the zone, so
-	// that every stored time is on one clock.
+	// that every stored time is on one clock. A time for a column that a model
+	// declares date is bound as the day it shows in its own zone, at midnight: in
+	// UTC, a midnight east of Greenwich is the day before.
 	UTCTimes bool
 	// Now, if set, is the current time as SQL, in the layout times are stored
 	// in, for a database whose CURRENT_TIMESTAMP compares wrongly with them.
 	// Without an override, SQLite binds the host clock in
 	// TimeLayout; other dialects use CURRENT_TIMESTAMP.
 	Now string
+	// NowWithoutZone, if set, is the current time in UTC as SQL, for a column
+	// that keeps no zone, on a database that also has a type that does. Compared
+	// with such a column, CURRENT_TIMESTAMP is the clock of the session's zone.
+	NowWithoutZone string
 	// CurrentDate, if set, is the current date as SQL, on the clock times are
 	// stored in, for a database whose CURRENT_DATE is on another one.
 	CurrentDate string
@@ -225,6 +231,13 @@ type Syntax struct {
 	// EXPLAIN QUERY PLAN. The plan's text is in the last column of each row it
 	// returns. Empty is EXPLAIN.
 	Explain string
+	// KeyStep is a query for the distance between the keys that one INSERT draws for
+	// its rows, in their order, where LastInsertId is the first of them. It takes a
+	// schema, empty for the current one, and a table, and gives no row for a table
+	// whose keys may be others. It is set on a database that has no RETURNING and
+	// reserves the keys of a statement together. Empty is a database where
+	// LastInsertId gives the key of one row.
+	KeyStep string
 	// Truncate is the command put before a table name to empty it, such as
 	// DELETE FROM for SQLite, which has no TRUNCATE TABLE statement. Empty is
 	// TRUNCATE TABLE.
@@ -232,6 +245,16 @@ type Syntax struct {
 
 	// JSON is how the database reads inside a JSON document.
 	JSON JSONStyle
+	// CharLength, if set, is the number of characters in a text as SQL, with ? for
+	// the text, for a database whose LENGTH counts bytes or leaves some out.
+	CharLength string
+	// FixedCharLength, if set, is CharLength for a column of a fixed width, for a
+	// database whose CharLength counts the spaces that pad it.
+	FixedCharLength string
+	// FinishesCanceled says the server finishes a statement whose context ended,
+	// and commits it if it is outside a transaction, as the driver only closes
+	// the connection.
+	FinishesCanceled bool
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is

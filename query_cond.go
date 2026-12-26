@@ -149,6 +149,8 @@ func compare[V any](field *V, op qb.Op, v any) Cond {
 		return Cond{err: err}
 	}
 
+	v = asDay(f, v)
+
 	if f.Sensitive {
 		v = qb.Secret{V: v}
 	}
@@ -199,27 +201,44 @@ func membership[V any](field *V, values []V, negate bool) Cond {
 	}
 
 	column := model.ColumnOf(f)
+	nullable := canBeNull(f)
 
 	nodes := make([]qb.Expr, 0, len(values))
+
+	var params []qb.Param
+
 	null := false
 
-	for _, v := range values {
+	for i := range values {
+		v := any(values[i])
+
 		if isNull(v) {
 			null = true
 
 			continue
 		}
 
-		var value any = v
+		value := asDay(f, v)
 
 		if f.Sensitive {
 			value = qb.Secret{V: value}
 		}
 
-		nodes = append(nodes, qb.Param{Value: value})
+		if nullable || len(values) == 1 {
+			nodes = append(nodes, qb.Param{Value: value})
+
+			continue
+		}
+
+		if len(params) == 0 {
+			params = make([]qb.Param, min(32, len(values)-i))
+		}
+
+		params[0].Value = value
+		nodes = append(nodes, &params[0])
+		params = params[1:]
 	}
 
-	nullable := canBeNull(f)
 	c := Cond{node: inList(column, nodes, null, negate, nullable), refs: model.Self()}
 
 	if nullable && !null && len(nodes) > 0 {
@@ -339,7 +358,7 @@ func equality[V any](field *V, v V, ne bool) Cond {
 		return Cond{err: err}
 	}
 
-	var value any = v
+	value := asDay(f, v)
 
 	if f.Sensitive {
 		value = qb.Secret{V: value}
@@ -410,7 +429,11 @@ func Between[V any](field *V, low, high V) Cond {
 	}
 
 	return onField(f, model, func(c qb.Expr) qb.Cond {
-		return qb.Between{Left: c, Low: qb.Param{Value: low}, High: qb.Param{Value: high}}
+		return qb.Between{
+			Left: c,
+			Low:  qb.Param{Value: asDay(f, low)},
+			High: qb.Param{Value: asDay(f, high)},
+		}
 	})
 }
 
@@ -536,35 +559,43 @@ func eachField[V comparable](v V, fields []*V) []Cond {
 // and in Future and Today.
 // For UnixTime or UnixMilli columns, use Lt with a cutoff of the field's type.
 func Past[V any](field *V) Cond {
-	return dateColumn(field, "Past", "ant.Lt").LtExpr(Expr[V]{node: qb.Now{}})
+	column, zoneless := dateColumn(field, "Past", "ant.Lt")
+
+	return column.LtExpr(Expr[V]{node: qb.Now{WithoutZone: zoneless}})
 }
 
 // Future matches rows where a time column is after the current time.
 // SQLite uses the host clock when the query is rendered.
 // For UnixTime or UnixMilli columns, use Gt with a cutoff of the field's type.
 func Future[V any](field *V) Cond {
-	return dateColumn(field, "Future", "ant.Gt").GtExpr(Expr[V]{node: qb.Now{}})
+	column, zoneless := dateColumn(field, "Future", "ant.Gt")
+
+	return column.GtExpr(Expr[V]{node: qb.Now{WithoutZone: zoneless}})
 }
 
 // Today matches rows where a time column falls on the current date: in UTC on
-// MySQL and MariaDB, and in the session's time zone on PostgreSQL.
-// On MySQL and MariaDB the column must hold UTC, as the times ant writes do. A
+// MySQL and MariaDB and for a PostgreSQL column declared timestamp, which keeps no
+// zone, and in the session's time zone for any other on PostgreSQL.
+// A column without a zone must hold UTC, as the times ant writes do. A
 // time the server makes, such as DEFAULT CURRENT_TIMESTAMP, is UTC only when the
-// session's time_zone is, which the driver's loc does not set.
+// session's time zone is, which the loc of MySQL's driver does not set.
 // It returns ErrUnsupported on SQLite and SQL Server, and for UnixTime or
 // UnixMilli columns on any database.
 func Today[V any](field *V) Cond {
+	column, zoneless := dateColumn(field, "Today", "ant.Gte and ant.Lt")
 	c := SQLCond(
 		"CAST(? AS date) = ?",
-		dateColumn(field, "Today", "ant.Gte and ant.Lt"),
-		Expr[time.Time]{node: qb.CurrentDate{}},
+		column,
+		Expr[time.Time]{node: qb.CurrentDate{WithoutZone: zoneless}},
 	)
 	c.node = needing(c.node, dialect.DateCast)
 
 	return c
 }
 
-func dateColumn[V any](field *V, helper, comparison string) Expr[V] {
+// dateColumn returns the column of field for one of the predicates on the current
+// time, and whether it is declared a timestamp without a zone.
+func dateColumn[V any](field *V, helper, comparison string) (Expr[V], bool) {
 	column := Col(field)
 	if column.err == nil && unixColumnType(reflect.TypeFor[V]()) {
 		column.err = fmt.Errorf(
@@ -576,7 +607,9 @@ func dateColumn[V any](field *V, helper, comparison string) Expr[V] {
 		)
 	}
 
-	return column
+	f, _, err := fieldOf(field)
+
+	return column, err == nil && f.WithoutZone()
 }
 
 func unixColumnType(t reflect.Type) bool {

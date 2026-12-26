@@ -228,6 +228,39 @@ func (f *Field) Bound(v any) any {
 	return v
 }
 
+// IsDate reports whether f is declared a date, or an array of them: a day with
+// no clock and no zone.
+func (f *Field) IsDate() bool {
+	if f.Storage.Type == "" {
+		return false
+	}
+
+	declared := strings.TrimSpace(f.Storage.Type)
+
+	return strings.EqualFold(declared, "date") || strings.EqualFold(declared, "date[]")
+}
+
+// WithoutZone reports whether f is declared a timestamp, which keeps no zone on a
+// database that has timestamptz too. Precision, as in timestamp(3), changes nothing.
+func (f *Field) WithoutZone() bool {
+	declared := strings.ToLower(strings.TrimSpace(f.Storage.Type))
+
+	rest, ok := strings.CutPrefix(declared, "timestamp")
+	if !ok {
+		return false
+	}
+
+	rest = strings.TrimSpace(rest)
+
+	if strings.HasPrefix(rest, "(") {
+		_, rest, _ = strings.Cut(rest, ")")
+	}
+
+	rest = strings.Join(strings.Fields(rest), " ")
+
+	return rest == "" || rest == "without time zone"
+}
+
 var (
 	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
 	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()

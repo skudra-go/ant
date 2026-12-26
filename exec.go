@@ -185,7 +185,7 @@ func (s *state) queryOn(
 
 	s.wrote()
 
-	return to.QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+	return to.QueryContext(s.withTable(s.ownRead(ctx), tableOf(stmt)), text, args...)
 }
 
 // querySQL runs a SELECT with no row locks, already rendered.
@@ -193,9 +193,24 @@ func (s *state) querySQL(ctx context.Context, text string, args []any) (exec.Row
 	return s.selectReader(ctx, false).QueryContext(ctx, text, args...)
 }
 
-// run renders and runs a statement, returning the rows affected.
+// run renders and runs a write, returning the rows affected.
 func (s *state) run(ctx context.Context, stmt qb.Statement) (int64, error) {
-	return s.runOn(ctx, s.exec, stmt)
+	if !s.rollsBackCanceled(ctx) {
+		return s.runOn(ctx, s.exec, stmt)
+	}
+
+	var affected int64
+
+	err := s.transact(ctx, true, func(to exec.Executor) (err error) {
+		affected, err = s.runOn(ctx, to, stmt)
+
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return affected, nil
 }
 
 // runOn is run on a chosen executor.
@@ -290,7 +305,7 @@ func collectKeys(rows exec.Rows, fields ...*meta.Field) (out [][]any, err error)
 		keys := make([]any, len(fields))
 
 		for i, v := range values {
-			keys[i], _ = meta.KeyValue(v.Elem().Interface())
+			keys[i], _ = fields[i].KeyValue(v.Elem().Interface())
 		}
 
 		out = append(out, keys)

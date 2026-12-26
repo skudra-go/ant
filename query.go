@@ -26,6 +26,7 @@ type Query[T any] struct {
 	noTracking bool
 	resolved   bool          // one instance per row, even with no tracking
 	inSlice    bool          // results become copies in a relation, tracked there
+	inherited  bool          // selected is the source's list, not an explicit Column
 	selected   []*meta.Field // chosen columns, or nil for all
 	omitted    []*meta.Field
 	computed   []qb.Selected
@@ -326,6 +327,12 @@ func (q *Query[T]) Column[V any](field *V) *Query[T] {
 	}
 
 	n.refs = append(n.refs, model)
+
+	if n.inherited {
+		n.selected = nil
+		n.inherited = false
+	}
+
 	n.selected = append(n.selected, f)
 
 	return n
@@ -578,6 +585,10 @@ func (q *Query[T]) read(
 	key *meta.Field,
 	keyValue any,
 ) ([]*T, error) {
+	if key != nil {
+		keyValue = asDay(key, keyValue)
+	}
+
 	if text, args, ok := q.cachedSQL(key, keyValue, limit); ok {
 		return q.fetchSQL(ctx, limit, text, args)
 	}
@@ -645,7 +656,7 @@ func (q *Query[T]) fetchWith(
 
 	if _, hooked := any(new(T)).(AfterLoader); hooked {
 		// In a transaction, what the hook runs with its ctx runs there (#144).
-		ctx := q.state.bound(ctx)
+		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
 			if err := any(item).(AfterLoader).AfterLoad(ctx); err != nil {
@@ -683,7 +694,7 @@ func (q *Query[T]) fetchWith(
 	}
 
 	if _, hooked := any(new(T)).(AfterIncluder); hooked && ctx.Value(skipHooks{}) == nil {
-		ctx := q.state.bound(ctx)
+		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
 			if err := any(item).(AfterIncluder).AfterInclude(ctx); err != nil {
@@ -1218,8 +1229,8 @@ func (q *Query[T]) update(ctx context.Context, a []Assignment) (*qb.Update, *Que
 // model's Validate method needs an entity and does not run.
 //
 // On MySQL and MariaDB the rows can still change after ctx ended and Update
-// returned its error, because the server finishes the statement. In a Tx they do
-// not (#686).
+// returned its error, because the server finishes the statement. In a Tx, or with
+// WithRollbackOnCancel, they do not (#686).
 func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
 	stmt, n, err := q.update(ctx, a)
 	if err != nil {
@@ -1415,12 +1426,32 @@ func (q *Query[T]) returning() []qb.Selected {
 }
 
 func (q *Query[T]) readRows(ctx context.Context, stmt qb.Statement) ([]*T, error) {
-	rows, err := q.state.query(ctx, stmt)
+	if !q.state.rollsBackCanceled(ctx) {
+		rows, err := q.state.query(ctx, stmt)
+		if err != nil {
+			return nil, err
+		}
+
+		return collectEntities[T](rows, 0)
+	}
+
+	var out []*T
+
+	err := q.state.transact(ctx, true, func(to exec.Executor) error {
+		rows, err := q.state.queryOn(ctx, to, stmt)
+		if err != nil {
+			return err
+		}
+
+		out, err = collectEntities[T](rows, 0)
+
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	return collectEntities[T](rows, 0)
+	return out, nil
 }
 
 // writable returns every error that stops a bulk write from running.
@@ -1437,6 +1468,21 @@ func (b *builder) writable() error {
 	return err
 }
 
+// inheritColumns makes a derived table's fields the default selection. A
+// set's first member names its columns; the rest match them by position.
+func (q *Query[T]) inheritColumns(sub *Query[T]) {
+	if len(q.selected) > 0 && !q.inherited {
+		return
+	}
+
+	q.selected = nil
+	q.inherited = len(sub.selected) > 0 || len(sub.omitted) > 0
+
+	if q.inherited {
+		q.selected = sub.columns()
+	}
+}
+
 // From reads from sub instead of the table. Conditions, ordering, and paging
 // apply to its results, and they are not tracked.
 func (q *Query[T]) From(sub *Query[T]) *Query[T] {
@@ -1449,6 +1495,7 @@ func (q *Query[T]) From(sub *Query[T]) *Query[T] {
 	}
 
 	n.from = &qb.Source{Sub: sub.statement(sub.selection()), Alias: n.model().Table.Name}
+	n.inheritColumns(sub)
 	n.fromKey = sub.keyIndex() >= 0
 	n.fromFiltered = sub.narrowed()
 
@@ -1467,6 +1514,7 @@ func (q *Query[T]) FromCTE(name string, sub *Query[T]) *Query[T] {
 
 	n.with = append(n.with, qb.CTE{Name: name, Select: sub.statement(sub.selection())})
 	n.from = &qb.Source{Name: name, Alias: n.model().Table.Name}
+	n.inheritColumns(sub)
 	n.fromKey = sub.keyIndex() >= 0
 	n.fromFiltered = sub.narrowed()
 
@@ -1503,6 +1551,7 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 	out := newQuery[T](q.state)
 	out.noTracking = q.noTracking
 	out.from = &qb.Source{Sub: combined, Alias: q.model().Table.Name}
+	out.inheritColumns(q)
 	out.fromKey = q.keyIndex() >= 0 && q.keyIndex() == other.keyIndex()
 	out.fromFiltered = setFiltered(kind, q.narrowed(), other.narrowed())
 
@@ -1560,11 +1609,15 @@ func (q *Query[T]) Intersect(other *Query[T]) *Query[T] { return q.set("INTERSEC
 func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", false, other) }
 
 // Recursive extends q with rows reached by repeatedly following a one-to-many
-// relation of the same model, such as a folder and everything under it.
+// relation of the same model, such as a folder and everything under it. The
+// relation's Where conditions hold for every row it reaches, not for the rows q
+// starts from. It returns ErrNotImplemented for a many-to-many or HasManyThrough
+// relation.
 func (q *Query[T]) Recursive(rel *[]T) *Query[T] { return recursive(q, rel) }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
-// relation of the same model, such as a folder and all its ancestors.
+// relation of the same model, such as a folder and all its ancestors. The
+// relation's conditions apply as in Recursive.
 func (q *Query[T]) RecursiveOne(rel **T) *Query[T] { return recursive(q, rel) }
 
 // recursiveName is the WITH name of a recursive query.
@@ -1598,10 +1651,16 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		return out
 	}
 
+	if err := recursable(r); err != nil {
+		out.fail(err)
+
+		return out
+	}
+
 	step := &qb.Select{
 		Columns: q.selection(),
 		From:    qb.Source{Table: model.Table},
-		Where:   q.filters(q.sources[0]),
+		Where:   append(q.filters(q.sources[0]), recursiveScope(r, link)...),
 		Joins: []qb.Join{{
 			Source: qb.Source{Name: recursiveName},
 			On: []qb.Cond{qb.Compare{
@@ -1617,8 +1676,49 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	out.with = []qb.CTE{{Name: recursiveName, Select: seed, Key: q.keyColumns()}}
 	out.recursive = true
 	out.from = &qb.Source{Name: recursiveName, Alias: model.Table.Name}
+	out.inheritColumns(q)
 	out.fromKey = q.keyIndex() >= 0
 	out.fromFiltered = q.narrowed()
+
+	return out
+}
+
+// recursable returns the error for a relation that one join of the model's own
+// table cannot follow: a join table holds its links, or it picks one row of many.
+func recursable(r *meta.Relation) error {
+	var why string
+
+	switch {
+	case r.Pivot != nil:
+		why = "goes through a join table"
+	case r.Pick != nil:
+		why = "picks one row with Latest or Oldest"
+	default:
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: Recursive and RecursiveOne follow a foreign key of the model, and %s.%s %s",
+		ErrNotImplemented,
+		r.Owner.Type.Name(),
+		r.Name,
+		why,
+	)
+}
+
+// recursiveScope returns the relation's scope for each step of a recursive
+// query: conditions on the target read the rows the step adds, and a morph
+// condition of a many-to-one relation reads the rows it came from.
+func recursiveScope(r *meta.Relation, link meta.Link) []qb.Cond {
+	out := make([]qb.Cond, 0, len(r.Scope))
+
+	for _, c := range r.Scope {
+		if link.BelongsTo && ownerSide(r, c) {
+			c = qb.Aliased(c, r.Owner.Table, recursiveName)
+		}
+
+		out = append(out, c)
+	}
 
 	return out
 }

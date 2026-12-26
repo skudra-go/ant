@@ -148,7 +148,7 @@ func oneInclude[R any](
 
 	if r.Pick != nil {
 		sub = sub.next()
-		sub.order = []qb.Order{*r.Pick}
+		sub.order = pickOrder(r, link)
 		sub = sub.Limit(1)
 	}
 
@@ -157,6 +157,21 @@ func oneInclude[R any](
 	}
 
 	return ownedInclude{newInclude(r, link, load), r.Owner}, nil
+}
+
+// pickOrder returns the order whose first row r picks: its own, and then the key,
+// so that every way to read the relation picks the same one of two that tie.
+func pickOrder(r *meta.Relation, link meta.Link) []qb.Order {
+	order := []qb.Order{*r.Pick}
+
+	for _, key := range link.Target.Keys {
+		// SQL Server refuses a column twice in an ORDER BY.
+		if column := link.Target.ColumnOf(key); column != r.Pick.Value {
+			order = append(order, qb.Order{Value: column})
+		}
+	}
+
+	return order
 }
 
 // scoped applies a relation's scope to a query of its target. A morph condition
@@ -594,24 +609,92 @@ func fetchRelated[R any](
 	var out []*R
 
 	for batch := range slices.Chunk(keys, loadSize(sub.state.dialect)) {
-		q := sub.next()
-
-		q.where = append(
-			q.where,
-			qb.In{Left: q.sources[0].col(field), Values: boundKeys(batch), Array: true},
-		)
-
-		q.need(field)
-
-		found, err := q.fetch(ctx, q.relatedStatement(field))
+		found, err := fetchWhere(ctx, sub, field, qb.In{Values: boundKeys(batch), Array: true})
 		if err != nil {
 			return nil, err
 		}
 
 		out = append(out, found...)
+		ctx = sub.state.ownRead(ctx)
 	}
 
 	return out, nil
+}
+
+// fetchWhere returns the rows of sub whose column field is in what in lists.
+func fetchWhere[R any](
+	ctx context.Context,
+	sub *Query[R],
+	field *meta.Field,
+	in qb.In,
+) ([]*R, error) {
+	q := sub.next()
+	in.Left = q.sources[0].col(field)
+	q.where = append(q.where, in)
+	q.need(field)
+
+	return q.fetch(ctx, q.relatedStatement(field))
+}
+
+// fetchOrdered returns the rows of sub that links pairs with the parents in
+// groups, and the parents of each row, for related rows whose keys take more
+// than one statement. Read by their keys, the rows of one parent would come from
+// several statements, each in order only by itself, and Go can't sort them as
+// the database's collation does (#725). So each statement reads all the rows of
+// some parents, and a row that belongs to parents in two statements comes twice.
+func fetchOrdered[R any](
+	ctx context.Context,
+	sub *Query[R],
+	links *pivotLinks,
+	groups *parentKeys,
+) ([]*R, [][]int32, error) {
+	if err := sub.readyToRead(); err != nil {
+		return nil, nil, err
+	}
+
+	var (
+		out    []*R
+		owners [][]int32
+		first  int
+	)
+
+	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
+		reads := make(map[int32]bool, len(batch))
+
+		for _, parents := range groups.parents[first : first+len(batch)] {
+			for _, p := range parents {
+				reads[p] = true
+			}
+		}
+
+		first += len(batch)
+
+		// Of each pair, only the key of the related row, in no order.
+		pairs := links.pairs(boundKeys(batch))
+		pairs.Columns, pairs.Order = pairs.Columns[1:], nil
+
+		found, err := fetchWhere(ctx, sub, links.field, qb.In{Sub: pairs})
+		if err != nil {
+			return nil, nil, err
+		}
+
+		for _, row := range found {
+			var of []int32
+
+			for _, p := range links.of(links.field, unsafe.Pointer(row)) {
+				if reads[p] {
+					of = append(of, p)
+				}
+			}
+
+			out = append(out, row)
+			owners = append(owners, of)
+		}
+
+		ctx = sub.state.ownRead(ctx)
+	}
+
+	return out, owners, nil
 }
 
 // relatedStatement applies Limit and Offset per parent, using row numbers.
@@ -690,9 +773,18 @@ func slot[V any](parent unsafe.Pointer, r *meta.Relation) *V {
 	return (*V)(unsafe.Add(parent, r.Offset))
 }
 
-// loadPivot maps each related row to its parents, through the join table. It
-// returns the parents by a key of the related rows, those keys, and the field
-// of the related model that holds them.
+// pivotLinks holds the parents by a key of their related rows, as read through a
+// join table.
+type pivotLinks struct {
+	*parentKeys
+	// field holds the key in the related model.
+	field *meta.Field
+	// pairs returns the statement that reads the key of each parent in values with
+	// those of its related rows.
+	pairs func(values []qb.Expr) *qb.Select
+}
+
+// loadPivot maps each related row to its parents, through the join table.
 //
 // With no Limit or Offset the key is the one the join table refers to, read
 // from the join table alone. With one, which rows a parent keeps depends on the
@@ -707,16 +799,16 @@ func loadPivot[R any](
 	r *meta.Relation,
 	link meta.Link,
 	groups *parentKeys,
-) (*parentKeys, *meta.Field, error) {
+) (*pivotLinks, error) {
 	if sub.state == nil {
-		return nil, nil, ErrNotOpen
+		return nil, ErrNotOpen
 	}
 
 	p := r.Pivot
 
 	model, err := sub.state.pivots.model(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	field := link.Foreign
@@ -724,11 +816,11 @@ func loadPivot[R any](
 
 	if limited {
 		if err := sub.readyToRead(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		if field = link.Target.Key(); field == nil {
-			return nil, nil, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"%w: Limit and Offset on %s.%s need a single-column key on %s",
 				ErrNoKey,
 				r.Owner.Type.Name(),
@@ -741,49 +833,52 @@ func loadPivot[R any](
 	targets := &parentKeys{}
 	filters := modelFilters(source{model: model}, nil)
 
-	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
-		values := boundKeys(batch)
+	pairs := func(values []qb.Expr) *qb.Select {
+		if limited {
+			return sub.pivotWindow(p, model, link, field, values)
+		}
 
-		stmt := &qb.Select{
+		local := qb.Column{Table: p.Table, Name: p.Local}
+
+		return &qb.Select{
 			Columns: []qb.Selected{
-				{Value: qb.Column{Table: p.Table, Name: p.Local}},
+				{Value: local},
 				{Value: qb.Column{Table: p.Table, Name: p.Foreign}},
 			},
 			From: qb.Source{Table: p.Table},
-			Where: []qb.Cond{
-				qb.In{Left: qb.Column{Table: p.Table, Name: p.Local}, Values: values, Array: true},
-			},
+			Where: append(
+				[]qb.Cond{qb.In{Left: local, Values: values, Array: true}},
+				filters...,
+			),
 		}
+	}
 
-		if limited {
-			stmt = sub.pivotWindow(p, model, link, field, values)
-		} else {
-			stmt.Where = append(stmt.Where, filters...)
-		}
-
-		rows, err := sub.state.query(ctx, stmt)
+	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
+		rows, err := sub.state.query(ctx, pairs(boundKeys(batch)))
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
-		pairs, err := collectKeys(rows, link.Local, field)
+		ctx = sub.state.ownRead(ctx)
+
+		found, err := collectKeys(rows, link.Local, field)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
-		for _, pair := range pairs {
+		for _, pair := range found {
 			local, key := pair[0], pair[1]
 
 			at, seen := targets.find(key)
 			if !seen {
-				at = targets.add(key, len(pairs))
+				at = targets.add(key, len(found))
 			}
 
 			targets.parents[at] = append(targets.parents[at], groups.match(local)...)
 		}
 	}
 
-	return targets, field, nil
+	return &pivotLinks{parentKeys: targets, field: field, pairs: pairs}, nil
 }
 
 // pivotWindow returns the statement that pairs each parent in values with the
@@ -857,6 +952,60 @@ func distinct(parents []unsafe.Pointer) []unsafe.Pointer {
 	})
 }
 
+// rowOwners tells whose the related rows of an Include are.
+type rowOwners struct {
+	groups *parentKeys
+	// field is the field of a row that says whose it is.
+	field *meta.Field
+	// rows holds the parents of each row, where the key alone doesn't tell them.
+	rows [][]int32
+}
+
+// of returns the parents of row, the i-th one read.
+func (o rowOwners) of(i int, row unsafe.Pointer) []int32 {
+	if o.rows != nil {
+		return o.rows[i]
+	}
+
+	return o.groups.of(o.field, row)
+}
+
+// fetchChildren returns the related rows of the parents in groups, each parent's
+// in the order sub asks for, and whose they are.
+func fetchChildren[R any](
+	ctx context.Context,
+	r *meta.Relation,
+	link meta.Link,
+	sub *Query[R],
+	groups *parentKeys,
+) ([]*R, rowOwners, error) {
+	owners := rowOwners{groups: groups, field: link.Foreign}
+
+	if r.Pivot != nil {
+		links, err := loadPivot(ctx, sub, r, link, groups)
+		if err != nil {
+			return nil, owners, err
+		}
+
+		// The join table's query applied them, for each parent.
+		sub = sub.next()
+		sub.limit, sub.offset = nil, nil
+
+		if len(sub.order) > 0 && len(links.keys) > loadSize(sub.state.dialect) {
+			children, rows, err := fetchOrdered(ctx, sub, links, groups)
+			owners.rows = rows
+
+			return children, owners, err
+		}
+
+		owners.groups, owners.field = links.parentKeys, links.field
+	}
+
+	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys)
+
+	return children, owners, err
+}
+
 // loadMany fills a one-to-many relation. Each parent's slice is built apart and
 // then set in one write, so a parent never holds half of its rows, or another
 // load's rows as well.
@@ -873,20 +1022,7 @@ func loadMany[R any](
 	q := sub.next()
 	q.inSlice = true
 
-	// The field of a row that says whose it is.
-	field := link.Foreign
-
-	if r.Pivot != nil {
-		var err error
-		if groups, field, err = loadPivot(ctx, sub, r, link, groups); err != nil {
-			return err
-		}
-
-		// The join table's query applied them, for each parent.
-		q.limit, q.offset = nil, nil
-	}
-
-	children, err := fetchRelated(ctx, q, field, groups.keys)
+	children, whose, err := fetchChildren(ctx, r, link, q, groups)
 	if err != nil {
 		return err
 	}
@@ -895,12 +1031,14 @@ func loadMany[R any](
 	owners := make([][]int32, len(children))
 
 	for i, child := range children {
-		owners[i] = groups.of(field, unsafe.Pointer(child))
+		owners[i] = whose.of(i, unsafe.Pointer(child))
 	}
 
 	// Rows of the join table that differ in case can refer to one related row.
+	// The ordered path records those parents itself only by an exact key, so
+	// the same matching runs here when that path filled owners.
 	if r.Pivot != nil {
-		extra, err := looseMatches(ctx, q, field, groups, children)
+		extra, err := looseMatches(ctx, q, whose.field, whose.groups, children)
 		if err != nil {
 			return err
 		}
@@ -1077,31 +1215,16 @@ func loadOne[R any](
 	parents []unsafe.Pointer,
 ) error {
 	eligible := morphParents(r, parents)
-	groups := groupByKey(link.Local, eligible)
 
-	// The field of a row that says whose it is.
-	field := link.Foreign
-
-	if r.Pivot != nil {
-		var err error
-		if groups, field, err = loadPivot(ctx, sub, r, link, groups); err != nil {
-			return err
-		}
-
-		// The join table's query applied them, for each parent.
-		sub = sub.next()
-		sub.limit, sub.offset = nil, nil
-	}
-
-	children, err := fetchRelated(ctx, sub, field, groups.keys)
+	children, owners, err := fetchChildren(ctx, r, link, sub, groupByKey(link.Local, eligible))
 	if err != nil {
 		return err
 	}
 
 	loaded := make([]*R, len(eligible))
 
-	for _, child := range children {
-		for _, p := range groups.of(field, unsafe.Pointer(child)) {
+	for i, child := range children {
+		for _, p := range owners.of(i, unsafe.Pointer(child)) {
 			if loaded[p] == nil {
 				loaded[p] = child
 			}
@@ -1110,7 +1233,7 @@ func loadOne[R any](
 
 	// Foreign keys that differ in case can refer to one row.
 	if r.Pivot != nil || link.BelongsTo {
-		extra, err := looseMatches(ctx, sub, field, groups, children)
+		extra, err := looseMatches(ctx, sub, owners.field, owners.groups, children)
 		if err != nil {
 			return err
 		}
@@ -1253,14 +1376,15 @@ func (t *Table[T]) LoadMissing[R any](ctx context.Context, rel *[]R, entities ..
 	return t.Load(ctx, rel, missing...)
 }
 
-// Related returns a query for the rows related to entity through a one-to-many
-// relation.
+// Related returns a query for the rows related to entity through a one-to-many or
+// many-to-many relation.
 func Related[T, R any](h Handle, entity *T, rel *[]R) *Query[R] {
 	return relatedTo[T, R](h, entity, rel)
 }
 
 // RelatedOne returns a query for the row related to entity through a
-// many-to-one or one-to-one relation.
+// many-to-one or one-to-one relation. With Latest or Oldest that is the row it
+// picks.
 func RelatedOne[T, R any](h Handle, entity *T, rel **R) *Query[R] {
 	return relatedTo[T, R](h, entity, rel)
 }
@@ -1294,18 +1418,65 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 	}
 
 	key, ok := link.Local.Key(unsafe.Pointer(entity))
-	if !ok {
+	if !ok || len(morphParents(r, []unsafe.Pointer{unsafe.Pointer(entity)})) == 0 {
 		q.where = append(q.where, qb.Or{})
+
+		return q
+	}
+
+	if err := pickable(r, link); err != nil {
+		q.fail(err)
 
 		return q
 	}
 
 	q.where = append(
 		q.where,
-		qb.Compare{Left: q.sources[0].col(link.Foreign), Op: qb.OpEq, Right: qb.Param{Value: key}},
+		relatedRows(r, link, q.sources[0], qb.Param{Value: asDay(link.Local, key)}),
 	)
 
 	q.filtered = true
 
 	return scoped(q, r)
+}
+
+// relatedRows returns the condition that a row of target is one that r relates to
+// the owner with the given key: through the join table, if r has one, and only the
+// row a Latest or Oldest picks. It names no other table outside a subquery, so that
+// a bulk write can use it too.
+func relatedRows(r *meta.Relation, link meta.Link, target source, owner qb.Expr) qb.Cond {
+	if r.Pick != nil {
+		key := link.Target.Key()
+
+		row := pickedRow{
+			relation: r,
+			link:     link,
+			owner:    owner,
+			alias:    relatedAlias + "_pick",
+		}
+
+		return row.is(target.col(key), key, everyFilter)
+	}
+
+	p := r.Pivot
+	if p == nil {
+		return qb.Compare{Left: target.col(link.Foreign), Op: qb.OpEq, Right: owner}
+	}
+
+	const pivot = "ant_related_pivot"
+
+	return qb.In{
+		Left: target.col(link.Foreign),
+		Sub: &qb.Select{
+			Columns: []qb.Selected{{Value: qb.Column{Alias: pivot, Name: p.Foreign}}},
+			From:    relatedPivotSource(p, pivot),
+			Where: []qb.Cond{
+				qb.Compare{
+					Left:  qb.Column{Alias: pivot, Name: p.Local},
+					Op:    qb.OpEq,
+					Right: owner,
+				},
+			},
+		},
+	}
 }

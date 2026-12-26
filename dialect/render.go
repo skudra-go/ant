@@ -285,6 +285,8 @@ func (r *renderer) bind(v any) {
 func Arg(d Dialect, v any) any { return boundValue(SyntaxOf(d), v) }
 
 func boundValue(s *Syntax, v any) any {
+	v, day := unmarked(v)
+
 	if s.BindInt8AsInt64 {
 		v = coerceInt8Kind(v)
 	}
@@ -311,8 +313,11 @@ func boundValue(s *Syntax, v any) any {
 
 	v = addressed(unnameSlice(v))
 
-	if s.UTCTimes {
-		v = utc(v)
+	switch {
+	case s.UTCTimes && day:
+		v = utc(v, valuer.DayOf)
+	case s.UTCTimes:
+		v = utc(v, time.Time.UTC)
 	}
 
 	switch {
@@ -570,6 +575,8 @@ func (r *renderer) node(e qb.Expr) {
 		r.write("*")
 	case qb.Now:
 		switch {
+		case e.WithoutZone && r.s.NowWithoutZone != "":
+			r.write(r.s.NowWithoutZone)
 		case r.s.Now != "":
 			r.write(r.s.Now)
 		case r.d.Name() == "sqlite" && r.s.TimeLayout != "":
@@ -582,9 +589,12 @@ func (r *renderer) node(e qb.Expr) {
 			r.write("CURRENT_TIMESTAMP")
 		}
 	case qb.CurrentDate:
-		if r.s.CurrentDate != "" {
+		switch {
+		case e.WithoutZone && r.s.NowWithoutZone != "":
+			r.write("CAST(" + r.s.NowWithoutZone + " AS date)")
+		case r.s.CurrentDate != "":
 			r.write(r.s.CurrentDate)
-		} else {
+		default:
 			r.write("CURRENT_DATE")
 		}
 	case qb.Default:
@@ -686,7 +696,19 @@ func (r *renderer) function(f qb.Func) {
 		name = renamed
 	}
 
-	r.write(name + "(")
+	before, after := name+"(", ")"
+
+	count := r.s.CharLength
+
+	if f.Fixed != nil && *f.Fixed && r.s.FixedCharLength != "" {
+		count = r.s.FixedCharLength
+	}
+
+	if f.Chars && count != "" {
+		before, after, _ = strings.Cut(count, "?")
+	}
+
+	r.write(before)
 
 	if f.Distinct {
 		r.write("DISTINCT ")
@@ -709,7 +731,7 @@ func (r *renderer) function(f qb.Func) {
 		r.write(" AS FLOAT)")
 	}
 
-	r.write(")")
+	r.write(after)
 
 	if len(f.Filter) > 0 && !r.s.NoFilter {
 		r.write(" FILTER (WHERE ")

@@ -6,7 +6,7 @@ status: amended
 tags: [Past, Future, Now, utc, time-zone, precision]
 issues: []
 related: [76, 235]
-changed_by: [284]
+changed_by: [284, 304]
 code: [dialect/render.go, dialect/mysql/mysql.go, dialect/sqlite/sqlite.go, dialect/sqlserver/sqlserver.go, query_cond.go]
 tests: [dialect/sqlite/sqlite_test.go, tests/conformance/querying/dates_test.go]
 ---
@@ -15,7 +15,7 @@ tests: [dialect/sqlite/sqlite_test.go, tests/conformance/querying/dates_test.go]
 
 **In short:** `Past` and `Future` use a clock that can be compared with the stored timestamp without losing its time zone or precision.
 
-> **Amended.** `Today` no longer uses the database's current date on MySQL and MariaDB, but the UTC one (decision 284).
+> **Amended.** `Today` no longer uses the database's current date on MySQL and MariaDB, but the UTC one (decision 284). On PostgreSQL, a column declared `timestamp` is compared with the UTC clock (decision 304).
 
 ## Decision
 

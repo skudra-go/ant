@@ -21,7 +21,8 @@ type Dialect interface {
 	// Quote quotes an identifier.
 	Quote(ident string) string
 	// SupportsReturning reports whether an INSERT can hand back columns, through
-	// RETURNING or an equivalent. Without it, keys come from LastInsertId.
+	// RETURNING or an equivalent. Without it, keys come from LastInsertId, and
+	// Syntax.KeyStep.
 	SupportsReturning() bool
 	// Render converts a statement to SQL and its arguments.
 	Render(stmt qb.Statement) (sql string, args []any, err error)

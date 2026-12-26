@@ -11,9 +11,11 @@ import (
 
 // settings holds what Open's options configure.
 type settings struct {
-	dialect      dialect.Dialect
-	tracking     bool
-	autoTx       bool
+	dialect  dialect.Dialect
+	tracking bool
+	autoTx   bool
+	// cancelable is WithRollbackOnCancel.
+	cancelable   bool
 	now          func() time.Time
 	interceptors []exec.Interceptor
 	replicas     []*sql.DB
@@ -120,3 +122,18 @@ func WithTracking(on bool) Option { return func(s *settings) { s.tracking = on }
 // only the rest. Use it only to control transactions yourself, or where a
 // transaction is unavailable.
 func WithoutAutoTx() Option { return func(s *settings) { s.autoTx = false } }
+
+// WithRollbackOnCancel has MySQL and MariaDB undo a write whose context ends
+// before its COMMIT is sent. By themselves they finish a write that is one
+// statement, and store it, after ant returned the error. The option runs such a
+// write in a transaction, which takes two more round trips, when its context can
+// end. The other databases stop the statement, so it changes nothing there.
+// WithoutAutoTx turns it off. A write in a Tx is rolled back with it, and Raw and
+// Truncate are left as they are.
+//
+// The context cannot interrupt BEGIN or COMMIT once underway: set readTimeout and
+// writeTimeout in the DSN to bound the wait for the network. A write whose
+// connection fails during COMMIT may be stored or not. Prune commits each of its
+// batches, so the ones before the canceled one stay deleted; run it in a Tx to
+// undo them all.
+func WithRollbackOnCancel() Option { return func(s *settings) { s.cancelable = true } }

@@ -286,11 +286,16 @@ on a plain one. Model money as `decimal.Decimal`. A comparison with a nil pointe
 matches nothing, as in SQL: only `Eq`, `Ne` and `In` turn nil into `IS NULL`.
 `Past` and `Future` compare to a UTC clock on MySQL, MariaDB and SQL Server.
 SQLite binds the host time when it renders each statement.
-`Today` is the UTC date on MySQL and MariaDB, and the session's on PostgreSQL.
+`Today` is the UTC date on MySQL and MariaDB, and the session's on PostgreSQL. A
+PostgreSQL column declared `.Type("timestamp")` uses the UTC clock for all three.
 On MySQL and MariaDB, a column the server fills (`default=CURRENT_TIMESTAMP`)
 needs a session in UTC for all three: set `time_zone` in the DSN.
 `Past`, `Future`, and `Today` refuse `UnixTime` and `UnixMilli` columns: use
 `Lt` or `Gt` with a cutoff of the field's type, or `Gte` and `Lt` for a day range.
+Times are stored in UTC on every database, also in a PostgreSQL `timestamp`
+column, which keeps no zone. For a column declared
+`b.Column(&T.Day).Type("date")`, a time stands for the day it shows in its own
+zone, on every database, in writes, conditions and keys. An argument of raw SQL has no column, so give a `date` there a time in UTC.
 `ant.Inc(&Posts.Votes, 1)` on a `Votes *int` counts a NULL from 0, and
 `SumOf` over no rows returns the zero value (nil for a pointer field).
 
@@ -469,7 +474,12 @@ again by itself. In a transaction the error is retryable: give it `ant.Attempts(
 
 Also on MySQL and MariaDB, a write of one statement can still commit after its
 context ended and ant returned the error, because the server finishes it. Run a
-write that must not happen twice in `db.Tx`, where it is rolled back.
+write that must not happen twice in `db.Tx`, where it is rolled back, or open with
+`ant.WithRollbackOnCancel()`, which does it for every write but `ant.Raw` and `Truncate`.
+The context cannot interrupt `BEGIN` or `COMMIT`, so set `readTimeout` and `writeTimeout`
+in the DSN. `Prune` commits each batch of 1,000 rows; use a `Tx` to undo them all. Do not
+use `ant.UseConn` with a transaction begun in raw SQL, which ant's own would commit: pass
+a `*sql.Tx` to `ant.UseTx`.
 
 ## Change tracking and sessions
 
@@ -720,8 +730,8 @@ package: `os.Exit(containers.Run(m, containers.Postgres("17"),
 containers.Migrate[AppDB](migrations.Files)))` in `TestMain`, and
 `anttest.Isolate(t, containers.Open[AppDB](t))` in a test.
 
-Isolate also fails the test on a read that repeats more than 10 times (N+1) or a
-join of several one-to-many relations: load relations with `Include`, or pass
+Isolate also fails the test on a read that repeats more than 10 times (N+1), not
+counting what one `Chunk` or a write repeats itself, or a join of several one-to-many relations: load relations with `Include`, or pass
 `anttest.NoDiagnostics()` for a test that reads row by row on purpose. Each
 `ant.Session` counts by itself, so a test may send many requests.
 

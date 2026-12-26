@@ -964,8 +964,7 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 		return err
 	}
 
-	last := c.lastFile()
-	if last == nil {
+	if c.lastFile() == nil {
 		return fmt.Errorf("%w: nothing to squash", ErrBadMigration)
 	}
 
@@ -973,21 +972,43 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 		return err
 	}
 
+	through := c.versioned[len(c.versioned)-1].Version
+
+	var dropped []string
+
+	for _, m := range c.versioned {
+		if m.run != nil {
+			dropped = append(dropped, m.ID())
+		}
+	}
+
 	var body strings.Builder
 
 	if keep {
 		// A directive only counts at the top, so one from inside moves up.
-		if slices.ContainsFunc(c.versioned, func(m Migration) bool { return m.noTransaction }) {
+		if slices.ContainsFunc(
+			c.versioned,
+			func(m Migration) bool { return m.run == nil && m.noTransaction },
+		) {
 			body.WriteString(schema.NoTransaction + "\n\n")
 		}
 
-		if slices.ContainsFunc(c.versioned, func(m Migration) bool { return m.deferForeignKeys }) {
+		if slices.ContainsFunc(
+			c.versioned,
+			func(m Migration) bool { return m.run == nil && m.deferForeignKeys },
+		) {
 			body.WriteString(schema.DeferForeignKeys + "\n\n")
 		}
 
 		for _, m := range c.versioned {
 			if m.run == nil {
 				fmt.Fprintf(&body, "-- From %s\n%s\n\n", m.ID(), strings.TrimSpace(m.body()))
+			} else {
+				fmt.Fprintf(
+					&body,
+					"-- Skipped Go migration %s: new databases will not run it\n\n",
+					m.ID(),
+				)
 			}
 		}
 	} else {
@@ -1002,8 +1023,8 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 	text := fmt.Sprintf(
 		"-- %s %s\n-- Replaces every migration through %s. Databases that have them record this file\n-- without running it, and new databases run it.\n\n%s",
 		replacesDirective,
-		last.Version,
-		last.Version,
+		through,
+		through,
 		body.String(),
 	)
 
@@ -1044,12 +1065,19 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 		"Wrote %s, replacing %d migrations through %s.",
 		t.location(m),
 		countFiles(c),
-		last.Version,
+		through,
 	)
 
 	if !keep {
 		t.say(
 			"Warning: a squash keeps what the models describe. Anything written by hand, such as extensions, types, triggers, or data, is gone from this file. Add it back, or squash with --keep to join the old files instead.",
+		)
+	}
+
+	if len(dropped) > 0 {
+		t.say(
+			"Warning: Go migrations cannot be squashed into SQL, so new databases will no longer run: %s. Move any needed changes into the baseline, or into a new Go migration.",
+			strings.Join(dropped, ", "),
 		)
 	}
 

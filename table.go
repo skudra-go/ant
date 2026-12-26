@@ -150,7 +150,7 @@ func plural(n int, one, many string) string {
 }
 
 func keyEquals(model *meta.Model, key *meta.Field, v any) []qb.Cond {
-	return []qb.Cond{qb.CompareValue(model.ColumnOf(key), qb.OpEq, v)}
+	return []qb.Cond{qb.CompareValue(model.ColumnOf(key), qb.OpEq, asDay(key, v))}
 }
 
 // Insert writes entities and the new entities related to them, parents first,
@@ -227,7 +227,7 @@ func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 	defer release()
 
 	if t.state.settings.tracking && len(model.Filters) == 0 {
-		if v, ok := meta.KeyValue(key); ok {
+		if v, ok := field.KeyValue(key); ok {
 			if e := t.state.tracker.Current(model, v); e != nil && e.State != track.Deleted {
 				return (*T)(e.Entity), nil
 			}
@@ -303,7 +303,7 @@ func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error {
 		return notFound(model, key)
 	}
 
-	if v, ok := meta.KeyValue(key); ok {
+	if v, ok := field.KeyValue(key); ok {
 		t.state.record(ctx, t.state.tracker.ForgetRow(model, v))
 	}
 

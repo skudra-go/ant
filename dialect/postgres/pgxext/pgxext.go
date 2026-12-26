@@ -19,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/postgres"
 )
 
 // Database is a context that embeds ant.Context.
@@ -98,11 +100,41 @@ type Batch struct {
 }
 
 // Exec queues a statement. Its text and arguments can come from ToSQL, UpdateSQL,
-// or DeleteSQL.
+// or DeleteSQL. A time is sent in UTC, as with ant.Raw.
 func (b *Batch) Exec(query string, args ...any) *Batch {
-	b.batch.Queue(query, args...)
+	bound := make([]any, len(args))
+
+	for i, a := range args {
+		bound[i] = bindArg(a)
+	}
+
+	b.batch.Queue(query, bound...)
 
 	return b
+}
+
+// bindArg returns an argument as ant.Raw binds it, with its times in UTC, since
+// pgx drops the zone of one it writes to a timestamp column. What ToSQL returned
+// comes out as it was.
+func bindArg(a any) any {
+	switch a := a.(type) {
+	case pgx.NamedArgs:
+		return bindNamed(a)
+	case pgx.StrictNamedArgs:
+		return bindNamed(a)
+	}
+
+	return dialect.Arg(postgres.Dialect, a)
+}
+
+func bindNamed[M ~map[string]any](args M) M {
+	out := make(M, len(args))
+
+	for name, a := range args {
+		out[name] = dialect.Arg(postgres.Dialect, a)
+	}
+
+	return out
 }
 
 // Add queues a statement from a function that returns one, such as UpdateSQL.
