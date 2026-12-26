@@ -263,19 +263,156 @@ func TestConformanceRecursiveReadsItsKeys(t *testing.T) {
 		top := db.Nodes.Where(ant.Eq(&nodes.Name, "root"))
 		leaf := db.Nodes.Where(ant.Eq(&nodes.Name, "kid"))
 
-		for name, query := range map[string]*ant.Query[fixture.Node]{
-			"children, Column": top.Column(&nodes.Name).Recursive(&nodes.Children),
-			"children, Omit":   top.Omit(&nodes.ID).Recursive(&nodes.Children),
-			"parent, Column":   leaf.Column(&nodes.ID).Column(&nodes.Name).RecursiveOne(&nodes.Parent),
-			"parent, Omit":     leaf.Omit(&nodes.ParentID).RecursiveOne(&nodes.Parent),
+		for name, c := range map[string]struct {
+			query *ant.Query[fixture.Node]
+			want  []*fixture.Node
+		}{
+			"children, Column": {
+				top.Column(&nodes.Name).Recursive(&nodes.Children),
+				[]*fixture.Node{{ID: kid.ID, Name: "kid"}, {ID: root.ID, Name: "root"}},
+			},
+			"children, Omit": {
+				top.Omit(&nodes.ID).Recursive(&nodes.Children),
+				[]*fixture.Node{kid, root},
+			},
+			"parent, Column": {
+				leaf.Column(&nodes.Name).RecursiveOne(&nodes.Parent),
+				[]*fixture.Node{kid, root},
+			},
+			"parent, Omit": {
+				leaf.Omit(&nodes.ParentID).RecursiveOne(&nodes.Parent),
+				[]*fixture.Node{kid, root},
+			},
 		} {
 			t.Run(name, func(t *testing.T) {
-				rows, err := query.OrderBy(&nodes.Name).All(ctx)
+				rows, err := c.query.OrderBy(&nodes.Name).All(ctx)
 				require.NoError(t, err)
-				require.Len(t, rows, 2)
-				require.Equal(t, "kid", rows[0].Name)
-				require.Equal(t, "root", rows[1].Name)
+				require.Equal(t, c.want, rows)
 			})
 		}
+
+		only, err := top.Column(&nodes.Name).Recursive(&nodes.Children).
+			Column(&nodes.Name).OrderBy(&nodes.Name).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*fixture.Node{{Name: "kid"}, {Name: "root"}}, only)
+
+		_, err = top.Update(ctx, ant.Set(&nodes.ParentID, &kid.ID))
+		require.NoError(t, err)
+
+		rows, err := leaf.Column(&nodes.Name).RecursiveOne(&nodes.Parent).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, rows, 2, "a cycle ends, though Column left the key out")
+	})
+}
+
+// The type of a Morph relation is read from the rows a step starts from, so
+// RecursiveOne reads it though Column or Omit left it out (#780).
+func TestConformanceRecursiveReadsItsMorphType(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		target.Connect(t)
+
+		db, err := ant.Wrap[fixture.JrDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		top := &fixture.JrNote{OwnerType: "essay", Weight: 1}
+		require.NoError(t, db.JrNotes.Insert(ctx, top))
+
+		reply := &fixture.JrNote{Weight: 2, ParentType: "note", ParentID: &top.ID}
+		require.NoError(t, db.JrNotes.Insert(ctx, reply))
+
+		other := &fixture.JrNote{Weight: 3, ParentType: "video", ParentID: &top.ID}
+		require.NoError(t, db.JrNotes.Insert(ctx, other))
+
+		notes := fixture.JrNotes
+
+		weights := func(q *ant.Query[fixture.JrNote]) []int64 {
+			t.Helper()
+
+			got, err := ant.Pluck(
+				ctx,
+				q.RecursiveOne(&notes.Parent).OrderBy(&notes.Weight),
+				&notes.Weight,
+			)
+			require.NoError(t, err)
+
+			return got
+		}
+
+		from := func(n *fixture.JrNote) *ant.Query[fixture.JrNote] {
+			return db.JrNotes.Where(ant.Eq(&notes.ID, n.ID))
+		}
+
+		require.Equal(t, []int64{1, 2}, weights(from(reply).Column(&notes.Weight)))
+		require.Equal(t, []int64{1, 2}, weights(from(reply).Omit(&notes.ParentType)))
+		require.Equal(t, []int64{3}, weights(from(other).Column(&notes.Weight)))
+	})
+}
+
+// ScoredNode is a tree with a field that only a query fills.
+type ScoredNode struct {
+	ID       int64
+	ParentID *int64
+	Score    int64 `ant:"computed"`
+	Children []ScoredNode
+}
+
+func (ScoredNode) Configure(b *ant.ModelBuilder[ScoredNode]) {
+	b.HasMany(&ScoredNodes.Children).ForeignKey(&ScoredNodes.ParentID)
+}
+
+type ScoredNodeDB struct {
+	ant.Context
+	Nodes ant.Table[ScoredNode]
+}
+
+var ScoredNodes = ant.Fields[ScoredNode]()
+
+// Recursive computes a field for the rows it reaches as for those it starts
+// from, and refuses one that only the source of From computed (#780).
+func TestConformanceRecursiveComputedColumns(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		target.Connect(t)
+
+		db, err := ant.Wrap[ScoredNodeDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		root := &ScoredNode{}
+		require.NoError(t, db.Nodes.Insert(ctx, root))
+
+		kid := &ScoredNode{ParentID: &root.ID}
+		require.NoError(t, db.Nodes.Insert(ctx, kid))
+
+		nodes := ScoredNodes
+		id := ant.Coalesce(&nodes.ID, 0)
+		scored := db.Nodes.With(&nodes.Score, id).Where(ant.Eq(&nodes.ID, root.ID))
+
+		want := []*ScoredNode{
+			{ID: root.ID, Score: root.ID},
+			{ID: kid.ID, ParentID: &root.ID, Score: kid.ID},
+		}
+
+		rows, err := scored.Recursive(&nodes.Children).OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, rows)
+
+		derived := db.Nodes.Query().From(scored)
+
+		_, err = derived.Recursive(&nodes.Children).All(ctx)
+		require.ErrorIs(t, err, ant.ErrNotImplemented)
+		require.ErrorContains(t, err, "score")
+
+		rows, err = derived.With(&nodes.Score, id).Recursive(&nodes.Children).
+			OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, rows)
+
+		rows, err = derived.Omit(&nodes.Score).Recursive(&nodes.Children).
+			OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*ScoredNode{{ID: root.ID}, {ID: kid.ID, ParentID: &root.ID}}, rows)
 	})
 }

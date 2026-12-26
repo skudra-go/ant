@@ -377,12 +377,17 @@ func TestDerivedComputedColumns(t *testing.T) {
 			query *ant.Query[Scored]
 			want  []*Scored
 		}{
-			"union":     {first.Union(second), both},
-			"union all": {first.UnionAll(second), both},
-			"intersect": {scored.Intersect(second), both[1:]},
-			"except":    {scored.Except(second), both[:1]},
-			"from":      {db.Scored.Query().From(scored), both},
-			"from CTE":  {db.Scored.Query().FromCTE("scores", scored), both},
+			"union":           {first.Union(second), both},
+			"union all":       {first.UnionAll(second), both},
+			"intersect":       {scored.Intersect(second), both[1:]},
+			"except":          {scored.Except(second), both[:1]},
+			"from":            {db.Scored.Query().From(scored), both},
+			"from CTE":        {db.Scored.Query().FromCTE("scores", scored), both},
+			"nested union":    {first.Union(first).Union(second), both},
+			"from a union":    {db.Scored.Query().From(first.Union(second)), both},
+			"paged member":    {first.Limit(1).Union(second), both},
+			"where on it":     {scored.Union(scored).Where(ant.Eq(&Scores.Score, bob.ID)), both[1:]},
+			"added condition": {db.Scored.Where(ant.Gt(&Scores.Score, ann.ID)).From(scored), both[1:]},
 		} {
 			t.Run(name, func(t *testing.T) {
 				rows, err := c.query.OrderBy(&Scores.ID).All(ctx)
@@ -390,5 +395,66 @@ func TestDerivedComputedColumns(t *testing.T) {
 				require.Equal(t, c.want, rows)
 			})
 		}
+
+		union := first.Union(second)
+
+		top, err := union.OrderByDesc(&Scores.Score).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, both[1], top)
+
+		n, err := union.Where(ant.Gt(&Scores.Score, 0)).Distinct().Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, n)
+
+		found, err := union.Where(ant.Lt(&Scores.Score, 0)).Exists(ctx)
+		require.NoError(t, err)
+		require.False(t, found)
+	})
+}
+
+// What a derived query says about a computed column wins over its source's,
+// whether it says so before From or after it, and leaves the query it was built
+// from as it was (#780).
+func TestDerivedComputedColumnsReplaced(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		target.Connect(t)
+
+		db, err := ant.Wrap[ScoredDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		ann := &Scored{Name: "ann"}
+		require.NoError(t, db.Scored.Insert(ctx, ann))
+
+		scored := db.Scored.With(&Scores.Score, ant.Coalesce(&Scores.ID, 0))
+		derived := db.Scored.Query().From(scored)
+		more := ant.Col(&Scores.ID).Plus(100)
+		plain := &Scored{ID: ann.ID, Name: "ann"}
+
+		for name, c := range map[string]struct {
+			query *ant.Query[Scored]
+			want  *Scored
+		}{
+			"With after":    {derived.With(&Scores.Score, more), &Scored{ann.ID, "ann", ann.ID + 100}},
+			"With before":   {db.Scored.With(&Scores.Score, more).From(scored), &Scored{ann.ID, "ann", ann.ID + 100}},
+			"With twice":    {scored.With(&Scores.Score, more), &Scored{ann.ID, "ann", ann.ID + 100}},
+			"Column after":  {derived.Column(&Scores.Name), &Scored{Name: "ann"}},
+			"Column before": {db.Scored.Column(&Scores.Name).From(scored), &Scored{Name: "ann"}},
+			"Column of it":  {derived.Column(&Scores.Score), &Scored{Score: ann.ID}},
+			"Omit after":    {derived.Omit(&Scores.Score), plain},
+			"Omit before":   {db.Scored.Omit(&Scores.Score).From(scored), plain},
+			"From again":    {derived.From(db.Scored.Query()), plain},
+		} {
+			t.Run(name, func(t *testing.T) {
+				row, err := c.query.Single(ctx)
+				require.NoError(t, err)
+				require.Equal(t, c.want, row)
+			})
+		}
+
+		row, err := derived.Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, &Scored{ann.ID, "ann", ann.ID}, row)
 	})
 }
