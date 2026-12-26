@@ -1097,12 +1097,14 @@ func (r *RelationBuilder) Morph[V comparable](field *V, value V) *RelationBuilde
 }
 
 // Latest makes a has-one relation the newest of many, by field: Include, HasOne
-// and Join read that row for each parent.
+// and Join read that row for each parent. Of rows that tie, it is the one with the
+// lowest key.
 func (r *RelationBuilder) Latest[V any](field *V) *RelationBuilder {
 	return r.pick(Col(field).Desc())
 }
 
-// Oldest makes a has-one relation the oldest of many, by field.
+// Oldest makes a has-one relation the oldest of many, by field, and breaks a tie as
+// Latest does.
 func (r *RelationBuilder) Oldest[V any](field *V) *RelationBuilder {
 	return r.pick(Col(field).Asc())
 }

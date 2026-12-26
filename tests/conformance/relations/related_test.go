@@ -2,6 +2,7 @@ package relations
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -323,6 +324,48 @@ func TestConformanceRelatedOneThatPicks(t *testing.T) {
 
 		_, err = ant.RelatedOne(db, shops[0], &PickShops.LastTag).All(ctx)
 		require.ErrorIs(t, err, ant.ErrNotImplemented)
+	})
+}
+
+// Of two rows that tie, every way to read the relation picks the one with the lower
+// key, whatever order the database finds them in. IncludeOne left the tie to the
+// database, which on MariaDB gave now one and now the other.
+func TestConformancePickBreaksTiesByKey(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openPicked(t, target)
+
+		const shops, first = 40, 100
+
+		for i := range int64(shops) {
+			shop := &PickShop{ID: first + i, RegionID: 1, Name: "tied"}
+			require.NoError(t, db.Shops.Insert(ctx, shop))
+
+			// The higher key is stored first.
+			for _, id := range []int64{2, 1} {
+				require.NoError(t, db.Orders.Insert(ctx, &PickOrder{
+					ID:     first + 10*i + id,
+					ShopID: shop.ID,
+					Status: "paid",
+					Rank:   7,
+				}))
+			}
+		}
+
+		tied := db.Shops.Where(ant.Gte(&PickShops.ID, first))
+
+		included, err := tied.IncludeOne(&PickShops.Last).All(ctx)
+		require.NoError(t, err)
+
+		joined, err := tied.IncludeJoined(&PickShops.Last).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, included, shops)
+		require.Len(t, joined, shops)
+
+		for _, shop := range slices.Concat(included, joined) {
+			require.NotNil(t, shop.Last)
+			require.Equal(t, first+10*(shop.ID-first)+1, shop.Last.ID)
+		}
 	})
 }
 

@@ -146,7 +146,7 @@ func oneInclude[R any](
 
 	if r.Pick != nil {
 		sub = sub.next()
-		sub.order = []qb.Order{*r.Pick}
+		sub.order = pickOrder(r, link)
 		sub = sub.Limit(1)
 	}
 
@@ -155,6 +155,21 @@ func oneInclude[R any](
 	}
 
 	return ownedInclude{newInclude(r, link, load), r.Owner}, nil
+}
+
+// pickOrder returns the order whose first row r picks: its own, and then the key,
+// so that every way to read the relation picks the same one of two that tie.
+func pickOrder(r *meta.Relation, link meta.Link) []qb.Order {
+	order := []qb.Order{*r.Pick}
+
+	for _, key := range link.Target.Keys {
+		// SQL Server refuses a column twice in an ORDER BY.
+		if column := link.Target.ColumnOf(key); column != r.Pick.Value {
+			order = append(order, qb.Order{Value: column})
+		}
+	}
+
+	return order
 }
 
 // scoped applies a relation's scope to a query of its target. A morph condition
