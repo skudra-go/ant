@@ -23,7 +23,7 @@ var syntax = dialect.Syntax{
 	EStringBackslashEscapes: true,
 	NestedComments:          true,
 	UTCTimes:                true,
-	KeepsDay:                true,
+	NowWithoutZone:          "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')",
 }
 
 func (impl) Syntax() *dialect.Syntax { return &syntax }

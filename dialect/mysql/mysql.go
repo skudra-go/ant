@@ -54,7 +54,6 @@ func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
 	s.CastIntegers = true
-	s.UTCTimes = true
 	s.ZeroTime = "0001-01-01 00:00:00"
 	s.JSON = dialect.JSONMySQL
 
@@ -96,6 +95,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		BacktickNames:       true,
 		HashComments:        true,
 		NoDollarQuotes:      true,
+		UTCTimes:            true,
 		Now:                 "UTC_TIMESTAMP(6)",
 		CurrentDate:         "UTC_DATE()",
 	}

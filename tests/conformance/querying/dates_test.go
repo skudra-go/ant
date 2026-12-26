@@ -2,6 +2,7 @@ package querying
 
 import (
 	"database/sql"
+	"net/url"
 	"testing"
 	"time"
 
@@ -217,6 +218,111 @@ func TestTodayOfTimesTheServerMakes(t *testing.T) {
 
 				return nil
 			}))
+		}
+	})
+}
+
+// zonedVisit has a time in a column that keeps the zone, and in columns that don't.
+type zonedVisit struct {
+	ID     int64
+	Zoned  time.Time
+	Plain  time.Time
+	Spaced *time.Time
+}
+
+var zonedVisits = ant.Fields[zonedVisit]()
+
+func (zonedVisit) Configure(b *ant.ModelBuilder[zonedVisit]) {
+	b.Key(&zonedVisits.ID).NotGenerated()
+	b.Column(&zonedVisits.Plain).Type("timestamp")
+	b.Column(&zonedVisits.Spaced).Type("TIMESTAMP (3) without time zone")
+}
+
+// A timestamp column of PostgreSQL holds UTC, so it is compared with the UTC clock,
+// whatever the time zone of the session. One of the two zones here is always on
+// another date than UTC (#722).
+func TestDatePredicatesWithPostgresSessionClock(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		type zonedDB struct {
+			ant.Context
+			Visits ant.Table[zonedVisit]
+		}
+
+		for i, zone := range []string{"Etc/GMT+12", "Etc/GMT-14"} {
+			t.Run(zone, func(t *testing.T) {
+				ctx := t.Context()
+				dsn := target.DSN + "&timezone=" + url.QueryEscape(zone)
+				db, err := ant.Open[zonedDB](ctx, target.Dialect, dsn)
+				require.NoError(t, err)
+				t.Cleanup(func() { db.Close() })
+				require.NoError(t, db.EnsureCreated(ctx))
+
+				// In one transaction, since its clock stands still.
+				require.NoError(t, db.Tx(ctx, func(tx *zonedDB) error {
+					now, err := ant.Raw[time.Time](tx, "SELECT CURRENT_TIMESTAMP").First(ctx)
+					require.NoError(t, err)
+
+					first := int64(10 * i)
+					add := func(id int64, at time.Time) {
+						t.Helper()
+
+						require.NoError(t, tx.Visits.Insert(
+							ctx,
+							&zonedVisit{ID: first + id, Zoned: at, Plain: at, Spaced: &at},
+						))
+					}
+
+					ids := func(cond ant.Cond) []int64 {
+						t.Helper()
+
+						rows, err := tx.Visits.
+							Where(ant.Gte(&zonedVisits.ID, first), cond).
+							OrderBy(&zonedVisits.ID).
+							All(ctx)
+						require.NoError(t, err)
+
+						out := make([]int64, len(rows))
+
+						for i, row := range rows {
+							out[i] = row.ID - first
+						}
+
+						return out
+					}
+
+					add(1, now.Add(-time.Hour))
+					add(2, now.Add(time.Hour))
+
+					require.Equal(t, []int64{1}, ids(ant.Past(&zonedVisits.Zoned)))
+					require.Equal(t, []int64{1}, ids(ant.Past(&zonedVisits.Plain)))
+					require.Equal(t, []int64{1}, ids(ant.Past(&zonedVisits.Spaced)))
+					require.Equal(t, []int64{2}, ids(ant.Future(&zonedVisits.Zoned)))
+					require.Equal(t, []int64{2}, ids(ant.Future(&zonedVisits.Plain)))
+					require.Equal(t, []int64{2}, ids(ant.Future(&zonedVisits.Spaced)))
+
+					midnight := now.UTC().Truncate(24 * time.Hour)
+					add(3, midnight.Add(-time.Second))
+					add(4, midnight)
+					add(5, midnight.Add(24*time.Hour-time.Second))
+					add(6, midnight.Add(24*time.Hour))
+
+					late := ant.Gt(&zonedVisits.ID, first+2)
+					require.Equal(t, []int64{4, 5}, ids(ant.And(late, ant.Today(&zonedVisits.Plain))))
+					require.Equal(t, []int64{4, 5}, ids(ant.And(late, ant.Today(&zonedVisits.Spaced))))
+
+					// A column that keeps the zone is read in the session's.
+					local := now.In(time.FixedZone(zone, []int{-12, 14}[i]*60*60))
+					year, month, day := local.Date()
+					midnight = time.Date(year, month, day, 0, 0, 0, 0, local.Location())
+					add(7, midnight.Add(-time.Second))
+					add(8, midnight)
+
+					late = ant.Gt(&zonedVisits.ID, first+6)
+					require.Equal(t, []int64{8}, ids(ant.And(late, ant.Today(&zonedVisits.Zoned))))
+
+					return nil
+				}))
+			})
 		}
 	})
 }

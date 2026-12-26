@@ -314,8 +314,8 @@ func boundValue(s *Syntax, v any) any {
 	v = addressed(unnameSlice(v))
 
 	switch {
-	case s.UTCTimes && s.KeepsDay && day:
-		v = utc(v, sameClock)
+	case s.UTCTimes && day:
+		v = utc(v, valuer.DayOf)
 	case s.UTCTimes:
 		v = utc(v, time.Time.UTC)
 	}
@@ -575,6 +575,8 @@ func (r *renderer) node(e qb.Expr) {
 		r.write("*")
 	case qb.Now:
 		switch {
+		case e.WithoutZone && r.s.NowWithoutZone != "":
+			r.write(r.s.NowWithoutZone)
 		case r.s.Now != "":
 			r.write(r.s.Now)
 		case r.d.Name() == "sqlite" && r.s.TimeLayout != "":
@@ -587,9 +589,12 @@ func (r *renderer) node(e qb.Expr) {
 			r.write("CURRENT_TIMESTAMP")
 		}
 	case qb.CurrentDate:
-		if r.s.CurrentDate != "" {
+		switch {
+		case e.WithoutZone && r.s.NowWithoutZone != "":
+			r.write("CAST(" + r.s.NowWithoutZone + " AS date)")
+		case r.s.CurrentDate != "":
 			r.write(r.s.CurrentDate)
-		} else {
+		default:
 			r.write("CURRENT_DATE")
 		}
 	case qb.Default:

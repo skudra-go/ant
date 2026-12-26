@@ -249,21 +249,8 @@ func bind(d Dialect, query string, args []any) (string, []any, error) {
 // or an sql.Null that holds one, or a type built on either, such as
 // ant.DeletedAt, in a slice, which is an array on PostgreSQL, or in a qb.Secret,
 // which stays one. Anything else, and NULL, comes back as it was. to puts one time
-// in UTC: time.Time.UTC, or sameClock for a day.
+// in UTC: time.Time.UTC, or valuer.DayOf for a day.
 func utc(v any, to func(time.Time) time.Time) any { return utcAt(v, to, 0) }
-
-// sameClock returns t's date and clock in UTC, which is another instant if t is
-// in another zone, but the same day.
-func sameClock(t time.Time) time.Time {
-	if t.Location() == time.UTC {
-		return t
-	}
-
-	year, month, day := t.Date()
-	hour, minute, second := t.Clock()
-
-	return time.Date(year, month, day, hour, minute, second, t.Nanosecond(), time.UTC)
-}
 
 // unmarked returns v without the mark of a value for a date column, which may
 // be inside a secret, and whether it had one.

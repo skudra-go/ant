@@ -559,35 +559,43 @@ func eachField[V comparable](v V, fields []*V) []Cond {
 // and in Future and Today.
 // For UnixTime or UnixMilli columns, use Lt with a cutoff of the field's type.
 func Past[V any](field *V) Cond {
-	return dateColumn(field, "Past", "ant.Lt").LtExpr(Expr[V]{node: qb.Now{}})
+	column, zoneless := dateColumn(field, "Past", "ant.Lt")
+
+	return column.LtExpr(Expr[V]{node: qb.Now{WithoutZone: zoneless}})
 }
 
 // Future matches rows where a time column is after the current time.
 // SQLite uses the host clock when the query is rendered.
 // For UnixTime or UnixMilli columns, use Gt with a cutoff of the field's type.
 func Future[V any](field *V) Cond {
-	return dateColumn(field, "Future", "ant.Gt").GtExpr(Expr[V]{node: qb.Now{}})
+	column, zoneless := dateColumn(field, "Future", "ant.Gt")
+
+	return column.GtExpr(Expr[V]{node: qb.Now{WithoutZone: zoneless}})
 }
 
 // Today matches rows where a time column falls on the current date: in UTC on
-// MySQL and MariaDB, and in the session's time zone on PostgreSQL.
-// On MySQL and MariaDB the column must hold UTC, as the times ant writes do. A
+// MySQL and MariaDB and for a PostgreSQL column declared timestamp, which keeps no
+// zone, and in the session's time zone for any other on PostgreSQL.
+// A column without a zone must hold UTC, as the times ant writes do. A
 // time the server makes, such as DEFAULT CURRENT_TIMESTAMP, is UTC only when the
-// session's time_zone is, which the driver's loc does not set.
+// session's time zone is, which the loc of MySQL's driver does not set.
 // It returns ErrUnsupported on SQLite and SQL Server, and for UnixTime or
 // UnixMilli columns on any database.
 func Today[V any](field *V) Cond {
+	column, zoneless := dateColumn(field, "Today", "ant.Gte and ant.Lt")
 	c := SQLCond(
 		"CAST(? AS date) = ?",
-		dateColumn(field, "Today", "ant.Gte and ant.Lt"),
-		Expr[time.Time]{node: qb.CurrentDate{}},
+		column,
+		Expr[time.Time]{node: qb.CurrentDate{WithoutZone: zoneless}},
 	)
 	c.node = needing(c.node, dialect.DateCast)
 
 	return c
 }
 
-func dateColumn[V any](field *V, helper, comparison string) Expr[V] {
+// dateColumn returns the column of field for one of the predicates on the current
+// time, and whether it is declared a timestamp without a zone.
+func dateColumn[V any](field *V, helper, comparison string) (Expr[V], bool) {
 	column := Col(field)
 	if column.err == nil && unixColumnType(reflect.TypeFor[V]()) {
 		column.err = fmt.Errorf(
@@ -599,7 +607,9 @@ func dateColumn[V any](field *V, helper, comparison string) Expr[V] {
 		)
 	}
 
-	return column
+	f, _, err := fieldOf(field)
+
+	return column, err == nil && f.WithoutZone()
 }
 
 func unixColumnType(t reflect.Type) bool {

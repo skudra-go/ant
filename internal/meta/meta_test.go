@@ -753,7 +753,7 @@ func TestKeyReadersMatchReflection(t *testing.T) {
 
 	for _, f := range m.Fields {
 		got, ok := f.Key(unsafe.Pointer(v))
-		want, wantOK := keyOf(f.Value(unsafe.Pointer(v)))
+		want, wantOK := keyOf(f.Value(unsafe.Pointer(v)), false)
 
 		if ok != wantOK || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: key = %#v, %v, want %#v, %v", f.Short, got, ok, want, wantOK)

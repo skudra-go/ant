@@ -305,7 +305,7 @@ func collectKeys(rows exec.Rows, fields ...*meta.Field) (out [][]any, err error)
 		keys := make([]any, len(fields))
 
 		for i, v := range values {
-			keys[i], _ = meta.KeyValue(v.Elem().Interface())
+			keys[i], _ = fields[i].KeyValue(v.Elem().Interface())
 		}
 
 		out = append(out, keys)

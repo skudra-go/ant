@@ -73,12 +73,13 @@ func (Secret) LogValue() slog.Value { return slog.StringValue("[redacted]") }
 type Star struct{}
 
 // Now is the database's current time, to compare a stored time with: CURRENT_TIMESTAMP,
-// or what Syntax.Now gives.
-type Now struct{}
+// or what Syntax.Now gives. WithoutZone says the stored time is in a column that keeps
+// no zone, so the current time is what Syntax.NowWithoutZone gives, if it is set.
+type Now struct{ WithoutZone bool }
 
 // CurrentDate is the database's current date, to compare the date of a stored time
-// with: CURRENT_DATE, or what Syntax.CurrentDate gives.
-type CurrentDate struct{}
+// with: CURRENT_DATE, or what Syntax.CurrentDate gives. WithoutZone is as in Now.
+type CurrentDate struct{ WithoutZone bool }
 
 // Default is the DEFAULT keyword in an INSERT.
 type Default struct{}

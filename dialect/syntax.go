@@ -174,17 +174,19 @@ type Syntax struct {
 	RunsWhileStreaming bool
 
 	// UTCTimes binds times in UTC, for a database whose columns drop the zone, so
-	// that every stored time is on one clock.
+	// that every stored time is on one clock. A time for a column that a model
+	// declares date is bound as the day it shows in its own zone, at midnight: in
+	// UTC, a midnight east of Greenwich is the day before.
 	UTCTimes bool
-	// KeepsDay, with UTCTimes, binds a time for a column that a model declares
-	// date as the day the time shows in its own zone. In UTC, a midnight east
-	// of Greenwich is the day before.
-	KeepsDay bool
 	// Now, if set, is the current time as SQL, in the layout times are stored
 	// in, for a database whose CURRENT_TIMESTAMP compares wrongly with them.
 	// Without an override, SQLite binds the host clock in
 	// TimeLayout; other dialects use CURRENT_TIMESTAMP.
 	Now string
+	// NowWithoutZone, if set, is the current time in UTC as SQL, for a column
+	// that keeps no zone, on a database that also has a type that does. Compared
+	// with such a column, CURRENT_TIMESTAMP is the clock of the session's zone.
+	NowWithoutZone string
 	// CurrentDate, if set, is the current date as SQL, on the clock times are
 	// stored in, for a database whose CURRENT_DATE is on another one.
 	CurrentDate string
