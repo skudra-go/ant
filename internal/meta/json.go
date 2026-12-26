@@ -228,6 +228,18 @@ func (f *Field) Bound(v any) any {
 	return v
 }
 
+// IsDate reports whether f is declared a date, or an array of them: a day with
+// no clock and no zone.
+func (f *Field) IsDate() bool {
+	if f.Storage.Type == "" {
+		return false
+	}
+
+	declared := strings.TrimSpace(f.Storage.Type)
+
+	return strings.EqualFold(declared, "date") || strings.EqualFold(declared, "date[]")
+}
+
 var (
 	jsonMarshaler = reflect.TypeFor[json.Marshaler]()
 	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()

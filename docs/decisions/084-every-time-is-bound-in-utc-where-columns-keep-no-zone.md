@@ -6,7 +6,7 @@ status: active
 tags: [utc, time, sql-null, nulltime, DeletedAt, raw-query, sqlserver, sqlite]
 issues: [218]
 related: [76]
-changed_by: []
+changed_by: [303]
 code: [dialect/bind.go, internal/meta/utc.go, internal/meta/meta.go, internal/scan/scan.go, dialect/render.go]
 tests: [dialect/utc_test.go, tests/conformance, tests/features/lifecycle/utc_test.go, internal/meta/meta_test.go]
 ---
@@ -16,6 +16,8 @@ tests: [dialect/utc_test.go, tests/conformance, tests/features/lifecycle/utc_tes
 **In short:** ant binds every time shape and raw argument in UTC on zone-less databases and returns scanned times in UTC, without double-asking other Valuers.
 
 ## Decision
+
+> **Amended.** PostgreSQL binds times in UTC too, for its `timestamp` columns (decision 303).
 
 SQL Server's `DATETIME2` and SQLite's text keep a time's wall clock and drop its zone, so ant binds times in UTC there, as decision 76 says. Only a plain `time.Time` was converted, though. A `*time.Time`, `sql.Null[time.Time]`, `sql.NullTime`, `ant.DeletedAt`, a sensitive field's wrapped value, and every argument of a raw query went in with the application's zone, so a nullable time stored three hours off in a zone three hours from UTC, and a condition on it found nothing.
 

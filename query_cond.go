@@ -149,6 +149,8 @@ func compare[V any](field *V, op qb.Op, v any) Cond {
 		return Cond{err: err}
 	}
 
+	v = asDay(f, v)
+
 	if f.Sensitive {
 		v = qb.Secret{V: v}
 	}
@@ -210,7 +212,7 @@ func membership[V any](field *V, values []V, negate bool) Cond {
 			continue
 		}
 
-		var value any = v
+		value := asDay(f, v)
 
 		if f.Sensitive {
 			value = qb.Secret{V: value}
@@ -339,7 +341,7 @@ func equality[V any](field *V, v V, ne bool) Cond {
 		return Cond{err: err}
 	}
 
-	var value any = v
+	value := asDay(f, v)
 
 	if f.Sensitive {
 		value = qb.Secret{V: value}
@@ -410,7 +412,11 @@ func Between[V any](field *V, low, high V) Cond {
 	}
 
 	return onField(f, model, func(c qb.Expr) qb.Cond {
-		return qb.Between{Left: c, Low: qb.Param{Value: low}, High: qb.Param{Value: high}}
+		return qb.Between{
+			Left: c,
+			Low:  qb.Param{Value: asDay(f, low)},
+			High: qb.Param{Value: asDay(f, high)},
+		}
 	})
 }
 

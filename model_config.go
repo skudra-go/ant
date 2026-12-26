@@ -87,7 +87,11 @@ func (m *Mixin) Eq(column string, value any) Cond {
 	}
 
 	return Cond{
-		node: qb.Compare{Left: m.model.Col(f), Op: qb.OpEq, Right: qb.Param{Value: value}},
+		node: qb.Compare{
+			Left:  m.model.Col(f),
+			Op:    qb.OpEq,
+			Right: qb.Param{Value: asDay(f, value)},
+		},
 		refs: []*meta.Model{m.model},
 	}
 }

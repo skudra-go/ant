@@ -12,14 +12,18 @@ var Dialect dialect.Dialect = impl{}
 
 type impl struct{}
 
-// syntax is the standard one except for two things: a division of integers,
-// where the sum of a bigint is a numeric that / divides exactly, and E'...'
-// strings, where a backslash escapes the next character.
+// syntax is the standard one except for three things: a division of integers,
+// where the sum of a bigint is a numeric that / divides exactly, E'...'
+// strings, where a backslash escapes the next character, and times. pgx gives a
+// timestamp column the clock of a time and drops its zone, so times are bound in
+// UTC, as they are read back, except in a date column, which keeps the day.
 var syntax = dialect.Syntax{
 	IntegerDiv:              "div",
 	UpdateFrom:              true,
 	EStringBackslashEscapes: true,
 	NestedComments:          true,
+	UTCTimes:                true,
+	KeepsDay:                true,
 }
 
 func (impl) Syntax() *dialect.Syntax { return &syntax }

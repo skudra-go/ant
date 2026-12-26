@@ -22,6 +22,16 @@ type Expr[V any] struct {
 	// nullable says the expression reads a column that can hold NULL, so Ne
 	// matches NULL, as ant.Ne does.
 	nullable bool
+	// day says the expression gives a value of a column declared date, so a
+	// time it is compared with is the day it shows.
+	day bool
+}
+
+// ofDay returns e with day set to whether it gives a value of a date column.
+func (e Expr[V]) ofDay(day bool) Expr[V] {
+	e.day = day
+
+	return e
 }
 
 // Col returns the expression for a column, or for a value inside an ant.JSON
@@ -32,7 +42,12 @@ func Col[V any](field *V) Expr[V] {
 		return Expr[V]{err: err}
 	}
 
-	return Expr[V]{node: model.ColumnOf(f), refs: model.Self(), nullable: canBeNull(f)}
+	return Expr[V]{
+		node:     model.ColumnOf(f),
+		refs:     model.Self(),
+		nullable: canBeNull(f),
+		day:      f.IsDate(),
+	}
 }
 
 // SQL returns an expression from raw SQL. Each ? takes the next argument, and
@@ -98,7 +113,13 @@ func (e Expr[V]) parts() (qb.Expr, []*meta.Model, error) { return e.node, e.refs
 func (e Expr[V]) canBeNull() bool { return e.nullable }
 
 func (e Expr[V]) compare(op qb.Op, v V) Cond {
-	node := qb.CompareValue(e.node, op, hidden(v, readsSensitive(e.node, e.refs)).Value)
+	var value any = v
+
+	if e.day {
+		value = markDay(v)
+	}
+
+	node := qb.CompareValue(e.node, op, hidden(value, readsSensitive(e.node, e.refs)).Value)
 	node.Decimal = isDecimal(reflect.TypeFor[V]())
 
 	return Cond{node: node, refs: e.refs, err: e.err}
@@ -241,6 +262,7 @@ func (e Expr[V]) Over(w Window) Expr[V] {
 		refs:     append(e.refs, w.refs...),
 		err:      e.err,
 		nullable: e.nullable,
+		day:      e.day,
 	}
 }
 
@@ -267,6 +289,7 @@ func (e Expr[V]) Filter(conds ...Cond) Expr[V] {
 		refs:     refs,
 		err:      e.err,
 		nullable: e.nullable,
+		day:      e.day,
 	}
 }
 
@@ -402,7 +425,7 @@ func aggregateRelated[O, R, V any](
 		}
 
 		return wrap(qb.Func{Name: name, Args: []qb.Expr{value}})
-	})
+	}).ofDay(f.IsDate())
 }
 
 func unchanged(e qb.Expr) qb.Expr { return e }
@@ -491,10 +514,18 @@ func Avg[V any](field *V) Expr[float64] { return function[float64]("AVG", false,
 
 // Min returns a column's smallest value. The column is of any type the
 // database orders, as with OrderBy, and Max is the same.
-func Min[V any](field *V) Expr[V] { return function[V]("MIN", false, Col(field)) }
+func Min[V any](field *V) Expr[V] {
+	column := Col(field)
+
+	return function[V]("MIN", false, column).ofDay(column.day)
+}
 
 // Max returns a column's largest value.
-func Max[V any](field *V) Expr[V] { return function[V]("MAX", false, Col(field)) }
+func Max[V any](field *V) Expr[V] {
+	column := Col(field)
+
+	return function[V]("MAX", false, column).ofDay(column.day)
+}
 
 // Nullable reads e as an sql.Null[V], for an expression that can be NULL where
 // V can't hold it: Max over no rows, or a column of a left join's side. A
@@ -506,6 +537,7 @@ func Nullable[V any](e Expr[V]) Expr[sql.Null[V]] {
 		refs:     e.refs,
 		err:      e.err,
 		nullable: true,
+		day:      e.day,
 	}
 }
 
@@ -531,7 +563,15 @@ func Coalesce[V any](
 	field *V,
 	fallback V,
 ) Expr[V] {
-	return Func[V]("COALESCE", Col(field), fallback)
+	column := Col(field)
+
+	if column.day {
+		day := Expr[V]{node: qb.Param{Value: markDay(fallback)}}
+
+		return Func[V]("COALESCE", column, day).ofDay(true)
+	}
+
+	return Func[V]("COALESCE", column, fallback)
 }
 
 // Lower lowercases a text column. The field is text of any Go type, such as a
@@ -580,14 +620,18 @@ func DenseRank() Expr[int64] { return Expr[int64]{node: qb.Func{Name: "DENSE_RAN
 func Lag[V any](
 	field *V,
 ) Expr[sql.Null[V]] {
-	return function[sql.Null[V]]("LAG", false, Col(field))
+	column := Col(field)
+
+	return function[sql.Null[V]]("LAG", false, column).ofDay(column.day)
 }
 
 // Lead returns field from the next row of a window.
 func Lead[V any](
 	field *V,
 ) Expr[sql.Null[V]] {
-	return function[sql.Null[V]]("LEAD", false, Col(field))
+	column := Col(field)
+
+	return function[sql.Null[V]]("LEAD", false, column).ofDay(column.day)
 }
 
 // Window is an OVER clause, from PartitionBy or OrderedBy.

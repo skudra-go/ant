@@ -1010,10 +1010,7 @@ func (u *unit) scope(n *node, r *meta.Relation) {
 			continue
 		}
 
-		value := param.Value
-		if secret, ok := value.(qb.Secret); ok {
-			value = secret.V
-		}
+		value := given(param.Value)
 
 		current := f.Value(n.entity)
 		equal := reflect.DeepEqual(current.Interface(), value)
@@ -2513,9 +2510,9 @@ func (n *node) keyMatch() (rowMatch, error) {
 
 	for i, f := range keys {
 		if loaded {
-			m.values[i] = n.entry.OriginalValue(f).Interface()
+			m.values[i] = asDay(f, n.entry.OriginalValue(f).Interface())
 		} else {
-			m.values[i] = f.Value(n.entity).Interface()
+			m.values[i] = asDay(f, f.Value(n.entity).Interface())
 		}
 	}
 
@@ -3066,7 +3063,7 @@ func (u *unit) check(n *node, m *rowMatch) {
 			value = nil
 		}
 
-		m.values = append(m.values, value)
+		m.values = append(m.values, asDay(f, value))
 	}
 }
 
