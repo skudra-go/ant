@@ -185,7 +185,7 @@ func (s *state) queryOn(
 
 	s.wrote()
 
-	return to.QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+	return to.QueryContext(s.withTable(s.ownRead(ctx), tableOf(stmt)), text, args...)
 }
 
 // querySQL runs a SELECT with no row locks, already rendered.

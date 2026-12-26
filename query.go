@@ -649,7 +649,7 @@ func (q *Query[T]) fetchWith(
 
 	if _, hooked := any(new(T)).(AfterLoader); hooked {
 		// In a transaction, what the hook runs with its ctx runs there (#144).
-		ctx := q.state.bound(ctx)
+		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
 			if err := any(item).(AfterLoader).AfterLoad(ctx); err != nil {
@@ -687,7 +687,7 @@ func (q *Query[T]) fetchWith(
 	}
 
 	if _, hooked := any(new(T)).(AfterIncluder); hooked && ctx.Value(skipHooks{}) == nil {
-		ctx := q.state.bound(ctx)
+		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
 			if err := any(item).(AfterIncluder).AfterInclude(ctx); err != nil {

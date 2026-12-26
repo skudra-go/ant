@@ -2299,7 +2299,7 @@ func (u *unit) createThenRead(
 		return err
 	}
 
-	rows, err := to.QueryContext(u.s.withTable(ctx, n.model.Table), text, args...)
+	rows, err := to.QueryContext(u.s.withTable(u.s.ownRead(ctx), n.model.Table), text, args...)
 	if err != nil {
 		return err
 	}

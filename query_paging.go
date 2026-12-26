@@ -111,6 +111,8 @@ func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) erro
 		return fmt.Errorf("%w: chunk size %d", ErrPaging, size)
 	}
 
+	reading := ctx
+
 	for offset := 0; ; offset += size {
 		page, ok := q.within(offset, size)
 		if !ok {
@@ -119,7 +121,7 @@ func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) erro
 
 		mark := q.state.tracker.Mark()
 
-		items, err := page.All(ctx)
+		items, err := page.All(reading)
 		if err != nil {
 			return err
 		}
@@ -135,6 +137,8 @@ func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) erro
 		if len(items) < size {
 			return nil
 		}
+
+		reading = q.state.ownRead(ctx)
 	}
 }
 
@@ -174,6 +178,8 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 
 	var after []any
 
+	reading := ctx
+
 	for {
 		page := base.next()
 
@@ -195,7 +201,7 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 
 		mark := q.state.tracker.Mark()
 
-		items, err := page.Limit(take).All(ctx)
+		items, err := page.Limit(take).All(reading)
 		if err != nil {
 			return err
 		}
@@ -225,6 +231,8 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 		if len(items) < size {
 			return nil
 		}
+
+		reading = q.state.ownRead(ctx)
 	}
 }
 
