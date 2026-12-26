@@ -42,7 +42,7 @@ CREATE TABLE [shops] (
     [closed] datetime2 NULL,
     [timeout] bigint NOT NULL,
     [token] char(36) NOT NULL,
-    [status] nvarchar(255) NOT NULL DEFAULT ('new'),
+    [status] nvarchar(255) NOT NULL DEFAULT (N'new'),
     [visits] bigint NOT NULL DEFAULT (0),
     [version] bigint NOT NULL,
     [deleted_at] datetime2 NULL,
