@@ -1,5 +1,5 @@
 ---
-id: 309
+id: 311
 title: "Derived queries read computed columns, and Recursive its keys"
 area: queries
 status: active
@@ -11,7 +11,7 @@ code: [query.go]
 tests: [tests/conformance/querying/set_operations_test.go, tests/conformance/querying/cte_test.go]
 ---
 
-# 309. Derived queries read computed columns, and Recursive its keys
+# 311. Derived queries read computed columns, and Recursive its keys
 
 **In short:** `From`, `FromCTE`, set operations and `Recursive` read the fields their source filled `With`, by name. `Recursive` and `RecursiveOne` also read the model's key and the columns they follow the relation by, whatever `Column` and `Omit` say.
 
