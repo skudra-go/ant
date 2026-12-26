@@ -109,7 +109,7 @@ func (parts) Lock(
 	conn *sql.Conn,
 	name string,
 ) (func(context.Context) error, error) {
-	_, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+d.Quote(lockTable)+
+	_, err := execWaiting(ctx, conn, "CREATE TABLE IF NOT EXISTS "+d.Quote(lockTable)+
 		" (name text NOT NULL PRIMARY KEY, owner text NOT NULL, expires_at integer NOT NULL)")
 	if err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ func (parts) Lock(
 	) + ".expires_at < unixepoch()"
 
 	for {
-		result, err := conn.ExecContext(ctx, take, name, owner, seconds)
+		result, err := execWaiting(ctx, conn, take, name, owner, seconds)
 		if err != nil {
 			return nil, err
 		}
@@ -192,6 +192,29 @@ func (parts) Lock(
 
 		return err
 	}, nil
+}
+
+// execWaiting runs a statement, and runs it again while SQLite reports that the
+// database is busy, until ctx ends. A migration that holds the write lock for
+// longer than busy_timeout fails every write of the others, the lease's too (#736).
+func execWaiting(
+	ctx context.Context,
+	conn *sql.Conn,
+	query string,
+	args ...any,
+) (sql.Result, error) {
+	for {
+		result, err := conn.ExecContext(ctx, query, args...)
+		if err == nil || state(err) != "40001" { // busy
+			return result, err
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(lockPoll):
+		}
+	}
 }
 
 // DeferForeignKeys turns foreign keys off on conn, which SQLite allows only

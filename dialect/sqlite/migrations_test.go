@@ -753,3 +753,77 @@ func TestLockLease(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, live.Table(schema.Ref{Name: lockTable}))
 }
+
+// A migration holds SQLite's write lock while its transaction is open, which can
+// be longer than busy_timeout. Another migrator waits for it all the same, until
+// its context ends (#736).
+func TestLockWaitsForAWriter(t *testing.T) {
+	d := migrations(t)
+	ctx := t.Context()
+
+	// Without a busy_timeout, SQLite says at once that the database is locked.
+	db, err := sql.Open(
+		"sqlite",
+		"file:"+filepath.Join(t.TempDir(), "ant.db")+
+			"?_pragma=foreign_keys(1)&_pragma=busy_timeout(0)&_txlock=immediate",
+	)
+	require.NoError(t, err)
+
+	defer db.Close()
+
+	first, err := db.Conn(ctx)
+	require.NoError(t, err)
+
+	defer first.Close()
+
+	// Its release can meet a try of the second one.
+	_, err = first.ExecContext(ctx, "PRAGMA busy_timeout = 5000")
+	require.NoError(t, err)
+
+	second, err := db.Conn(ctx)
+	require.NoError(t, err)
+
+	defer second.Close()
+
+	releaseFirst, err := d.Runner.Lock(ctx, d, first, "x")
+	require.NoError(t, err)
+
+	tx, err := first.BeginTx(ctx, nil)
+	require.NoError(t, err)
+
+	defer tx.Rollback()
+
+	_, err = tx.ExecContext(ctx, "CREATE TABLE made (id integer)")
+	require.NoError(t, err)
+
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+
+	_, err = d.Runner.Lock(short, d, second, "x")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	type result struct {
+		release func(context.Context) error
+		err     error
+	}
+
+	taken := make(chan result, 1)
+
+	go func() {
+		release, err := d.Runner.Lock(ctx, d, second, "x")
+		taken <- result{release, err}
+	}()
+
+	select {
+	case r := <-taken:
+		t.Fatalf("the lock was not waited for: %v", r.err)
+	case <-time.After(2 * lockPoll):
+	}
+
+	require.NoError(t, tx.Commit())
+	require.NoError(t, releaseFirst(ctx))
+
+	r := <-taken
+	require.NoError(t, r.err)
+	require.NoError(t, r.release(ctx))
+}
