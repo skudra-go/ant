@@ -470,3 +470,179 @@ func TestAHistoryIsNotJudgedWithoutAListOfTables(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, foreign)
 }
+
+// squash cannot turn Go migrations into SQL, so both squash and squash --keep
+// name every Go migration that new databases will no longer run, and cover a
+// trailing Go migration in ant:replaces so a fresh database does not run it
+// ahead of the baseline (#728).
+func TestSquashWarnsAboutGoMigrations(t *testing.T) {
+	d, err := schema.Of(postgres.Dialect)
+	require.NoError(t, err)
+
+	noop := func(context.Context, any, *sql.Tx) error { return nil }
+
+	model := func() (*schema.Schema, error) {
+		return &schema.Schema{
+			Dialect: d.Name,
+			Tables: []*schema.Table{{
+				Name:    "roles",
+				Columns: []*schema.Column{{Name: "id", Type: "bigint"}},
+			}},
+		}, nil
+	}
+
+	setup := func(
+		t *testing.T,
+		sqlFiles []Migration,
+		registered []Migration,
+	) (*tool, Store, *bytes.Buffer) {
+		t.Helper()
+
+		store := Dir(t.TempDir())
+
+		for _, f := range sqlFiles {
+			require.NoError(t, store.Save(t.Context(), f))
+		}
+
+		snap, err := model()
+		require.NoError(t, err)
+
+		snap.Latest = sqlFiles[len(sqlFiles)-1].ID()
+
+		data, err := snap.Encode()
+		require.NoError(t, err)
+		require.NoError(t, store.SaveSnapshot(t.Context(), data))
+
+		var out bytes.Buffer
+
+		cfg := Config{Source: store, Out: &out}.resolve(d.Name)
+
+		return &tool{
+			d:          d,
+			config:     cfg,
+			source:     store,
+			registered: registered,
+			models:     model,
+		}, store, &out
+	}
+
+	t.Run("keep with Go migration between SQL files", func(t *testing.T) {
+		tl, store, out := setup(
+			t,
+			[]Migration{
+				{
+					Kind:    Versioned,
+					Version: "0001",
+					Name:    "init",
+					File:    "0001_init.up.sql",
+					SQL:     "CREATE TABLE roles (id bigint);\n",
+				},
+				{
+					Kind:    Versioned,
+					Version: "0003",
+					Name:    "more",
+					File:    "0003_more.up.sql",
+					SQL:     "CREATE INDEX roles_id_idx ON roles (id);\n",
+				},
+			},
+			[]Migration{{
+				Kind:          Versioned,
+				Version:       "0002",
+				Name:          "seed_roles",
+				noTransaction: true,
+				run:           noop,
+			}},
+		)
+
+		require.NoError(t, tl.squash(t.Context(), "base", true))
+		require.Contains(t, out.String(), "replacing 2 migrations through 0003")
+		require.Contains(t, out.String(), "Warning: Go migrations cannot be squashed into SQL")
+		require.Contains(t, out.String(), "0002_seed_roles")
+
+		list, err := store.List(t.Context())
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, "0004_base.up.sql", list[0].File)
+		require.Contains(t, list[0].SQL, "-- ant:replaces 0003")
+		require.Contains(t, list[0].SQL, "-- Skipped Go migration 0002_seed_roles")
+		require.NotContains(t, list[0].SQL, schema.NoTransaction)
+	})
+
+	t.Run("without keep names dropped Go migrations", func(t *testing.T) {
+		tl, _, out := setup(
+			t,
+			[]Migration{
+				{
+					Kind:    Versioned,
+					Version: "0001",
+					Name:    "init",
+					File:    "0001_init.up.sql",
+					SQL:     "CREATE TABLE roles (id bigint);\n",
+				},
+				{
+					Kind:    Versioned,
+					Version: "0003",
+					Name:    "more",
+					File:    "0003_more.up.sql",
+					SQL:     "SELECT 1;\n",
+				},
+			},
+			[]Migration{{
+				Kind:    Versioned,
+				Version: "0002",
+				Name:    "seed_roles",
+				run:     noop,
+			}},
+		)
+
+		require.NoError(t, tl.squash(t.Context(), "base", false))
+		require.Contains(t, out.String(), "Warning: a squash keeps what the models describe")
+		require.Contains(t, out.String(), "0002_seed_roles")
+	})
+
+	t.Run("trailing Go migration after last SQL file", func(t *testing.T) {
+		tl, store, out := setup(
+			t,
+			[]Migration{{
+				Kind:    Versioned,
+				Version: "0001",
+				Name:    "init",
+				File:    "0001_init.up.sql",
+				SQL:     "CREATE TABLE roles (id bigint);\n",
+			}},
+			[]Migration{{
+				Kind:    Versioned,
+				Version: "0002",
+				Name:    "seed_roles",
+				run:     noop,
+			}},
+		)
+
+		require.NoError(t, tl.squash(t.Context(), "base", true))
+		require.Contains(t, out.String(), "replacing 1 migrations through 0002")
+		require.Contains(t, out.String(), "0002_seed_roles")
+
+		list, err := store.List(t.Context())
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Equal(t, "0003_base.up.sql", list[0].File)
+		require.Contains(t, list[0].SQL, "-- ant:replaces 0002")
+	})
+
+	t.Run("no Go migrations emits no Go warning", func(t *testing.T) {
+		tl, _, out := setup(
+			t,
+			[]Migration{{
+				Kind:    Versioned,
+				Version: "0001",
+				Name:    "init",
+				File:    "0001_init.up.sql",
+				SQL:     "CREATE TABLE roles (id bigint);\n",
+			}},
+			nil,
+		)
+
+		require.NoError(t, tl.squash(t.Context(), "base", true))
+		require.NotContains(t, out.String(), "Go migrations")
+	})
+}
