@@ -1673,13 +1673,16 @@ func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", fa
 // Recursive extends q with rows reached by repeatedly following a one-to-many
 // relation of the same model, such as a folder and everything under it. The
 // relation's Where conditions hold for every row it reaches, not for the rows q
-// starts from. It returns ErrNotImplemented for a many-to-many or HasManyThrough
-// relation.
+// starts from. The key and the columns the relation is followed by are read even
+// if Column or Omit left them out. It returns ErrNotImplemented for a
+// many-to-many or HasManyThrough relation, and for a field that a From source
+// computed, which the rows it reaches do not have: call With after From, or Omit
+// the field.
 func (q *Query[T]) Recursive(rel *[]T) *Query[T] { return recursive(q, rel) }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
 // relation of the same model, such as a folder and all its ancestors. The
-// relation's conditions apply as in Recursive.
+// relation's conditions apply, and columns are read, as in Recursive.
 func (q *Query[T]) RecursiveOne(rel **T) *Query[T] { return recursive(q, rel) }
 
 // recursiveName is the WITH name of a recursive query.
@@ -1717,6 +1720,26 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		out.fail(err)
 
 		return out
+	}
+
+	for _, c := range q.computed {
+		if c.inherited {
+			out.fail(fmt.Errorf(
+				"%w: Recursive and RecursiveOne reach rows of the table, which have no %s: "+
+					"the source of From computed it. Call With after From, or Omit the field",
+				ErrNotImplemented,
+				c.Alias,
+			))
+
+			return out
+		}
+	}
+
+	q = q.next()
+	q.need(recursiveReads(r, link)...)
+
+	if q.from == nil || q.fromKey {
+		q.need(model.Keys...)
 	}
 
 	step := &qb.Select{
@@ -1766,6 +1789,19 @@ func recursable(r *meta.Relation) error {
 		r.Name,
 		why,
 	)
+}
+
+// recursiveReads returns the fields each step of a recursive query reads from the
+// rows before it: the relation's own side of the key, and the type of a morph
+// relation, which recursiveScope takes from them.
+func recursiveReads(r *meta.Relation, link meta.Link) []*meta.Field {
+	reads := []*meta.Field{link.Local}
+
+	if link.BelongsTo && r.MorphField != nil && r.Owner.Has(r.MorphField) {
+		reads = append(reads, r.MorphField)
+	}
+
+	return reads
 }
 
 // recursiveScope returns the relation's scope for each step of a recursive
