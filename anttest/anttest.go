@@ -117,7 +117,8 @@ func NoDiagnostics() Option {
 //
 // Files load in the order given, so parents go first. Rows are written as they are,
 // with no hooks, defaults from Go, or timestamps. A nested object or array is
-// stored as JSON text, and an empty object, {}, is a row of the table's defaults.
+// stored as JSON text, except that PostgreSQL reads an array as the column's type,
+// such as text[]. An empty object, {}, is a row of the table's defaults.
 // Names are quoted for the context's database, and a value must be in a form that
 // database reads: MySQL and MariaDB take a time as "2026-01-01 00:00:00", which
 // the others read too, and not with T and Z.
@@ -167,6 +168,11 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 		return err
 	}
 
+	types, err := arrayTypes(ctx, h, d, table, rows)
+	if err != nil {
+		return err
+	}
+
 	written := 0
 
 	for i, row := range rows {
@@ -180,7 +186,7 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 			written = i
 		}
 
-		statement, args, err := insertRow(d, table, row)
+		statement, args, err := insertRow(d, table, row, types)
 		if err != nil {
 			return fmt.Errorf("row %d: %w", i, err)
 		}
@@ -249,6 +255,52 @@ func identityColumn(
 	}
 
 	return names[0], nil
+}
+
+// arrayTypes returns the type of each column of table, by name, for the arrays that
+// rows give on PostgreSQL. It is empty if they give none, and on other databases,
+// where an array is JSON text.
+func arrayTypes(
+	ctx context.Context,
+	h ant.Handle,
+	d dialect.Dialect,
+	table string,
+	rows []map[string]any,
+) (map[string]string, error) {
+	types := map[string]string{}
+
+	if d.Name() != "postgres" || !slices.ContainsFunc(rows, givesArray) {
+		return types, nil
+	}
+
+	type column struct{ Name, Type string }
+
+	columns, err := ant.Raw[column](
+		h,
+		`SELECT attname AS name, format_type(atttypid, atttypmod) AS type FROM pg_attribute
+		WHERE attrelid = to_regclass(?) AND attnum > 0 AND NOT attisdropped`,
+		quoteTable(d, table),
+	).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, c := range columns {
+		types[c.Name] = c.Type
+	}
+
+	return types, nil
+}
+
+// givesArray reports whether row gives a column an array.
+func givesArray(row map[string]any) bool {
+	for _, value := range row {
+		if _, ok := value.([]any); ok {
+			return true
+		}
+	}
+
+	return false
 }
 
 // gives reports whether row sets column, matched as SQL Server matches names:
@@ -354,8 +406,15 @@ func advanceSequences(
 }
 
 // insertRow writes one row's INSERT, with names quoted as d quotes them: a
-// double quote is a string to MySQL and MariaDB, which quote with backticks.
-func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []any, error) {
+// double quote is a string to MySQL and MariaDB, which quote with backticks. A null
+// is written as NULL, since SQL Server takes a bound nil for text, which a column
+// of bytes refuses. An array is read as the type that types gives its column, if any.
+func insertRow(
+	d dialect.Dialect,
+	table string,
+	row map[string]any,
+	types map[string]string,
+) (string, []any, error) {
 	if len(row) == 0 {
 		if dialect.SyntaxOf(d).EmptyValues {
 			return "INSERT INTO " + quoteTable(d, table) + " () VALUES ()", nil, nil
@@ -371,20 +430,33 @@ func insertRow(d dialect.Dialect, table string, row map[string]any) (string, []a
 	}
 
 	slices.Sort(columns)
-	args := make([]any, len(columns))
+	args := make([]any, 0, len(columns))
 
 	marks := make([]string, len(columns))
 
 	for i, column := range columns {
+		columns[i] = d.Quote(column)
+
+		given := row[column]
+		if given == nil {
+			marks[i] = "NULL"
+
+			continue
+		}
+
 		marks[i] = "?"
 
-		value, err := plain(row[column])
+		if _, ok := given.([]any); ok && types[column] != "" {
+			marks[i] = "(SELECT r.v FROM json_to_record(?::json) AS r(v " + types[column] + "))"
+			given = map[string]any{"v": given}
+		}
+
+		value, err := plain(given)
 		if err != nil {
 			return "", nil, err
 		}
 
-		args[i] = value
-		columns[i] = d.Quote(column)
+		args = append(args, value)
 	}
 
 	return fmt.Sprintf(
