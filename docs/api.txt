@@ -606,6 +606,7 @@ ant: func WithNaming(naming Naming) Option
 ant: func WithNow(now func() time.Time) Option
 ant: func WithReplicas(pools ...*sql.DB) Option
 ant: func WithRetry(policy Retry) Option
+ant: func WithRollbackOnCancel() Option
 ant: func WithStickyWrites(d time.Duration) Option
 ant: func WithStrict() Option
 ant: func WithTracking(on bool) Option

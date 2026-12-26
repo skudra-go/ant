@@ -1229,8 +1229,8 @@ func (q *Query[T]) update(ctx context.Context, a []Assignment) (*qb.Update, *Que
 // model's Validate method needs an entity and does not run.
 //
 // On MySQL and MariaDB the rows can still change after ctx ended and Update
-// returned its error, because the server finishes the statement. In a Tx they do
-// not (#686).
+// returned its error, because the server finishes the statement. In a Tx, or with
+// WithRollbackOnCancel, they do not (#686).
 func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
 	stmt, n, err := q.update(ctx, a)
 	if err != nil {
@@ -1426,12 +1426,32 @@ func (q *Query[T]) returning() []qb.Selected {
 }
 
 func (q *Query[T]) readRows(ctx context.Context, stmt qb.Statement) ([]*T, error) {
-	rows, err := q.state.query(ctx, stmt)
+	if !q.state.rollsBackCanceled(ctx) {
+		rows, err := q.state.query(ctx, stmt)
+		if err != nil {
+			return nil, err
+		}
+
+		return collectEntities[T](rows, 0)
+	}
+
+	var out []*T
+
+	err := q.state.transact(ctx, true, func(to exec.Executor) error {
+		rows, err := q.state.queryOn(ctx, to, stmt)
+		if err != nil {
+			return err
+		}
+
+		out, err = collectEntities[T](rows, 0)
+
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	return collectEntities[T](rows, 0)
+	return out, nil
 }
 
 // writable returns every error that stops a bulk write from running.

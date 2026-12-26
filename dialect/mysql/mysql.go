@@ -88,6 +88,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		WrapLimitedIn:       true,
 		HintInSelect:        true,
 		CharLength:          "CHAR_LENGTH(?)",
+		FinishesCanceled:    true,
 		Functions:           map[string]string{"RANDOM": "RAND"},
 		NoArrayParams:       true,
 		PlainValues:         true,

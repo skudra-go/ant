@@ -193,9 +193,24 @@ func (s *state) querySQL(ctx context.Context, text string, args []any) (exec.Row
 	return s.selectReader(ctx, false).QueryContext(ctx, text, args...)
 }
 
-// run renders and runs a statement, returning the rows affected.
+// run renders and runs a write, returning the rows affected.
 func (s *state) run(ctx context.Context, stmt qb.Statement) (int64, error) {
-	return s.runOn(ctx, s.exec, stmt)
+	if !s.rollsBackCanceled(ctx) {
+		return s.runOn(ctx, s.exec, stmt)
+	}
+
+	var affected int64
+
+	err := s.transact(ctx, true, func(to exec.Executor) (err error) {
+		affected, err = s.runOn(ctx, to, stmt)
+
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return affected, nil
 }
 
 // runOn is run on a chosen executor.

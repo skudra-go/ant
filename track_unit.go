@@ -1573,7 +1573,8 @@ func (u *unit) run(ctx context.Context) error {
 	// save leaves the transaction usable, to be retried as SaveChanges promises.
 	// Outside one, a write that a SELECT reads back is two statements, and if the
 	// second fails, the first must not stay (decision 252).
-	several := count > 1 || u.hooked() || u.s.tx != nil || u.readsBack()
+	several := count > 1 || u.hooked() || u.s.tx != nil || u.readsBack() ||
+		u.s.rollsBackCanceled(ctx)
 
 	// With no transaction, each statement stands once it runs.
 	standing := u.s.tx == nil && (!several || !u.s.settings.autoTx)
@@ -3407,8 +3408,8 @@ func (u *unit) remember(n *node) track.Change {
 //
 // On MySQL and MariaDB a save that takes one statement can still be written after
 // ctx ended and SaveChanges returned its error: the driver only closes the
-// connection, and the server finishes the statement (#686). Save in a Tx where a
-// second write by a retry would do harm.
+// connection, and the server finishes the statement (#686). Save in a Tx, or open
+// with WithRollbackOnCancel, where a second write by a retry would do harm.
 func (c *Context) SaveChanges(ctx context.Context) error {
 	s := c.state
 

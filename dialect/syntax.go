@@ -242,6 +242,10 @@ type Syntax struct {
 	// FixedCharLength, if set, is CharLength for a column of a fixed width, for a
 	// database whose CharLength counts the spaces that pad it.
 	FixedCharLength string
+	// FinishesCanceled says the server finishes a statement whose context ended,
+	// and commits it if it is outside a transaction, as the driver only closes
+	// the connection.
+	FinishesCanceled bool
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is

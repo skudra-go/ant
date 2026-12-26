@@ -473,7 +473,12 @@ again by itself. In a transaction the error is retryable: give it `ant.Attempts(
 
 Also on MySQL and MariaDB, a write of one statement can still commit after its
 context ended and ant returned the error, because the server finishes it. Run a
-write that must not happen twice in `db.Tx`, where it is rolled back.
+write that must not happen twice in `db.Tx`, where it is rolled back, or open with
+`ant.WithRollbackOnCancel()`, which does it for every write but `ant.Raw` and `Truncate`.
+The context cannot interrupt `BEGIN` or `COMMIT`, so set `readTimeout` and `writeTimeout`
+in the DSN. `Prune` commits each batch of 1,000 rows; use a `Tx` to undo them all. Do not
+use `ant.UseConn` with a transaction begun in raw SQL, which ant's own would commit: pass
+a `*sql.Tx` to `ant.UseTx`.
 
 ## Change tracking and sessions
 
