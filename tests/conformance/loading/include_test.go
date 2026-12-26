@@ -1,6 +1,7 @@
 package loading
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,305 @@ func TestIncludeOne(t *testing.T) {
 		require.Len(t, posts, 2)
 		require.Equal(t, "Alice", posts[0].User.Name)
 	})
+}
+
+// Nation has a text key, which its towns and the join table to its languages
+// refer to, in columns whose collation each test picks.
+type Nation struct {
+	Code      string
+	Name      string
+	Towns     []Town
+	Languages []Language
+}
+
+func (Nation) Configure(b *ant.ModelBuilder[Nation]) {
+	b.Table("conf_nations")
+	b.Key(&Nations.Code).NotGenerated()
+	b.HasMany(&Nations.Towns).ForeignKey(&Towns.NationCode)
+
+	b.ManyToMany(&Nations.Languages).
+		Through("conf_nation_languages").
+		PivotColumns("nation_code", "language_code")
+}
+
+type Town struct {
+	ID         int64
+	NationCode string
+	Name       string
+	Nation     *Nation
+}
+
+func (Town) Configure(b *ant.ModelBuilder[Town]) {
+	b.Table("conf_towns")
+	b.Key(&Towns.ID).NotGenerated()
+	b.BelongsTo(&Towns.Nation).ForeignKey(&Towns.NationCode)
+}
+
+type Language struct {
+	Code string
+	Name string
+}
+
+func (Language) Configure(b *ant.ModelBuilder[Language]) {
+	b.Table("conf_languages")
+	b.Key(&Languages.Code).NotGenerated()
+}
+
+var (
+	Nations   = ant.Fields[Nation]()
+	Towns     = ant.Fields[Town]()
+	Languages = ant.Fields[Language]()
+)
+
+type NationDB struct {
+	ant.Context
+	Nations   ant.Table[Nation]
+	Towns     ant.Table[Town]
+	Languages ant.Table[Language]
+}
+
+// openNations creates the tables of NationDB with text keys in collation, and
+// opens it.
+func openNations(t *testing.T, target testdb.Target, collation string) *NationDB {
+	t.Helper()
+
+	ctx := t.Context()
+	text := "VARCHAR(10) COLLATE " + collation + " NOT NULL"
+
+	for _, ddl := range []string{
+		`CREATE TABLE conf_nations (code ` + text + ` PRIMARY KEY, name VARCHAR(20) NOT NULL)`,
+		`CREATE TABLE conf_towns (id BIGINT PRIMARY KEY, nation_code ` + text + `
+			REFERENCES conf_nations (code), name VARCHAR(20) NOT NULL)`,
+		`CREATE TABLE conf_languages (code ` + text + ` PRIMARY KEY, name VARCHAR(20) NOT NULL)`,
+		`CREATE TABLE conf_nation_languages (
+			nation_code ` + text + ` REFERENCES conf_nations (code),
+			language_code ` + text + ` REFERENCES conf_languages (code),
+			PRIMARY KEY (nation_code, language_code))`,
+	} {
+		_, err := target.DB.ExecContext(ctx, ddl)
+		require.NoError(t, err)
+	}
+
+	t.Cleanup(func() {
+		for _, table := range []string{
+			"conf_nation_languages",
+			"conf_languages",
+			"conf_towns",
+			"conf_nations",
+		} {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE "+table)
+		}
+	})
+
+	db, err := ant.Open[NationDB](ctx, target.Dialect, target.DSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+
+	return db
+}
+
+// linkLanguages adds rows to the join table of nations and languages, two
+// codes a row.
+func linkLanguages(t *testing.T, target testdb.Target, codes ...string) {
+	t.Helper()
+
+	for i := 0; i < len(codes); i += 2 {
+		_, err := target.DB.ExecContext(
+			t.Context(),
+			"INSERT INTO conf_nation_languages (nation_code, language_code) VALUES ('"+
+				codes[i]+"', '"+codes[i+1]+"')",
+		)
+		require.NoError(t, err)
+	}
+}
+
+// caseInsensitive is a collation that ignores case, spelled as each database
+// spells it. MariaDB's and SQL Server's also ignore trailing spaces. PostgreSQL
+// has none built in, so the test creates one, which it calls conf_nocase.
+func caseInsensitive(name string) string {
+	switch name {
+	case "postgres":
+		return "conf_nocase"
+	case "mysql":
+		return "utf8mb4_0900_ai_ci"
+	case "mariadb":
+		return "utf8mb4_general_ci"
+	case "sqlserver":
+		return "Latin1_General_CI_AS"
+	default:
+		return "NOCASE"
+	}
+}
+
+// binary is a collation that compares text by its bytes, spelled as each
+// database spells it.
+func binary(name string) string {
+	switch name {
+	case "mysql", "mariadb":
+		return "utf8mb4_bin"
+	case "sqlserver":
+		return "Latin1_General_BIN"
+	case "postgres":
+		return `"C"`
+	default:
+		return "BINARY"
+	}
+}
+
+// An include attaches the rows the database matched by the key column's
+// collation, as Has counts them, also when a string key differs from its
+// parent's in case, or in trailing spaces where the collation ignores them
+// (#733).
+func TestIncludeMatchesStringKeysByCollation(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		if target.Name == "postgres" {
+			_, err := target.DB.ExecContext(ctx, `CREATE COLLATION conf_nocase
+				(provider = icu, locale = 'und-u-ks-level2', deterministic = false)`)
+			require.NoError(t, err)
+		}
+
+		db := openNations(t, target, caseInsensitive(target.Name))
+
+		require.NoError(t, db.Nations.Insert(ctx,
+			&Nation{Code: "LV", Name: "Latvia"},
+			&Nation{Code: "EE", Name: "Estonia"}))
+
+		towns := []*Town{
+			{ID: 1, NationCode: "LV", Name: "Riga"},
+			{ID: 2, NationCode: "lv", Name: "Cesis"},
+			{ID: 3, NationCode: "Ee", Name: "Tartu"},
+		}
+
+		pads := target.Name == "mariadb" || target.Name == "sqlserver"
+		if pads {
+			towns = append(towns, &Town{ID: 4, NationCode: "lv ", Name: "Sigulda"})
+		}
+
+		require.NoError(t, db.Towns.Insert(ctx, towns...))
+
+		has, err := db.Nations.Where(ant.Has(&Nations.Towns)).Count(ctx)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), has)
+
+		latvia := []string{"Riga", "Cesis"}
+
+		if pads {
+			latvia = append(latvia, "Sigulda")
+		}
+
+		nations, err := db.Nations.Include(&Nations.Towns).OrderBy(&Nations.Code).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, nations, 2)
+		require.Equal(t, []string{"Tartu"}, townNames(nations[0].Towns))
+		require.ElementsMatch(t, latvia, townNames(nations[1].Towns))
+
+		// What was loaded is what the database holds, so nothing is to be saved.
+		changed, err := db.HasChanges(ctx)
+		require.NoError(t, err)
+		require.False(t, changed)
+
+		loaded, err := db.Towns.IncludeOne(&Towns.Nation).OrderBy(&Towns.ID).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, loaded, len(towns))
+
+		for _, town := range loaded {
+			require.NotNil(t, town.Nation, town.Name)
+			require.Equal(t, town.Name == "Tartu", town.Nation.Code == "EE", town.Name)
+		}
+
+		lv, err := db.Nations.Find(ctx, "LV")
+		require.NoError(t, err)
+		require.NoError(t, db.Nations.Load(ctx, &Nations.Towns, lv))
+		require.ElementsMatch(t, latvia, townNames(lv.Towns))
+
+		// Through a join table, whose rows can spell a key either way.
+		require.NoError(t, db.Languages.Insert(ctx,
+			&Language{Code: "LAT", Name: "Latvian"},
+			&Language{Code: "RUS", Name: "Russian"}))
+
+		linkLanguages(t, target, "lv", "lat", "LV", "rus", "ee", "RUS")
+
+		spoken, err := db.Nations.NoTracking().
+			Include(&Nations.Languages).
+			OrderBy(&Nations.Code).
+			All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"Russian"}, languageNames(spoken[0].Languages))
+		require.ElementsMatch(t, []string{"Latvian", "Russian"}, languageNames(spoken[1].Languages))
+	})
+}
+
+// Keys that differ in case are different keys under a collation that compares
+// bytes, and an include keeps them apart, also when the row of one is left out.
+func TestIncludeKeepsStringKeysApartByCollation(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openNations(t, target, binary(target.Name))
+
+		require.NoError(t, db.Nations.Insert(ctx,
+			&Nation{Code: "LV", Name: "Latvia"},
+			&Nation{Code: "lv", Name: "Lower"}))
+
+		require.NoError(t, db.Towns.Insert(ctx,
+			&Town{ID: 1, NationCode: "LV", Name: "Riga"},
+			&Town{ID: 2, NationCode: "lv", Name: "Cesis"}))
+
+		nations, err := db.Nations.NoTracking().
+			Include(&Nations.Towns).
+			OrderBy(&Nations.Name).
+			All(ctx)
+		require.NoError(t, err)
+		require.Len(t, nations, 2)
+		require.Equal(t, []string{"Riga"}, townNames(nations[0].Towns))
+		require.Equal(t, []string{"Cesis"}, townNames(nations[1].Towns))
+
+		towns, err := db.Towns.NoTracking().
+			IncludeOne(&Towns.Nation, func(q *ant.Query[Nation]) *ant.Query[Nation] {
+				return q.Where(ant.Ne(&Nations.Code, "lv"))
+			}).
+			OrderBy(&Towns.ID).
+			All(ctx)
+		require.NoError(t, err)
+		require.Len(t, towns, 2)
+		require.Equal(t, "LV", towns[0].Nation.Code)
+		require.Nil(t, towns[1].Nation)
+
+		require.NoError(t, db.Languages.Insert(ctx,
+			&Language{Code: "LAT", Name: "Latvian"},
+			&Language{Code: "lat", Name: "Latin"}))
+
+		linkLanguages(t, target, "LV", "LAT", "lv", "lat")
+
+		spoken, err := db.Nations.NoTracking().
+			Include(&Nations.Languages).
+			OrderBy(&Nations.Name).
+			All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"Latvian"}, languageNames(spoken[0].Languages))
+		require.Equal(t, []string{"Latin"}, languageNames(spoken[1].Languages))
+	})
+}
+
+func townNames(towns []Town) []string {
+	names := make([]string, len(towns))
+
+	for i, town := range towns {
+		names[i] = town.Name
+	}
+
+	return names
+}
+
+func languageNames(languages []Language) []string {
+	names := make([]string, len(languages))
+
+	for i, language := range languages {
+		names[i] = language.Name
+	}
+
+	return names
 }
 
 func TestNotIncludedRelationStaysEmpty(t *testing.T) {
