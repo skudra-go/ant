@@ -10,6 +10,10 @@ name: PR CI
 on:
   pull_request:
     branches: [main]
+  # The merge queue tests a pull request on top of main and of those queued
+  # before it, and waits for lint and test to report there too.
+  merge_group:
+    branches: [main]
   push:
     branches: [main]
 
@@ -41,7 +45,7 @@ jobs:
       - id: diff
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           code=true
 

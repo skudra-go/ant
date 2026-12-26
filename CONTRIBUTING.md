@@ -16,11 +16,11 @@ ant uses GitHub Flow. `main` is always releasable, and every change reaches it t
 
 2. Push the branch and open a pull request into `main`.
 3. CI must pass (`lint` and `test`), and one maintainer must approve.
-4. The pull request is squash-merged, so its title becomes the commit on `main`.
+4. A maintainer adds it to the merge queue. The queue tests it on top of the current `main` and squash-merges it, so its title and description become the commit on `main`.
 
 ## Linear history
 
-`main` only accepts a linear history, so a branch that has fallen behind must be rebased, never merged:
+`main` only accepts a linear history. The merge queue brings a branch up to date with `main` by itself, so rebase only to resolve a conflict, and never merge:
 
 ```sh
 git pull --rebase origin main
