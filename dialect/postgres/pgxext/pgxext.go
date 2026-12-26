@@ -21,6 +21,7 @@ import (
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/postgres"
+	"github.com/skudra-go/ant/internal/exec"
 )
 
 // Database is a context that embeds ant.Context.
@@ -108,7 +109,7 @@ func (b *Batch) Exec(query string, args ...any) *Batch {
 		bound[i] = bindArg(a)
 	}
 
-	b.batch.Queue(query, bound...)
+	b.batch.Queue(query, exec.Bare(bound)...)
 
 	return b
 }
