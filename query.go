@@ -1560,11 +1560,15 @@ func (q *Query[T]) Intersect(other *Query[T]) *Query[T] { return q.set("INTERSEC
 func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", false, other) }
 
 // Recursive extends q with rows reached by repeatedly following a one-to-many
-// relation of the same model, such as a folder and everything under it.
+// relation of the same model, such as a folder and everything under it. The
+// relation's Where conditions hold for every row it reaches, not for the rows q
+// starts from. It returns ErrNotImplemented for a many-to-many or HasManyThrough
+// relation.
 func (q *Query[T]) Recursive(rel *[]T) *Query[T] { return recursive(q, rel) }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
-// relation of the same model, such as a folder and all its ancestors.
+// relation of the same model, such as a folder and all its ancestors. The
+// relation's conditions apply as in Recursive.
 func (q *Query[T]) RecursiveOne(rel **T) *Query[T] { return recursive(q, rel) }
 
 // recursiveName is the WITH name of a recursive query.
@@ -1598,10 +1602,16 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		return out
 	}
 
+	if err := recursable(r); err != nil {
+		out.fail(err)
+
+		return out
+	}
+
 	step := &qb.Select{
 		Columns: q.selection(),
 		From:    qb.Source{Table: model.Table},
-		Where:   q.filters(q.sources[0]),
+		Where:   append(q.filters(q.sources[0]), recursiveScope(r, link)...),
 		Joins: []qb.Join{{
 			Source: qb.Source{Name: recursiveName},
 			On: []qb.Cond{qb.Compare{
@@ -1619,6 +1629,46 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	out.from = &qb.Source{Name: recursiveName, Alias: model.Table.Name}
 	out.fromKey = q.keyIndex() >= 0
 	out.fromFiltered = q.narrowed()
+
+	return out
+}
+
+// recursable returns the error for a relation that one join of the model's own
+// table cannot follow: a join table holds its links, or it picks one row of many.
+func recursable(r *meta.Relation) error {
+	var why string
+
+	switch {
+	case r.Pivot != nil:
+		why = "goes through a join table"
+	case r.Pick != nil:
+		why = "picks one row with Latest or Oldest"
+	default:
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: Recursive and RecursiveOne follow a foreign key of the model, and %s.%s %s",
+		ErrNotImplemented,
+		r.Owner.Type.Name(),
+		r.Name,
+		why,
+	)
+}
+
+// recursiveScope returns the relation's scope for each step of a recursive
+// query: conditions on the target read the rows the step adds, and a morph
+// condition of a many-to-one relation reads the rows it came from.
+func recursiveScope(r *meta.Relation, link meta.Link) []qb.Cond {
+	out := make([]qb.Cond, 0, len(r.Scope))
+
+	for _, c := range r.Scope {
+		if link.BelongsTo && ownerSide(r, c) {
+			c = qb.Aliased(c, r.Owner.Table, recursiveName)
+		}
+
+		out = append(out, c)
+	}
 
 	return out
 }
