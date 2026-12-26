@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
@@ -173,6 +174,11 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 		return err
 	}
 
+	times, err := timeColumns(ctx, h, d, table)
+	if err != nil {
+		return err
+	}
+
 	written := 0
 
 	for i, row := range rows {
@@ -186,7 +192,7 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 			written = i
 		}
 
-		statement, args, err := insertRow(d, table, row, types)
+		statement, args, err := insertRow(d, table, row, types, times)
 		if err != nil {
 			return fmt.Errorf("row %d: %w", i, err)
 		}
@@ -409,11 +415,15 @@ func advanceSequences(
 // double quote is a string to MySQL and MariaDB, which quote with backticks. A null
 // is written as NULL, since SQL Server takes a bound nil for text, which a column
 // of bytes refuses. An array is read as the type that types gives its column, if any.
+// On SQLite, a value in a time column is parsed into a time.Time, and one in a DATE
+// column keeps only the day it shows, so it binds in the form ant writes and
+// comparisons match (#640).
 func insertRow(
 	d dialect.Dialect,
 	table string,
 	row map[string]any,
 	types map[string]string,
+	times map[string]string,
 ) (string, []any, error) {
 	if len(row) == 0 {
 		if dialect.SyntaxOf(d).EmptyValues {
@@ -456,6 +466,13 @@ func insertRow(
 			return "", nil, err
 		}
 
+		switch times[strings.ToLower(column)] {
+		case "DATE":
+			value = loadDate(value)
+		case "DATETIME", "TIME", "TIMESTAMP":
+			value = loadTime(value)
+		}
+
 		args = append(args, value)
 	}
 
@@ -465,6 +482,92 @@ func insertRow(
 		strings.Join(columns, ", "),
 		strings.Join(marks, ", "),
 	), args, nil
+}
+
+// timeColumns gives the declared type of each column of table that holds a time,
+// as SQLite reports it. Other databases keep a time in a typed column and take
+// the text as it is written.
+func timeColumns(
+	ctx context.Context,
+	h ant.Handle,
+	d dialect.Dialect,
+	table string,
+) (map[string]string, error) {
+	if d.Name() != "sqlite" {
+		return nil, nil
+	}
+
+	type column struct{ Name, Type string }
+
+	columns, err := ant.Raw[column](
+		h,
+		"SELECT name, UPPER(type) AS type FROM pragma_table_info(?) "+
+			"WHERE UPPER(type) IN ('DATE', 'DATETIME', 'TIME', 'TIMESTAMP')",
+		table,
+	).All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("find time columns: %w", err)
+	}
+
+	out := make(map[string]string, len(columns))
+
+	for _, c := range columns {
+		out[strings.ToLower(c.Name)] = c.Type
+	}
+
+	return out, nil
+}
+
+// sqliteTimeLayouts are the forms a fixture may write a time in. SQLite keeps
+// times as text and compares them lexically, so a value is parsed and bound in
+// ant's own layout instead.
+var sqliteTimeLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02",
+}
+
+// parseTime parses a time written as one of sqliteTimeLayouts.
+func parseTime(v any) (time.Time, any, bool) {
+	text, ok := v.(string)
+	if !ok {
+		return time.Time{}, v, false
+	}
+
+	for _, layout := range sqliteTimeLayouts {
+		if at, err := time.Parse(layout, text); err == nil {
+			return at, v, true
+		}
+	}
+
+	return time.Time{}, v, false
+}
+
+// loadTime parses a time written as text, and returns the value unchanged when
+// it is not one of the accepted forms.
+func loadTime(v any) any {
+	at, unchanged, ok := parseTime(v)
+	if !ok {
+		return unchanged
+	}
+
+	return at
+}
+
+// loadDate parses a date written as text and keeps the day it shows, as midnight
+// in UTC. A clock in the fixture is dropped, and an offset keeps the day it shows
+// rather than its date in UTC.
+func loadDate(v any) any {
+	at, unchanged, ok := parseTime(v)
+	if !ok {
+		return unchanged
+	}
+
+	year, month, day := at.Date()
+
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 // digits counts the significant digits of a JSON number.
