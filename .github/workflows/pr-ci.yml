@@ -306,6 +306,9 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          # As in docker-compose.yml: the packages run side by side, and together
+          # they can pass the default limit of 100 connections (SQLSTATE 53300).
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -396,6 +399,7 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -433,6 +437,7 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
