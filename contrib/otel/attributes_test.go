@@ -2,6 +2,9 @@ package otel
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 
@@ -132,6 +135,74 @@ func TestSpanKeepsValuesOut(t *testing.T) {
 				)
 			}
 		}
+	}
+}
+
+// A failed span has the error.type and db.response.status_code its metrics
+// have, the kind's name and the database's own code, with or without
+// WithErrorValues, and a span that succeeded has neither (#749).
+func TestFailedSpanNamesTheErrorKindAndCode(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+
+	cases := []struct {
+		name     string
+		err      error
+		options  []Option
+		wantType string
+		wantCode string
+	}{
+		{"succeeded", nil, nil, "", ""},
+		{
+			"conflict",
+			&statefulDriverError{message: "duplicate key " + sentinel, state: "23505"},
+			nil,
+			"Conflict",
+			"23505",
+		},
+		{
+			"conflict with error values",
+			&statefulDriverError{message: "duplicate key " + sentinel, state: "23505"},
+			[]Option{WithErrorValues()},
+			"Conflict",
+			"23505",
+		},
+		{"not reached", stateError{"08006"}, nil, "Unavailable", "08006"},
+		{"not reached without a code", refused, nil, "Unavailable", ""},
+		{
+			"canceled",
+			fmt.Errorf("%w: %w", context.Canceled, stateError{"57014"}),
+			nil,
+			"Canceled",
+			"57014",
+		},
+		{"canceled without a code", context.Canceled, nil, "Canceled", ""},
+		{"SQL Server's number", numberError{}, []Option{WithSystem("mssql")}, "Internal", "2627"},
+		{"a driver whose code is text", stateError{sentinel}, nil, "Internal", ""},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := attributes(span(
+				t,
+				&ant.Statement{SQL: "INSERT INTO users (email) VALUES ($1)", Table: "users"},
+				ant.Outcome{Err: c.err},
+				c.options...,
+			))
+
+			for key, want := range map[string]string{
+				"error.type":              c.wantType,
+				"db.response.status_code": c.wantCode,
+			} {
+				value, ok := got[key]
+				if want == "" && ok {
+					t.Errorf("%s is set: %q", key, value)
+				}
+
+				if want != "" && value != want {
+					t.Errorf("%s = %q, want %q", key, value, want)
+				}
+			}
+		})
 	}
 }
 
