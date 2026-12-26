@@ -184,6 +184,9 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 	delim := ";"
 	routine, body, cases, words := false, 0, 0, 0
 	last := ""
+	// dot reports that the last token read was a dot, past white space, so
+	// a word after it is a column or table name, as end in NEW.end.
+	dot, qualified := false, false
 
 	flush := func(end int) {
 		statement := strings.TrimSpace(script[start:end])
@@ -196,6 +199,7 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 
 	for i := 0; i < len(script); {
 		c := script[i]
+		qualified, dot = dot, false
 
 		switch {
 		case c == '\'' || c == '"':
@@ -228,6 +232,8 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 			words++
 
 			switch {
+			case qualified:
+				// A column or table named as in NEW.end is no keyword.
 			case words <= 6 && (word == "PROCEDURE" || word == "FUNCTION" || word == "TRIGGER" ||
 				word == "EVENT"):
 				routine = true
@@ -239,12 +245,14 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 				// END IF, END LOOP, END CASE and the like close what they
 				// name, which was not counted.
 			case body > 0 && word == "END":
-				if next := nextWord(
-					script,
-					end,
-				); next != "IF" && next != "LOOP" && next != "WHILE" &&
-					next != "REPEAT" &&
-					next != "CASE" {
+				switch nextWord(script, end) {
+				case "CASE":
+					// END CASE closes the CASE statement that counted.
+					if cases > 0 {
+						cases--
+					}
+				case "IF", "LOOP", "WHILE", "REPEAT":
+				default:
 					if cases > 0 {
 						cases--
 					} else {
@@ -256,6 +264,13 @@ func (p parts) Split(d *schema.Dialect, script string) []string {
 			last = word
 			i = end
 		default:
+			switch {
+			case c == '.' || (qualified && (c == ' ' || c == '\t' || c == '\n' || c == '\r')):
+				dot = true
+			case c == ';':
+				last = ""
+			}
+
 			i++
 		}
 	}
