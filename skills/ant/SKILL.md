@@ -604,6 +604,20 @@ client's mistake when it comes from a request), `ErrCursor`, and `ErrQueryInEach
 `ant.FailedSQL(err)` returns the statement behind an error, without values. A table
 that does not exist gives `ant.SQLState(err) == "42P01"` on every database.
 
+## Logging
+
+`ant.WithLogger(logger)` sends structured statements to a `*slog.Logger`.
+For readable SQL in development, pass `ant.WithDevelopmentLogger` to `Open`,
+`Wrap` or `Session`. It prints the call site, duration and row count when known. Use a
+`*slog.LevelVar` in place of `nil` to change the level at runtime.
+`ant.LogValues()` opts into showing bound values. Development logs put supported
+values into the displayed SQL; sensitive arguments still show `[redacted]`.
+
+```go
+session := ant.Session(db,
+	ant.WithDevelopmentLogger(os.Stdout, nil, ant.SlowThreshold(150*time.Millisecond)))
+```
+
 ## Databases
 
 PostgreSQL has everything. MySQL, MariaDB, SQLite and SQL Server have queries,

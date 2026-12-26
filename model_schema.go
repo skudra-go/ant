@@ -1537,7 +1537,7 @@ func migrationsOf(d dialect.Dialect, s settings) (*schema.Dialect, error) {
 // schema.Of. It needs no connection, for a program that works with migrations
 // before it opens a context.
 func MigrationsOf(d dialect.Dialect, options ...Option) (*schema.Dialect, error) {
-	configured := defaultSettings()
+	configured := defaultSettings(d)
 
 	for _, option := range options {
 		option(&configured)

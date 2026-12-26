@@ -891,8 +891,7 @@ func skipQuoted(q string, i int, s *Syntax) int {
 		return i + quotedEnd(rest, c, false)
 	case c == '[' && s.BracketNames:
 		return i + quotedEnd(rest, ']', false)
-	case c == '#' && s.HashComments,
-		strings.HasPrefix(rest, "--") && (!s.HashComments || len(rest) == 2 || rest[2] <= ' '):
+	case lineComment(rest, s):
 		if end := strings.IndexByte(rest, '\n'); end >= 0 {
 			return i + end
 		}
@@ -927,6 +926,11 @@ func skipQuoted(q string, i int, s *Syntax) int {
 	}
 
 	return i
+}
+
+func lineComment(q string, s *Syntax) bool {
+	return q[0] == '#' && s.HashComments ||
+		strings.HasPrefix(q, "--") && (!s.HashComments || len(q) == 2 || q[2] <= ' ')
 }
 
 // quotedEnd returns where a region that starts q ends: past its closing quote,

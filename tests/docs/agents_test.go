@@ -3,6 +3,7 @@ package docs
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -10,6 +11,33 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestRootHasNoExternalDependencies(t *testing.T) {
+	cmd := exec.CommandContext(
+		t.Context(),
+		"go",
+		"list",
+		"-deps",
+		"-f",
+		"{{if not .Standard}}{{.ImportPath}}{{end}}",
+		".",
+	)
+	cmd.Dir = root
+
+	out, err := cmd.Output()
+	require.NoError(t, err)
+
+	const module = "github.com/skudra-go/ant"
+
+	for _, path := range strings.Fields(string(out)) {
+		require.True(
+			t,
+			path == module || strings.HasPrefix(path, module+"/"),
+			"external dependency in root: %s",
+			path,
+		)
+	}
+}
 
 // AGENTS.md says what every file of the root and every package is for, and that is
 // where an agent looks for the place of new code. A file it leaves out gets a

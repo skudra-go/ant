@@ -8,7 +8,7 @@ issues: [104]
 related: [46]
 changed_by: []
 code: [dialect/postgres/pgxext, contrib/otel, tools/antvet, tools/compare, dialect/mysql/mysql.go]
-tests: [tests/features/writing/merge_test.go, tests/api/api_test.go]
+tests: [tests/features/writing/merge_test.go, tests/api/api_test.go, tests/docs/agents_test.go]
 ---
 
 # 71. Dependencies stay out of the root package

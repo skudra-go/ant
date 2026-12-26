@@ -71,7 +71,7 @@ A root file is `<prefix>_<topic>.go`, with the prefix of its section. A new pref
 | `track_` | change_tracking | `track_unit.go`: `SaveChanges`, the unit of work. `track_entry.go`: `Add`, `Attach`, `Remove`, `Entry`. `track_graph.go`: `TrackGraph` |
 | `tx` | transactions | `tx.go`: `Tx`, `Begin`, savepoints, `Attempts`, `UseTx`, and how a rollback settles the tracker |
 | `lifecycle_` | lifecycle | `lifecycle_hooks.go`: model hooks and observers. `lifecycle_events.go`: `Events`. `lifecycle_validate.go`: `Validate`, and running the model rules before a write |
-| `tooling_` | developer_tooling | `tooling_intercept.go`: interceptors and logging. `tooling_diagnostics.go`: `DryRun`, `Watch`. `tooling_sensitive.go`: hiding sensitive values from logs and errors |
+| `tooling_` | developer_tooling | `tooling_intercept.go`: interceptors and logging. `tooling_dev_logger.go`: readable SQL logs. `tooling_diagnostics.go`: `DryRun`, `Watch`. `tooling_sensitive.go`: hiding sensitive values from logs and errors |
 
 The root also holds the in-package tests, which must stay there (see [Tests](#tests)): `<file>_internal_test.go` beside the file it tests, and `example_test.go`.
 

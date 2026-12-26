@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/schema"
 )
 
 // settings holds what Open's options configure.
 type settings struct {
+	dialect      dialect.Dialect
 	tracking     bool
 	autoTx       bool
 	now          func() time.Time
@@ -41,8 +43,8 @@ func (s *settings) running(replica bool) exec.Config {
 	}
 }
 
-func defaultSettings() settings {
-	return settings{autoTx: true, now: time.Now}
+func defaultSettings(d dialect.Dialect) settings {
+	return settings{dialect: d, autoTx: true, now: time.Now}
 }
 
 // timestamp returns the time for automatic columns, in UTC at the database's

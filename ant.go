@@ -234,7 +234,7 @@ func wrap[DB any](
 	s := &state{
 		db:        pool,
 		dialect:   d,
-		settings:  defaultSettings(),
+		settings:  defaultSettings(d),
 		shared:    new(sharedState),
 		tracker:   track.New(),
 		saving:    new(sync.Mutex),

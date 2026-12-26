@@ -595,6 +595,7 @@ ant: func Watch(ctx context.Context) context.Context
 ant: func WithConflict(c *Conflict) InsertOption
 ant: func WithConvention(rule func(*ModelConvention)) Option
 ant: func WithDetailedErrors() Option
+ant: func WithDevelopmentLogger(w io.Writer, level slog.Leveler, options ...LogOption) Option
 ant: func WithDiagnostics(d Diagnostics) Option
 ant: func WithEvents(e Events) Option
 ant: func WithInterceptor(i Interceptor) Option
@@ -783,6 +784,7 @@ dialect: func AppendQuoteWith(dst []byte, ident, open, close string) []byte
 dialect: func Arg(d Dialect, v any) any
 dialect: func Bind(d Dialect, query string, args []any) (string, []any, error)
 dialect: func Numbered(prefix string, n int) string
+dialect: func PreviewSQL(d Dialect, query string, args []any, literal func(any) (string, bool)) SQLPreview
 dialect: func QuoteWith(ident, open, close string) string
 dialect: func RegisterErrors(state func(error) string)
 dialect: func RegisterViolations(read func(error) (Violation, bool))
@@ -799,6 +801,7 @@ dialect: type Dialect
 dialect: type Feature
 dialect: type JSONStyle
 dialect: type RangeError
+dialect: type SQLPreview
 dialect: type Syntactic
 dialect: type Syntax
 dialect: type Violation

@@ -549,6 +549,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Docker Compose database matrix
 - [x] CI with unit and integration jobs: `.github/workflows/pr-ci.yml` runs lint, the PostgreSQL suite under the race detector, and the other databases on every pull request
 - [x] Logging through `log/slog`: `ant.WithLogger(l)`
+- [x] One-line SQL logs for development: `ant.WithDevelopmentLogger(w, level)`
 - [x] Log levels and slow query threshold: `ant.SlowThreshold(d)`
 - [x] Sensitive value redaction by default: `ant.LogValues()` opts in
 - [x] Debug one query: `q.Debug()`
