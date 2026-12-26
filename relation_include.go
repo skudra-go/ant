@@ -1092,14 +1092,15 @@ func (t *Table[T]) LoadMissing[R any](ctx context.Context, rel *[]R, entities ..
 	return t.Load(ctx, rel, missing...)
 }
 
-// Related returns a query for the rows related to entity through a one-to-many
-// relation.
+// Related returns a query for the rows related to entity through a one-to-many or
+// many-to-many relation.
 func Related[T, R any](h Handle, entity *T, rel *[]R) *Query[R] {
 	return relatedTo[T, R](h, entity, rel)
 }
 
 // RelatedOne returns a query for the row related to entity through a
-// many-to-one or one-to-one relation.
+// many-to-one or one-to-one relation. With Latest or Oldest that is the row it
+// picks.
 func RelatedOne[T, R any](h Handle, entity *T, rel **R) *Query[R] {
 	return relatedTo[T, R](h, entity, rel)
 }
@@ -1133,18 +1134,65 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 	}
 
 	key, ok := link.Local.Key(unsafe.Pointer(entity))
-	if !ok {
+	if !ok || len(morphParents(r, []unsafe.Pointer{unsafe.Pointer(entity)})) == 0 {
 		q.where = append(q.where, qb.Or{})
+
+		return q
+	}
+
+	if err := pickable(r, link); err != nil {
+		q.fail(err)
 
 		return q
 	}
 
 	q.where = append(
 		q.where,
-		qb.Compare{Left: q.sources[0].col(link.Foreign), Op: qb.OpEq, Right: qb.Param{Value: key}},
+		relatedRows(r, link, q.sources[0], qb.Param{Value: asDay(link.Local, key)}),
 	)
 
 	q.filtered = true
 
 	return scoped(q, r)
+}
+
+// relatedRows returns the condition that a row of target is one that r relates to
+// the owner with the given key: through the join table, if r has one, and only the
+// row a Latest or Oldest picks. It names no other table outside a subquery, so that
+// a bulk write can use it too.
+func relatedRows(r *meta.Relation, link meta.Link, target source, owner qb.Expr) qb.Cond {
+	if r.Pick != nil {
+		key := link.Target.Key()
+
+		row := pickedRow{
+			relation: r,
+			link:     link,
+			owner:    owner,
+			alias:    relatedAlias + "_pick",
+		}
+
+		return row.is(target.col(key), key, everyFilter)
+	}
+
+	p := r.Pivot
+	if p == nil {
+		return qb.Compare{Left: target.col(link.Foreign), Op: qb.OpEq, Right: owner}
+	}
+
+	const pivot = "ant_related_pivot"
+
+	return qb.In{
+		Left: target.col(link.Foreign),
+		Sub: &qb.Select{
+			Columns: []qb.Selected{{Value: qb.Column{Alias: pivot, Name: p.Foreign}}},
+			From:    relatedPivotSource(p, pivot),
+			Where: []qb.Cond{
+				qb.Compare{
+					Left:  qb.Column{Alias: pivot, Name: p.Local},
+					Op:    qb.OpEq,
+					Right: owner,
+				},
+			},
+		},
+	}
 }
