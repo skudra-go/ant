@@ -666,6 +666,7 @@ func rebuild(d *schema.Dialect, r schema.RebuildTable) ([]string, error) {
 	}
 
 	out = append(out, keepsGuard(r.From, made.Name)...)
+	out = append(out, valuesGuard(d, r, made.Name)...)
 
 	out = append(
 		out,
@@ -725,6 +726,75 @@ func keepsGuard(from *schema.Table, made string) []string {
 			" AND (was.strict <> now.strict OR was.wr <> now.wr)",
 		"DROP TABLE temp." + guardTable,
 	}
+}
+
+// valuesGuardTable holds, for a moment, the values a type change left as they
+// were. Its check fails on any row, as guardTable's does.
+const valuesGuardTable = "ant_values_guard"
+
+// valuesGuard returns the statements that stop a rebuild whose new table, made,
+// holds a value its column's new type cannot be read back from. SQLite keeps a
+// value that does not convert as it is, so 'abc' stayed text in an integer column
+// and 2.7 stayed real: the migration passed, and every later read of the row
+// failed. Other databases refuse or round them. To pass, the file converts them
+// before the rebuild, or in its INSERT, which is where a CAST says how.
+func valuesGuard(d *schema.Dialect, r schema.RebuildTable, made string) []string {
+	var out []string
+
+	for _, change := range r.Changes {
+		alter, ok := change.(schema.AlterColumn)
+		if !ok || alter.From.Type == alter.To.Type || alter.To.Generated != "" {
+			continue
+		}
+
+		column := d.Quote(alter.To.Name)
+
+		unread := unreadable(column, alter.To.Type)
+		if unread == "" {
+			continue
+		}
+
+		message := fmt.Sprintf(
+			"%s.%s holds a value that is not one of its new type, %s: "+
+				"convert the values before the rebuild, or in its INSERT",
+			r.To.Name,
+			alter.To.Name,
+			alter.To.Type,
+		)
+
+		out = append(
+			out,
+			"CREATE TEMP TABLE IF NOT EXISTS "+valuesGuardTable+" (value text CONSTRAINT "+
+				d.Quote(message)+" CHECK (value IS NULL))",
+			"INSERT INTO temp."+valuesGuardTable+" (value) SELECT CAST("+column+" AS text) FROM "+
+				d.Quote(made)+" WHERE "+unread+" LIMIT 1",
+			"DROP TABLE temp."+valuesGuardTable,
+		)
+	}
+
+	return out
+}
+
+// unreadable returns the condition for a value in column that the driver or
+// database/sql does not read as the Go types that columnType is for, or "" for a
+// type that takes any value. It leaves alone what may be read, as a time in a
+// form of its own: a migration refused for nothing is no better.
+func unreadable(column, columnType string) string {
+	t := strings.ToUpper(columnType)
+
+	switch {
+	case strings.Contains(t, "INT"):
+		return "typeof(" + column + ") NOT IN ('integer', 'null')"
+	case strings.Contains(t, "REAL"), strings.Contains(t, "FLOA"), strings.Contains(t, "DOUB"):
+		return "typeof(" + column + ") NOT IN ('real', 'integer', 'null')"
+	case t == "BOOLEAN", t == "BOOL":
+		return "lower(" + column + ") NOT IN ('0', '1', 't', 'f', 'true', 'false')"
+	case strings.HasPrefix(t, "DATE"), strings.HasPrefix(t, "TIMESTAMP"):
+		return "typeof(" + column + ") IN ('text', 'blob') AND " + column +
+			" NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+	}
+
+	return ""
 }
 
 // deferredAddColumns returns every DeferNotNull AddColumn among the changes a

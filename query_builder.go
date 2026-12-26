@@ -188,6 +188,12 @@ func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation,
 		return
 	}
 
+	if err := pickable(r, link); err != nil {
+		b.fail(err)
+
+		return
+	}
+
 	if r.Kind == meta.Many {
 		b.toMany++
 	}
@@ -195,14 +201,28 @@ func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation,
 	s := b.addSource(target, kind)
 	joined := qb.Source{Table: s.model.Table, Alias: s.alias}
 
-	scope := make([]qb.Cond, 0, len(r.Scope))
+	scope := joinedScope(r, s, true)
 
-	for _, c := range r.Scope {
-		if s.alias != "" {
-			c = qb.Aliased(c, s.model.Table, s.alias)
+	// picks returns the condition that a joined column holds the field f of the
+	// row a has-one with Latest or Oldest is, for one that has either.
+	picks := func(column qb.Expr, f *meta.Field) []qb.Cond {
+		if r.Pick == nil {
+			return nil
 		}
 
-		scope = append(scope, c)
+		row := pickedRow{
+			relation: r,
+			link:     link,
+			owner:    owner.col(link.Local),
+			alias:    "ant_pick" + strconv.Itoa(len(b.joins)),
+		}
+
+		return []qb.Cond{row.is(column, f, b.filters)}
+	}
+
+	if r.Pick != nil {
+		key := link.Target.Key()
+		scope = append(scope, picks(s.col(key), key)...)
 	}
 
 	if p := r.Pivot; p != nil {
@@ -218,7 +238,10 @@ func joinRelation(b *builder, kind qb.JoinKind, target source, r *meta.Relation,
 		b.joins = append(b.joins, qb.Join{
 			Kind:   kind,
 			Source: relatedPivotSource(p, alias),
-			On:     []qb.Cond{match},
+			// Only the picked row's link, or a left join keeps the others, with no row.
+			On: append(
+				[]qb.Cond{match},
+				picks(qb.Column{Alias: alias, Name: p.Foreign}, link.Foreign)...),
 		})
 
 		b.joined = append(b.joined, s)

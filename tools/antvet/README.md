@@ -2,11 +2,12 @@
 
 antvet finds ant mistakes that compile but fail when the query runs: a field pointer that is not from a probe, a condition on the wrong model, a `Find` key of the wrong type, and changes saved through a context that did not load them. [skudra.net/tooling/antvet](https://skudra.net/tooling/antvet) says what it reports and how to silence a report.
 
-It is one analyzer, and it runs in three places:
+It is one analyzer, and it runs in four places:
 
 - [go vet](#go-vet), in a terminal or a script.
 - [golangci-lint](#golangci-lint), as a module plugin, so its reports come with your other linters', and through golangci-lint [in the editor](#in-the-editor).
 - [A GitHub Action](#in-ci) that marks each report on the pull request.
+- [go test](#go-test), from Go 1.28 and behind an experiment.
 
 ## Set it up
 
@@ -44,6 +45,29 @@ main.go:33:28: Find key is string, and User has a key of type int64
 ```
 
 go vet exits with 1 when antvet reports, so the line fails a build.
+
+## go test
+
+Go 1.28 can run analyzers in `go test`, behind `GOEXPERIMENT=vetfiles`. A package that antvet reports on then fails before any of its tests runs, as if it did not compile. Add a file named `go.vet` next to your `go.mod`:
+
+```text
+enable ./... github.com/skudra-go/ant/tools/antvet/gotest.Analyzer
+```
+
+Then add antvet to the module, and run the tests:
+
+```sh
+go get github.com/skudra-go/ant/tools/antvet/gotest@latest
+GOEXPERIMENT=vetfiles go test ./...
+```
+
+```text
+store.go:33:31: condition on Post in a query of User
+go.vet:1:1: from analyzer "antvet" (github.com/skudra-go/ant/tools/antvet/gotest.Analyzer), enabled here
+FAIL	example.com/shop [build failed]
+```
+
+Without the experiment, and before Go 1.28, `go test` ignores the file. Go plans to turn it on for everyone in 1.29, and the format can still change until then.
 
 ## golangci-lint
 

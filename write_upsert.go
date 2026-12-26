@@ -506,7 +506,9 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			checked = !slices.Contains(n.stamped, model.Version) &&
 				t.versionCheck(model, unsafe.Pointer(e), clause)
 
-			t.guardSet(model, clause)
+			if err := t.guardSet(ctx, model, clause); err != nil {
+				return err
+			}
 
 			stmt := insertStatement(model, unsafe.Pointer(e))
 			stmt.Conflict = clause
@@ -525,7 +527,17 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			return n.afterInsert(ctx)
 		},
 		func(ctx context.Context) {
-			if !t.state.settings.tracking || model.Key() == nil {
+			if !t.state.settings.tracking {
+				// As Insert does: without an entry, hand the restore to the
+				// transaction so a rollback takes back the key and stamps.
+				if restore := u.undoing(n); restore != nil {
+					t.state.recordRestore(ctx, func() { restore(n.entity) })
+				}
+
+				return
+			}
+
+			if model.Key() == nil {
 				return
 			}
 
@@ -557,11 +569,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		case missed && checked:
 			key, _ := model.KeyOf(unsafe.Pointer(e))
 
-			return false, &ConcurrencyError{
-				Model: model.Type.Name(),
-				Key:   key,
-				by:    conflictNames(model, conflict, unsafe.Pointer(e)),
-			}
+			ce := concurrencyError(model, key)
+			ce.by = conflictNames(model, conflict, unsafe.Pointer(e))
+
+			return false, ce
 		case missed:
 			return false, nil
 		}
@@ -574,11 +585,8 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 // versionCheck limits the conflict's update to the version e carries, if any, and
 // reports whether it did. A zero version is a new entity, which has none to
-// check. ON DUPLICATE KEY takes no condition, so there each assignment keeps the
-// stored value unless the version matches. MySQL and MariaDB run them in order,
-// each seeing what those before it set, and the version's comes last, so every
-// one reads the version the row had. A copy that is out of date then changes
-// nothing, which the row count tells.
+// check. A copy that is out of date then changes nothing, which the returned rows
+// or the row count tell.
 func (t *Table[T]) versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Conflict) bool {
 	v := model.Version
 
@@ -587,45 +595,179 @@ func (t *Table[T]) versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Confl
 		return false
 	}
 
-	same := qb.Compare{
+	c.Where = append(c.Where, qb.Compare{
 		Left:  qb.Column{Table: model.Table, Name: v.Column},
 		Op:    qb.OpEq,
 		Right: qb.Param{Value: v.Value(e).Interface()},
-	}
-
-	if dialect.Supports(t.state.dialect, dialect.ConflictWhere) {
-		c.Where = append(c.Where, same)
-
-		return true
-	}
-
-	for i, a := range c.Set {
-		c.Set[i].Value = qb.Case{
-			Whens: []qb.When{{If: same, Then: a.Value}},
-			Else:  qb.Column{Table: model.Table, Name: a.Column},
-		}
-	}
+	})
 
 	return true
 }
 
-// guardSet moves the conditions of a conflict's update into its assignments on a
-// database whose ON DUPLICATE KEY UPDATE takes no WHERE, as versionCheck does for
-// a version. Each assignment then keeps the stored value unless the conditions
-// hold, so an update of another model's row changes nothing.
-func (t *Table[T]) guardSet(model *meta.Model, c *qb.Conflict) {
+// guardSet moves the conditions of a conflict's update, the model's filters and a
+// copy's version, into its assignments on a database whose ON DUPLICATE KEY UPDATE
+// takes no WHERE. Each assignment then keeps the stored value unless the
+// conditions hold, so an update of a row they leave out changes nothing.
+//
+// MySQL and MariaDB run the assignments in order, each seeing what those before it
+// set, while the conditions are about the row as it was. An assignment to a column
+// they read therefore goes last. Where that isn't enough, as with two such
+// columns, the first assignment keeps the answer in a user variable, which the
+// others read. The filters are built here, once, and with ctx.
+func (t *Table[T]) guardSet(ctx context.Context, model *meta.Model, c *qb.Conflict) error {
 	if len(c.Where) == 0 || dialect.Supports(t.state.dialect, dialect.ConflictWhere) {
-		return
+		return nil
+	}
+
+	where := make([]qb.Cond, len(c.Where))
+	read, known := map[string]bool{}, true
+
+	for i, cond := range c.Where {
+		where[i] = cond
+
+		if lazy, ok := cond.(qb.Lazy); ok {
+			built, err := lazy.Build(ctx)
+			if err != nil {
+				return err
+			}
+
+			// It stays under its key, which keeps a filter that reads its own
+			// model from being applied inside itself.
+			lazy.Build = func(context.Context) (qb.Cond, error) { return built, nil }
+			where[i], cond = lazy, built
+		}
+
+		known = known && guardColumns(cond, read)
+	}
+
+	var holds qb.Cond = qb.And{Children: where}
+
+	first := holds
+
+	if !guardLast(c.Set, read, known) {
+		answer := qb.Case{Whens: []qb.When{{If: holds, Then: one}}, Else: qb.Fragment{SQL: "0"}}
+		first = qb.Fragment{SQL: "(@ant_guard := ?) = 1", Args: []qb.Expr{answer}}
+		holds = qb.Fragment{SQL: "@ant_guard = 1"}
 	}
 
 	for i, a := range c.Set {
+		held := holds
+
+		if i == 0 {
+			held = first
+		}
+
 		c.Set[i].Value = qb.Case{
-			Whens: []qb.When{{If: qb.And{Children: c.Where}, Then: a.Value}},
+			Whens: []qb.When{{If: held, Then: a.Value}},
 			Else:  qb.Column{Table: model.Table, Name: a.Column},
 		}
 	}
 
 	c.Where = nil
+
+	return nil
+}
+
+// guardLast puts the assignment to a column in read last in set, and reports
+// whether every assignment then sees the columns in read as they were. That fails
+// with two such assignments, or one whose value may read a column that another
+// assignment sets, which moving it would change. Known is false when the guard may
+// read columns that read doesn't hold.
+func guardLast(set []qb.Assignment, read map[string]bool, known bool) bool {
+	if len(set) == 1 {
+		return true
+	}
+
+	if !known {
+		return false
+	}
+
+	at := -1
+
+	for i, a := range set {
+		switch {
+		case !read[strings.ToLower(a.Column)]:
+		case at >= 0:
+			return false
+		default:
+			at = i
+		}
+	}
+
+	if at < 0 || at == len(set)-1 {
+		return true
+	}
+
+	moved := set[at]
+
+	if column, ok := moved.Value.(qb.Column); !ok || column.Alias != "excluded" {
+		if _, ok := qb.ParamOf(moved.Value); !ok {
+			return false
+		}
+	}
+
+	copy(set[at:], set[at+1:])
+	set[len(set)-1] = moved
+
+	return true
+}
+
+// guardColumns adds to read the columns, in lower case, that node reads, a
+// condition or an expression of one, and reports whether it can tell: it can't
+// for raw SQL and subqueries, which may read any.
+func guardColumns(node any, read map[string]bool) bool {
+	all := func(nodes ...any) bool {
+		known := true
+
+		for _, n := range nodes {
+			known = guardColumns(n, read) && known
+		}
+
+		return known
+	}
+
+	switch n := node.(type) {
+	case nil, qb.Param, *qb.Param:
+		return true
+	case qb.Column:
+		read[strings.ToLower(n.Name)] = true
+
+		return true
+	case qb.Compare:
+		return all(n.Left, n.Right)
+	case *qb.Compare:
+		return all(n.Left, n.Right)
+	case qb.IsNull:
+		return guardColumns(n.Left, read)
+	case qb.Between:
+		return all(n.Left, n.Low, n.High)
+	case qb.In:
+		known := n.Sub == nil && guardColumns(n.Left, read)
+
+		for _, v := range n.Values {
+			known = guardColumns(v, read) && known
+		}
+
+		return known
+	case qb.Not:
+		return guardColumns(n.Child, read)
+	case qb.And:
+		return guardChildren(n.Children, read)
+	case qb.Or:
+		return guardChildren(n.Children, read)
+	}
+
+	return false
+}
+
+func guardChildren(children []qb.Cond, read map[string]bool) bool {
+	known := true
+
+	for _, c := range children {
+		known = guardColumns(c, read) && known
+	}
+
+	return known
 }
 
 // upsertReturns reports whether an upsert returns the stored row itself, rather
@@ -742,9 +884,13 @@ func (t *Table[T]) upsertRows(
 		read.Where = conflictMatch
 	}
 
-	// A conflict on a row the filters hide, which the update left alone, is not
-	// this model's row to read back.
-	read.Where = append(read.Where, writeFilters(model)...)
+	// With no row changed, the conflict may be on a row the filters hide, which the
+	// update left alone, and that is not this model's row to read back. A row that
+	// was written is, even where the write put it outside the filters, as closing a
+	// task does under a filter for open ones.
+	if changed == 0 {
+		read.Where = append(read.Where, writeFilters(model)...)
+	}
 
 	return t.state.queryOn(ctx, to, read)
 }
@@ -922,12 +1068,67 @@ func (t *Table[T]) InsertMany(
 		}
 	}
 
-	// One node serves every row: nothing here reads what stamp notes on it.
-	stamper, stamped := newUnit(t.state), node{model: model}
+	// Only an outer transaction that ant can settle needs an undo step. A
+	// standalone InsertMany opens its own transaction and its failure cleanup
+	// below already resets the values; keeping this off the common path avoids
+	// per-row allocation on the bulk insert benchmark.
+	stamper := newUnit(t.state)
+	visibleTx := t.state.txOf(ctx)
+	recordUndo := visibleTx != nil && visibleTx.sees()
+
+	stamped := node{model: model}
+
+	// One flat slice holds every row's filled values; the transaction gets one
+	// closure that restores them all.
+	var undo []bulkInsertUndo
+
+	if recordUndo {
+		undo = make([]bulkInsertUndo, 0, len(entities))
+	}
 
 	for _, e := range entities {
-		stamped.entity, stamped.stamped = unsafe.Pointer(e), stamped.stamped[:0]
+		ptr := unsafe.Pointer(e)
+
+		stamped.entity, stamped.stamped = ptr, stamped.stamped[:0]
 		stamper.stamp(&stamped)
+
+		if !recordUndo {
+			continue
+		}
+
+		for _, field := range stamped.stamped {
+			undo = append(undo, bulkInsertUndo{
+				entity: ptr,
+				field:  field,
+				old:    reflect.Zero(field.Type),
+			})
+		}
+
+		// Conflict rows are not read back, so only the stamp values changed on
+		// their structs before the write.
+		if o.conflict == nil {
+			for _, field := range databaseFills(model, ptr) {
+				// Stamped fields were appended above; databaseFills only overlaps
+				// them for a read-only field the stamp also sets.
+				if slices.Contains(stamped.stamped, field) {
+					continue
+				}
+
+				// databaseFills picks zero fields; only a non-zero read-only value
+				// needs its old copy kept.
+				old := reflect.Zero(field.Type)
+
+				if current := field.Value(ptr); !current.IsZero() {
+					old = copyOf(field, ptr)
+				}
+
+				undo = append(undo, bulkInsertUndo{
+					entity: ptr,
+					field:  field,
+					old:    old,
+				})
+			}
+		}
 	}
 
 	var (
@@ -952,9 +1153,23 @@ func (t *Table[T]) InsertMany(
 	}
 
 	err = t.state.transact(ctx, true, func(to exec.Executor) error {
+		// Asked once, by the first group that has enough rows.
+		step, asked := int64(0), false
+
 		for _, group := range groups {
 			generated := key != nil && key.Generated && key.Value(unsafe.Pointer(group[0])).IsZero()
 			columns := insertColumns(model, generated)
+
+			if generated && o.conflict == nil && !asked && len(group) >= keyStepRows &&
+				o.batch > 1 && !t.state.dialect.SupportsReturning() {
+				var err error
+
+				if step, err = t.state.keyStep(ctx, to, model); err != nil {
+					return err
+				}
+
+				asked = true
+			}
 
 			if noDefault {
 				columns = withoutZeroDefaults(columns, unsafe.Pointer(group[0]))
@@ -976,6 +1191,7 @@ func (t *Table[T]) InsertMany(
 					columns,
 					fills,
 					o.batch,
+					step,
 					&filled[len(filled)-1].rows,
 				)
 				if err != nil {
@@ -992,23 +1208,41 @@ func (t *Table[T]) InsertMany(
 				dialect.SyntaxOf(t.state.dialect).ParameterLimit()/max(len(columns), 1),
 			)
 
-			if generated && o.conflict == nil && !t.state.dialect.SupportsReturning() ||
+			if generated && o.conflict == nil && step == 0 &&
+				!t.state.dialect.SupportsReturning() ||
 				len(columns) == 0 {
 				size = 1 // LastInsertId reports one key; DEFAULT VALUES is one row
 			}
 
 			for batch := range slices.Chunk(group, size) {
-				n, err := t.insertBatch(ctx, to, model, batch, columns, o.conflict, generated)
+				if generated && o.conflict == nil {
+					assigned = append(assigned, batch...)
+				}
+
+				n, err := t.insertBatch(ctx, to, model, batch, columns, o.conflict, generated, step)
 				if err != nil {
 					return err
 				}
 
 				total += n
-
-				if generated && o.conflict == nil {
-					assigned = append(assigned, batch...)
-				}
 			}
+		}
+
+		for i := range undo {
+			undo[i].filled = copyOf(undo[i].field, undo[i].entity)
+		}
+
+		if len(undo) > 0 {
+			t.state.recordRestore(ctx, func() {
+				for i := range undo {
+					item := &undo[i]
+
+					current := item.field.Value(item.entity)
+					if reflect.DeepEqual(current.Interface(), item.filled.Interface()) {
+						item.field.Value(item.entity).Set(item.old)
+					}
+				}
+			})
 		}
 
 		return nil
@@ -1039,6 +1273,116 @@ type filledRows[T any] struct {
 	rows   []*T
 }
 
+// bulkInsertUndo is a value InsertMany filled on one row. old is its value
+// before the write and filled the value read back after it. The restore leaves
+// the field alone when the application changed it after the insert.
+type bulkInsertUndo struct {
+	entity unsafe.Pointer
+	field  *meta.Field
+	old    reflect.Value
+	filled reflect.Value
+}
+
+// keyStepRows is the fewest rows worth asking for a keyStep, which takes about as
+// long as three inserts.
+const keyStepRows = 5
+
+// keyStep returns the distance between the keys the database gives the rows of one
+// INSERT into model's table, as Syntax.KeyStep says, or 0 if only the key of one
+// row can be known. It is asked on the connection that inserts, as a session has
+// its own, and again by each write, as the table can change between them.
+func (s *state) keyStep(ctx context.Context, to exec.Executor, model *meta.Model) (int64, error) {
+	query := dialect.SyntaxOf(s.dialect).KeyStep
+	if query == "" {
+		return 0, nil
+	}
+
+	rows, err := to.QueryContext(
+		s.withTable(s.ownRead(ctx), model.Table),
+		query,
+		model.Table.Schema,
+		model.Table.Name,
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	steps, err := collect[int64](rows)
+	if err != nil || len(steps) == 0 {
+		return 0, err
+	}
+
+	return steps[0], nil
+}
+
+// insertKeys runs stmt, whose rows leave key to the database, and returns their keys
+// in the order of the rows. Without RETURNING, they are step apart from
+// LastInsertId on, and a step of 0 is for a statement with one row.
+func (s *state) insertKeys(
+	ctx context.Context,
+	to exec.Executor,
+	stmt *qb.Insert,
+	key *meta.Field,
+	step int64,
+) ([]int64, error) {
+	returning := s.dialect.SupportsReturning()
+
+	if returning {
+		stmt.Returning = []qb.Selected{{Value: qb.Column{Name: key.Column}}}
+	}
+
+	text, args, err := s.dialect.Render(stmt)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx = s.withTable(ctx, stmt.Table)
+
+	if !returning {
+		result, err := to.ExecContext(ctx, text, args...)
+		if err != nil {
+			return nil, err
+		}
+
+		first, err := result.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+
+		keys := make([]int64, len(stmt.Rows))
+
+		for i := range keys {
+			keys[i] = first + int64(i)*step
+		}
+
+		return keys, nil
+	}
+
+	rows, err := to.QueryContext(ctx, text, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	keys, err := collect[int64](rows)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(keys) != len(stmt.Rows) {
+		return nil, fmt.Errorf(
+			"ant: insert returned %d keys for %d rows",
+			len(keys),
+			len(stmt.Rows),
+		)
+	}
+
+	// One statement draws its sequence values in row order, while RETURNING
+	// promises no order, so ascending keys match rows in order.
+	slices.Sort(keys)
+
+	return keys, nil
+}
+
 // databaseFills lists the fields the database fills in the row at entity, which
 // an insert reads back: those left zero that have a default or are generated,
 // and the read-only ones a trigger or an expression keeps.
@@ -1062,12 +1406,12 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 
 // insertReadingBack writes a group whose rows leave fills to the database, and
 // reads them back into the structs, as Insert does. Rows go in batches when each
-// stored row can be tied to its struct: by a key the application gave, which
-// one SELECT after the insert matches in the database, so the database compares
-// keys its own way; or by a generated key through RETURNING, which one statement
-// draws in row order. Otherwise, as for a key the database fills from a default,
-// a model with no key, or a generated key without RETURNING, which LastInsertId
-// reports one at a time, the rows go in one by one the way Insert writes them,
+// stored row can be tied to its struct: by a key the application gave, or one that
+// step gives, as keyStep says, which one SELECT after the insert matches in the
+// database, so the database compares keys its own way; or by a generated key through
+// RETURNING, which one statement draws in row order. Otherwise, as for a key the
+// database fills from a default, a model with no key, or a generated key with neither
+// RETURNING nor a step, the rows go in one by one the way Insert writes them,
 // refusals included. Written collects the rows whose fills may have been set.
 func (t *Table[T]) insertReadingBack(
 	ctx context.Context,
@@ -1077,6 +1421,7 @@ func (t *Table[T]) insertReadingBack(
 	columns []*meta.Field,
 	fills []*meta.Field,
 	size int,
+	step int64,
 	written *[]*T,
 ) (int64, error) {
 	key := model.Key()
@@ -1087,7 +1432,10 @@ func (t *Table[T]) insertReadingBack(
 			return slices.Contains(fills, f)
 		})
 
-	if !given && (!generated || !t.state.dialect.SupportsReturning()) {
+	// The rows of a statement have keys a step apart, which then find them.
+	counted := generated && step > 0
+
+	if !given && !counted && (!generated || !t.state.dialect.SupportsReturning()) {
 		u := newUnit(t.state)
 
 		for _, e := range group {
@@ -1112,19 +1460,28 @@ func (t *Table[T]) insertReadingBack(
 		size = 1 // DEFAULT VALUES is one row
 	}
 
-	if given {
+	if given || counted {
 		// The SELECT binds each key twice: to find the row, and to name it.
 		size = min(size, limit/(2*len(model.Keys)))
 	}
 
 	for batch := range slices.Chunk(group, size) {
-		read := t.readBackGenerated
-
-		if given {
-			read = t.readBackByKey
+		if counted {
+			// Before the write, which sets the keys and can fail after that.
+			*written = append(*written, batch...)
 		}
 
-		stored, err := read(ctx, to, model, batch, columns, fills)
+		var (
+			stored []*T
+			err    error
+		)
+
+		if given || counted {
+			stored, err = t.readBackByKey(ctx, to, model, batch, columns, fills, step)
+		} else {
+			stored, err = t.readBackGenerated(ctx, to, model, batch, columns, fills)
+		}
+
 		if err != nil {
 			return 0, err
 		}
@@ -1136,7 +1493,9 @@ func (t *Table[T]) insertReadingBack(
 			}
 		}
 
-		*written = append(*written, batch...)
+		if !counted {
+			*written = append(*written, batch...)
+		}
 	}
 
 	return int64(len(group)), nil
@@ -1201,8 +1560,8 @@ func (t *Table[T]) readBackGenerated(
 	return stored, nil
 }
 
-// readBackByKey inserts batch, whose keys the application gave, and reads its
-// stored rows back in the order of batch. The SELECT finds them by their keys
+// readBackByKey inserts batch, whose keys the application gave or step gives, and
+// reads its stored rows back in the order of batch. The SELECT finds them by their keys
 // and names each by its place in batch, so the database compares the keys its
 // own way, as it stored them: a time at the column's precision, a fixed-width
 // text padded, a value its driver.Valuer wrote, a uuid in its own form.
@@ -1213,8 +1572,11 @@ func (t *Table[T]) readBackByKey(
 	batch []*T,
 	columns []*meta.Field,
 	fills []*meta.Field,
+	step int64,
 ) (stored []*T, err error) {
-	if _, err := t.state.runOn(ctx, to, insertRows(model, batch, columns)); err != nil {
+	generated := slices.Contains(fills, model.Keys[0])
+
+	if _, err := t.insertBatch(ctx, to, model, batch, columns, nil, generated, step); err != nil {
 		return nil, err
 	}
 
@@ -1277,7 +1639,10 @@ func (t *Table[T]) readBackByKey(
 			return nil, fmt.Errorf(
 				"ant: insert returned no row for %s %v",
 				model.Type.Name(),
-				model.Keys[0].Value(unsafe.Pointer(batch[i])).Interface(),
+				printed(
+					model.Keys[0].Value(unsafe.Pointer(batch[i])).Interface(),
+					model.Keys[0].Sensitive,
+				),
 			)
 		}
 	}
@@ -1429,9 +1794,8 @@ func (t *Table[T]) insertBatch(
 	columns []*meta.Field,
 	conflict *Conflict,
 	generated bool,
+	step int64,
 ) (int64, error) {
-	stmt := insertRows(model, batch, columns)
-
 	if conflict != nil {
 		// The rows of a batch leave the same columns to their defaults, so the
 		// first one's values there are every row's.
@@ -1445,11 +1809,19 @@ func (t *Table[T]) insertBatch(
 			return 0, err
 		}
 
-		t.guardSet(model, clause)
-		stmt.Conflict = clause
+		if err := t.guardSet(ctx, model, clause); err != nil {
+			return 0, err
+		}
 
-		return t.state.runOn(ctx, to, stmt)
+		return runShared(ctx, t.state, to, batch, len(columns), func(rows []*T) qb.Statement {
+			stmt := insertRows(model, rows, columns)
+			stmt.Conflict = clause
+
+			return stmt
+		})
 	}
+
+	stmt := insertRows(model, batch, columns)
 
 	if !generated {
 		return t.state.runOn(ctx, to, stmt)
@@ -1457,48 +1829,10 @@ func (t *Table[T]) insertBatch(
 
 	key := model.Key()
 
-	if !t.state.dialect.SupportsReturning() {
-		text, args, err := t.state.dialect.Render(stmt)
-		if err != nil {
-			return 0, err
-		}
-
-		result, err := to.ExecContext(t.state.withTable(ctx, stmt.Table), text, args...)
-		if err != nil {
-			return 0, err
-		}
-
-		id, err := result.LastInsertId()
-		if err != nil {
-			return 0, err
-		}
-
-		return 1, assignKey(key, unsafe.Pointer(batch[0]), id)
-	}
-
-	stmt.Returning = []qb.Selected{{Value: qb.Column{Name: key.Column}}}
-
-	text, args, err := t.state.dialect.Render(stmt)
+	keys, err := t.state.insertKeys(ctx, to, stmt, key, step)
 	if err != nil {
 		return 0, err
 	}
-
-	rows, err := to.QueryContext(t.state.withTable(ctx, stmt.Table), text, args...)
-	if err != nil {
-		return 0, err
-	}
-
-	keys, err := collect[int64](rows)
-	if err != nil {
-		return 0, err
-	}
-
-	if len(keys) != len(batch) {
-		return 0, fmt.Errorf("ant: insert returned %d keys for %d rows", len(keys), len(batch))
-	}
-	// One statement draws its sequence values in row order, while RETURNING
-	// promises no order, so ascending keys match rows in order.
-	slices.SortFunc(keys, func(a, b int64) int { return cmp.Compare(a, b) })
 
 	for i, e := range batch {
 		if err := assignKey(key, unsafe.Pointer(e), keys[i]); err != nil {
@@ -1578,7 +1912,10 @@ func (t *Table[T]) InsertFrom(
 			return 0, err
 		}
 
-		t.guardSet(model, clause)
+		if err := t.guardSet(ctx, model, clause); err != nil {
+			return 0, err
+		}
+
 		stmt.Conflict = clause
 	}
 
@@ -1782,7 +2119,9 @@ func (t *Table[T]) UpdateMany(
 			if len(batch) > 1 {
 				shared = true
 
-				n, err := runShared(ctx, t.state, to, batch, func(rows []*T) *qb.Update {
+				bound := len(model.Keys) + len(named)
+
+				n, err := runShared(ctx, t.state, to, batch, bound, func(rows []*T) qb.Statement {
 					stmt := sharedUpdate(
 						model,
 						named,
@@ -1991,6 +2330,12 @@ func conflictNames(model *meta.Model, conflict *Conflict, e unsafe.Pointer) stri
 		f := model.Column(name)
 		if f == nil {
 			return ""
+		}
+
+		if f.Sensitive {
+			parts = append(parts, name+" [redacted]")
+
+			continue
 		}
 
 		value := f.Value(e)

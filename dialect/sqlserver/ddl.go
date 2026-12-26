@@ -570,7 +570,20 @@ func defaultValue(c *schema.Column) string {
 		}
 	}
 
-	return "(" + def + ")"
+	return "(" + national(def) + ")"
+}
+
+// national gives a default that is a single string literal its N, so SQL
+// Server keeps the text as written: without the N it converts the text to the
+// database's code page first, and Rīga is stored as Riga (#737). Any other
+// expression is left as it is.
+func national(def string) string {
+	list := tokens(def)
+	if len(list) == 1 && list[0].kind == text && strings.HasPrefix(list[0].raw, "'") {
+		return "N" + strings.TrimSpace(def)
+	}
+
+	return def
 }
 
 func unique(d *schema.Dialect, k *schema.Key) string {

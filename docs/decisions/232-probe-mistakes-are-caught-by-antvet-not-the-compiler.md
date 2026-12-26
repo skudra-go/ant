@@ -4,9 +4,9 @@ title: "Probe mistakes are caught by antvet, not the compiler"
 area: tooling
 status: active
 tags: [ErrWrongModel, ErrNotProbe, antvet, generics, generic-methods, closures, golangci-lint]
-issues: []
-related: [4, 18, 37, 231]
-changed_by: []
+issues: [520]
+related: [4, 18, 37, 231, 290]
+changed_by: [290]
 code: [model_fields.go, query_cond.go, tools/antvet/analyzer/analyzer.go]
 tests: [tools/antvet/analyzer/analyzer_test.go, tests/conformance/developer_tooling/builder_errors_test.go]
 ---
@@ -36,7 +36,7 @@ db.Users.Where(ant.Gt(&u.Age, 18))      // ErrNotProbe
 What does catch both mistakes before tests run is static analysis. antvet follows probes, query variables and the models a query reads, across packages, and reports both mistakes, with a suggested fix for a field of an ordinary variable when exactly one probe of the model is in scope. Where it reaches the developer was checked against current tools:
 
 - gopls cannot load third-party analyzers, so antvet does not appear through gopls alone.
-- `go test` runs a fixed subset of vet checks (`go help test`: atomic, bools, buildtag, directive, errorsas, ifaceassert, nilfunc, printf, stdversion, stringintconv, tests), so it never runs antvet.
+- `go test` runs a fixed subset of vet checks (`go help test`: atomic, bools, buildtag, directive, errorsas, ifaceassert, nilfunc, printf, stdversion, stringintconv, tests), so it never runs antvet. Go 1.28 can, behind an experiment (decision 290).
 - `go vet -vettool="$(go tool -n antvet)" ./...` runs it with the version pinned in the project's `go.mod` through Go's tool directive (checked on Linux and on Windows PowerShell with Go 1.27).
 - golangci-lint loads it as a module plugin (decision 215), and editors that run golangci-lint on save (VS Code's Go extension, GoLand) show its reports as squiggles. That is the closest thing to a compile error available.
 

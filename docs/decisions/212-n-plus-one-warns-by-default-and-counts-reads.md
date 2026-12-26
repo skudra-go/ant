@@ -2,11 +2,11 @@
 id: 212
 title: "The N+1 warning is on by default, and counts reads only"
 area: tooling
-status: active
+status: amended
 tags: [Diagnostics, RepeatLimit, N+1, Watch, Diagnose]
 issues: [356]
 related: [213]
-changed_by: []
+changed_by: [286]
 code: [tooling_diagnostics.go]
 tests: [tests/features/developer_tooling/diagnostics_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/developer_tooling/diagnostics_test.go]
 # 212. The N+1 warning is on by default, and counts reads only
 
 **In short:** `RepeatLimit` 0 means `ant.DefaultRepeatLimit` (10), and a negative value turns the warning off. Only reads count: a `SELECT`, or a `WITH`, by the statement's first word after comments.
+
+> **Amended.** Reads that ant repeats itself, or that are part of a write, no longer count (decision 286).
 
 ## Decision
 

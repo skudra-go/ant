@@ -1,0 +1,181 @@
+// Package httpapi is the JSON API over HTTP.
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+{{if .Is "chi"}}
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+{{- end}}
+{{- if .OTel}}
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+{{- end}}
+
+	"{{.Module}}/{{.Store}}"
+	"{{.Module}}/internal/tasks"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+type api struct{ db *{{.StoreName}}.DB }
+
+// New returns the routes. Every request shares db.
+func New(db *{{.StoreName}}.DB) http.Handler {
+	a := api{db}
+{{if .Is "chi"}}
+	r := chi.NewRouter()
+	r.Use(middleware.Recoverer)
+{{- if .OTel}}
+
+	// chi knows the route once it has found the handler, so the span gets its name,
+	// such as GET /tasks/{id}, from in here.
+	r.Use(otelhttp.RouteMiddleware)
+{{- end}}
+
+	r.Get("/healthz", a.health)
+	r.Get("/tasks", a.list)
+	r.Post("/tasks", a.create)
+	r.Get("/tasks/{id}", a.get)
+	r.Patch("/tasks/{id}", a.update)
+	r.Delete("/tasks/{id}", a.delete)
+{{else}}
+	r := http.NewServeMux()
+	r.HandleFunc("GET /healthz", a.health)
+	r.HandleFunc("GET /tasks", a.list)
+	r.HandleFunc("POST /tasks", a.create)
+	r.HandleFunc("GET /tasks/{id}", a.get)
+	r.HandleFunc("PATCH /tasks/{id}", a.update)
+	r.HandleFunc("DELETE /tasks/{id}", a.delete)
+{{end}}
+	{{if .OTel}}return otelhttp.NewHandler(r, "", otelhttp.WithRouteTracking()){{else}}return r{{end}}
+}
+
+// health answers whether the database does.
+func (a api) health(w http.ResponseWriter, r *http.Request) {
+	if err := a.db.DB().PingContext(r.Context()); err != nil {
+		reply(w, http.StatusServiceUnavailable, problem{Error: "database unavailable"})
+
+		return
+	}
+
+	reply(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a api) list(w http.ResponseWriter, r *http.Request) {
+	page, err := readPage(r.URL.Query().Get("page"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	found, err := tasks.List(r.Context(), a.db, page)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, found)
+}
+
+func (a api) get(w http.ResponseWriter, r *http.Request) {
+	id, err := readID(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	task, err := tasks.Get(r.Context(), a.db, id)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, task)
+}
+
+func (a api) create(w http.ResponseWriter, r *http.Request) {
+	var in tasks.New
+	if err := read(w, r, &in); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	task, err := tasks.Create(r.Context(), a.db, in)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusCreated, task)
+}
+
+func (a api) update(w http.ResponseWriter, r *http.Request) {
+	id, err := readID(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	var in tasks.Changes
+	if err := read(w, r, &in); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	task, err := tasks.Update(r.Context(), a.db, id, in)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, task)
+}
+
+func (a api) delete(w http.ResponseWriter, r *http.Request) {
+	id, err := readID(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	if err := tasks.Delete(r.Context(), a.db, id); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// read decodes a JSON body into in.
+func read(w http.ResponseWriter, r *http.Request, in any) error {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(in); err != nil {
+		return errBadRequest
+	}
+
+	return nil
+}
+
+func fail(w http.ResponseWriter, err error) {
+	status, body := answerTo(err)
+	reply(w, status, body)
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	_ = json.NewEncoder(w).Encode(body) // the client is gone if this fails
+}

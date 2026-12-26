@@ -16,7 +16,8 @@ func TestNotIn(t *testing.T) {
 		ctx := t.Context()
 
 		t.Run("matches", func(t *testing.T) {
-			got, err := db.Users.Where(ant.NotIn(&Users.Name, "Alice", "Carol")).All(ctx)
+			excluded := []string{"Alice", "Carol"}
+			got, err := db.Users.Where(ant.NotIn(&Users.Name, excluded...)).All(ctx)
 			require.NoError(t, err)
 			require.Equal(t, []string{"Bob"}, fixture.Names(got))
 		})

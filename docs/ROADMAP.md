@@ -390,6 +390,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Closure transactions: `db.Tx(ctx, func(tx *AppDB) error)`
 - [x] Implicit transaction per `SaveChanges`
 - [x] Disable implicit transactions: `ant.WithoutAutoTx()`
+- [x] Undo a write whose context ended, on MySQL and MariaDB: `ant.WithRollbackOnCancel()`
 - [x] Manual transactions: `ant.Begin(ctx, db)`, `tx.Commit()`, `tx.Rollback()`
 - [x] Savepoints: `tx.Savepoint(ctx, name)`, `RollbackTo`, `Release`
 - [x] Nested `Tx` as a savepoint
@@ -549,6 +550,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Docker Compose database matrix
 - [x] CI with unit and integration jobs: `.github/workflows/pr-ci.yml` runs lint, the PostgreSQL suite under the race detector, and the other databases on every pull request
 - [x] Logging through `log/slog`: `ant.WithLogger(l)`
+- [x] One-line SQL logs for development: `ant.WithDevelopmentLogger(w, level)`
 - [x] Log levels and slow query threshold: `ant.SlowThreshold(d)`
 - [x] Sensitive value redaction by default: `ant.LogValues()` opts in
 - [x] Debug one query: `q.Debug()`
@@ -572,6 +574,10 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [ ] Analyzer check of raw SQL against the models (#522)
   - Skipped: raw SQL is for what ant does not model, so the models are no measure of it; the database is. It was built for PostgreSQL `SELECT`s and removed before a release. Decision 234 says why.
 - [x] Analyzer in golangci-lint, the editor and CI: `tools/antvet/plugin`, `tools/antvet/action.yml`
+- [x] Analyzer in `go test`, with a line in the project's `go.vet` file (Go 1.28, `GOEXPERIMENT=vetfiles`): `tools/antvet/gotest`
+- [ ] Analyzer in the `go test` of every program that imports ant, with nothing to set up
+  - Skipped: Go has not settled the format of `go.vet` files, and plans them for 1.29. Decision 290 says what ant needs before it can ship one.
+- [x] A program that starts a project, or adds ant to one: module `tools/antnew`
 - [x] Fixtures in `anttest`: `anttest.Load(t, db, fs)`
 - [x] Factories in `anttest`: `anttest.Factory[T]`
 - [x] Factory states and overrides

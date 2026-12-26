@@ -179,6 +179,10 @@ func open(t *testing.T, target testdb.Target, options ...ant.Option) *BankDB {
 	db, err := ant.Open[BankDB](t.Context(), target.Dialect, target.DSN, options...)
 	require.NoError(t, err)
 
+	// The default of 2 closes nearly every connection that many goroutines give
+	// back, and Windows runs out of local ports for new ones.
+	db.DB().SetMaxIdleConns(16)
+
 	t.Cleanup(func() {
 		if inUse := db.DB().Stats().InUse; inUse != 0 {
 			t.Errorf("%d connections still in use", inUse)

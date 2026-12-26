@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/dialect/sqlite"
 	"github.com/skudra-go/ant/dialect/sqlserver"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -68,7 +70,8 @@ func (c counted) Value() (driver.Value, error) {
 }
 
 // A database without zones gets every time in UTC, whatever holds it, from
-// queries and from raw SQL alike. Other databases get the time as it was.
+// queries and from raw SQL alike. So does PostgreSQL, whose timestamp column drops
+// the zone (#721).
 func TestTimesBindInUTC(t *testing.T) {
 	east := time.FixedZone("UTC+3", 3*60*60)
 	at := time.Date(2026, 1, 2, 15, 4, 5, 0, east)
@@ -190,7 +193,7 @@ func TestTimesBindInUTC(t *testing.T) {
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, d := range []dialect.Dialect{sqlite.Dialect, sqlserver.Dialect} {
+			for _, d := range []dialect.Dialect{postgres.Dialect, sqlite.Dialect, sqlserver.Dialect} {
 				want := tt.want
 
 				if d == sqlite.Dialect {
@@ -225,17 +228,6 @@ func TestTimesBindInUTC(t *testing.T) {
 				if !same(args[0], want) {
 					t.Errorf("%s bound by name %#v, want %#v", d.Name(), args[0], want)
 				}
-			}
-
-			_, args, err := postgres.Dialect.Render(&qb.Select{
-				Columns: []qb.Selected{{Value: qb.Param{Value: tt.in}}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if !same(args[0], tt.in) {
-				t.Errorf("postgres changed %#v to %#v", tt.in, args[0])
 			}
 		})
 	}
@@ -293,6 +285,78 @@ func TestRawListsBindInUTC(t *testing.T) {
 				t.Errorf("an element bound as %#v", b)
 			}
 		}
+	}
+}
+
+// PostgreSQL takes a slice of times as one array, whose elements are put in UTC
+// in a copy. The slice the application gave stays as it is.
+func TestArraysOfTimesBindInUTC(t *testing.T) {
+	type named []time.Time
+
+	east := time.FixedZone("UTC+3", 3*60*60)
+	at := time.Date(2026, 1, 2, 15, 4, 5, 0, east)
+	utc := at.UTC()
+	times := []time.Time{at, utc}
+
+	for name, tt := range map[string]struct{ in, want any }{
+		"times":        {times, []time.Time{utc, utc}},
+		"a pointer":    {&times, []time.Time{utc, utc}},
+		"named":        {named{at}, []time.Time{utc}},
+		"pointers":     {[]*time.Time{&at, nil}, []*time.Time{&utc, nil}},
+		"sql.NullTime": {[]sql.NullTime{{Time: at, Valid: true}, {}}, []sql.NullTime{{Time: utc, Valid: true}, {}}},
+		"sql.Null": {
+			[]sql.Null[time.Time]{{V: at, Valid: true}, {}},
+			[]sql.Null[time.Time]{{V: utc, Valid: true}, {}},
+		},
+		"a secret": {qb.Secret{V: times}, qb.Secret{V: []time.Time{utc, utc}}},
+		"nil":      {[]time.Time(nil), []time.Time(nil)},
+		"empty":    {[]time.Time{}, []time.Time{}},
+	} {
+		if got := dialect.Arg(postgres.Dialect, tt.in); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: bound %#v, want %#v", name, got, tt.want)
+		}
+	}
+
+	if times[0].Location() != east || at.Location() != east {
+		t.Error("binding changed the application's times")
+	}
+}
+
+// A value for a column declared date is the day it shows in its own zone, at
+// midnight, on every database, and binding it again changes nothing.
+func TestDaysBindAsTheyShow(t *testing.T) {
+	east := time.FixedZone("UTC+3", 3*60*60)
+	west := time.FixedZone("UTC-5", -5*60*60)
+	at := time.Date(2026, 1, 2, 0, 30, 0, 7, east)
+	late := time.Date(2026, 1, 2, 23, 0, 0, 0, west)
+	shown := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	for name, tt := range map[string]struct{ in, want any }{
+		"a time":        {valuer.Day{V: at}, shown},
+		"a late time":   {valuer.Day{V: late}, shown},
+		"a day":         {valuer.Day{V: shown}, shown},
+		"the zero time": {valuer.Day{V: time.Time{}}, time.Time{}},
+		"a pointer":     {valuer.Day{V: &at}, shown},
+		"sql.Null":      {valuer.Day{V: sql.Null[time.Time]{V: at, Valid: true}}, shown},
+		"NULL":          {valuer.Day{V: sql.Null[time.Time]{V: at}}, nil},
+		"an array":      {valuer.Day{V: []time.Time{at, late}}, []time.Time{shown, shown}},
+		"a secret":      {qb.Secret{V: valuer.Day{V: at}}, qb.Secret{V: shown}},
+		"text":          {valuer.Day{V: "2026-01-02"}, "2026-01-02"},
+	} {
+		for _, d := range []dialect.Dialect{postgres.Dialect, sqlserver.Dialect} {
+			got := dialect.Arg(d, tt.in)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("%s: %s bound %#v, want %#v", d.Name(), name, got, tt.want)
+			}
+
+			if again := dialect.Arg(d, got); !reflect.DeepEqual(again, tt.want) {
+				t.Errorf("%s: %s bound again %#v, want %#v", d.Name(), name, again, tt.want)
+			}
+		}
+	}
+
+	if got := dialect.Arg(sqlite.Dialect, valuer.Day{V: at}); got != "2026-01-02 00:00:00+00:00" {
+		t.Errorf("sqlite bound %#v", got)
 	}
 }
 

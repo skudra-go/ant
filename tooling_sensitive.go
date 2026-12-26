@@ -139,6 +139,15 @@ func reads(node any, secret func(qb.Column) bool) bool {
 	return false
 }
 
+// printed returns v as an error's text prints it: as [redacted] if secret.
+func printed(v any, secret bool) any {
+	if secret {
+		return qb.Secret{V: v}
+	}
+
+	return v
+}
+
 // hidden binds v as a parameter, hidden from logs if secret.
 func hidden(v any, secret bool) qb.Param {
 	if secret {

@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
@@ -22,6 +23,16 @@ type Expr[V any] struct {
 	// nullable says the expression reads a column that can hold NULL, so Ne
 	// matches NULL, as ant.Ne does.
 	nullable bool
+	// day says the expression gives a value of a column declared date, so a
+	// time it is compared with is the day it shows.
+	day bool
+}
+
+// ofDay returns e with day set to whether it gives a value of a date column.
+func (e Expr[V]) ofDay(day bool) Expr[V] {
+	e.day = day
+
+	return e
 }
 
 // Col returns the expression for a column, or for a value inside an ant.JSON
@@ -32,7 +43,12 @@ func Col[V any](field *V) Expr[V] {
 		return Expr[V]{err: err}
 	}
 
-	return Expr[V]{node: model.ColumnOf(f), refs: model.Self(), nullable: canBeNull(f)}
+	return Expr[V]{
+		node:     model.ColumnOf(f),
+		refs:     model.Self(),
+		nullable: canBeNull(f),
+		day:      f.IsDate(),
+	}
 }
 
 // SQL returns an expression from raw SQL. Each ? takes the next argument, and
@@ -98,7 +114,13 @@ func (e Expr[V]) parts() (qb.Expr, []*meta.Model, error) { return e.node, e.refs
 func (e Expr[V]) canBeNull() bool { return e.nullable }
 
 func (e Expr[V]) compare(op qb.Op, v V) Cond {
-	node := qb.CompareValue(e.node, op, hidden(v, readsSensitive(e.node, e.refs)).Value)
+	var value any = v
+
+	if e.day {
+		value = markDay(v)
+	}
+
+	node := qb.CompareValue(e.node, op, hidden(value, readsSensitive(e.node, e.refs)).Value)
 	node.Decimal = isDecimal(reflect.TypeFor[V]())
 
 	return Cond{node: node, refs: e.refs, err: e.err}
@@ -241,6 +263,7 @@ func (e Expr[V]) Over(w Window) Expr[V] {
 		refs:     append(e.refs, w.refs...),
 		err:      e.err,
 		nullable: e.nullable,
+		day:      e.day,
 	}
 }
 
@@ -267,6 +290,7 @@ func (e Expr[V]) Filter(conds ...Cond) Expr[V] {
 		refs:     refs,
 		err:      e.err,
 		nullable: e.nullable,
+		day:      e.day,
 	}
 }
 
@@ -402,7 +426,7 @@ func aggregateRelated[O, R, V any](
 		}
 
 		return wrap(qb.Func{Name: name, Args: []qb.Expr{value}})
-	})
+	}).ofDay(f.IsDate())
 }
 
 func unchanged(e qb.Expr) qb.Expr { return e }
@@ -491,10 +515,18 @@ func Avg[V any](field *V) Expr[float64] { return function[float64]("AVG", false,
 
 // Min returns a column's smallest value. The column is of any type the
 // database orders, as with OrderBy, and Max is the same.
-func Min[V any](field *V) Expr[V] { return function[V]("MIN", false, Col(field)) }
+func Min[V any](field *V) Expr[V] {
+	column := Col(field)
+
+	return function[V]("MIN", false, column).ofDay(column.day)
+}
 
 // Max returns a column's largest value.
-func Max[V any](field *V) Expr[V] { return function[V]("MAX", false, Col(field)) }
+func Max[V any](field *V) Expr[V] {
+	column := Col(field)
+
+	return function[V]("MAX", false, column).ofDay(column.day)
+}
 
 // Nullable reads e as an sql.Null[V], for an expression that can be NULL where
 // V can't hold it: Max over no rows, or a column of a left join's side. A
@@ -506,6 +538,7 @@ func Nullable[V any](e Expr[V]) Expr[sql.Null[V]] {
 		refs:     e.refs,
 		err:      e.err,
 		nullable: true,
+		day:      e.day,
 	}
 }
 
@@ -531,7 +564,15 @@ func Coalesce[V any](
 	field *V,
 	fallback V,
 ) Expr[V] {
-	return Func[V]("COALESCE", Col(field), fallback)
+	column := Col(field)
+
+	if column.day {
+		day := Expr[V]{node: qb.Param{Value: markDay(fallback)}}
+
+		return Func[V]("COALESCE", column, day).ofDay(true)
+	}
+
+	return Func[V]("COALESCE", column, fallback)
 }
 
 // Lower lowercases a text column. The field is text of any Go type, such as a
@@ -542,8 +583,42 @@ func Lower[V any](field *V) Expr[V] { return function[V]("LOWER", false, Col(fie
 // Upper uppercases a text column.
 func Upper[V any](field *V) Expr[V] { return function[V]("UPPER", false, Col(field)) }
 
-// Length returns the length of a text column, in characters.
-func Length[V any](field *V) Expr[int] { return function[int]("LENGTH", false, Col(field)) }
+// Length returns the length of a text column, in characters. SQL Server
+// counts a character outside the Basic Multilingual Plane, such as an emoji, as
+// two, unless the column's collation is one of those for supplementary
+// characters, whose names end in _SC or have _SC_ in them.
+//
+// The spaces that pad a fixed-width column are not counted. SQL Server needs the
+// model to declare the column with Fixed for that: it counts the padding of a
+// CHAR or NCHAR column the model does not declare so.
+func Length[V any](field *V) Expr[int] {
+	column, _, err := readFieldOf(field)
+	if err != nil {
+		return Expr[int]{err: err}
+	}
+
+	length := function[int]("LENGTH", false, Col(field))
+
+	if f, ok := length.node.(qb.Func); ok {
+		f.Chars = !holdsBytes(reflect.TypeFor[V]())
+		f.Fixed = &column.Storage.Fixed
+		length.node = f
+	}
+
+	return length
+}
+
+// holdsBytes reports whether t is a []byte, or a pointer to or sql.Null of one.
+func holdsBytes(t reflect.Type) bool {
+	switch {
+	case t.Kind() == reflect.Pointer:
+		return holdsBytes(t.Elem())
+	case t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null["):
+		return holdsBytes(t.Field(0).Type)
+	}
+
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+}
 
 // Collate applies a collation to a text column.
 func Collate[V any](field *V, collation string) Expr[V] {
@@ -580,14 +655,18 @@ func DenseRank() Expr[int64] { return Expr[int64]{node: qb.Func{Name: "DENSE_RAN
 func Lag[V any](
 	field *V,
 ) Expr[sql.Null[V]] {
-	return function[sql.Null[V]]("LAG", false, Col(field))
+	column := Col(field)
+
+	return function[sql.Null[V]]("LAG", false, column).ofDay(column.day)
 }
 
 // Lead returns field from the next row of a window.
 func Lead[V any](
 	field *V,
 ) Expr[sql.Null[V]] {
-	return function[sql.Null[V]]("LEAD", false, Col(field))
+	column := Col(field)
+
+	return function[sql.Null[V]]("LEAD", false, column).ofDay(column.day)
 }
 
 // Window is an OVER clause, from PartitionBy or OrderedBy.

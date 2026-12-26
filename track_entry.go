@@ -79,11 +79,12 @@ func mark[T any](ctx context.Context, h Handle, entity *T, state track.State) er
 
 	defer release()
 
-	if e := s.tracker.Get(unsafe.Pointer(entity)); state == track.Deleted && e != nil &&
-		e.State == track.Added {
-		s.tracker.Remove(unsafe.Pointer(entity))
+	if state == track.Deleted {
+		if e := s.tracker.At(model, unsafe.Pointer(entity)); e != nil && e.State == track.Added {
+			s.tracker.Remove(model, unsafe.Pointer(entity))
 
-		return nil
+			return nil
+		}
 	}
 
 	s.tracker.Track(model, unsafe.Pointer(entity), state)
@@ -120,7 +121,7 @@ func handleModel[T any](h Handle) (*state, *meta.Model, error) {
 
 // Detach stops tracking an entity. Unsaved changes to it are forgotten.
 func Detach[T any](ctx context.Context, h Handle, entity *T) error {
-	s, _, err := handleModel[T](h)
+	s, model, err := handleModel[T](h)
 	if err != nil {
 		return err
 	}
@@ -136,7 +137,7 @@ func Detach[T any](ctx context.Context, h Handle, entity *T) error {
 
 	defer release()
 
-	s.tracker.Remove(unsafe.Pointer(entity))
+	s.tracker.Remove(model, unsafe.Pointer(entity))
 
 	return nil
 }
@@ -261,7 +262,7 @@ type EntityEntry[T any] struct {
 // Entry returns the tracking state of an entity. An untracked entity is
 // Detached.
 func Entry[T any](ctx context.Context, h Handle, entity *T) (*EntityEntry[T], error) {
-	s, _, err := handleModel[T](h)
+	s, model, err := handleModel[T](h)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +280,7 @@ func Entry[T any](ctx context.Context, h Handle, entity *T) (*EntityEntry[T], er
 
 	out := &EntityEntry[T]{state: Detached}
 
-	if e := s.tracker.Get(unsafe.Pointer(entity)); e != nil {
+	if e := s.tracker.At(model, unsafe.Pointer(entity)); e != nil {
 		out.state, out.changed, out.original = entryState(e), e.Changed(), e.Scratch()
 	}
 

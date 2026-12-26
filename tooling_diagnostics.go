@@ -29,10 +29,12 @@ type Diagnostics struct {
 	// Budget alerts when statements in a scope spend longer than this in total,
 	// which a slow-query log cannot see if each one is fast. Zero is no budget.
 	Budget time.Duration
-	// RepeatLimit alerts when one read runs more than this many times in a
+	// RepeatLimit alerts when the same read runs more than this many times in a
 	// scope, which is what an N+1 pattern looks like. Zero means
-	// DefaultRepeatLimit, and a negative value turns the warning off. Writes do
-	// not count: inserting rows one at a time in a loop is not N+1 (#356).
+	// DefaultRepeatLimit, and a negative value turns the warning off. A chunked
+	// walk and a split include each count once. Writes, and the reads ant runs to
+	// complete them, do not count: inserting rows one at a time in a loop is not
+	// N+1 (#356).
 	RepeatLimit int
 	// Alert receives warnings. The default logs them with slog.
 	Alert func(ctx context.Context, a Alert)
@@ -127,6 +129,35 @@ func (s *settings) freshScopes() {
 
 type watchKey struct{}
 
+type ownReadKey struct{}
+
+// ownRead returns ctx for a read that ant repeats itself, such as the next group
+// of a walk, or that is part of a write, which the N+1 warning leaves out: the
+// caller wrote one call, and Include cannot help (#639).
+func (s *state) ownRead(ctx context.Context) context.Context {
+	if s.settings.diagnostics == nil {
+		return ctx
+	}
+
+	return context.WithValue(ctx, ownReadKey{}, true)
+}
+
+// callersRead undoes ownRead, for the ctx a hook gets: what it reads is the
+// application's.
+func callersRead(ctx context.Context) context.Context {
+	if !isOwnRead(ctx) {
+		return ctx
+	}
+
+	return context.WithValue(ctx, ownReadKey{}, false)
+}
+
+func isOwnRead(ctx context.Context) bool {
+	own, _ := ctx.Value(ownReadKey{}).(bool)
+
+	return own
+}
+
 // watch counts one scope's statements.
 type watch struct {
 	mu      sync.Mutex
@@ -179,7 +210,7 @@ func (d *diagnostics) After(ctx context.Context, s *Statement, o Outcome) {
 	}
 
 	limit := d.config.repeatLimit()
-	read := readsRows(s.SQL)
+	read := readsRows(s.SQL) && !isOwnRead(ctx)
 
 	w.mu.Lock()
 	w.total += o.Duration

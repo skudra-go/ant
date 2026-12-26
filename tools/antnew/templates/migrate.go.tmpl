@@ -1,0 +1,23 @@
+// Command migrate keeps the database's tables in step with the models:
+//
+//	go run ./cmd/migrate diff add_due_date   # write the SQL for what changed
+//	go run ./cmd/migrate up                  # apply what is pending
+//	go run ./cmd/migrate status
+//
+// It lists every command when run with none.
+package main
+
+import (
+	"github.com/skudra-go/ant/migrate"
+
+	"{{.Module}}/{{.Store}}"
+	"{{.Module}}/migrations"
+)
+
+func main() {
+	migrate.Main[{{.StoreName}}.DB]({{.StoreName}}.Dialect, migrate.Config{
+		// Used where the migrations folder isn't on disk, as on a server.
+		Embedded: migrations.Files,
+		DSN:      {{.StoreName}}.LocalDSN,
+	})
+}

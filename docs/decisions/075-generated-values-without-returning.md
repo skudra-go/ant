@@ -6,14 +6,16 @@ status: active
 tags: [LastInsertId, mysql, mariadb, Upsert, on-duplicate-key, generated-keys]
 issues: []
 related: [63, 74]
-changed_by: []
+changed_by: [306]
 code: [write_upsert.go, track_unit.go, dialect/mysql/mysql.go]
 tests: [tests/features/writing/upsert_test.go, tests/matrix/matrix_test.go]
 ---
 
 # 75. Generated values without RETURNING
 
-**In short:** MySQL reads keys from LastInsertId so rows with generated keys are written one at a time, and Upsert on MySQL/MariaDB decides from the row count and reads the row back by conflict columns.
+**In short:** MySQL reads keys from LastInsertId, and Upsert on MySQL/MariaDB decides from the row count and reads the row back by conflict columns.
+
+> **Amended.** Decision 306 writes rows with generated keys in batches on MySQL too, and works out the keys from the first one.
 
 ## Decision
 

@@ -20,7 +20,7 @@ Run these, in this order, before every commit you push. They are what CI runs, a
 | 1 | `make fmt` | (none: it rewrites) | never; it lays the code out so step 3 passes |
 | 2 | `make vet` | `vet` | a module does not build, `go vet` or `antvet` reports, or a file is not laid out as `make fmt` lays it (`make layout` prints the diff) |
 | 3 | `make lint` | `golangci`, `staticcheck` | golangci-lint (layout linters) or staticcheck (bugs, unused code) reports |
-| 4 | `make test` | `postgres` (first part) | a unit test fails. It includes `tests/api` (the exported API against `docs/api.txt`, and the skill's names) and `tests/docs` (decision headers, the paths they name, the index, the roadmap's shape) |
+| 4 | `make test` | `postgres` (first part) | a unit test fails. It includes `tests/api` (the exported API against `docs/api.txt`, and the skill's names) and `tests/docs` (decision headers, the paths they name, the index, the roadmap's shape, and the files the tables below name) |
 | 5 | `make test-pg` | `postgres`, `probes`, `database-sql` | a database test fails on PostgreSQL. Queries run on pgx itself (decision 267), and with `ANT_TEST_DATABASE_SQL=1` on `database/sql`, as `database-sql` does |
 | 6 | `make test-mysql`, `test-mariadb`, `test-sqlite`, `test-mssql` | `dialects`, `sqlite` | a database test fails on that database. Run the target of every dialect whose code path the change touches; SQLite needs no server, so always run it |
 
@@ -35,7 +35,7 @@ ANT_TEST_DATABASES=postgres go test ./schema ./migrate .    # packages outside .
 make cover                        # coverage of the PostgreSQL and SQLite runs into coverage.txt, with a per-package table; COVER_DATABASES="sqlite mysql mariadb sqlserver" measures all five, as CI uploads to Codecov
 ```
 
-- Default ports are in `docker-compose.yml`. On Windows hosts some may be reserved (`netsh interface ipv4 show excludedportrange protocol=tcp`); then run the server on another port and set `ANT_PG_DSN`, `ANT_MYSQL_DSN`, `ANT_MARIADB_DSN` or `ANT_MSSQL_DSN` (MySQL and MariaDB connect as `root`, with `parseTime=true`). SQLite needs nothing.
+- Default ports are in `docker-compose.yml`. On Windows hosts some may be reserved (`netsh interface ipv4 show excludedportrange protocol=tcp`); then run the server on another port and set `ANT_PG_DSN`, `ANT_MYSQL_DSN`, `ANT_MARIADB_DSN` or `ANT_MSSQL_DSN` (MySQL and MariaDB connect as `root`, with `parseTime=true`). SQLite needs nothing. If a run fails there with "Only one usage of each socket address", Windows is out of local ports, not the code wrong: run fewer packages at once (`go test -p 8`), or run the failed test again.
 - Each test gets its own schema or database and top-level tests run in parallel. A test that changes process-wide state (`WithNaming`, `WithConvention`, `secure.SetKeys`, `slog`'s default, environment variables) calls `testdb.Serial(t)`, or `fixture.Serial(t)` in `tests/features`.
 - The race detector needs cgo: `make test TESTFLAGS=-race` with `ANT_TEST_DATABASES` set, as CI does. Without a C compiler on the host, run it in a `golang` container with `--network host`.
 - `go build` inside `tools/antfmt` leaves a binary in the tree; use `go build -o /dev/null ./...`.
@@ -43,7 +43,7 @@ make cover                        # coverage of the PostgreSQL and SQLite runs i
 
 ## Layout: what goes where, and why
 
-Every file has exactly one right place, and the tables below name it. Nothing checks this but review, so the layout holds only if every change keeps it. When a change needs a place no table names, apply the principles, then add the new place to the tables in the same pull request, so the next change finds it written down.
+Every file has exactly one right place, and the tables below name it. A test (`tests/docs`) checks that the tables name every root file and package. Whether a thing is in its right place, only review checks, so the layout holds only if every change keeps it. When a change needs a place no table names, apply the principles, then add the new place to the tables in the same pull request, so the next change finds it written down.
 
 ### Principles
 
@@ -65,13 +65,13 @@ A root file is `<prefix>_<topic>.go`, with the prefix of its section. A new pref
 | none | core | `ant.go`: `Open`, `Wrap`, `Session`, the context's `state`, tracker claims (`claim`, `ErrConcurrentUse`). `options.go`: `With*` options. `options_conventions.go`: `WithNaming`, `WithConvention`, which are process-wide. `errors.go`: sentinel errors. `errors_kind.go`: `KindOf`, `IsUniqueViolation` and the other classifiers. `exec.go`: running statements, replicas and `OnPrimary`, reading rows. `table.go`: `Table[T]`: `Find`, `Insert`, `DeleteByID`, `Reload`, and the query starters |
 | `model_` | model_definition, keys_and_identity | `model_config.go`: `Configure` and the builders (`ModelBuilder`, `ColumnBuilder`, relations). `model_fields.go`: probes from `ant.Fields`, resolving a field pointer. `model_schema.go`: `SchemaOf`, `EnsureCreated`, `TableOf`, the checks a context runs on its models when it opens |
 | `value_` | value_handling | `value_json.go`: `JSON[V]` and `Gob[V]`. `value_json_query.go`: `JSONText`, `JSONContains`, `JSONHasKey`, `JSONHas`, `JSONLength` |
-| `query_` | querying, performance | `query.go`: `Query[T]` and its terminals. `query_builder.go`: the builder state every query carries. `query_plan.go`: statement shapes cached by plan. `query_cond.go`: conditions. `query_expr.go`: typed expressions. `query_aggregate.go`: aggregates. `query_join.go`: joins and lateral joins. `query_subquery.go`: `InSub`, `Exists`, CTEs, `FromRaw`. `query_projection.go`: `Project`, `Select`. `query_paging.go`: `Page`, `Chunk`, keyset paging. `query_raw.go`: `Raw`, `RawFile` |
+| `query_` | querying, performance | `query.go`: `Query[T]` and its terminals. `query_builder.go`: the builder state every query carries. `query_plan.go`: statement shapes cached by plan. `query_cond.go`: conditions. `query_expr.go`: typed expressions. `query_aggregate.go`: aggregates. `query_join.go`: joins and lateral joins. `query_subquery.go`: `InSub`, `Exists`, CTEs, `FromRaw`. `query_projection.go`: `Project`, `Select`. `query_paging.go`: `Page`, `Chunk`, keyset paging. `query_cursor.go`: the text a keyset cursor holds each kind of value in. `query_raw.go`: `Raw`, `RawFile` |
 | `relation_` | relations, loading | `relation_include.go`: `Include`, `Load`, `Related`. `relation_joined.go`: `IncludeJoined`. `relation_pivot.go`: many-to-many `Link`, `Unlink`, `SyncLinks`, and the pivot statements `SaveChanges` runs |
-| `write_` | writing | `write_upsert.go`: `Upsert`, `InsertMany`, `InsertFrom`, `FirstOrCreate`, `OnConflict`. `write_merge.go`: `Merge`. `write_assign.go`: `Set`, `Inc` |
+| `write_` | writing | `write_upsert.go`: `Upsert`, `InsertMany`, `InsertFrom`, `FirstOrCreate`, `OnConflict`. `write_merge.go`: `Merge`. `write_assign.go`: `Set`, `Inc`. `write_integer_range.go`: refusing an integer too large for its declared column type |
 | `track_` | change_tracking | `track_unit.go`: `SaveChanges`, the unit of work. `track_entry.go`: `Add`, `Attach`, `Remove`, `Entry`. `track_graph.go`: `TrackGraph` |
 | `tx` | transactions | `tx.go`: `Tx`, `Begin`, savepoints, `Attempts`, `UseTx`, and how a rollback settles the tracker |
-| `lifecycle_` | lifecycle | `lifecycle_hooks.go`: model hooks and observers. `lifecycle_events.go`: `Events` |
-| `tooling_` | developer_tooling | `tooling_intercept.go`: interceptors and logging. `tooling_diagnostics.go`: `DryRun`, `Watch`. `tooling_sensitive.go`: hiding sensitive values from logs and errors |
+| `lifecycle_` | lifecycle | `lifecycle_hooks.go`: model hooks and observers. `lifecycle_events.go`: `Events`. `lifecycle_validate.go`: `Validate`, and running the model rules before a write |
+| `tooling_` | developer_tooling | `tooling_intercept.go`: interceptors and logging. `tooling_dev_logger.go`: readable SQL logs. `tooling_diagnostics.go`: `DryRun`, `Watch`. `tooling_sensitive.go`: hiding sensitive values from logs and errors |
 
 The root also holds the in-package tests, which must stay there (see [Tests](#tests)): `<file>_internal_test.go` beside the file it tests, and `example_test.go`.
 
@@ -83,13 +83,15 @@ The root also holds the in-package tests, which must stay there (see [Tests](#te
 | `internal/track` | the tracker: entries, snapshots, identity map, claims, rollback histories |
 | `internal/exec`, `internal/scan` | the executor every statement goes through, and the operation a statement performs (`Operation`, which `metrics.Operation` gives users); row scanning |
 | `internal/errs`, `internal/jsontext`, `internal/liveschema` | sentinel errors shared by ant's packages; checking values before JSON encoding and reading JSON without losing digits; putting a schema from models or a snapshot in the terms a dialect's `Inspect` uses, to compare the two |
+| `internal/planned`, `internal/valuer` | what a migration plan does to a table's columns, indexes and constraints, by name; asking a value what it stores, as `database/sql` does |
 | `internal/pgfake` | a PostgreSQL server in the test's own process, for running pgx with no database |
 | `internal/testdb` | test targets, per-test databases, `ForEach`, `ForOnly`, `Serial` |
 | `qb`, `dialect`, `dialect/<name>` | the SQL AST; rendering, quoting, placeholders and per-database syntax |
+| `dialect/postgres/pgxext` | what needs pgx itself: reads that skip `database/sql`, and PostgreSQL features it cannot reach |
 | `schema`, `migrate` | DDL model and diff; the parts each dialect implements (`schema.Dialect`) and their kit (`schema/schematest`); the migration engine and CLI |
 | `anttest`, `secure`, `ids`, `validate`, `metrics` | test helpers for users; encrypted values; ID generators; validation rules; metrics |
-| `contrib/otel`, `anttest/containers`, `tools/antvet`, `tools/antfmt`, `tools/compare` | nested modules: OpenTelemetry tracing and metrics, a database in Docker for users' tests, the analyzer, the formatter, benchmarks against other ORMs |
-| `tools/antvet/analyzer`, `tools/antvet/cmd/antvet`, `tools/antvet/plugin`, `tools/antvet/action.yml` | antvet's analyzer; its `go vet` tool; its golangci-lint module plugin, with the sample module CI lints in `plugin/testdata`; the GitHub Action that runs it on a pull request |
+| `contrib/otel`, `anttest/containers`, `tools/antvet`, `tools/antfmt`, `tools/antnew`, `tools/compare` | nested modules: OpenTelemetry tracing and metrics, a database in Docker for users' tests, the analyzer, the formatter, the program that starts a project from `templates/`, benchmarks against other ORMs |
+| `tools/antvet/analyzer`, `tools/antvet/cmd/antvet`, `tools/antvet/plugin`, `tools/antvet/gotest`, `tools/antvet/action.yml` | antvet's analyzer; its `go vet` tool; its golangci-lint module plugin, with the sample module CI lints in `plugin/testdata`; the analyzer as `go test` takes it from a `go.vet` file (Go 1.28); the GitHub Action that runs it on a pull request |
 | `skills/ant/SKILL.md`, `.claude-plugin` | the skill that teaches coding agents ant's API, and its plugin manifest |
 | `docs/` | `decisions/` (why ant works as it does), `ROADMAP.md`, `databases.md`, `api.txt` (the exported API record). User docs live in ant-docs |
 
@@ -109,7 +111,7 @@ Pick the first rule that fits:
 | `tests/matrix` | a grid of source, condition, order, paging and terminal against a Go oracle, with SQL snapshots per dialect (`-update`); its `known` list must stay empty | every database |
 | `tests/concurrency` | what servers do, under the race detector | every database |
 | `tests/benchmarks` | allocation budgets and benchmarks | `make bench` |
-| `tests/api`, `tests/docs` | repository invariants: the exported API and the skill's names; the decisions and the roadmap | `make test` |
+| `tests/api`, `tests/docs` | repository invariants: the exported API and the skill's names; the decisions, the roadmap and the tables of this file | `make test` |
 
 - Both trees use the same sections: `model_definition`, `keys_and_identity`, `querying`, `relations`, `loading`, `writing`, `change_tracking`, `transactions`, `lifecycle`, `value_handling`, `performance`, `developer_tooling`, `testing`, `migrations`. [`tests/features/README.md`](tests/features/README.md) says what each covers. A new section needs a roadmap section first.
 - The same file name in both trees is intended. `tests/features/lifecycle/hooks_test.go` teaches hooks; `tests/conformance/lifecycle/hooks_test.go` pins that a hook runs inside its write's transaction on every database.

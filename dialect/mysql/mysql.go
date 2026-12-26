@@ -54,12 +54,24 @@ func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
 	s.CastIntegers = true
-	s.UTCTimes = true
 	s.ZeroTime = "0001-01-01 00:00:00"
 	s.JSON = dialect.JSONMySQL
+	s.KeyStep = keyStep
 
 	return s
 }
+
+// keyStep reads the step between the keys of one INSERT. InnoDB reserves them all
+// at once when the statement says how many rows it has, in every
+// innodb_autoinc_lock_mode, so they are consecutive steps apart whatever other
+// connections insert (decision 306). A BEFORE INSERT trigger can set the key
+// itself, and another engine, or a view or a temporary table, which
+// information_schema does not list as one of InnoDB's, promises less.
+const keyStep = `SELECT @@auto_increment_increment FROM information_schema.TABLES t
+WHERE t.TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND t.TABLE_NAME = ? AND t.ENGINE = 'InnoDB'
+AND NOT EXISTS (SELECT 1 FROM information_schema.TRIGGERS g
+WHERE g.EVENT_OBJECT_SCHEMA = t.TABLE_SCHEMA AND g.EVENT_OBJECT_TABLE = t.TABLE_NAME
+AND g.ACTION_TIMING = 'BEFORE' AND g.EVENT_MANIPULATION = 'INSERT')`
 
 func shared(missing ...dialect.Feature) dialect.Syntax {
 	return dialect.Syntax{
@@ -87,6 +99,8 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		IntegerDiv:          "DIV",
 		WrapLimitedIn:       true,
 		HintInSelect:        true,
+		CharLength:          "CHAR_LENGTH(?)",
+		FinishesCanceled:    true,
 		Functions:           map[string]string{"RANDOM": "RAND"},
 		NoArrayParams:       true,
 		PlainValues:         true,
@@ -94,6 +108,7 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		BacktickNames:       true,
 		HashComments:        true,
 		NoDollarQuotes:      true,
+		UTCTimes:            true,
 		Now:                 "UTC_TIMESTAMP(6)",
 		CurrentDate:         "UTC_DATE()",
 	}

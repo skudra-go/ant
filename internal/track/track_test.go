@@ -159,13 +159,13 @@ func TestRemoveMovesNothingElse(t *testing.T) {
 	tr, m := New(), meta.Of[row]()
 	a := fresh()
 	tr.Track(m, unsafe.Pointer(a), Unchanged)
-	tr.Remove(unsafe.Pointer(a))
+	tr.Remove(m, unsafe.Pointer(a))
 
 	if tr.Len() != 0 || tr.Find(m, int64(1)) != nil {
 		t.Error("entry survived Remove")
 	}
 
-	tr.Remove(unsafe.Pointer(a)) // a second Remove is harmless
+	tr.Remove(m, unsafe.Pointer(a)) // a second Remove is harmless
 }
 
 func TestNoKeyIsNotTracked(t *testing.T) {
@@ -211,6 +211,95 @@ func TestMoveFollowsTheEntity(t *testing.T) {
 	if got := changed(e); len(got) != 1 || got[0] != "Name" {
 		t.Errorf("changed = %v", got)
 	}
+}
+
+// Elements of one slice, whose memory a move of one leaves to another.
+func TestMoveOntoAnotherRow(t *testing.T) {
+	elements := func() (*Tracker, *meta.Model, []row, []*Entry) {
+		tr, m := New(), meta.Of[row]()
+		rows := []row{{ID: 1, Name: "a"}, {ID: 2, Name: "b"}, {ID: 3, Name: "c"}}
+
+		var entries []*Entry
+
+		for i := range rows {
+			entries = append(entries, tr.Copy(m, unsafe.Pointer(&rows[i])))
+		}
+
+		return tr, m, rows, entries
+	}
+
+	t.Run("a removed row keeps its removal", func(t *testing.T) {
+		tr, m, rows, entries := elements()
+		tr.Track(m, unsafe.Pointer(&rows[0]), Deleted)
+		_ = slices.Delete(rows, 0, 1)
+
+		removed := tr.Move(entries[1], unsafe.Pointer(&rows[0]))
+		if removed != entries[0] || removed.State != Deleted || !removed.Holds(removed.Entity) {
+			t.Fatalf("removed = %+v", removed)
+		}
+
+		if entries[1].State != Unchanged || tr.Get(unsafe.Pointer(&rows[0])) != entries[1] {
+			t.Error("the moved row took the removal")
+		}
+
+		if len(tr.Entries()) != 3 {
+			t.Error("the removal is not pending any longer")
+		}
+	})
+
+	t.Run("a row that moved goes first where another is asked for", func(t *testing.T) {
+		tr, m, rows, entries := elements()
+		_ = slices.Delete(rows, 0, 1)
+
+		if tr.At(m, unsafe.Pointer(&rows[0])) != entries[1] ||
+			tr.At(m, unsafe.Pointer(&rows[1])) != entries[2] {
+			t.Error("the address gave the row it held before")
+		}
+
+		tr.Remove(m, unsafe.Pointer(&rows[1]))
+
+		if tr.Tracks(entries[2]) || !tr.Tracks(entries[1]) {
+			t.Error("Remove let go of another row")
+		}
+	})
+
+	t.Run("a mark on a new address goes to the row's entry", func(t *testing.T) {
+		tr, m, rows, entries := elements()
+		grown := slices.Clone(rows)
+		marked := tr.Track(m, unsafe.Pointer(&grown[1]), Deleted)
+
+		if tr.Move(entries[1], unsafe.Pointer(&grown[1])) != nil || entries[1].State != Deleted {
+			t.Error("the mark was lost")
+		}
+
+		if tr.Tracks(marked) || len(tr.Entries()) != 3 {
+			t.Error("the row has two entries")
+		}
+	})
+
+	// A key changed in place, and an instance that stands elsewhere, are not moves.
+	t.Run("nothing moved", func(t *testing.T) {
+		tr, m, rows, entries := elements()
+
+		rows[0].ID = 9
+
+		if tr.At(m, unsafe.Pointer(&rows[0])) != entries[0] {
+			t.Error("a changed key lost its entry")
+		}
+
+		rows[0].ID = 2
+
+		if tr.At(m, unsafe.Pointer(&rows[0])) != entries[0] ||
+			entries[1].Entity != unsafe.Pointer(&rows[1]) {
+			t.Error("an instance that did not move was moved")
+		}
+
+		rows[0].ID = 0
+
+		if tr.At(m, unsafe.Pointer(&rows[0])) != entries[0] {
+			t.Error("a cleared key lost its entry")
+		}
+	})
 }
 
 func TestForgetUsesTheStoredKey(t *testing.T) {
@@ -581,7 +670,7 @@ func TestDeletionUndoLeavesANewerDeletionAlone(t *testing.T) {
 			t.Fatal("the newer deletion was not taken back")
 		}
 
-		tr.Remove(unsafe.Pointer(b))
+		tr.Remove(m, unsafe.Pointer(b))
 		first.Undo()
 
 		if got := tr.Find(m, int64(1)); got == nil || got.Entity != unsafe.Pointer(a) {
@@ -1531,8 +1620,8 @@ func TestFirstInstancesByKeyKind(t *testing.T) {
 		t.Error("a key of one kind found a row of another")
 	}
 
-	tr.Remove(unsafe.Pointer(b))
-	tr.Remove(unsafe.Pointer(c))
+	tr.Remove(meta.Of[named](), unsafe.Pointer(b))
+	tr.Remove(meta.Of[timed](), unsafe.Pointer(c))
 
 	if tr.Find(meta.Of[named](), "1") != nil || tr.Find(meta.Of[timed](), at) != nil {
 		t.Error("a removed row is still found by key")
@@ -1545,7 +1634,7 @@ func TestFirstInstancesByKeyKind(t *testing.T) {
 		t.Error("second instance replaced the first")
 	}
 
-	tr.Remove(unsafe.Pointer(a))
+	tr.Remove(meta.Of[row](), unsafe.Pointer(a))
 
 	if got := tr.Load(meta.Of[row](), unsafe.Pointer(again)); got != unsafe.Pointer(again) {
 		t.Error("the row was not tracked again once its first instance was gone")

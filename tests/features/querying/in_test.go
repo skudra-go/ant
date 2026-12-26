@@ -23,9 +23,12 @@ func TestIn(t *testing.T) {
 			require.Equal(t, []string{"Alice", "Carol"}, fixture.Names(got))
 		})
 
-		t.Run("a slice expands", func(t *testing.T) {
+		t.Run("a condition keeps its values when the slice is reused", func(t *testing.T) {
 			ages := []int{17, 40}
-			got, err := db.Users.Where(ant.In(&Users.Age, ages...)).OrderBy(&Users.Name).All(ctx)
+			selected := ant.In(&Users.Age, ages...)
+			ages[0] = 30
+
+			got, err := db.Users.Where(selected).OrderBy(&Users.Name).All(ctx)
 			require.NoError(t, err)
 			require.Equal(t, []string{"Bob", "Carol"}, fixture.Names(got))
 		})

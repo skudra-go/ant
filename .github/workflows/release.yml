@@ -5,7 +5,7 @@ name: Release
 # release it was tested with (see CONTRIBUTING.md).
 on:
   push:
-    tags: ["v*", "contrib/otel/v*", "anttest/containers/v*", "tools/antvet/v*", "tools/antfmt/v*"]
+    tags: ["v*", "contrib/otel/v*", "anttest/containers/v*", "tools/antvet/v*", "tools/antfmt/v*", "tools/antnew/v*"]
 
 permissions:
   contents: write

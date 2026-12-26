@@ -240,7 +240,14 @@ func Link[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets .
 		return err
 	}
 
-	return s.transact(ctx, model != nil, func(to exec.Executor) error {
+	per, err := s.pairsPerInsert(pivot)
+	if err != nil {
+		return err
+	}
+
+	several := model != nil || len(pivotUniqueKeys(foreign)) > per
+
+	return s.transact(ctx, several, func(to exec.Executor) error {
 		return s.linkPairs(ctx, to, pivot, local, foreign)
 	})
 }
@@ -259,9 +266,18 @@ func Unlink[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 		return err
 	}
 
-	_, err = s.run(ctx, pivotDelete(pivot, model, local, foreign))
+	keys := pivotUniqueKeys(foreign)
+	batches := slices.Collect(slices.Chunk(keys, pivotBatch(s.dialect, len(keys))))
 
-	return err
+	return s.transact(ctx, len(batches) > 1, func(to exec.Executor) error {
+		for _, batch := range batches {
+			if _, err := s.runOn(ctx, to, pivotDelete(pivot, model, local, batch)); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
 
 // SyncLinks makes targets the only links of owner in a many-to-many relation. It
@@ -275,6 +291,24 @@ func SyncLinks[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targ
 	model, err := s.filteredPivot(pivot)
 	if err != nil {
 		return err
+	}
+
+	foreign = pivotUniqueKeys(foreign)
+
+	if len(foreign) > pivotBatch(s.dialect, len(foreign)) {
+		_, link, err := linkOf[R](rel)
+		if err != nil {
+			return err
+		}
+
+		return s.transact(ctx, true, func(to exec.Executor) error {
+			err := s.unlinkOthers(ctx, to, pivot, model, link.Foreign, local, foreign)
+			if err != nil {
+				return err
+			}
+
+			return s.linkPairs(ctx, to, pivot, local, foreign)
+		})
 	}
 
 	return s.transact(ctx, true, func(to exec.Executor) error {
@@ -352,6 +386,87 @@ func (s *state) filteredPivot(p *meta.Pivot) (*meta.Model, error) {
 	return model, nil
 }
 
+// pivotBatch is how many of n foreign keys one statement of the join table
+// takes in its IN list: all of them where the list is bound as one array, else
+// as many as the database's limit on bound values leaves room for, next to
+// local and the values of the join model's filters (#731).
+func pivotBatch(d dialect.Dialect, n int) int {
+	syntax := dialect.SyntaxOf(d)
+	if !syntax.NoArrayParams {
+		return max(n, 1)
+	}
+
+	return syntax.ParameterLimit() * 9 / 10
+}
+
+// pairsPerInsert is how many join rows one insert takes on the database: each
+// row binds a value for each column it writes (#731).
+func (s *state) pairsPerInsert(p *meta.Pivot) (int, error) {
+	jm, err := pivotJoinModel(s, p)
+	if err != nil {
+		return 0, err
+	}
+
+	width := 2
+
+	if jm != nil {
+		width = max(len(jm.Writable()), 1)
+	}
+
+	return max(dialect.SyntaxOf(s.dialect).ParameterLimit()*9/10/width, 1), nil
+}
+
+// unlinkOthers removes the join rows of local to any key that is not in
+// foreign, for SyncLinks with more targets than a NOT IN list can hold: it
+// reads the keys that are linked, and removes the others in batches.
+func (s *state) unlinkOthers(
+	ctx context.Context,
+	to exec.Executor,
+	p *meta.Pivot,
+	model *meta.Model,
+	key *meta.Field,
+	local any,
+	foreign []any,
+) error {
+	where := pivotDelete(p, model, local, nil).Where
+
+	read := &qb.Select{
+		Columns: []qb.Selected{{Value: qb.Column{Name: p.Foreign}}},
+		From:    qb.Source{Table: p.Table},
+		Where:   slices.Delete(where, 1, 2),
+	}
+
+	rows, err := s.queryOn(ctx, to, read)
+	if err != nil {
+		return err
+	}
+
+	linked, err := collectKey(rows, key)
+	if err != nil {
+		return err
+	}
+
+	keep := make(map[any]struct{}, len(foreign))
+
+	for _, k := range foreign {
+		keep[k] = struct{}{}
+	}
+
+	stale := slices.DeleteFunc(linked, func(k any) bool {
+		_, kept := keep[k]
+
+		return kept
+	})
+
+	for batch := range slices.Chunk(pivotUniqueKeys(stale), pivotBatch(s.dialect, len(stale))) {
+		if _, err := s.runOn(ctx, to, pivotDelete(p, model, local, batch)); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // linkPairs adds the join rows of local to foreign, skipping pairs that are
 // already there. Where a model filters the join table, it runs more than one
 // statement: see showPairs.
@@ -367,13 +482,22 @@ func (s *state) linkPairs(
 		return err
 	}
 
-	stmt, err := pivotInsert(s.dialect, p, jm, s.settings.timestamp(), local, foreign)
+	per, err := s.pairsPerInsert(p)
 	if err != nil {
 		return err
 	}
 
-	if _, err := s.runOn(ctx, to, stmt); err != nil {
-		return err
+	now := s.settings.timestamp()
+
+	for batch := range slices.Chunk(pivotUniqueKeys(foreign), per) {
+		stmt, err := pivotInsert(s.dialect, p, jm, now, local, batch)
+		if err != nil {
+			return err
+		}
+
+		if _, err := s.runOn(ctx, to, stmt); err != nil {
+			return err
+		}
 	}
 
 	model, err := s.filteredPivot(p)
@@ -472,14 +596,16 @@ func (s *state) showPairs(
 	for _, pair := range pairs {
 		switch pair.state {
 		case pairHidden:
+			secret := p.Sensitive || model.Column(p.Local).Sensitive || target.Sensitive
+
 			return fmt.Errorf(
 				"%w: a filter of %s, the model of the join table, hides the row that links %v to %v, "+
 					"so nothing was linked; insert or update that row as a %[2]s with the values "+
 					"its filters ask for",
 				ErrConcurrency,
 				model.Type.Name(),
-				local,
-				pair.target,
+				printed(local, secret),
+				printed(pair.target, secret),
 			)
 		case pairDeleted:
 			deleted = append(deleted, pair.row)
@@ -597,6 +723,31 @@ func removeLinked(
 		return nil, err
 	}
 
+	var removed []any
+
+	for batch := range slices.Chunk(pivotUniqueKeys(foreign), pivotBatch(s.dialect, len(foreign))) {
+		found, err := removeLinkedBatch(ctx, s, to, pivot, model, key, local, batch)
+		if err != nil {
+			return nil, err
+		}
+
+		removed = append(removed, found...)
+	}
+
+	return removed, nil
+}
+
+// removeLinkedBatch is removeLinked for as many keys as one statement takes.
+func removeLinkedBatch(
+	ctx context.Context,
+	s *state,
+	to exec.Executor,
+	pivot *meta.Pivot,
+	model *meta.Model,
+	key *meta.Field,
+	local any,
+	foreign []any,
+) ([]any, error) {
 	removal := pivotDelete(pivot, model, local, foreign)
 	column := []qb.Selected{{Value: qb.Column{Name: pivot.Foreign}}}
 
@@ -826,67 +977,18 @@ func pivotMergeStatement(p *meta.Pivot, columns []string, rows [][]qb.Expr) *qb.
 // columns. The pivot names the columns; the model fields carry the Go types.
 func fillPivotPair(m *meta.Model, p *meta.Pivot, entity unsafe.Pointer, local, foreign any) error {
 	if f := m.Column(p.Local); f != nil {
-		if err := setPivotField(f, entity, local); err != nil {
+		if err := setKey(f, entity, local, p.Sensitive); err != nil {
 			return fmt.Errorf("pivot %s column %s: %w", p.Table.Name, p.Local, err)
 		}
 	}
 
 	if f := m.Column(p.Foreign); f != nil {
-		if err := setPivotField(f, entity, foreign); err != nil {
+		if err := setKey(f, entity, foreign, p.Sensitive); err != nil {
 			return fmt.Errorf("pivot %s column %s: %w", p.Table.Name, p.Foreign, err)
 		}
 	}
 
 	return nil
-}
-
-func setPivotField(f *meta.Field, entity unsafe.Pointer, value any) error {
-	rv := reflect.ValueOf(value)
-	if !rv.IsValid() {
-		return fmt.Errorf("cannot assign nil to %s", f.Column)
-	}
-
-	target := f.Value(entity)
-
-	if rv.Type().AssignableTo(f.Type) {
-		target.Set(rv)
-
-		return nil
-	}
-
-	if rv.Type().ConvertibleTo(f.Type) {
-		target.Set(rv.Convert(f.Type))
-
-		return nil
-	}
-
-	// A nullable pair column is often a pointer field (*int64, *string).
-	// Allocate the pointer and set the converted key on its element.
-	if f.Type.Kind() == reflect.Pointer {
-		elem := f.Type.Elem()
-
-		ev := rv
-		if !ev.Type().AssignableTo(elem) {
-			if !ev.Type().ConvertibleTo(elem) {
-				return fmt.Errorf(
-					"column %s is %s but the relation key is %T",
-					f.Column,
-					f.Type,
-					value,
-				)
-			}
-
-			ev = ev.Convert(elem)
-		}
-
-		ptr := reflect.New(elem)
-		ptr.Elem().Set(ev)
-		target.Set(ptr)
-
-		return nil
-	}
-
-	return fmt.Errorf("column %s is %s but the relation key is %T", f.Column, f.Type, value)
 }
 
 // stampPivotEntity fills the system-managed values a normal Insert stamps for

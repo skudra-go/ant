@@ -78,7 +78,7 @@ err = session.SaveChanges(ctx) // writes only the columns that changed
 
 ✅ compile error &nbsp; ⚠️ caught by a separate step (`sqlc generate`, or `antvet` for ant) &nbsp; ❌ compiles, fails at run time &nbsp; – needs a generate step
 
-ant's ⚠️ is [antvet](tools/antvet), an analyzer that runs with `go vet`, as a golangci-lint plugin, in the editor through golangci-lint, and in CI with its GitHub Action, which marks each report on the pull request.
+ant's ⚠️ is [antvet](tools/antvet), an analyzer that runs with `go vet`, as a golangci-lint plugin, in the editor through golangci-lint, and in CI with its GitHub Action, which marks each report on the pull request. From Go 1.28, behind an experiment, `go test` [can run it too](tools/antvet#go-test) and refuse to run a package it reports on.
 
 Each cell was tested by compiling the mistake. GORM also has an optional [CLI](https://github.com/go-gorm/cli) that generates typed field helpers.
 
@@ -122,6 +122,14 @@ Happy birthday, Alice
 ```
 
 The first run takes about 30 seconds, mostly compiling the SQLite driver. To read or change the code, clone [ant-examples](https://github.com/skudra-go/ant-examples) and run `go run .` in `examples/hello`. The [quick start](https://skudra.net/quick-start) walks through the same program.
+
+To start a web service, let `antnew` write one. It asks for the router (`net/http`, chi, Gin, Echo or Fiber) and the database, and leaves a JSON API with a migrate command and tests that pass:
+
+```sh
+go run github.com/skudra-go/ant/tools/antnew@latest shop
+```
+
+With `-add` it adds ant to the module you are in.
 
 ## Next to GORM, Bun and ent
 

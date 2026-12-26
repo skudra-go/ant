@@ -1,0 +1,106 @@
+// Command server serves the API on ADDR, or on localhost:8080.
+package main
+
+import (
+	"context"
+{{- if .OTel}}
+	"errors"
+{{- end}}
+	"log/slog"
+{{- if not (.Is "fiber")}}
+	"net/http"
+{{- end}}
+	"os"
+	"os/signal"
+	"syscall"
+{{- if or .OTel (not (.Is "fiber"))}}
+	"time"
+{{- end}}
+{{if or .OTel (.Is "fiber")}}
+{{- if .Is "fiber"}}
+	"github.com/gofiber/fiber/v3"
+{{- end}}
+{{- if .OTel}}
+	"go.opentelemetry.io/otel"
+{{- end}}
+{{end}}
+{{- if .OTel}}
+	"github.com/skudra-go/ant"
+	antotel "github.com/skudra-go/ant/contrib/otel"
+{{end}}
+	"{{.Module}}/internal/httpapi"
+	"{{.Module}}/{{.Store}}"
+{{- if .OTel}}
+	"{{.Module}}/internal/telemetry"
+{{- end}}
+)
+
+func main() {
+	// Ctrl+C, or the SIGTERM that Docker and Kubernetes send.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx); err != nil {
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context) {{if .OTel}}(err error){{else}}error{{end}} {
+{{- if .OTel}}
+	stopTracing, err := telemetry.Start(ctx, "{{.Name}}")
+	if err != nil {
+		return err
+	}
+
+	// The last spans are still in memory when the server stops, so this sends them.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+
+		err = errors.Join(err, stopTracing(ctx))
+	}()
+{{end}}
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		addr = "localhost:8080"
+	}
+
+	db, err := {{.StoreName}}.Open(ctx{{if .OTel}}, ant.WithInterceptor(antotel.New(otel.Tracer("ant"))){{end}})
+	if err != nil {
+		return err
+	}
+
+	defer db.Close()
+
+	slog.Info("listening", "addr", addr)
+{{if .Is "fiber"}}
+	return httpapi.New(db).Listen(addr, fiber.ListenConfig{
+		GracefulContext:       ctx,
+		DisableStartupMessage: true,
+	})
+{{- else}}
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           httpapi.New(db),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
+
+	failed := make(chan error, 1)
+
+	go func() { failed <- server.ListenAndServe() }()
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	// The requests that are running get ten seconds to finish.
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+
+	return server.Shutdown(shutdown)
+{{- end}}
+}

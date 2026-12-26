@@ -1,0 +1,7 @@
+/bin/
+.env
+{{- if .DB.File}}
+*.db
+*.db-shm
+*.db-wal
+{{- end}}

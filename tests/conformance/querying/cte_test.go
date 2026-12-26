@@ -136,3 +136,108 @@ func TestConformanceRecursive(t *testing.T) {
 		require.EqualValues(t, 1, n, "a paged Count on FromCTE")
 	})
 }
+
+// Folder is a tree whose relations have conditions, and a graph through a join
+// table.
+type Folder struct {
+	ID       int64
+	ParentID *int64
+	Name     string
+	Hidden   bool
+	Parent   *Folder
+	Visible  []Folder
+	Newest   *Folder
+	Links    []Folder
+}
+
+func (Folder) Configure(b *ant.ModelBuilder[Folder]) {
+	b.Table("conf_folders")
+	b.BelongsTo(&Folders.Parent).ForeignKey(&Folders.ParentID).Where(ant.Eq(&Folders.Hidden, false))
+	b.HasMany(&Folders.Visible).ForeignKey(&Folders.ParentID).Where(ant.Eq(&Folders.Hidden, false))
+	b.HasOne(&Folders.Newest).ForeignKey(&Folders.ParentID).Latest(&Folders.ID)
+	b.ManyToMany(&Folders.Links).Through("conf_folder_links").PivotColumns("from_id", "to_id")
+}
+
+type FolderDB struct {
+	ant.Context
+	Folders ant.Table[Folder]
+}
+
+var Folders = ant.Fields[Folder]()
+
+// Recursive applies the relation's conditions to every row it reaches, as
+// Include does, and refuses a relation that is not a plain foreign key (#727).
+func TestConformanceRecursiveRelationScope(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		hidden := "BOOLEAN"
+
+		if target.Name == "sqlserver" {
+			hidden = "BIT"
+		}
+
+		_, err := target.DB.ExecContext(ctx, `CREATE TABLE conf_folders (
+			id BIGINT PRIMARY KEY,
+			parent_id BIGINT NULL,
+			name VARCHAR(20) NOT NULL,
+			hidden `+hidden+` NOT NULL)`)
+		require.NoError(t, err)
+
+		t.Cleanup(func() {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_folders")
+		})
+
+		db, err := ant.Open[FolderDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		_, err = db.Folders.InsertMany(ctx, []*Folder{
+			{ID: 1, Name: "root", Hidden: true},
+			{ID: 2, ParentID: new(int64(1)), Name: "docs"},
+			{
+				ID:       3,
+				ParentID: new(int64(1)),
+				Name:     "trash",
+				Hidden:   true,
+			},
+			{ID: 4, ParentID: new(int64(2)), Name: "drafts"},
+			{ID: 5, ParentID: new(int64(3)), Name: "old"},
+		})
+		require.NoError(t, err)
+
+		from := func(id int64) *ant.Query[Folder] {
+			return db.Folders.Where(ant.Eq(&Folders.ID, id))
+		}
+
+		names := func(q *ant.Query[Folder]) []string {
+			t.Helper()
+
+			got, err := ant.Pluck(ctx, q.OrderBy(&Folders.Name), &Folders.Name)
+			require.NoError(t, err)
+
+			return got
+		}
+
+		require.Equal(
+			t,
+			[]string{"docs", "drafts", "root"},
+			names(from(1).Recursive(&Folders.Visible)),
+			"neither a hidden row nor what is under it, and the start stays",
+		)
+
+		require.Equal(t, []string{"docs", "drafts"}, names(from(4).RecursiveOne(&Folders.Parent)))
+
+		n, err := from(1).Recursive(&Folders.Visible).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, n)
+
+		_, err = from(1).Recursive(&Folders.Links).All(ctx)
+		require.ErrorIs(t, err, ant.ErrNotImplemented)
+		require.ErrorContains(t, err, "Folder.Links goes through a join table")
+
+		_, err = from(1).RecursiveOne(&Folders.Newest).All(ctx)
+		require.ErrorIs(t, err, ant.ErrNotImplemented)
+		require.ErrorContains(t, err, "Folder.Newest picks one row")
+	})
+}

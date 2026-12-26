@@ -3,6 +3,7 @@ package testing
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"testing"
 	"testing/fstest"
 
@@ -264,5 +265,166 @@ func TestConformanceAnttestLoadSchemaQualifiedFile(t *testing.T) {
 		)
 
 		require.Greater(t, id, int64(5), "past the key the file gave")
+	})
+}
+
+type attachment struct {
+	ID    int64
+	Data  []byte
+	Label *string
+}
+
+type attachmentDB struct {
+	ant.Context
+	Attachments ant.Table[attachment]
+}
+
+// A null loads into a column of any type, bytes on SQL Server too (#650).
+func TestConformanceAnttestLoadNull(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db, err := ant.Open[attachmentDB](t.Context(), target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(t.Context()))
+
+		tx := anttest.Isolate(t, db)
+		anttest.Load(
+			t,
+			tx,
+			fstest.MapFS{
+				"attachments.json": {Data: []byte(`[{"id": 1, "data": null, "label": null}]`)},
+			},
+			"attachments.json",
+		)
+
+		got, err := tx.Attachments.Find(t.Context(), 1)
+		require.NoError(t, err)
+		require.Equal(t, &attachment{ID: 1}, got)
+	})
+}
+
+type listing struct {
+	ID    int64
+	Tags  []string
+	Sizes []int64
+	Grid  string
+	Extra ant.JSON[[]string]
+	Note  string
+}
+
+type listingDB struct {
+	ant.Context
+	Listings ant.Table[listing]
+}
+
+// On PostgreSQL an array loads into an array column as well as a JSON or a text
+// one, in a table with no model too, and the database's own form of an array
+// still does (#650).
+func TestAnttestLoadPostgresArrays(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		_, err := target.DB.ExecContext(ctx, `
+			CREATE TABLE listings (id BIGINT PRIMARY KEY, tags TEXT[], sizes BIGINT[], grid INT[][],
+				extra JSONB, note TEXT NOT NULL DEFAULT '');
+			CREATE TABLE "Odd Names" (id BIGINT PRIMARY KEY, "The Tags" TEXT[]);
+			CREATE TABLE "name" (id BIGINT PRIMARY KEY, tags TEXT[])`)
+		require.NoError(t, err)
+
+		db, err := ant.Open[listingDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		schema, err := ant.Raw[string](db, "SELECT current_schema()").First(ctx)
+		require.NoError(t, err)
+
+		qualified := *schema + ".Odd Names.json"
+		tx := anttest.Isolate(t, db)
+		odd := []string{"go", "a,b", `quote"x`, `back\slash`, "", "NULL", "{}", "日本"}
+		text, err := json.Marshal(odd)
+		require.NoError(t, err)
+
+		anttest.Load(
+			t,
+			tx,
+			fstest.MapFS{
+				"listings.json": {
+					Data: []byte(`[
+					{"id": 1, "tags": ` + string(text) + `, "sizes": [9007199254740993, 2], "extra": ["x", "y"], "note": ["n"]},
+					{"id": 2, "tags": [], "sizes": null, "extra": []},
+					{"id": 3, "tags": "{go,db}", "grid": [[1, 2], [3, 4]]}
+				]`),
+				},
+				// A table named like a type of PostgreSQL's own.
+				"name.json": {Data: []byte(`[{"id": 1, "tags": ["x"]}]`)},
+				qualified:   {Data: []byte(`[{"id": 1, "The Tags": ["a", null]}]`)},
+			},
+			"listings.json",
+			"name.json",
+			qualified,
+		)
+
+		rows, err := tx.Listings.Query().Omit(&listings.Grid).Omit(&listings.Extra).
+			OrderBy(&listings.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, odd, rows[0].Tags)
+		require.Equal(t, []int64{9007199254740993, 2}, rows[0].Sizes)
+		require.JSONEq(t, `["n"]`, rows[0].Note)
+		require.Equal(t, []string{}, rows[1].Tags)
+		require.Nil(t, rows[1].Sizes)
+		require.Equal(t, []string{"go", "db"}, rows[2].Tags)
+
+		texts, err := ant.Raw[string](tx, `SELECT text FROM (
+			SELECT id AS place, extra::text AS text FROM listings WHERE id < 3
+			UNION ALL SELECT 3, grid::text FROM listings WHERE id = 3
+			UNION ALL SELECT 4, "The Tags"::text FROM "Odd Names"
+			UNION ALL SELECT 5, tags::text FROM "name") AS texts ORDER BY place`).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{`["x", "y"]`, `[]`, `{{1,2},{3,4}}`, `{a,NULL}`, `{x}`}, texts)
+	})
+}
+
+var listings = ant.Fields[listing]()
+
+// The other columns of the table do not matter to an array: not one named like
+// what ant writes around it, nor one whose type refuses NULL (#650).
+func TestAnttestLoadPostgresArraysBesideOtherColumns(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		_, err := target.DB.ExecContext(ctx, `
+			CREATE DOMAIN title AS TEXT NOT NULL;
+			CREATE DOMAIN tag_set AS TEXT[] CHECK (cardinality(VALUE) > 0);
+			CREATE TABLE letters (t TEXT, r TEXT, v TEXT, tags TEXT[]);
+			CREATE TABLE books (title title, tags TEXT[], extra JSONB, codes VARCHAR(3)[], kinds tag_set)`)
+		require.NoError(t, err)
+
+		db, err := ant.Open[listingDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		tx := anttest.Isolate(t, db)
+		anttest.Load(
+			t,
+			tx,
+			fstest.MapFS{
+				"letters.json": {
+					Data: []byte(`[{"t": "example", "r": "x", "v": "y", "tags": ["go"]}]`),
+				},
+				"books.json": {
+					Data: []byte(
+						`[{"title": "Go", "tags": ["go"], "extra": ["x"], "codes": ["abc"], "kinds": ["k"]}]`,
+					),
+				},
+			},
+			"letters.json",
+			"books.json",
+		)
+
+		texts, err := ant.Raw[string](tx, `
+			SELECT concat_ws(' ', t, r, v, tags) FROM letters
+			UNION ALL SELECT concat_ws(' ', title, tags, extra, codes, kinds) FROM books`).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{`example x y {go}`, `Go {go} ["x"] {abc} {k}`}, texts)
 	})
 }

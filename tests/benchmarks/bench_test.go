@@ -146,6 +146,10 @@ func BenchmarkRead1000Rows(b *testing.B) {
 				out = append(out, u)
 			}
 
+			if err := rows.Err(); err != nil {
+				b.Fatal(err)
+			}
+
 			rows.Close()
 
 			if len(out) != 1000 {

@@ -37,6 +37,7 @@ type logging struct {
 	logger    *slog.Logger
 	slow      time.Duration
 	sensitive bool
+	dev       *developmentLog
 }
 
 // Before implements Interceptor.
@@ -44,11 +45,23 @@ func (l *logging) Before(
 	ctx context.Context,
 	_ *Statement,
 ) (context.Context, error) {
+	if l.dev != nil && l.logger.Enabled(ctx, slog.LevelError) {
+		ctx = context.WithValue(ctx, developmentCallerKey{}, developmentCaller())
+	}
+
 	return ctx, nil
 }
 
 // After implements Interceptor.
 func (l *logging) After(ctx context.Context, s *Statement, o Outcome) {
+	level, message := l.severity(o)
+
+	if l.dev != nil {
+		l.logDevelopment(ctx, level, s, o)
+
+		return
+	}
+
 	attrs := []slog.Attr{
 		slog.String("sql", s.SQL),
 		slog.Duration("duration", o.Duration),
@@ -63,8 +76,7 @@ func (l *logging) After(ctx context.Context, s *Statement, o Outcome) {
 		attrs = append(attrs, slog.Any("values", loggedArgs(s.Args)))
 	}
 
-	switch {
-	case o.Err != nil:
+	if o.Err != nil {
 		// The driver's message can quote a bound value, including a .Sensitive()
 		// one. Keep it only when the caller explicitly opted into values.
 		detail := SafeErrorText(o.Err)
@@ -73,19 +85,24 @@ func (l *logging) After(ctx context.Context, s *Statement, o Outcome) {
 			detail = o.Err.Error()
 		}
 
-		l.logger.LogAttrs(
-			ctx,
-			slog.LevelError,
-			"ant: statement failed",
-			append(attrs, slog.String("error", detail))...)
+		attrs = append(attrs, slog.String("error", detail))
+	}
+
+	l.logger.LogAttrs(ctx, level, message, attrs...)
+}
+
+func (l *logging) severity(o Outcome) (slog.Level, string) {
+	switch {
+	case o.Err != nil:
+		return slog.LevelError, "ant: statement failed"
 	case l.slow > 0 && o.Duration >= l.slow:
-		l.logger.LogAttrs(ctx, slog.LevelWarn, "ant: slow statement", attrs...)
+		return slog.LevelWarn, "ant: slow statement"
 	default:
-		l.logger.LogAttrs(ctx, slog.LevelDebug, "ant: statement", attrs...)
+		return slog.LevelDebug, "ant: statement"
 	}
 }
 
-// LogOption configures WithLogger.
+// LogOption configures WithLogger and WithDevelopmentLogger.
 type LogOption func(*logging)
 
 // SlowThreshold logs statements at or over d at warning level.
@@ -95,6 +112,7 @@ func SlowThreshold(d time.Duration) LogOption { return func(l *logging) { l.slow
 // Both are left out by default, because they may be passwords or personal
 // data: a database error can quote a bound value (a duplicate key, a bad
 // value). Without LogValues a failed statement logs SafeErrorText instead.
+// WithDevelopmentLogger also uses SafeErrorText when it hides an argument.
 func LogValues() LogOption { return func(l *logging) { l.sensitive = true } }
 
 // WithLogger logs every statement to logger: failures at error level, slow ones
@@ -104,12 +122,15 @@ func LogValues() LogOption { return func(l *logging) { l.sensitive = true } }
 // SafeErrorText classification instead (#424).
 func WithLogger(logger *slog.Logger, options ...LogOption) Option {
 	l := &logging{logger: logger}
+	l.configure(options)
 
+	return WithInterceptor(l)
+}
+
+func (l *logging) configure(options []LogOption) {
 	for _, option := range options {
 		option(l)
 	}
-
-	return WithInterceptor(l)
 }
 
 // loggedArgs returns args as a log shows them: a pointer as what it points at,

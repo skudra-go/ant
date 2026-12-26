@@ -1,0 +1,112 @@
+// Package tasks is what the API does with tasks. It knows nothing of HTTP, so a
+// command or a job can call it too.
+package tasks
+
+import (
+	"context"
+{{- if .Validator}}
+	"reflect"
+{{- end}}
+	"strings"
+{{if .Validator}}
+	"github.com/go-playground/validator/v10"
+{{end}}
+	"github.com/skudra-go/ant"
+
+	"{{.Module}}/{{.Store}}"
+)
+
+const pageSize = 20
+
+// New is what a client sends to add a task. Decoding into {{.StoreName}}.Task instead would
+// let the client pick the key and the timestamps.
+type New struct {
+	Title string `json:"title"{{if .Validator}} validate:"required,max=200"{{end}}`
+}
+
+// Changes is what a client may change. A field left out of the request is nil, and
+// stays as it is.
+type Changes struct {
+	Title *string `json:"title"{{if .Validator}} validate:"omitnil,min=1,max=200"{{end}}`
+	Done  *bool   `json:"done"`
+}
+{{if .Validator}}
+// rules checks the validate tags, and names a field as the client does.
+var rules = newRules()
+
+func newRules() *validator.Validate {
+	v := validator.New(validator.WithRequiredStructEnabled())
+
+	v.RegisterTagNameFunc(func(f reflect.StructField) string {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+
+		return name
+	})
+
+	return v
+}
+{{end}}
+// List returns a page of tasks, the newest first. Pages start at 1.
+func List(ctx context.Context, db *{{.StoreName}}.DB, page int) (*ant.Page[{{.StoreName}}.Task], error) {
+	return db.Tasks.OrderByDesc(&{{.StoreName}}.Tasks.ID).Page(ctx, page, pageSize)
+}
+
+// Get returns a task, or ant.ErrNotFound.
+func Get(ctx context.Context, db *{{.StoreName}}.DB, id int64) (*{{.StoreName}}.Task, error) {
+	return db.Tasks.Find(ctx, id)
+}
+
+// Create adds a task, and fills in its key and timestamps.
+func Create(ctx context.Context, db *{{.StoreName}}.DB, in New) (*{{.StoreName}}.Task, error) {
+	in.Title = strings.TrimSpace(in.Title)
+{{if .Validator}}
+	if err := rules.Struct(in); err != nil {
+		return nil, err
+	}
+{{end}}
+	task := &{{.StoreName}}.Task{Title: in.Title}
+
+	if err := db.Tasks.Insert(ctx, task); err != nil {
+		return nil, err
+	}
+
+	return task, nil
+}
+
+// Update changes a task. A session tracks what it loads, so SaveChanges writes only
+// the columns that changed.
+func Update(ctx context.Context, db *{{.StoreName}}.DB, id int64, in Changes) (*{{.StoreName}}.Task, error) {
+	if in.Title != nil {
+		*in.Title = strings.TrimSpace(*in.Title)
+	}
+{{if .Validator}}
+	if err := rules.Struct(in); err != nil {
+		return nil, err
+	}
+{{end}}
+	session := ant.Session(db)
+
+	task, err := session.Tasks.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	if in.Title != nil {
+		task.Title = *in.Title
+	}
+
+	if in.Done != nil {
+		task.Done = *in.Done
+	}
+
+	if err := session.SaveChanges(ctx); err != nil {
+		return nil, err
+	}
+
+	return task, nil
+}
+
+// Delete removes a task, or returns ant.ErrNotFound.
+func Delete(ctx context.Context, db *{{.StoreName}}.DB, id int64) error {
+	return db.Tasks.DeleteByID(ctx, id)
+}

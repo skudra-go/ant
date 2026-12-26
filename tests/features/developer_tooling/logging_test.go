@@ -114,6 +114,17 @@ func TestLogging(t *testing.T) {
 	})
 }
 
+func TestDevelopmentLogging(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		var out bytes.Buffer
+
+		db := fixture.Open[fixture.AppDB](t, target, ant.WithDevelopmentLogger(&out, nil))
+		_, err := ant.Raw[int](db, "SELECT 1").All(t.Context())
+		require.NoError(t, err)
+		require.Contains(t, out.String(), "rows:1 SELECT 1")
+	})
+}
+
 // ToSQL shows a query's statement.
 func TestInspection(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {

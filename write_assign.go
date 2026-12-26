@@ -3,11 +3,13 @@ package ant
 import (
 	"math"
 	"reflect"
+	"slices"
 	"unsafe"
 
 	"fmt"
 
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -37,13 +39,50 @@ func Set[V any](field *V, v V) Assignment {
 
 // fieldParam binds a value of a column, hidden from logs if it is sensitive.
 func fieldParam(f *meta.Field, v any) qb.Param {
-	v = f.Bound(v)
+	v = asDay(f, f.Bound(v))
 
 	if f.Sensitive {
 		return qb.Param{Value: qb.Secret{V: v}}
 	}
 
 	return qb.Param{Value: v}
+}
+
+// asDay marks v as a day if f, whose value it is, is declared a date, so that
+// binding keeps the day it shows and not the one it is in UTC.
+func asDay(f *meta.Field, v any) any {
+	if !f.IsDate() {
+		return v
+	}
+
+	return markDay(v)
+}
+
+// markDay is asDay for a value of a date column.
+func markDay(v any) any {
+	if v == nil {
+		return v
+	}
+
+	if _, marked := v.(valuer.Day); marked {
+		return v
+	}
+
+	return valuer.Day{V: v}
+}
+
+// given returns the value the application gave, from one that was made to be
+// bound: without the marks of a secret and of a day.
+func given(v any) any {
+	if secret, ok := v.(qb.Secret); ok {
+		v = secret.V
+	}
+
+	if day, ok := v.(valuer.Day); ok {
+		v = day.V
+	}
+
+	return v
 }
 
 // rowBlock makes the VALUES rows of one INSERT from two blocks, one of cells and
@@ -110,7 +149,10 @@ func SetExpr[V any](field *V, value Expr[V]) Assignment {
 	}
 
 	return Assignment{
-		node:  qb.Assignment{Column: f.Column, Value: castCaseIntoEnum(value.node, f.Storage.Enum)},
+		node: qb.Assignment{
+			Column: f.Column,
+			Value:  daysInCase(castCaseIntoEnum(value.node, f.Storage.Enum), f),
+		},
 		model: model,
 		refs:  value.refs,
 	}
@@ -146,6 +188,35 @@ func castCaseIntoEnum(node qb.Expr, enum *meta.Enum) qb.Expr {
 		for i, w := range c.Whens {
 			out.Whens[i] = qb.When{If: w.If, Then: cast(w.Then)}
 		}
+	}
+
+	return out
+}
+
+// daysInCase marks the values of a CASE that sets f as days, if f is a date.
+func daysInCase(node qb.Expr, f *meta.Field) qb.Expr {
+	c, ok := node.(qb.Case)
+	if !ok || !f.IsDate() {
+		return node
+	}
+
+	mark := func(e qb.Expr) qb.Expr {
+		p, ok := qb.ParamOf(e)
+		if !ok {
+			return e
+		}
+
+		if secret, ok := p.Value.(qb.Secret); ok {
+			return qb.Param{Value: qb.Secret{V: asDay(f, secret.V)}}
+		}
+
+		return qb.Param{Value: asDay(f, p.Value)}
+	}
+
+	out := qb.Case{Whens: slices.Clone(c.Whens), Else: mark(c.Else)}
+
+	for i, w := range out.Whens {
+		out.Whens[i].Then = mark(w.Then)
 	}
 
 	return out

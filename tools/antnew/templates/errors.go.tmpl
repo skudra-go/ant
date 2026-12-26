@@ -1,0 +1,108 @@
+package httpapi
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+{{if .Validator}}
+	"github.com/go-playground/validator/v10"
+{{end}}
+	"github.com/skudra-go/ant"
+)
+
+// errBadRequest marks a request that could not be read.
+var errBadRequest = errors.New("bad request")
+
+// problem is the body of every answer that isn't a success.
+type problem struct {
+	Error string `json:"error"`
+	// Fields says what is wrong with each field, by its JSON name.
+	Fields map[string]string `json:"fields,omitempty"`
+}
+
+// answerTo returns the status and the body that answer err. It is the one place that
+// decides them. The text of err stays out of the body, as it can hold a value from
+// the database.
+func answerTo(err error) (int, problem) {
+	if errors.Is(err, errBadRequest) {
+		return http.StatusBadRequest, problem{Error: "bad request"}
+	}
+{{if .Validator}}
+	if invalid, ok := errors.AsType[validator.ValidationErrors](err); ok {
+		fields := map[string]string{}
+
+		for _, f := range invalid {
+			fields[f.Field()] = f.Tag()
+		}
+
+		return http.StatusUnprocessableEntity, problem{Error: "invalid", Fields: fields}
+	}
+{{end}}
+	// ant.KindOf sorts the errors of ant and of the driver.
+	switch ant.KindOf(err) {
+	case ant.KindNotFound:
+		return http.StatusNotFound, problem{Error: "not found"}
+	case ant.KindInvalid:
+		return http.StatusUnprocessableEntity, problem{Error: "invalid", Fields: failedRules(err)}
+	case ant.KindConflict:
+		return http.StatusConflict, problem{Error: "conflict"}
+	case ant.KindRetry, ant.KindUnavailable:
+		return http.StatusServiceUnavailable, problem{Error: "try again"}
+	case ant.KindCanceled:
+		return 499, problem{Error: "canceled"} // the client stopped waiting
+	}
+
+	slog.Error("request failed", "error", ant.SafeErrorText(err), "sql", ant.FailedSQL(err))
+
+	return http.StatusInternalServerError, problem{Error: "internal error"}
+}
+
+// failedRules returns the message of each model rule that failed. A write joins one
+// *ant.ValidationError for each of them.
+func failedRules(err error) map[string]string {
+	fields := map[string]string{}
+
+	var walk func(error)
+
+	walk = func(err error) {
+		switch err := err.(type) {
+		case *ant.ValidationError:
+			fields[err.Field] = err.Err.Error()
+		case interface{ Unwrap() []error }:
+			for _, inner := range err.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(err.Unwrap())
+		}
+	}
+
+	walk(err)
+
+	return fields
+}
+
+// readID reads a key from the path.
+func readID(text string) (int64, error) {
+	id, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, errBadRequest
+	}
+
+	return id, nil
+}
+
+// readPage reads ?page=, which is 1 when it is left out.
+func readPage(text string) (int, error) {
+	if text == "" {
+		return 1, nil
+	}
+
+	page, err := strconv.Atoi(text)
+	if err != nil || page < 1 {
+		return 0, errBadRequest
+	}
+
+	return page, nil
+}

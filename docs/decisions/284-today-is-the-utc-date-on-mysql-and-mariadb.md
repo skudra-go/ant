@@ -2,11 +2,11 @@
 id: 284
 title: "Today is the UTC date on MySQL and MariaDB"
 area: queries
-status: active
+status: amended
 tags: [Today, UTC_DATE, CURRENT_DATE, time-zone, utc]
 issues: [637]
-related: [268]
-changed_by: []
+related: [268, 304]
+changed_by: [304]
 code: [query_cond.go, qb/qb.go, dialect/syntax.go, dialect/render.go, dialect/mysql/mysql.go]
 tests: [tests/conformance/querying/dates_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/querying/dates_test.go]
 # 284. Today is the UTC date on MySQL and MariaDB
 
 **In short:** `Today` compares with `UTC_DATE()` on MySQL and MariaDB, the clock ant stores times on.
+
+> **Amended.** On PostgreSQL, `Today` on a column declared `timestamp` is the UTC date too (decision 304).
 
 ## Decision
 

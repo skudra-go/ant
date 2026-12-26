@@ -1,0 +1,11 @@
+// Package migrations holds the SQL files that cmd/migrate writes, built into the
+// programs that apply them.
+package migrations
+
+import "embed"
+
+// Files holds versions/: the migrations, and the snapshot that diff compares the
+// models with.
+//
+//go:embed all:versions
+var Files embed.FS

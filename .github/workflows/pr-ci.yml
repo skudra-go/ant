@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# go test vets every package it tests, which the vet job has already done with
+# every check, and links each test with debug information that nothing here reads.
+env:
+  GOFLAGS: -vet=off -ldflags=-w
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -98,9 +103,9 @@ jobs:
         run: make layout
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # golangci runs golangci-lint, which checks the layout make fmt gives the code.
@@ -153,9 +158,9 @@ jobs:
           fi
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # staticcheck takes the longest of the linters, so it has a runner of its own.
@@ -174,9 +179,9 @@ jobs:
       - run: make staticcheck
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # antvet-plugin builds golangci-lint with antvet's module plugin, at the
@@ -228,9 +233,9 @@ jobs:
           packages: ./models
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # Runs on every build, between Dependabot's weekly runs: fails on a
@@ -257,9 +262,9 @@ jobs:
 
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # test is the required check. It passes when the three jobs that test on
@@ -300,6 +305,7 @@ jobs:
         ports:
           - "15432:5432"
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U ant -d ant_test"
           --health-interval 5s
           --health-timeout 5s
@@ -342,6 +348,14 @@ jobs:
           files: tools/antfmt/coverage.txt
           flags: antfmt
           fail_ci_if_error: false
+      - name: Upload antnew coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: tools/antnew/coverage.txt
+          flags: antnew
+          fail_ci_if_error: false
       - name: Upload otel coverage to Codecov
         if: ${{ !cancelled() }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -360,9 +374,9 @@ jobs:
           fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # The value probes take the longest to compile, so they build on a runner of
@@ -381,6 +395,7 @@ jobs:
         ports:
           - "15432:5432"
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U ant -d ant_test"
           --health-interval 5s
           --health-timeout 5s
@@ -396,9 +411,9 @@ jobs:
       - run: make test PACKAGES=./tests/features/value_handling/probes/... TESTFLAGS="-v -failfast"
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # The suite again with PostgreSQL's queries on database/sql, as they run for a
@@ -417,6 +432,7 @@ jobs:
         ports:
           - "15432:5432"
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U ant -d ant_test"
           --health-interval 5s
           --health-timeout 5s
@@ -450,9 +466,9 @@ jobs:
       - run: make budgets
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   # The benchmarks on the fake driver, on the pull request and on main in turn,
@@ -474,8 +490,8 @@ jobs:
 
   # The other dialects run the database tests in two shards side by side: the
   # matrix, which is the slowest package, and the rest. Not required, so a flaky
-  # container does not block a merge, but read them before merging.
-
+  # container does not block a merge, but read them before merging. Every database
+  # in this file keeps its data in memory (matrix.data), as docker-compose.yml does.
   dialects:
     name: ${{ matrix.dialect }} (${{ matrix.shard }})
     needs: vet
@@ -490,18 +506,21 @@ jobs:
           - dialect: mysql
             target: test-mysql
             image: mysql:8.4
+            data: --tmpfs /var/lib/mysql
             port: "13306:3306"
             env: '{"MYSQL_ROOT_PASSWORD":"ant","MYSQL_USER":"ant","MYSQL_PASSWORD":"ant","MYSQL_DATABASE":"ant_test"}'
             health: mysql -uant -pant -h127.0.0.1 -e 'SELECT 1' ant_test
           - dialect: mariadb
             target: test-mariadb
             image: mariadb:11.8
+            data: --tmpfs /var/lib/mysql
             port: "13307:3306"
             env: '{"MARIADB_ROOT_PASSWORD":"ant","MARIADB_USER":"ant","MARIADB_PASSWORD":"ant","MARIADB_DATABASE":"ant_test"}'
             health: healthcheck.sh --connect --innodb_initialized
           - dialect: sqlserver
             target: test-mssql
             image: mcr.microsoft.com/mssql/server:2022-latest
+            data: --tmpfs /var/opt/mssql/data:uid=10001,gid=0 --tmpfs /var/opt/mssql/log:uid=10001,gid=0
             port: "11433:1433"
             env: '{"ACCEPT_EULA":"Y","MSSQL_SA_PASSWORD":"Ant_test_1!"}'
             health: /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ant_test_1!' -Q 'SELECT 1'
@@ -512,6 +531,7 @@ jobs:
         ports:
           - ${{ matrix.port }}
         options: >-
+          ${{ matrix.data }}
           --health-cmd "${{ matrix.health }}"
           --health-interval 5s
           --health-timeout 5s
@@ -547,9 +567,9 @@ jobs:
           fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
   sqlite:
@@ -573,7 +593,7 @@ jobs:
           fail_ci_if_error: false
       # Only main saves its caches, which pull requests then start from.
       - if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: ./.github/actions/save-go
         with:
-          path: ${{ steps.go.outputs.paths }}
+          paths: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}

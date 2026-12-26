@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+{{- if not .DB.File}}
+      - run: docker compose up -d --wait db
+{{- end}}
+      - run: go vet ./...
+      # Fails when a model changed and no migration was written for it.
+      - run: go run ./cmd/migrate check
+      - run: go test -count=1 ./...

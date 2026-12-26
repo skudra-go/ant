@@ -26,6 +26,7 @@ import (
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/errs"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -164,8 +165,11 @@ func (f *Field) KeyAt(p unsafe.Pointer) (any, bool) {
 		return f.key(p)
 	}
 
-	return keyOf(reflect.NewAt(f.Type, p).Elem())
+	return keyOf(reflect.NewAt(f.Type, p).Elem(), f.IsDate())
 }
+
+// KeyValue returns v, a value of this field, in the form Key uses.
+func (f *Field) KeyValue(v any) (any, bool) { return keyOf(reflect.ValueOf(v), f.IsDate()) }
 
 // CopyAt copies the value of this field at src to dst, which hold values of its
 // type. The common types are copied with no reflection.
@@ -279,10 +283,9 @@ func Indirect(t reflect.Type) bool {
 	return false
 }
 
-// KeyValue returns v in the form Field.Key uses.
-func KeyValue(v any) (any, bool) { return keyOf(reflect.ValueOf(v)) }
-
-func keyOf(v reflect.Value) (any, bool) {
+// keyOf returns v as a key, or false if it is NULL. day says it is of a column
+// declared date, whose key is the day a time shows.
+func keyOf(v reflect.Value, day bool) (any, bool) {
 	if !v.IsValid() {
 		return nil, false
 	}
@@ -301,7 +304,7 @@ func keyOf(v reflect.Value) (any, bool) {
 			return nil, false
 		}
 
-		return keyOf(reflect.ValueOf(value))
+		return keyOf(reflect.ValueOf(value), day)
 	}
 
 	switch {
@@ -325,6 +328,10 @@ func keyOf(v reflect.Value) (any, bool) {
 		// microsecond, which is what PostgreSQL and MySQL keep and what ant's
 		// own timestamps hold: a key read back is the one that was written.
 		t, _ := reflect.TypeAssert[time.Time](v.Convert(timeType))
+
+		if day {
+			return valuer.DayOf(t), true
+		}
 
 		return t.UTC().Truncate(time.Microsecond), true
 	}
@@ -522,6 +529,9 @@ type Pivot struct {
 	// ReadOnly means the table is a model of its own, reached in passing by a
 	// through relation, and is never written through it.
 	ReadOnly bool
+	// Sensitive says the rows hold a key that is Sensitive on either side of the
+	// relation. It is known once the relation's Link is.
+	Sensitive bool
 }
 
 // Link is how a relation's rows connect. Local is on the relation's owner, and
@@ -533,13 +543,23 @@ type Link struct {
 	BelongsTo bool
 }
 
+// Sensitive reports whether either side of the link is Sensitive: both hold the
+// same key.
+func (l Link) Sensitive() bool { return l.Local.Sensitive || l.Foreign.Sensitive }
+
 // Link resolves the relation from configuration and conventions, once.
 // Configure both models first.
 func (r *Relation) Link() (Link, error) {
 	r.linkOnce.Do(func() {
 		r.link, r.linkErr = r.resolve()
 
-		if r.linkErr != nil || r.Pivot != nil {
+		if r.linkErr != nil {
+			return
+		}
+
+		if r.Pivot != nil {
+			r.Pivot.Sensitive = r.link.Sensitive()
+
 			return
 		}
 

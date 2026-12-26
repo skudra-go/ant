@@ -167,7 +167,7 @@ type phases struct {
 	// rebuildEnums go once the columns and tables that leave are gone, and
 	// before anything new uses the types.
 	rebuildEnums []RebuildEnum
-	// recast holds the columns of the enums rebuilt, by table.
+	// recast holds the columns recastColumns finds, by table.
 	recast map[Ref]columns
 
 	// enums are the names of the old schema's enum types.
@@ -706,8 +706,10 @@ func (p *phases) rebuilds(enum string) bool {
 // of.
 func enumOf(columnType string) string { return unquote(strings.TrimSuffix(columnType, "[]")) }
 
-// recastColumns finds the columns of the enums the plan makes again, among those
-// it keeps.
+// recastColumns finds the columns, among those the plan keeps, that move to
+// another type while a check or a predicate may compare them with values of the
+// one they had: those of an enum the plan makes again, and those that become an
+// enum or stop being one.
 func (p *phases) recastColumns(old, to *Schema) {
 	p.recast = map[Ref]columns{}
 
@@ -718,7 +720,15 @@ func (p *phases) recastColumns(old, to *Schema) {
 		}
 
 		for _, c := range o.Columns {
-			if t.Column(c.Name) != nil && p.rebuilds(enumOf(c.Type)) {
+			next := t.Column(c.Name)
+			if next == nil {
+				continue
+			}
+
+			retyped := next.Type != c.Type &&
+				(old.Enum(enumOf(c.Type)) != nil || to.Enum(enumOf(next.Type)) != nil)
+
+			if retyped || p.rebuilds(enumOf(c.Type)) {
 				p.recast[t.Ref()] = append(p.recast[t.Ref()], c.Name)
 			}
 		}
@@ -751,8 +761,8 @@ func (p *phases) moveEnums(old, to *Schema, gone map[Ref]columns) {
 // those it gives another type. A column is rebuilt when it becomes generated or
 // gets a new expression, which PostgreSQL before 17 cannot do in place, and when
 // it stays generated but reads a column the plan drops or gives another type,
-// which PostgreSQL will not do under it. recast holds the columns whose enum is
-// made again, which is another type to PostgreSQL though it has the same name.
+// which PostgreSQL will not do under it. recast also holds the columns whose enum
+// is made again, which is another type to PostgreSQL though it has the same name.
 func rebuilt(old, to *Schema, recast map[Ref]columns) (gone, retyped map[Ref]columns) {
 	gone, retyped = map[Ref]columns{}, map[Ref]columns{}
 
@@ -1045,8 +1055,8 @@ func (p *phases) alterTable(o, t *Table, gone map[Ref]columns) {
 	ref := t.Ref()
 
 	here := gone[ref]
-	// A check or a predicate compares a column with values of its enum's type,
-	// which stay of the old type when the column moves to the new one.
+	// A check or a predicate compares a column with values of its type, which
+	// stay of the old type when the column moves to or from an enum.
 	recast := p.recast[ref]
 
 	if o.Comment != t.Comment {

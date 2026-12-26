@@ -1,6 +1,7 @@
 package querying
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -19,6 +20,97 @@ func TestConformanceSets(t *testing.T) {
 			Union(app.Users.Where(ant.Eq(&fixture.Users.Name, "bob"))).All(ctx)
 		require.NoError(t, err)
 		require.ElementsMatch(t, []string{"alice", "bob"}, fixture.Names(found))
+	})
+}
+
+// A derived query reads only the columns its source returns. As in SQL, the
+// first member names the columns and the others contribute by position (#734).
+func TestDerivedColumns(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenAndSeed(t, target)
+		ctx := t.Context()
+		users := fixture.Users
+		names := app.Users.Column(&users.ID).Column(&users.Name)
+		alice := names.Where(ant.Eq(&users.Name, "alice"))
+		bob := names.Where(ant.Eq(&users.Name, "bob"))
+		pair := bob.Union(alice)
+
+		rows, err := pair.OrderBy(&users.Name).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"alice", "bob"}, fixture.Names(rows))
+		require.NotZero(t, rows[0].ID)
+		require.Zero(t, rows[0].Age)
+
+		post := &fixture.Post{UserID: rows[0].ID, Title: "Hello"}
+		require.NoError(t, app.Posts.Insert(ctx, post))
+		row, err := pair.Omit(&users.ID).Include(&users.Posts).OrderBy(&users.Name).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"Hello"}, fixture.Titles(row.Posts))
+
+		row, err = pair.Column(&users.Name).OrderBy(&users.Name).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.ID)
+
+		row, err = app.Users.Column(&users.Name).From(pair).OrderBy(&users.Name).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.ID)
+
+		row, err = app.Users.Query().From(pair.Intersect(alice)).Omit(&users.ID).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.ID)
+
+		row, err = app.Users.Query().FromCTE("n", names).
+			Where(ant.Eq(&users.Name, "alice")).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "alice", row.Name)
+		require.Zero(t, row.Age)
+
+		partial := app.Users.Omit(&users.Age)
+		row, err = partial.Except(partial.Where(ant.Gt(&users.Age, 25))).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "bob", row.Name)
+		require.Zero(t, row.Age)
+
+		emails := app.Users.Column(&users.ID).Column(&users.Email)
+		rows, err = alice.UnionAll(emails.Where(ant.Eq(&users.Name, "bob"))).All(ctx)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"alice", row.Email}, fixture.Names(rows))
+
+		_, err = target.DB.ExecContext(ctx, `CREATE TABLE conf_nodes (
+			id BIGINT PRIMARY KEY,
+			parent_id BIGINT NULL,
+			name VARCHAR(20) NOT NULL)`)
+		require.NoError(t, err)
+
+		t.Cleanup(func() {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_nodes")
+		})
+
+		db, err := ant.Open[fixture.NodeDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		nodes := fixture.Nodes
+
+		_, err = db.Nodes.InsertMany(ctx, []*fixture.Node{
+			{ID: 1, Name: "root"},
+			{ID: 2, ParentID: new(int64(1)), Name: "a"},
+		})
+		require.NoError(t, err)
+
+		down, err := db.Nodes.Column(&nodes.ID).Column(&nodes.Name).
+			Where(ant.Eq(&nodes.ID, 1)).
+			Recursive(&nodes.Children).OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*fixture.Node{{ID: 1, Name: "root"}, {ID: 2, Name: "a"}}, down)
+
+		up, err := db.Nodes.Omit(&nodes.Name).Where(ant.Eq(&nodes.ID, 2)).
+			RecursiveOne(&nodes.Parent).OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*fixture.Node{{ID: 1}, {ID: 2, ParentID: new(int64(1))}}, up)
 	})
 }
 

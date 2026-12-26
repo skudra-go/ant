@@ -334,3 +334,40 @@ func TestSQLServerRunsBatchesInATransaction(t *testing.T) {
 		require.Empty(t, p.columns("more"))
 	})
 }
+
+// Office has defaults with letters outside the database's code page, one from
+// Default and one from the default= tag.
+type Office struct {
+	ID      int64
+	City    string
+	Country string `ant:"default='Latvija – Rīga'"`
+}
+
+func (Office) Configure(b *ant.ModelBuilder[Office]) {
+	b.Column(&Offices.City).Length(50).Default("'Rīga'")
+	b.Column(&Offices.Country).Length(50)
+}
+
+var Offices = ant.Fields[Office]()
+
+type OfficeDB struct {
+	ant.Context
+	Offices ant.Table[Office]
+}
+
+// A text default keeps its accents: without N, SQL Server would store 'Rīga'
+// in the database's code page as 'Riga', and diff and drift would report it
+// every time (#737).
+func TestSQLServerKeepsTheAccentsOfATextDefault(t *testing.T) {
+	eachSQLServer(t, func(t *testing.T, p *project) {
+		must[OfficeDB](p, "diff", "start")
+		must[OfficeDB](p, "up")
+
+		p.sql("INSERT INTO offices DEFAULT VALUES")
+		require.Equal(t, "Rīga", scalar[string](p, "SELECT city FROM offices"))
+		require.Equal(t, "Latvija – Rīga", scalar[string](p, "SELECT country FROM offices"))
+
+		require.Contains(t, must[OfficeDB](p, "diff", "again"), "No changes")
+		require.Contains(t, must[OfficeDB](p, "drift"), "No drift")
+	})
+}

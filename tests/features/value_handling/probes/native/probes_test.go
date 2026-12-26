@@ -933,6 +933,8 @@ func TestProbeSecureIsCiphertext(t *testing.T) {
 			texts = append(texts, s)
 		}
 
+		require.NoError(t, rows.Err())
+
 		for _, text := range texts {
 			require.NotContains(t, text, "hunter")
 		}
