@@ -404,6 +404,13 @@ type Change struct {
 // to keep.
 func (c Change) IsZero() bool { return c.undo == nil && c.keep == nil }
 
+// Restore returns a change that only restores values when its transaction rolls
+// back. It records no tracker entry, so bulk writes can undo the values they
+// filled without becoming tracked entities.
+func Restore(restore func()) Change {
+	return Change{undo: restore}
+}
+
 // Undo takes the change back.
 func (c Change) Undo() {
 	if c.undo != nil {
