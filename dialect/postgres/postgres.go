@@ -12,14 +12,16 @@ var Dialect dialect.Dialect = impl{}
 
 type impl struct{}
 
-// syntax is the standard one except for two things: a division of integers,
-// where the sum of a bigint is a numeric that / divides exactly, and E'...'
-// strings, where a backslash escapes the next character.
+// syntax is the standard one except for three things: a division of integers,
+// where the sum of a bigint is a numeric that / divides exactly, E'...'
+// strings, where a backslash escapes the next character, and bound values with
+// nothing beside them to give them a type, which PostgreSQL takes as text.
 var syntax = dialect.Syntax{
 	IntegerDiv:              "div",
 	UpdateFrom:              true,
 	EStringBackslashEscapes: true,
 	NestedComments:          true,
+	ValueType:               valueType,
 }
 
 func (impl) Syntax() *dialect.Syntax { return &syntax }

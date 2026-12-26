@@ -601,18 +601,24 @@ func (r *renderer) node(e qb.Expr) {
 		r.subquery(e.Select, false)
 		r.write(")")
 	case qb.Case:
+		result := r.expr
+
+		if r.s.ValueType != nil && onlyValues(e) {
+			result = r.typedValue
+		}
+
 		r.write("CASE")
 
 		for _, w := range e.Whens {
 			r.write(" WHEN ")
 			r.cond(w.If)
 			r.write(" THEN ")
-			r.expr(w.Then)
+			result(w.Then)
 		}
 
 		if e.Else != nil {
 			r.write(" ELSE ")
-			r.expr(e.Else)
+			result(e.Else)
 		}
 
 		r.write(" END")
@@ -678,6 +684,35 @@ func (r *renderer) node(e qb.Expr) {
 	default:
 		r.fail("expression", e)
 	}
+}
+
+// onlyValues reports whether every result of a CASE is a bound value, so that
+// none gives the CASE a type.
+func onlyValues(c qb.Case) bool {
+	for _, w := range c.Whens {
+		if _, ok := qb.ParamOf(w.Then); !ok {
+			return false
+		}
+	}
+
+	if c.Else == nil {
+		return true
+	}
+
+	_, ok := qb.ParamOf(c.Else)
+
+	return ok
+}
+
+// typedValue writes a bound value with a cast to its type, if it needs one.
+func (r *renderer) typedValue(e qb.Expr) {
+	if p, ok := qb.ParamOf(e); ok {
+		if name := r.s.ValueType(p.Value); name != "" {
+			e = qb.Cast{Value: e, Type: name}
+		}
+	}
+
+	r.expr(e)
 }
 
 func (r *renderer) function(f qb.Func) {
