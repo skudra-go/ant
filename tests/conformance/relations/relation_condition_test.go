@@ -476,6 +476,7 @@ type Crate struct {
 	ParentID *int64
 	Flagged  []Crate
 	Listed   []Crate
+	Chosen   []Crate
 	Children []Crate
 }
 
@@ -495,6 +496,10 @@ func (Crate) Configure(b *ant.ModelBuilder[Crate]) {
 			&Crates.ID,
 			ant.SubExpr(flags.Where(ant.Has(&Crates.Children)), ant.Col(&Crates.ID)),
 		))
+
+	b.HasMany(&Crates.Chosen).
+		ForeignKey(&Crates.ParentID).
+		Where(ant.SubOf(flags.Where(ant.Has(&Crates.Children)), &Flags.Name).Expr().Eq("on"))
 
 	b.HasMany(&Crates.Children).ForeignKey(&Crates.ParentID)
 }
@@ -532,6 +537,102 @@ func TestRelationConditionReadsARelationInASubquery(t *testing.T) {
 		require.EqualValues(t, 2, top.Listed[0].ID)
 		require.Len(t, top.Flagged, 1)
 		require.EqualValues(t, 2, top.Flagged[0].ID)
+
+		for _, rel := range []*[]Crate{&Crates.Flagged, &Crates.Listed, &Crates.Chosen} {
+			found, err := db.Crates.Where(ant.Has(rel)).Single(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, found.ID)
+		}
+	})
+}
+
+type LateralCrate struct {
+	ID       int64
+	ParentID *int64
+	Marked   []LateralCrate
+}
+
+type LateralMark struct {
+	ID      int64
+	CrateID int64
+}
+
+var (
+	LateralCrates = ant.Fields[LateralCrate]()
+	LateralMarks  = ant.Fields[LateralMark]()
+	lateralMarks  ant.Table[LateralMark]
+)
+
+func (LateralCrate) Configure(b *ant.ModelBuilder[LateralCrate]) {
+	b.Key(&LateralCrates.ID).NotGenerated()
+	marks := lateralMarks.Where(ant.EqCol(&LateralMarks.CrateID, &LateralCrates.ID))
+	b.HasMany(&LateralCrates.Marked).ForeignKey(&LateralCrates.ParentID).
+		Where(ant.Exists(ant.JoinLateral(flags.Query(), marks, ant.EqCol(&Flags.ID, &LateralMarks.ID))))
+}
+
+func (LateralMark) Configure(b *ant.ModelBuilder[LateralMark]) {
+	b.Key(&LateralMarks.ID).NotGenerated()
+}
+
+type LateralCrateDB struct {
+	ant.Context
+	Crates ant.Table[LateralCrate]
+	Marks  ant.Table[LateralMark]
+	Flags  ant.Table[Flag]
+}
+
+func TestRelationConditionCorrelatesThroughLateralSource(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres", "mysql"}, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+		ctx := t.Context()
+		db, err := ant.Wrap[LateralCrateDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+		require.NoError(t, db.Flags.Insert(ctx, &Flag{ID: 1}))
+		require.NoError(t, db.Marks.Insert(ctx, &LateralMark{ID: 1, CrateID: 2}))
+
+		_, err = db.Crates.InsertMany(ctx, []*LateralCrate{
+			{ID: 1},
+			{ID: 2, ParentID: new(int64(1))},
+		})
+		require.NoError(t, err)
+
+		found, err := db.Crates.Where(ant.Has(&LateralCrates.Marked)).Single(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, found.ID)
+	})
+}
+
+type JoinedFolder struct {
+	ID       int64
+	ParentID *int64
+	Children []JoinedFolder
+}
+
+var JoinedFolders = ant.Fields[JoinedFolder]()
+
+func (JoinedFolder) Configure(b *ant.ModelBuilder[JoinedFolder]) {
+	b.HasMany(&JoinedFolders.Children).
+		ForeignKey(&JoinedFolders.ParentID).
+		Where(ant.Has(&JoinedFolders.Children))
+}
+
+type FolderJoinDB struct {
+	ant.Context
+	Flags ant.Table[Flag]
+}
+
+func TestRelationConditionCycleOnJoinedModelIsRefused(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+		db, err := ant.Wrap[FolderJoinDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+
+		_, _, err = db.Flags.
+			JoinOn[JoinedFolder](ant.EqCol(&Flags.ID, &JoinedFolders.ID)).
+			Where(ant.Has(&JoinedFolders.Children)).
+			ToSQL()
+		require.ErrorIs(t, err, ant.ErrBadSchema)
 	})
 }
 

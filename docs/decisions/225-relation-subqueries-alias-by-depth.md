@@ -6,7 +6,7 @@ status: amended
 tags: [relations, Has, HasOne, subquery, alias, postgres]
 issues: [536]
 related: [37]
-changed_by: [243]
+changed_by: [243, 311]
 code: [query_cond.go, query_expr.go, qb/qb.go]
 tests: [relation_nested_test.go, qb/aliased_test.go]
 ---
@@ -16,6 +16,7 @@ tests: [relation_nested_test.go, qb/aliased_test.go]
 **In short:** Relation subqueries alias their inner table as `ant_related` at depth one and `ant_related_<n-1>` at deeper nesting, and `qb.Aliased` walks into relation `EXISTS` subqueries while leaving plain subqueries untouched.
 
 > **Amended.** A subquery whose name is taken by one around it is renamed, as a filter's or an aggregate's is, whose depth nothing counts (decision 243).
+> Ordinary subqueries also follow an outer alias when it is not hidden by a local binding (decision 311).
 
 ## Decision
 

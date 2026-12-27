@@ -88,6 +88,8 @@ type renderer struct {
 	err  error
 	now  time.Time
 
+	deferred []*qb.Deferred
+
 	top          *qb.Select // the statement itself, when it is a SELECT
 	rows         *qb.Select // the SELECT of an INSERT, whose order is the statement's
 	duplicateKey bool       // inside ON DUPLICATE KEY UPDATE
@@ -2011,20 +2013,35 @@ func (r *renderer) writes(table *qb.TableRef, body func()) {
 // related writes the subquery of an Exists or a Subquery, and builds it first if
 // it is deferred.
 func (r *renderer) related(s *qb.Select, d *qb.Deferred, exists bool) {
-	if d != nil {
-		built, err := d.Build()
-		if err != nil {
-			if r.err == nil {
-				r.err = err
-			}
+	if d == nil {
+		r.subquery(s, exists)
 
-			return
-		}
-
-		s = built
+		return
 	}
 
-	r.subquery(s, exists)
+	if r.err != nil {
+		return
+	}
+
+	origin := d.Origin()
+	if slices.Contains(r.deferred, origin) {
+		r.err = fmt.Errorf("%w: cyclic relation condition", errs.ErrBadSchema)
+
+		return
+	}
+
+	built, err := d.Build()
+	if err != nil {
+		r.err = err
+
+		return
+	}
+
+	r.deferred = append(r.deferred, origin)
+
+	defer func() { r.deferred = r.deferred[:len(r.deferred)-1] }()
+
+	r.subquery(built, exists)
 }
 
 // subquery writes the SELECT of IN, EXISTS, or a scalar subquery. MySQL refuses
