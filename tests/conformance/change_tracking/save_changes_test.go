@@ -12,6 +12,32 @@ import (
 	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
 
+func TestRemoveAfterAddInSlice(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		app := fixture.OpenApp(t, target)
+		user := fixture.SeedUsers(t, app, "Alice", 30)[0]
+		user.Posts = []fixture.Post{{Title: "kept"}}
+		require.NoError(t, ant.Add(ctx, app, &user.Posts[0]))
+		require.NoError(t, ant.Remove(ctx, app, &user.Posts[0]))
+		require.NoError(t, app.SaveChanges(ctx))
+		require.NotZero(t, user.Posts[0].ID)
+
+		user.Posts = append(user.Posts, fixture.Post{Title: "cancelled", UserID: user.ID})
+		child := &user.Posts[1]
+		require.NoError(t, ant.Add(ctx, app, child))
+		require.NoError(t, ant.Remove(ctx, app, child))
+
+		user.Posts = user.Posts[:1]
+
+		require.NoError(t, app.SaveChanges(ctx))
+
+		titles, err := ant.Pluck(ctx, app.Posts.AllRows(), &fixture.Posts.Title)
+		require.NoError(t, err)
+		require.Equal(t, []string{"kept"}, titles)
+	})
+}
+
 func TestSaveChanges(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		app := fixture.OpenApp(t, target)

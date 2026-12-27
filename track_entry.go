@@ -35,6 +35,9 @@ const (
 // MarkModified, and Remove, return ErrNoTracking on a context with tracking off.
 
 // Add schedules a new entity for insertion by the next SaveChanges.
+// For a new graph, call Add only on the root. SaveChanges finds new children
+// in a tracked parent's writable relation slices. Adding an element separately
+// can insert it twice if an append moves the slice before SaveChanges.
 func Add[T any](ctx context.Context, h Handle, entity *T) error {
 	return mark(ctx, h, entity, track.Added)
 }
@@ -52,6 +55,9 @@ func MarkModified[T any](ctx context.Context, h Handle, entity *T) error {
 
 // Remove schedules an entity for deletion by the next SaveChanges. An entity
 // added and never saved is let go instead, as it has no row to delete.
+// Remove cancels the explicit Add but leaves the parent's slice unchanged.
+// To prevent insertion through a tracked parent, remove the new child from
+// its relation slice too.
 func Remove[T any](ctx context.Context, h Handle, entity *T) error {
 	return mark(ctx, h, entity, track.Deleted)
 }
