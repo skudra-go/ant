@@ -1,0 +1,203 @@
+package router_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+{{- if .DB.File}}
+	"path/filepath"
+{{- end}}
+	"strings"
+	"testing"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/anttest"
+	"github.com/skudra-go/ant/migrate"
+
+	app "{{.Module}}"
+	"{{.Module}}/migrations"
+	"{{.Module}}/{{.Models}}"
+	"{{.Module}}/router"
+)
+
+// shared has the tables the migrations make, so a broken migration fails here first.
+var shared *{{.ModelsName}}.DB
+
+func TestMain(m *testing.M) {
+	os.Exit(run(m))
+}
+
+func run(m *testing.M) int {
+	ctx := context.Background()
+{{if .DB.File}}
+	dir, err := os.MkdirTemp("", "{{.Name}}")
+	if err != nil {
+		fmt.Println(err)
+
+		return 1
+	}
+
+	defer os.RemoveAll(dir)
+
+	dsn := "{{.DB.TestDSN}}"
+	dsn = strings.Replace(dsn, "test.db", filepath.ToSlash(filepath.Join(dir, "test.db")), 1)
+{{else}}
+	// A database of its own, so the tests never meet the rows you made by hand.
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = "{{.DB.TestDSN}}"
+	}
+{{end}}
+	db, err := ant.Open[{{.ModelsName}}.DB](ctx, {{.ModelsName}}.Dialect, dsn)
+	if err != nil {
+		fmt.Println(err)
+
+		return 1
+	}
+
+	defer db.Close()
+
+	if err := migrate.Up(ctx, db, migrate.Config{FS: migrations.Files}); err != nil {
+		fmt.Println(err)
+
+		return 1
+	}
+
+	shared = db
+
+	return m.Run()
+}
+
+// call sends a request, checks the status of the answer, and decodes it into out
+// unless that is nil.
+func call(t *testing.T, db *{{.ModelsName}}.DB, method, path, body string, status int, out any) {
+	t.Helper()
+
+	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+{{if .Is "fiber"}}
+	answer, err := router.New(app.New(app.Config{}, db)).Test(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+{{else}}
+	w := httptest.NewRecorder()
+	router.New(app.New(app.Config{}, db)).ServeHTTP(w, r)
+	answer := w.Result()
+{{end}}
+	defer answer.Body.Close()
+
+	text, err := io.ReadAll(answer.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if answer.StatusCode != status {
+		t.Fatalf("%s %s answered %d, not %d: %s", method, path, answer.StatusCode, status, text)
+	}
+
+	if out != nil {
+		if err := json.Unmarshal(text, out); err != nil {
+			t.Fatalf("%s %s: %v in %s", method, path, err, text)
+		}
+	}
+}
+
+func TestUsers(t *testing.T) {
+	// The test runs in a transaction that rolls back when it ends.
+	db := anttest.Isolate(t, shared)
+
+	var created {{.ModelsName}}.User
+
+	call(t, db, "POST", "/users", `{"name": " Ann ", "email": "Ann@Example.com"}`, http.StatusCreated, &created)
+
+	if created.ID == 0 || created.Name != "Ann" || created.Email != "ann@example.com" || created.CreatedAt.IsZero() {
+		t.Fatalf("created %+v", created)
+	}
+
+	path := fmt.Sprintf("/users/%d", created.ID)
+
+	var changed {{.ModelsName}}.User
+
+	call(t, db, "PATCH", path, `{"name": "Anna"}`, http.StatusOK, &changed)
+
+	if changed.Name != "Anna" || changed.Email != created.Email {
+		t.Fatalf("changed %+v", changed)
+	}
+
+	var page ant.Page[{{.ModelsName}}.User]
+
+	call(t, db, "GET", "/users?page=1", "", http.StatusOK, &page)
+
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Name != "Anna" {
+		t.Fatalf("listed %+v", page)
+	}
+
+	call(t, db, "DELETE", path, "", http.StatusNoContent, nil)
+	call(t, db, "GET", path, "", http.StatusNotFound, nil)
+}
+
+func TestPosts(t *testing.T) {
+	db := anttest.Isolate(t, shared)
+
+	var user {{.ModelsName}}.User
+
+	call(t, db, "POST", "/users", `{"name": "Ann", "email": "ann@example.com"}`, http.StatusCreated, &user)
+
+	var post {{.ModelsName}}.Post
+
+	posts := fmt.Sprintf("/users/%d/posts", user.ID)
+	call(t, db, "POST", posts, `{"title": "Hello", "body": "First post"}`, http.StatusCreated, &post)
+
+	// It is a draft until it is published.
+	var page ant.Page[{{.ModelsName}}.Post]
+
+	call(t, db, "GET", "/posts", "", http.StatusOK, &page)
+
+	if page.Total != 0 {
+		t.Fatalf("a draft is listed: %+v", page)
+	}
+
+	path := fmt.Sprintf("/posts/%d", post.ID)
+	call(t, db, "PATCH", path, `{"published": true}`, http.StatusOK, nil)
+	call(t, db, "GET", "/posts", "", http.StatusOK, &page)
+
+	if page.Total != 1 || page.Items[0].Title != "Hello" || page.Items[0].User.Name != "Ann" {
+		t.Fatalf("listed %+v", page)
+	}
+
+	call(t, db, "POST", "/users/999999/posts", `{"title": "Lost"}`, http.StatusNotFound, nil)
+
+	// A user's posts go with the user.
+	call(t, db, "DELETE", fmt.Sprintf("/users/%d", user.ID), "", http.StatusNoContent, nil)
+	call(t, db, "GET", path, "", http.StatusNotFound, nil)
+}
+
+func TestRefusals(t *testing.T) {
+	db := anttest.Isolate(t, shared)
+
+	var problem struct{ Fields map[string]string }
+
+	call(t, db, "POST", "/users", `{"name": "", "email": "nope"}`, http.StatusUnprocessableEntity, &problem)
+
+	if problem.Fields["name"] == "" || problem.Fields["email"] == "" {
+		t.Fatalf("the answer doesn't name the fields: %+v", problem)
+	}
+
+	call(t, db, "POST", "/users", `{"name": "Ann", "email": "ann@example.com"}`, http.StatusCreated, nil)
+	call(t, db, "POST", "/users", `{`, http.StatusBadRequest, nil)
+	call(t, db, "GET", "/users/abc", "", http.StatusBadRequest, nil)
+	call(t, db, "GET", "/users?page=0", "", http.StatusBadRequest, nil)
+	call(t, db, "GET", "/nothing", "", http.StatusNotFound, nil)
+
+	// Last, as PostgreSQL ends the test's transaction at an error.
+	call(t, db, "POST", "/users", `{"name": "Ann", "email": "ANN@example.com"}`, http.StatusConflict, nil)
+}
+
+func TestHealth(t *testing.T) {
+	call(t, shared, "GET", "/healthz", "", http.StatusOK, nil)
+}

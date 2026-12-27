@@ -10,14 +10,14 @@ go run ./cmd/server
 ```
 
 ```sh
-curl -X POST localhost:8080/tasks -H 'Content-Type: application/json' -d '{"title": "Water the plants"}'
-curl -X PATCH localhost:8080/tasks/1 -H 'Content-Type: application/json' -d '{"done": true}'
-curl localhost:8080/tasks
+curl -X POST localhost:8080/users -H 'Content-Type: application/json' -d '{"name": "Ann", "email": "ann@example.com"}'
+curl -X POST localhost:8080/users/1/posts -H 'Content-Type: application/json' -d '{"title": "Hello", "published": true}'
+curl localhost:8080/posts
 ```
 
 | Variable | What it sets | Without it |
 | --- | --- | --- |
-| `DATABASE_URL` | the database | `LocalDSN` in `{{.Store}}/store.go` |
+| `DATABASE_URL` | the database | `LocalDSN` in `{{.Models}}/db.go` |
 {{- if not .DB.File}}
 | `TEST_DATABASE_URL` | the tests' database | `app_test` on the same server |
 {{- end}}
@@ -25,6 +25,8 @@ curl localhost:8080/tasks
 {{- if .OTel}}
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | where traces go | `http://localhost:4318` |
 {{- end}}
+
+A `.env` file sets them too: copy `.env.example`.
 {{if .OTel}}
 {{if .Docker}}Every request makes a trace, with a span for each SQL statement. See them on <http://localhost:16686>.{{else}}Every request makes a trace, with a span for each SQL statement.{{end}}
 {{end}}{{if and (not .Docker) (not .DB.File)}}
@@ -34,21 +36,29 @@ The server needs two databases, `app` and `app_test`, at the address in `LocalDS
 
 | Path | What it holds |
 | --- | --- |
-| `{{.Store}}` | the models and the `DB` type |
-| `internal/tasks` | what the API does, with no HTTP in it |
-| `internal/httpapi` | the routes, and the one place that turns an error into a status |
+| `app.go`, `config.go`, `services.go` | the program put together: settings, database, services |
+| `{{.Models}}` | the models, and `DB`, which lists the tables |
+| `services` | what the program does, with no HTTP in it |
+| `router` | the routes, and the one place that turns an error into a status |
 {{- if .OTel}}
-| `internal/telemetry` | where traces are sent |
+| `telemetry` | where traces are sent |
 {{- end}}
 | `migrations/versions` | the SQL files |
 | `cmd/server`, `cmd/migrate` | the two programs |
 
+## Add a model
+
+1. Write the struct in a file of its own in `{{.Models}}`, as `post.go`, and add its table to `DB` in `db.go`.
+2. Write the migration and apply it, as below.
+3. Add a service in `services`, and its line in `services.go`.
+4. Add its handlers in `router`, and its routes in `router.go`.
+
 ## Change a table
 
-Change its struct in `{{.Store}}`, then:
+Change its struct in `{{.Models}}`, then:
 
 ```sh
-go run ./cmd/migrate diff add_due_date
+go run ./cmd/migrate diff add_subtitle
 go run ./cmd/migrate up
 ```
 

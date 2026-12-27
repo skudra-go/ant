@@ -1,0 +1,88 @@
+package router
+
+import (
+	"net/http"
+
+	"github.com/labstack/echo/v5"
+
+	"{{.Module}}/services"
+)
+
+// listUsers answers GET /users?page=1.
+func (r router) listUsers(c *echo.Context) error {
+	page, err := readPage(c.QueryParam("page"))
+	if err != nil {
+		return err
+	}
+
+	found, err := r.Services.Users.List(c.Request().Context(), page)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, found)
+}
+
+// getUser answers GET /users/{id}.
+func (r router) getUser(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	user, err := r.Services.Users.Get(c.Request().Context(), id)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, user)
+}
+
+// createUser answers POST /users.
+func (r router) createUser(c *echo.Context) error {
+	var in services.NewUser
+	if err := c.Bind(&in); err != nil {
+		return err
+	}
+
+	user, err := r.Services.Users.Create(c.Request().Context(), in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusCreated, user)
+}
+
+// updateUser answers PATCH /users/{id}.
+func (r router) updateUser(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	var in services.UserChanges
+	if err := c.Bind(&in); err != nil {
+		return err
+	}
+
+	user, err := r.Services.Users.Update(c.Request().Context(), id, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, user)
+}
+
+// deleteUser answers DELETE /users/{id}.
+func (r router) deleteUser(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	if err := r.Services.Users.Delete(c.Request().Context(), id); err != nil {
+		return err
+	}
+
+	return c.NoContent(http.StatusNoContent)
+}

@@ -9,40 +9,46 @@ import (
 	"strings"
 )
 
+// defaultModels is where the models go unless a flag says.
+const defaultModels = "models"
+
 // Project is what the user chose, and what the templates read.
 type Project struct {
 	Module string
 	Router string
 	DB     Database
 	Rules  string
-	// Store is the package of the models, as a path in the module.
-	Store string
+	// Models is the package of the models, as a path in the module.
+	Models string
+	// Existing says that the module was there before, and only its models, its
+	// migrations and cmd/migrate are written.
+	Existing bool
 
 	Docker, OTel, CI, Agents bool
 }
 
-// choice is one answer to a question.
-type choice struct{ name, title string }
+// choice is one answer to a question: the name a flag takes, and what a list shows.
+type choice struct{ name, title, note string }
 
 var (
 	routers = []choice{
-		{"http", "net/http"},
-		{"chi", "chi"},
-		{"gin", "Gin"},
-		{"echo", "Echo"},
-		{"fiber", "Fiber"},
+		{"http", "net/http", "the standard library"},
+		{"chi", "chi", ""},
+		{"gin", "Gin", ""},
+		{"echo", "Echo", ""},
+		{"fiber", "Fiber", "on fasthttp"},
 	}
 
 	rules = []choice{
-		{"ant", "ant's rules, on the model: they run before every write"},
-		{"validator", "go-playground/validator, in tags on the request"},
+		{"ant", "ant's rules", "on the model, checked before every write"},
+		{"validator", "go-playground/validator", "in tags on the request"},
 	}
 
 	extras = []choice{
-		{"docker", "a Dockerfile, and the database in docker-compose.yml"},
-		{"otel", "a trace of every request and its SQL, with OpenTelemetry"},
-		{"ci", "a GitHub workflow that runs the tests"},
-		{"agents", "AGENTS.md and CLAUDE.md, for coding agents"},
+		{"docker", "Docker", "a Dockerfile, and the database in docker-compose.yml"},
+		{"otel", "OpenTelemetry", "a trace of every request and its SQL"},
+		{"ci", "GitHub Actions", "a workflow that runs the tests"},
+		{"agents", "AGENTS.md", "and CLAUDE.md, for coding agents"},
 	}
 )
 
@@ -55,6 +61,9 @@ type Database struct {
 	Driver, DriverModule string
 	// File says that the database is a file, with no server.
 	File bool
+	// LongText is the type of a string longer than ShortText, the type a string gets
+	// by itself. Both are empty where that has no limit.
+	LongText, ShortText string
 
 	dsn          string
 	Image        string
@@ -105,6 +114,8 @@ var databases = []Database{
 		Title:        "MySQL",
 		Package:      "mysql",
 		Dialect:      "mysql.Dialect",
+		LongText:     "longtext",
+		ShortText:    "varchar(255)",
 		Driver:       "github.com/go-sql-driver/mysql",
 		DriverModule: "github.com/go-sql-driver/mysql",
 		dsn:          "root:app@tcp(127.0.0.1:13306)/%s?parseTime=true",
@@ -123,6 +134,8 @@ var databases = []Database{
 		Title:        "MariaDB",
 		Package:      "mysql",
 		Dialect:      "mysql.MariaDB",
+		LongText:     "longtext",
+		ShortText:    "varchar(255)",
 		Driver:       "github.com/go-sql-driver/mysql",
 		DriverModule: "github.com/go-sql-driver/mysql",
 		dsn:          "root:app@tcp(127.0.0.1:13307)/%s?parseTime=true",
@@ -152,6 +165,8 @@ var databases = []Database{
 		Title:        "SQL Server",
 		Package:      "sqlserver",
 		Dialect:      "sqlserver.Dialect",
+		LongText:     "nvarchar(max)",
+		ShortText:    "nvarchar(255)",
 		Driver:       "github.com/microsoft/go-mssqldb",
 		DriverModule: "github.com/microsoft/go-mssqldb",
 		dsn:          "sqlserver://sa:App_dev_1%%21@127.0.0.1:11433?database=%s&encrypt=disable",
@@ -177,8 +192,43 @@ func (p Project) Name() string {
 	return name
 }
 
-// StoreName is the name of the models' package.
-func (p Project) StoreName() string { return path.Base(p.Store) }
+// ModelsName is the name of the models' package.
+func (p Project) ModelsName() string { return path.Base(p.Models) }
+
+// command is what makes the same project without asking.
+func (p Project) command(dir string) string {
+	var with []string
+
+	for i, on := range []bool{p.Docker, p.OTel, p.CI, p.Agents} {
+		if on {
+			with = append(with, extras[i].name)
+		}
+	}
+
+	if len(with) == 0 {
+		with = []string{"none"}
+	}
+
+	args := []string{
+		"go run " + antModule + "/tools/antnew@latest",
+		"-module",
+		p.Module,
+		"-router",
+		p.Router,
+		"-db",
+		p.DB.Name,
+		"-rules",
+		p.Rules,
+		"-with",
+		strings.Join(with, ","),
+	}
+
+	if p.Models != defaultModels {
+		args = append(args, "-models", p.Models)
+	}
+
+	return strings.Join(append(args, dir), " ")
+}
 
 // AntRules says that the models hold the rules.
 func (p Project) AntRules() bool { return p.Rules == "ant" }
@@ -204,43 +254,51 @@ var (
 	modulePath = regexp.MustCompile(
 		`^[a-zA-Z0-9][a-zA-Z0-9._~-]*(/[a-zA-Z0-9_~][a-zA-Z0-9._~-]*)*$`,
 	)
-	storePath   = regexp.MustCompile(`^[a-z][a-z0-9]*(/[a-z][a-z0-9]*)*$`)
+	modelsPath  = regexp.MustCompile(`^[a-z][a-z0-9]*(/[a-z][a-z0-9]*)*$`)
 	reservedPkg = []string{
 		// Names a generated file uses for something else.
 		"ant",
 		"anttest",
-		"api",
+		"app",
+		"cmp",
 		"context",
 		"embed",
 		"errors",
-		"httpapi",
+		"fmt",
 		"migrate",
 		"migrations",
 		"mysql",
 		"os",
 		"postgres",
+		"router",
+		"services",
 		"sqlite",
 		"sqlserver",
 		"strings",
-		"tasks",
+		"telemetry",
 		"testing",
+		"time",
 		"validate",
 	}
 )
 
-func (p Project) check() error {
-	if p.Module == "" {
+func checkModule(path string) error {
+	if path == "" {
 		return errors.New("name the module, such as example.com/shop")
 	}
 
-	if !modulePath.MatchString(p.Module) {
-		return fmt.Errorf("%q is no module path: write one such as example.com/shop", p.Module)
+	if !modulePath.MatchString(path) {
+		return fmt.Errorf("%q is no module path: write one such as example.com/shop", path)
 	}
 
-	if !storePath.MatchString(p.Store) || slices.Contains(reservedPkg, p.StoreName()) {
+	return nil
+}
+
+func (p Project) checkModels() error {
+	if !modelsPath.MatchString(p.Models) || slices.Contains(reservedPkg, p.ModelsName()) {
 		return fmt.Errorf(
-			"%q can't be the models' package: write one such as internal/store",
-			p.Store,
+			"%q can't be the models' package: write one such as models or internal/models",
+			p.Models,
 		)
 	}
 
@@ -262,7 +320,7 @@ func databaseChoices() []choice {
 	list := make([]choice, len(databases))
 
 	for i, d := range databases {
-		list[i] = choice{d.Name, d.Title}
+		list[i] = choice{name: d.Name, title: d.Title}
 	}
 
 	return list

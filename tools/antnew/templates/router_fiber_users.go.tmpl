@@ -1,0 +1,86 @@
+package router
+
+import (
+	"github.com/gofiber/fiber/v3"
+
+	"{{.Module}}/services"
+)
+
+// listUsers answers GET /users?page=1.
+func (r router) listUsers(c fiber.Ctx) error {
+	page, err := readPage(c.Query("page"))
+	if err != nil {
+		return err
+	}
+
+	found, err := r.Services.Users.List(c.Context(), page)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(found)
+}
+
+// getUser answers GET /users/{id}.
+func (r router) getUser(c fiber.Ctx) error {
+	id, err := readID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+
+	user, err := r.Services.Users.Get(c.Context(), id)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(user)
+}
+
+// createUser answers POST /users.
+func (r router) createUser(c fiber.Ctx) error {
+	var in services.NewUser
+	if c.Bind().JSON(&in) != nil {
+		return errBadRequest
+	}
+
+	user, err := r.Services.Users.Create(c.Context(), in)
+	if err != nil {
+		return err
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(user)
+}
+
+// updateUser answers PATCH /users/{id}.
+func (r router) updateUser(c fiber.Ctx) error {
+	id, err := readID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+
+	var in services.UserChanges
+	if c.Bind().JSON(&in) != nil {
+		return errBadRequest
+	}
+
+	user, err := r.Services.Users.Update(c.Context(), id, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(user)
+}
+
+// deleteUser answers DELETE /users/{id}.
+func (r router) deleteUser(c fiber.Ctx) error {
+	id, err := readID(c.Params("id"))
+	if err != nil {
+		return err
+	}
+
+	if err := r.Services.Users.Delete(c.Context(), id); err != nil {
+		return err
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}

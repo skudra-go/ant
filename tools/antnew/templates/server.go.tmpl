@@ -1,4 +1,4 @@
-// Command server serves the API on ADDR, or on localhost:8080.
+// Command server serves the API until it is told to stop.
 package main
 
 import (
@@ -28,10 +28,10 @@ import (
 	"github.com/skudra-go/ant"
 	antotel "github.com/skudra-go/ant/contrib/otel"
 {{end}}
-	"{{.Module}}/internal/httpapi"
-	"{{.Module}}/{{.Store}}"
+	app "{{.Module}}"
+	"{{.Module}}/router"
 {{- if .OTel}}
-	"{{.Module}}/internal/telemetry"
+	"{{.Module}}/telemetry"
 {{- end}}
 )
 
@@ -61,28 +61,28 @@ func run(ctx context.Context) {{if .OTel}}(err error){{else}}error{{end}} {
 		err = errors.Join(err, stopTracing(ctx))
 	}()
 {{end}}
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = "localhost:8080"
-	}
-
-	db, err := {{.StoreName}}.Open(ctx{{if .OTel}}, ant.WithInterceptor(antotel.New(otel.Tracer("ant"))){{end}})
+	config, err := app.LoadConfig()
 	if err != nil {
 		return err
 	}
 
-	defer db.Close()
+	a, err := app.Open(ctx, config{{if .OTel}}, ant.WithInterceptor(antotel.New(otel.Tracer("ant"))){{end}})
+	if err != nil {
+		return err
+	}
 
-	slog.Info("listening", "addr", addr)
+	defer a.Close()
+
+	slog.Info("listening", "addr", config.Addr)
 {{if .Is "fiber"}}
-	return httpapi.New(db).Listen(addr, fiber.ListenConfig{
+	return router.New(a).Listen(config.Addr, fiber.ListenConfig{
 		GracefulContext:       ctx,
 		DisableStartupMessage: true,
 	})
 {{- else}}
 	server := &http.Server{
-		Addr:              addr,
-		Handler:           httpapi.New(db),
+		Addr:              config.Addr,
+		Handler:           router.New(a),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 	}

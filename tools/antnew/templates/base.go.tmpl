@@ -1,0 +1,11 @@
+package {{.ModelsName}}
+
+import "time"
+
+// Base is embedded by every model. The database counts up the key, and ant keeps the
+// timestamps. A field added here is a column of every table.
+type Base struct {
+	ID        int64     `json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}

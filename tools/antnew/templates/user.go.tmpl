@@ -1,0 +1,35 @@
+package {{.ModelsName}}
+
+import (
+	"github.com/skudra-go/ant"
+{{- if .AntRules}}
+	"github.com/skudra-go/ant/validate"
+{{- end}}
+)
+
+// User is a row of users.
+type User struct {
+	Base
+	Name  string `json:"name"`
+	Email string `json:"email" ant:"unique"`
+
+	// Posts is empty until a query includes it.
+	Posts []Post `json:"posts,omitempty"`
+}
+
+// Users names the columns in queries: &Users.Email is users.email. It holds no data.
+var Users = ant.Fields[User]()
+{{- if .AntRules}}
+
+// Configure sets the rules a user is checked by before every write.
+func (User) Configure(b *ant.ModelBuilder[User]) {
+	b.Validate(
+		&Users.Name,
+		validate.All(
+			validate.Required[string](),
+			validate.MaxLength(100),
+		),
+	)
+	b.Validate(&Users.Email, validate.Email)
+}
+{{- end}}

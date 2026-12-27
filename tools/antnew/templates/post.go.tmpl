@@ -1,0 +1,43 @@
+package {{.ModelsName}}
+
+import (
+	"github.com/skudra-go/ant"
+{{- if .AntRules}}
+	"github.com/skudra-go/ant/validate"
+{{- end}}
+)
+
+// Post is a row of posts, written by a user.
+type Post struct {
+	Base
+	UserID    int64  `json:"userId"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	Published bool   `json:"published"`
+
+	// User is nil until a query includes it.
+	User *User `json:"user,omitempty"`
+}
+
+// Posts names the columns in queries: &Posts.Title is posts.title. It holds no data.
+var Posts = ant.Fields[Post]()
+
+// Configure says what the struct can't.
+func (Post) Configure(b *ant.ModelBuilder[Post]) {
+	b.BelongsTo(&Posts.User).OnDelete(ant.Cascade) // a user's posts go with the user
+{{- if .DB.LongText}}
+
+	// A string is {{.DB.ShortText}} here unless its column says more.
+	b.Column(&Posts.Body).Type("{{.DB.LongText}}")
+{{- end}}
+{{- if .AntRules}}
+
+	b.Validate(
+		&Posts.Title,
+		validate.All(
+			validate.Required[string](),
+			validate.MaxLength(200),
+		),
+	)
+{{- end}}
+}

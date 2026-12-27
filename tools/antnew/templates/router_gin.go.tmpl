@@ -1,0 +1,67 @@
+// Package router serves the program as a JSON API over HTTP.
+package router
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+{{- if .OTel}}
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+{{- end}}
+
+	app "{{.Module}}"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+// router has a method for each route, in users.go and posts.go.
+type router struct{ *app.App }
+
+// New returns the routes of a.
+func New(a *app.App) http.Handler {
+	r := router{a}
+
+	engine := gin.New()
+	engine.Use(gin.Recovery(){{if .OTel}}, otelgin.Middleware("{{.Name}}"){{end}}, limitBody, answerErrors)
+
+	engine.GET("/healthz", r.health)
+
+	engine.GET("/users", r.listUsers)
+	engine.POST("/users", r.createUser)
+	engine.GET("/users/:id", r.getUser)
+	engine.PATCH("/users/:id", r.updateUser)
+	engine.DELETE("/users/:id", r.deleteUser)
+	engine.POST("/users/:id/posts", r.createPost)
+
+	engine.GET("/posts", r.listPosts)
+	engine.GET("/posts/:id", r.getPost)
+	engine.PATCH("/posts/:id", r.updatePost)
+	engine.DELETE("/posts/:id", r.deletePost)
+
+	return engine
+}
+
+func limitBody(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+}
+
+// answerErrors answers the error a handler left with c.Error.
+func answerErrors(c *gin.Context) {
+	c.Next()
+
+	if err := c.Errors.Last(); err != nil {
+		c.JSON(answerTo(err))
+	}
+}
+
+// health answers whether the database does.
+func (r router) health(c *gin.Context) {
+	if err := r.DB.DB().PingContext(c.Request.Context()); err != nil {
+		c.JSON(http.StatusServiceUnavailable, problem{Error: "database unavailable"})
+
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}

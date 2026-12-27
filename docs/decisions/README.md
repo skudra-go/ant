@@ -450,7 +450,8 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) | A session is a diagnostics scope of its own | active | `Session` `Diagnose` `Diagnostics` `anttest` `Isolate` `N+1` `testing` |
 | [286](286-the-n-plus-one-warning-leaves-out-ants-own-reads.md) | The N+1 warning leaves out ant's own reads | active | `Diagnostics` `RepeatLimit` `N+1` `Chunk` `ChunkByKey` `Include` `read-back` |
 | [290](290-go-test-can-run-antvet-from-a-go-vet-file.md) | go test can run antvet from a go.vet file | active | `antvet` `ErrWrongModel` `ErrNotProbe` `go-test` `vetfiles` `analysis` |
-| [298](298-antnew-writes-a-project-and-pins-no-versions.md) | antnew writes a project and pins no versions | active | `antnew` `templates` `scaffolding` `setup` `routers` `go-mod-tidy` |
+| [298](298-antnew-writes-a-project-and-pins-no-versions.md) | antnew writes a project and pins no versions | amended by [315](315-antnew-projects-are-laid-out-by-layer.md) | `antnew` `templates` `scaffolding` `setup` `routers` `go-mod-tidy` |
+| [315](315-antnew-projects-are-laid-out-by-layer.md) | antnew asks with arrow keys and lays projects out by layer | active | `antnew` `prompts` `arrow-keys` `terminal` `raw-mode` `templates` `layout` `folders` |
 
 #### Process and history
 
@@ -933,9 +934,13 @@ Before changing a file, read the decisions about it.
 | `tools/antfmt/format_test.go` | [77](077-layout-is-enforced-by-tools.md) |
 | `tools/antfmt/main.go` | [77](077-layout-is-enforced-by-tools.md) |
 | `tools/antnew/add.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
+| `tools/antnew/console_other.go` | [315](315-antnew-projects-are-laid-out-by-layer.md) |
+| `tools/antnew/console_windows.go` | [315](315-antnew-projects-are-laid-out-by-layer.md) |
 | `tools/antnew/main.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
-| `tools/antnew/main_test.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
-| `tools/antnew/project.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) |
+| `tools/antnew/main_test.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) [315](315-antnew-projects-are-laid-out-by-layer.md) |
+| `tools/antnew/project.go` | [298](298-antnew-writes-a-project-and-pins-no-versions.md) [315](315-antnew-projects-are-laid-out-by-layer.md) |
+| `tools/antnew/prompt.go` | [315](315-antnew-projects-are-laid-out-by-layer.md) |
+| `tools/antnew/prompt_test.go` | [315](315-antnew-projects-are-laid-out-by-layer.md) |
 | `tools/antvet` | [71](071-dependencies-stay-out-of-the-root-package.md) |
 | `tools/antvet/action.yml` | [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) |
 | `tools/antvet/analyzer` | [4](004-conditions-are-not-tied-to-a-model.md) |
@@ -982,6 +987,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `AlterColumn`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [199](199-sql-server-defaults-dependents-and-identity.md) [295](295-a-rebuild-on-sqlite-stops-at-a-value-its-new-type-cannot-hold.md)
 - `analyzer`: [83](083-antvet-judges-only-what-it-can-see.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [234](234-antvet-does-not-read-raw-sql.md)
 - `ant:no-transaction`: [56](056-failure.md) [245](245-changes-that-refuse-a-transaction-get-their-own-file.md)
+- `antnew`: [298](298-antnew-writes-a-project-and-pins-no-versions.md) [315](315-antnew-projects-are-laid-out-by-layer.md)
 - `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) [278](278-test-containers-are-a-module-of-their-own.md)
 - `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md) [290](290-go-test-can-run-antvet-from-a-go-vet-file.md)
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
@@ -1080,6 +1086,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `First`: [6](006-return-shapes-and-tracking.md) [224](224-not-found-names-the-model-and-key.md)
 - `FirstOrCreate`: [187](187-reads-that-serve-a-write-use-the-primary.md) [259](259-firstorcreate-shares-the-lock-innodb-already-took.md)
 - `fixture`: [16](016-test-schema-is-hand-written.md) [26](026-feature-examples-run-on-postgresql-only.md)
+- `folders`: [309](309-migrations-in-folders-run-in-place.md) [315](315-antnew-projects-are-laid-out-by-layer.md)
 - `ForceDelete`: [40](040-soft-deletes-are-a-filter.md) [166](166-find-reads-the-row-after-a-bulk-delete.md)
 - `foreign-key`: [30](030-tracking-follows-keys-not-addresses.md) [32](032-navigation-and-foreign-key-changes.md) [54](054-foreign-keys.md) [78](078-a-replaced-column-takes-its-dependents-along-and-they.md) [94](094-migrations-keep-a-columns-dependents-working-while-it.md) [111](111-a-replaced-entity-keeps-what-the-body-could-not-give.md) [202](202-ensuredeleted-drops-children-first-and-wipe-runs-on-one-connection.md) [238](238-sql-server-refuses-a-self-reference-that-cascades.md) [253](253-reset-drops-by-what-is-bound-to-what.md) [269](269-relations-refuse-plain-integer-to-text-keys.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md)
 - `foreign-keys`: [118](118-a-sqlite-dsn-says-whether-foreign-keys-are-on.md) [131](131-a-foreign-key-column-follows-its-target.md)
@@ -1144,6 +1151,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `LastInsertId`: [75](075-generated-values-without-returning.md) [122](122-what-the-database-fills-is-read-back-by-key.md) [306](306-mysql-batches-rows-with-generated-keys.md)
 - `Latest`: [65](065-scoped-relations-use-the-same-filter-path.md) [163](163-includejoined-applies-the-relations-own-conditions.md) [293](293-a-condition-on-a-picked-has-one-is-about-the-picked-row.md) [305](305-recursive-keeps-a-relations-own-conditions.md)
+- `layout`: [77](077-layout-is-enforced-by-tools.md) [315](315-antnew-projects-are-laid-out-by-layer.md)
 - `LeftJoin`: [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md) [293](293-a-condition-on-a-picked-has-one-is-about-the-picked-row.md)
 - `Like`: [145](145-helpers-take-a-field-of-any-type.md) [211](211-literal-matches-escape-with-their-own-character.md)
 - `Link`: [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md) [272](272-relations-filter-the-join-model.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md)
@@ -1289,6 +1297,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `SumOf`: [145](145-helpers-take-a-field-of-any-type.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md)
 - `Table`: [152](152-open-refuses-values-the-driver-cannot-take.md) [227](227-statements-name-their-table-for-spans-and-metrics.md)
 - `tags`: [125](125-open-refuses-a-model-it-would-misread.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md)
+- `templates`: [298](298-antnew-writes-a-project-and-pins-no-versions.md) [315](315-antnew-projects-are-laid-out-by-layer.md)
 - `tenant`: [39](039-global-filters-are-lazy.md) [203](203-wide-joins-filter-a-derived-table.md) [208](208-writes-by-key-carry-the-models-filters.md)
 - `terminal-call`: [18](018-wrong-model-detection.md) [37](037-references-to-outer-queries.md)
 - `testing`: [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md)

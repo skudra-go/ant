@@ -57,10 +57,11 @@ func add(ctx context.Context, o options, dir string, t terminal) error {
 	}
 
 	p := Project{
-		Module: mod.Module.Path,
-		Router: o.router,
-		Rules:  "ant",
-		Store:  o.store,
+		Module:   mod.Module.Path,
+		Router:   o.router,
+		Rules:    "ant",
+		Models:   o.models,
+		Existing: true,
 	}
 
 	if p.Router == "" {
@@ -68,11 +69,13 @@ func add(ctx context.Context, o options, dir string, t terminal) error {
 	}
 
 	if o.db == "" {
-		o.db = t.choose("Database", databasesOf(mod))
+		if o.db, err = t.choose("Database", databasesOf(mod)); err != nil {
+			return err
+		}
 	}
 
 	p.DB, err = find(o.db)
-	if err := errors.Join(err, pick("router", p.Router, routers), p.check()); err != nil {
+	if err := errors.Join(err, pick("router", p.Router, routers), p.checkModels()); err != nil {
 		return err
 	}
 
@@ -141,7 +144,7 @@ func databasesOf(mod module) []choice {
 
 	for _, d := range databases {
 		if mod.requires(d.DriverModule) {
-			found = append(found, choice{d.Name, d.Title})
+			found = append(found, choice{name: d.Name, title: d.Title})
 		}
 	}
 
@@ -179,25 +182,25 @@ func join(ctx context.Context, dir string, p Project, mod module, t terminal) er
 // handlers show a handler that reads a row, for each router. echo and fiber name
 // their context's type by the version, so the snippets leave it to the reader's own.
 var handlers = map[string]string{
-	"http": `mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
-	tasks, err := db.Tasks.OrderBy(&STORE.Tasks.ID).All(r.Context())
+	"http": `mux.HandleFunc("GET /users", func(w http.ResponseWriter, r *http.Request) {
+	users, err := db.Users.OrderBy(&MODELS.Users.ID).All(r.Context())
 	// ...
 })`,
-	"chi": `r.Get("/tasks", func(w http.ResponseWriter, r *http.Request) {
-	tasks, err := db.Tasks.OrderBy(&STORE.Tasks.ID).All(r.Context())
+	"chi": `r.Get("/users", func(w http.ResponseWriter, r *http.Request) {
+	users, err := db.Users.OrderBy(&MODELS.Users.ID).All(r.Context())
 	// ...
 })`,
-	"gin": `r.GET("/tasks", func(c *gin.Context) {
+	"gin": `r.GET("/users", func(c *gin.Context) {
 	// The request's context: c itself is never canceled.
-	tasks, err := db.Tasks.OrderBy(&STORE.Tasks.ID).All(c.Request.Context())
+	users, err := db.Users.OrderBy(&MODELS.Users.ID).All(c.Request.Context())
 	// ...
 })`,
-	"echo": `e.GET("/tasks", func(c *echo.Context) error { // Echo 4: c echo.Context
-	tasks, err := db.Tasks.OrderBy(&STORE.Tasks.ID).All(c.Request().Context())
+	"echo": `e.GET("/users", func(c *echo.Context) error { // Echo 4: c echo.Context
+	users, err := db.Users.OrderBy(&MODELS.Users.ID).All(c.Request().Context())
 	// ...
 })`,
-	"fiber": `app.Get("/tasks", func(c fiber.Ctx) error { // Fiber 2: c *fiber.Ctx, c.UserContext()
-	tasks, err := db.Tasks.OrderBy(&STORE.Tasks.ID).All(c.Context())
+	"fiber": `app.Get("/users", func(c fiber.Ctx) error { // Fiber 2: c *fiber.Ctx, c.UserContext()
+	users, err := db.Users.OrderBy(&MODELS.Users.ID).All(c.Context())
 	// ...
 })`,
 }
@@ -231,12 +234,12 @@ func (t terminal) wire(p Project, filesOnly bool) {
 	}
 
 	say(
-		"In "+p.Store+"/store.go, set LocalDSN to your database, and put your models in place of Task",
+		"In "+p.Models+"/db.go, set LocalDSN to your database, and put your models in place of User and Post",
 		"go run ./cmd/migrate diff <what_changed>   # after changing a model\n"+
 			"go run ./cmd/migrate up",
 	)
 
-	say("Open the database once, in main", "db, err := "+p.StoreName()+`.Open(ctx)
+	say("Open the database once, in main", "db, err := "+p.ModelsName()+`.Open(ctx)
 if err != nil {
 	return err
 }
@@ -244,17 +247,17 @@ defer db.Close()`)
 
 	say(
 		"Give db to the handlers, here with "+p.RouterTitle()+", and run go mod tidy",
-		strings.ReplaceAll(handlers[p.Router], "STORE", p.StoreName()),
+		strings.ReplaceAll(handlers[p.Router], "MODELS", p.ModelsName()),
 	)
 
 	say(
 		"Load a row, change it and save it in a session, one for each request",
 		`session := ant.Session(db)
 
-task, err := session.Tasks.Find(ctx, id)
+post, err := session.Posts.Find(ctx, id)
 // ...
-task.Done = true
-err = session.SaveChanges(ctx) // UPDATE tasks SET done = ...`,
+post.Published = true
+err = session.SaveChanges(ctx) // UPDATE posts SET published = ...`,
 	)
 
 	say("Turn an error into a status with ant.KindOf", `switch ant.KindOf(err) {

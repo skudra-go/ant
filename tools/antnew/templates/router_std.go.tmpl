@@ -1,0 +1,99 @@
+// Package router serves the program as a JSON API over HTTP.
+package router
+
+import (
+	"encoding/json"
+	"net/http"
+{{if .Is "chi"}}
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+{{- end}}
+{{- if .OTel}}
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+{{- end}}
+
+	app "{{.Module}}"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+// router has a method for each route, in users.go and posts.go.
+type router struct{ *app.App }
+
+// New returns the routes of a.
+func New(a *app.App) http.Handler {
+	r := router{a}
+{{if .Is "chi"}}
+	mux := chi.NewRouter()
+	mux.Use(middleware.Recoverer)
+{{- if .OTel}}
+
+	// chi knows the route once it has found the handler, so the span gets its name,
+	// such as GET /users/{id}, from in here.
+	mux.Use(otelhttp.RouteMiddleware)
+{{- end}}
+
+	mux.Get("/healthz", r.health)
+
+	mux.Get("/users", r.listUsers)
+	mux.Post("/users", r.createUser)
+	mux.Get("/users/{id}", r.getUser)
+	mux.Patch("/users/{id}", r.updateUser)
+	mux.Delete("/users/{id}", r.deleteUser)
+	mux.Post("/users/{id}/posts", r.createPost)
+
+	mux.Get("/posts", r.listPosts)
+	mux.Get("/posts/{id}", r.getPost)
+	mux.Patch("/posts/{id}", r.updatePost)
+	mux.Delete("/posts/{id}", r.deletePost)
+{{else}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", r.health)
+
+	mux.HandleFunc("GET /users", r.listUsers)
+	mux.HandleFunc("POST /users", r.createUser)
+	mux.HandleFunc("GET /users/{id}", r.getUser)
+	mux.HandleFunc("PATCH /users/{id}", r.updateUser)
+	mux.HandleFunc("DELETE /users/{id}", r.deleteUser)
+	mux.HandleFunc("POST /users/{id}/posts", r.createPost)
+
+	mux.HandleFunc("GET /posts", r.listPosts)
+	mux.HandleFunc("GET /posts/{id}", r.getPost)
+	mux.HandleFunc("PATCH /posts/{id}", r.updatePost)
+	mux.HandleFunc("DELETE /posts/{id}", r.deletePost)
+{{end}}
+	{{if .OTel}}return otelhttp.NewHandler(mux, "", otelhttp.WithRouteTracking()){{else}}return mux{{end}}
+}
+
+// health answers whether the database does.
+func (r router) health(w http.ResponseWriter, req *http.Request) {
+	if err := r.DB.DB().PingContext(req.Context()); err != nil {
+		reply(w, http.StatusServiceUnavailable, problem{Error: "database unavailable"})
+
+		return
+	}
+
+	reply(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// read decodes a JSON body into in.
+func read(w http.ResponseWriter, r *http.Request, in any) error {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(in); err != nil {
+		return errBadRequest
+	}
+
+	return nil
+}
+
+func fail(w http.ResponseWriter, err error) {
+	status, body := answerTo(err)
+	reply(w, status, body)
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	_ = json.NewEncoder(w).Encode(body) // the client is gone if this fails
+}

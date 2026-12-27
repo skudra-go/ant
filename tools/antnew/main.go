@@ -4,8 +4,8 @@
 //
 // It asks for what the flags don't say: the module path, the router, the database,
 // what checks the input, and which extras to add. The project it writes is a small
-// JSON API with a first migration and tests that pass. It is ordinary code, and
-// nothing in it refers to antnew.
+// JSON API of users and their posts, with a first migration and tests that pass. It is
+// ordinary code, and nothing in it refers to antnew.
 //
 //	antnew [flags] [folder]
 //	antnew -add [flags] [folder]
@@ -16,7 +16,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -34,15 +33,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	t := terminal{
-		in:     bufio.NewReader(os.Stdin),
-		out:    os.Stdout,
-		asks:   isTerminal(os.Stdin) && isTerminal(os.Stdout),
-		colors: hasColors(os.Stdout),
-	}
-
-	switch err := run(ctx, os.Args[1:], t); {
+	switch err := run(ctx, os.Args[1:], newTerminal(os.Stdin, os.Stdout)); {
 	case errors.Is(err, flag.ErrHelp):
+	case errors.Is(err, errCanceled):
+		// The question says so already.
+		os.Exit(130)
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "antnew:", err)
 		os.Exit(1)
@@ -51,7 +46,7 @@ func main() {
 
 // options are the flags.
 type options struct {
-	module, router, db, rules, with, store string
+	module, router, db, rules, with, models string
 
 	add, yes, dry, files bool
 }
@@ -66,7 +61,8 @@ func run(ctx context.Context, args []string, t terminal) error {
 	flags.StringVar(&o.db, "db", "", "postgres, mysql, mariadb, sqlite or sqlserver")
 	flags.StringVar(&o.rules, "rules", "", "what checks the input: ant or validator")
 	flags.StringVar(&o.with, "with", "", "extras, by commas: docker, otel, ci, agents, or none")
-	flags.StringVar(&o.store, "store", "internal/store", "folder of the models")
+	flags.StringVar(&o.models, "models", defaultModels, "folder of the models")
+	flags.StringVar(&o.models, "store", defaultModels, "the name -models had up to v0.12.0")
 	flags.BoolVar(&o.add, "add", false, "add ant to the module that is in the folder")
 	flags.BoolVar(&o.yes, "yes", false, "ask nothing, and take the default of what no flag says")
 	flags.BoolVar(&o.dry, "dry-run", false, "list the files, and write nothing")
@@ -104,6 +100,24 @@ func folder(name string) string {
 
 // start writes a new project.
 func start(ctx context.Context, o options, dir string, t terminal) error {
+	// Before the questions, so nobody answers them all to learn that it can't be.
+	if dir != "" {
+		if err := empty(dir); err != nil {
+			return err
+		}
+	}
+
+	if t.asks {
+		fmt.Fprintf(t.out, "\n%s starts a Go project on ant\n\n", t.bold("antnew"))
+	}
+
+	if dir == "" && o.module == "" && t.asks {
+		var err error
+		if dir, err = t.ask("Project folder", "my-app", empty); err != nil {
+			return err
+		}
+	}
+
 	p, err := choose(o, dir, t)
 	if err != nil {
 		return err
@@ -111,10 +125,10 @@ func start(ctx context.Context, o options, dir string, t terminal) error {
 
 	if dir == "" {
 		dir = p.Name()
-	}
 
-	if err := empty(dir); err != nil {
-		return err
+		if err := empty(dir); err != nil {
+			return err
+		}
 	}
 
 	files, err := render(p, whole(p))
@@ -149,8 +163,14 @@ func choose(o options, dir string, t terminal) (Project, error) {
 		Module: o.module,
 		Router: o.router,
 		Rules:  o.rules,
-		Store:  o.store,
+		Models: o.models,
 	}
+
+	if err := p.checkModels(); err != nil {
+		return p, err
+	}
+
+	var err error
 
 	if p.Module == "" {
 		suggested := ""
@@ -161,22 +181,33 @@ func choose(o options, dir string, t terminal) (Project, error) {
 			}
 		}
 
-		p.Module = t.ask("Module path", suggested)
+		if p.Module, err = t.ask("Module path", suggested, checkModule); err != nil {
+			return p, err
+		}
+	}
+
+	if err := checkModule(p.Module); err != nil {
+		return p, err
 	}
 
 	if p.Router == "" {
-		p.Router = t.choose("Router", routers)
+		if p.Router, err = t.choose("Router", routers); err != nil {
+			return p, err
+		}
 	}
 
 	if o.db == "" {
-		o.db = t.choose("Database", databaseChoices())
+		if o.db, err = t.choose("Database", databaseChoices()); err != nil {
+			return p, err
+		}
 	}
 
 	if p.Rules == "" {
-		p.Rules = t.choose("What checks the input", rules)
+		if p.Rules, err = t.choose("What checks the input", rules); err != nil {
+			return p, err
+		}
 	}
 
-	var err error
 	if p.DB, err = find(o.db); err != nil {
 		return p, err
 	}
@@ -191,7 +222,7 @@ func choose(o options, dir string, t terminal) (Project, error) {
 	p.CI = slices.Contains(extra, "ci")
 	p.Agents = slices.Contains(extra, "agents")
 
-	err = errors.Join(pick("router", p.Router, routers), pick("rules", p.Rules, rules), p.check())
+	err = errors.Join(pick("router", p.Router, routers), pick("rules", p.Rules, rules))
 
 	// The workflow starts the database from docker-compose.yml.
 	if err == nil && p.CI && !p.DB.File && !p.Docker {
@@ -214,7 +245,7 @@ func chooseExtras(with string, db Database, t terminal) ([]string, error) {
 	case "none":
 		return nil, nil
 	case "":
-		return t.chooseMany("Extras", extras, fallback), nil
+		return t.chooseMany("Extras", extras, fallback)
 	}
 
 	names := strings.Split(with, ",")
@@ -267,20 +298,15 @@ func settle(ctx context.Context, dir string, p Project, t terminal) error {
 // goRun runs the go command in dir, and shows what it says only if it fails.
 func goRun(ctx context.Context, dir string, t terminal, args ...string) error {
 	command := "go " + strings.Join(args, " ")
-	fmt.Fprintln(t.out, t.dim(command))
 
-	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = dir
+	return t.step(command, func() error {
+		cmd := exec.CommandContext(ctx, "go", args...)
+		cmd.Dir = dir
 
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("the files are in %s, but %s failed: %w\n%s", dir, command, err, out)
-	}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("the files are in %s, but %s failed: %w\n%s", dir, command, err, out)
+		}
 
-	return nil
-}
-
-func isTerminal(f *os.File) bool {
-	info, err := f.Stat()
-
-	return err == nil && info.Mode()&fs.ModeCharDevice != 0
+		return nil
+	})
 }
