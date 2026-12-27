@@ -22,7 +22,7 @@ go vet ./... && go run ./cmd/migrate check && go test ./...   # run before finis
 
 ## ant
 
-ant isn't GORM, Bun or ent, and their APIs don't work here. The docs for agents are at <https://skudra.net/llms.txt>.
+ant isn't GORM, Bun or ent, and their APIs don't work here. The docs for agents are at <https://antorm.dev/llms.txt>.
 
 - A column is a field pointer: `ant.Eq(&{{.StoreName}}.Tasks.Done, true)`, not a string.
 - `db` tracks nothing and is safe to share. To load a row, change it and save it, use `ant.Session(db)`, one for each request.

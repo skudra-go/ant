@@ -235,5 +235,5 @@ func (t terminal) next(dir string, p Project, filesOnly bool) {
 		fmt.Fprintf(t.out, "  %s\n", t.cyan(step))
 	}
 
-	fmt.Fprintf(t.out, "\nREADME.md says where things are. The docs are at https://skudra.net\n")
+	fmt.Fprintf(t.out, "\nREADME.md says where things are. The docs are at https://antorm.dev\n")
 }
