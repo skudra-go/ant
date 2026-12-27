@@ -120,6 +120,7 @@ func TestColorsOnlyInATerminal(t *testing.T) {
 	defer null.Close()
 
 	require.False(t, bool(colors(null)))
+	require.False(t, interactive(null))
 
 	t.Setenv("NO_COLOR", "1")
 	require.False(t, bool(colors(os.Stdout)))

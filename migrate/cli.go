@@ -432,14 +432,7 @@ func terminalQuestions(in *os.File, out io.Writer) func(string) bool {
 // interactive reports whether in is a terminal. The null device is a character
 // device too, and it is what stdin usually is in CI and containers.
 func interactive(in *os.File) bool {
-	info, err := in.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-
-	null, err := os.Stat(os.DevNull)
-
-	return err != nil || !os.SameFile(info, null)
+	return terminalFile(in)
 }
 
 // The colors the CLI paints with. Each code has two digits, so text/tabwriter,
