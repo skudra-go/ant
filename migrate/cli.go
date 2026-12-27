@@ -535,10 +535,7 @@ func (e *engine) knows(ctx context.Context, to string) error {
 		return err
 	}
 
-	if !slices.ContainsFunc(
-		c.versioned,
-		func(m Migration) bool { return compareVersions(m.Version, to) == 0 },
-	) {
+	if c.index(to) < 0 {
 		return fmt.Errorf("%w: no migration has version %s", ErrBadMigration, to)
 	}
 
@@ -546,17 +543,23 @@ func (e *engine) knows(ctx context.Context, to string) error {
 }
 
 func (e *engine) preview(ctx context.Context, to string) error {
-	entries, err := e.status(ctx)
+	c, err := e.catalog(ctx)
 	if err != nil {
 		return err
 	}
 
+	rows, err := e.history.read(ctx, e.pool)
+	if err != nil {
+		return err
+	}
+
+	entries := e.entries(c, rows)
 	count := 0
 	versioned := false
 
 	for _, entry := range entries {
 		m := entry.migration
-		if m == nil || !within(*m, to) || (!runs(entry) && !rerunsAfter(entry, versioned)) {
+		if m == nil || !c.within(*m, to) || (!runs(entry) && !rerunsAfter(entry, versioned)) {
 			continue
 		}
 
@@ -640,7 +643,7 @@ func (e *engine) printStatus(ctx context.Context, check bool) error {
 
 	// "Apply with: up" on a database that has the baseline's tables already was
 	// how its rows were lost (#469).
-	unrecorded := e.unrecorded(ctx, e.pool, entries, rows, "")
+	unrecorded := e.unrecorded(ctx, e.pool, entries, rows)
 
 	foreign, err := e.foreign(ctx, e.pool, entries)
 	if err != nil {

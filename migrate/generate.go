@@ -97,12 +97,17 @@ func (t *tool) composeAt(c *catalog, name, text string, now time.Time) (Migratio
 
 	file := t.config.Name(Next{Version: nextVersion(c.versioned), Name: cleaned, Time: now})
 
-	version, label, ok := t.config.Parse(file)
+	// A plain name goes next to the last migration to run, and so runs after it.
+	if !strings.Contains(file, "/") {
+		file = path.Join(c.folder(), file)
+	}
+
+	version, label, ok := t.config.Parse(path.Base(file))
 	if !ok {
 		return Migration{}, fmt.Errorf(
 			"%w: Config.Name made %q, which Config.Parse cannot read",
 			ErrBadMigration,
-			file,
+			path.Base(file),
 		)
 	}
 
@@ -348,8 +353,8 @@ func (t *tool) nothingToRun(
 		return true, nil
 	}
 
-	if last := c.lastFile(); last != nil {
-		target.Latest = last.ID()
+	if newest := c.newest(); newest != nil {
+		target.Latest = newest.ID()
 	}
 
 	data, err := target.Encode()
@@ -472,8 +477,8 @@ func (t *tool) acceptModels(ctx context.Context) error {
 		return err
 	}
 
-	if last := c.lastFile(); last != nil {
-		target.Latest = last.ID()
+	if newest := c.newest(); newest != nil {
+		target.Latest = newest.ID()
 	}
 
 	data, err := target.Encode()
@@ -808,11 +813,11 @@ func (t *tool) inStep(ctx context.Context, c *catalog) error {
 		)
 	}
 
-	if last := c.lastFile(); last != nil && old.Latest != last.ID() {
+	if newest := c.newest(); newest != nil && old.Latest != newest.ID() {
 		return fmt.Errorf(
 			"%w: %s",
 			ErrStaleSnapshot,
-			staleSnapshotNote(old.Latest, last.ID()),
+			staleSnapshotNote(old.Latest, newest.ID()),
 		)
 	}
 
@@ -965,7 +970,7 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 		return err
 	}
 
-	if c.lastFile() == nil {
+	if c.newest() == nil {
 		return fmt.Errorf("%w: nothing to squash", ErrBadMigration)
 	}
 
@@ -973,7 +978,15 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 		return err
 	}
 
-	through := c.versioned[len(c.versioned)-1].Version
+	// Folders can run another migration last than the one with the highest
+	// version, and a database has everything once it has both.
+	last := c.versioned[len(c.versioned)-1].Version
+	through := slices.MaxFunc(c.versioned, byVersion).Version
+	replaces := through
+
+	if last != through {
+		replaces += " last " + last
+	}
 
 	var dropped []string
 
@@ -1024,7 +1037,7 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 	text := fmt.Sprintf(
 		"-- %s %s\n-- Replaces every migration through %s. Databases that have them record this file\n-- without running it, and new databases run it.\n\n%s",
 		replacesDirective,
-		through,
+		replaces,
 		through,
 		body.String(),
 	)
@@ -1049,6 +1062,13 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 	snapshot, err := t.snapshot(ctx)
 	if err != nil {
 		return err
+	}
+
+	// With only migrations written by hand, nothing has written a snapshot yet.
+	if snapshot == nil {
+		if snapshot, err = t.models(); err != nil {
+			return err
+		}
 	}
 
 	snapshot.Latest = m.ID()

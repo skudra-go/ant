@@ -1003,7 +1003,7 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 // whose key the database fills from a default go in one at a time, since
 // nothing else ties a returned row to its struct, and a database with no
 // RETURNING refuses them, as Insert does. With WithConflict, where rows may be
-// skipped, only generated keys are read back.
+// skipped, nothing is read back, keys included.
 func (t *Table[T]) InsertMany(
 	ctx context.Context,
 	entities []*T,

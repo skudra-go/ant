@@ -148,6 +148,16 @@ func printed(v any, secret bool) any {
 	return v
 }
 
+// keyValue returns v, a key held by f, as it is bound: marked as a day if f is a
+// date, and hidden from logs if f is Sensitive.
+func keyValue(f *meta.Field, v any) any {
+	if _, done := v.(qb.Secret); done {
+		return v
+	}
+
+	return hidden(asDay(f, v), f.Sensitive).Value
+}
+
 // hidden binds v as a parameter, hidden from logs if secret.
 func hidden(v any, secret bool) qb.Param {
 	if secret {

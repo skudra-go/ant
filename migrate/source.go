@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,9 @@ const snapshotFile = "schema.snapshot.json"
 // other storage works by implementing this, such as a database or object store.
 type Source interface {
 	// List returns every migration, in any order. Kind, Version, Name, and SQL
-	// must be set, and File identifies a repeatable one.
+	// must be set, and File identifies a repeatable one. For a versioned one,
+	// File is optional, and a folder in it says where the migration runs, as FS
+	// describes.
 	List(ctx context.Context) ([]Migration, error)
 	// Snapshot returns the stored schema snapshot, or nil if there is none.
 	Snapshot(ctx context.Context) ([]byte, error)
@@ -48,11 +51,20 @@ type folders struct {
 
 // FS returns a read-only Source over a file system, such as an embed.FS, that
 // holds versions and code folders at its root.
+//
+// Versions may have folders inside it, and migrations run in the order the
+// folders list them: the entries of a folder run by number, or by name where
+// they have none, and a folder runs whole, the same way, at its place among
+// them. So 0001_a.sql, 0002_users/0005_b.sql and 0003_c.sql run in that order.
+// A version is still used once across all folders, since it is what the history
+// records. A Go migration has no folder, and runs after every file with a lower
+// version. Folders whose name starts with a dot or an underscore are left out,
+// as go:embed leaves them out.
 func FS(fsys fs.FS) Source {
 	return folders{fsys, "versions", "code", parseFile, ""}
 }
 
-// Dir returns a Store over a folder on disk that holds versions and code folders.
+// Dir returns a Store over a folder on disk with the same layout as FS.
 func Dir(path string) Store {
 	return disk{folders{os.DirFS(path), "versions", "code", parseFile, path}, path}
 }
@@ -114,43 +126,46 @@ func (c creating) List(ctx context.Context) ([]Migration, error) {
 func (f folders) List(context.Context) ([]Migration, error) {
 	var out []Migration
 
-	entries, err := fs.ReadDir(f.fsys, f.versions)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, f.noFolder()
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".sql") ||
-			strings.HasSuffix(name, ".down.sql") {
-			continue
+	err := fs.WalkDir(f.fsys, f.versions, func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case name == f.versions && errors.Is(err, fs.ErrNotExist):
+			return f.noFolder()
+		case err != nil:
+			return err
+		case name == f.versions && !entry.IsDir():
+			return fmt.Errorf("%w: %s is a file, not a folder", ErrBadMigration, name)
+		case name != f.versions && entry.IsDir() && f.leavesOut(name):
+			return fs.SkipDir
+		case entry.IsDir() || !strings.HasSuffix(name, ".sql") || strings.HasSuffix(name, ".down.sql"):
+			return nil
 		}
 
-		version, label, ok := f.parse(name)
+		version, label, ok := f.parse(entry.Name())
 		if !ok {
-			return nil, fmt.Errorf(
+			return fmt.Errorf(
 				"%w: cannot read a version from %s: name it like 0001_create_users.up.sql",
 				ErrBadMigration,
-				path.Join(f.versions, name),
+				name,
 			)
 		}
 
-		text, err := fs.ReadFile(f.fsys, path.Join(f.versions, name))
+		text, err := fs.ReadFile(f.fsys, name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		out = append(out, Migration{
 			Kind:    Versioned,
 			Version: version,
 			Name:    label,
-			File:    name,
+			File:    strings.TrimPrefix(name, f.versions+"/"),
 			SQL:     string(text),
 		})
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	err = fs.WalkDir(f.fsys, f.code, func(name string, entry fs.DirEntry, err error) error {
@@ -181,6 +196,16 @@ func (f folders) List(context.Context) ([]Migration, error) {
 	}
 
 	return out, nil
+}
+
+// leavesOut reports whether a folder inside the versions folder holds no
+// versioned migrations: one that go:embed would leave out, so that a binary
+// runs what the disk does, or the code folder, where Config.VersionsDir is the
+// folder both are in.
+func (f folders) leavesOut(folder string) bool {
+	return strings.HasPrefix(path.Base(folder), ".") ||
+		strings.HasPrefix(path.Base(folder), "_") ||
+		folder == path.Clean(f.code)
 }
 
 // Snapshot reads the snapshot file.
@@ -353,40 +378,152 @@ func load(ctx context.Context, source Source, registered []Migration) (*catalog,
 		}
 	}
 
-	slices.SortStableFunc(
-		out.versioned,
-		func(a, b Migration) int { return compareVersions(a.Version, b.Version) },
-	)
+	if err := unique(out.versioned); err != nil {
+		return nil, err
+	}
+
+	out.versioned = inOrder(out.versioned)
 
 	slices.SortStableFunc(
 		out.repeatable,
 		func(a, b Migration) int { return strings.Compare(a.File, b.File) },
 	)
 
-	for i := 1; i < len(out.versioned); i++ {
-		a, b := out.versioned[i-1], out.versioned[i]
-		if compareVersions(a.Version, b.Version) == 0 {
-			return nil, fmt.Errorf(
+	return out, nil
+}
+
+// unique refuses two versioned migrations with one version, whatever folders
+// they are in: the history knows a migration by its version alone.
+func unique(list []Migration) error {
+	sorted := slices.Clone(list)
+	slices.SortStableFunc(sorted, byVersion)
+
+	for i := 1; i < len(sorted); i++ {
+		a, b := sorted[i-1], sorted[i]
+		if byVersion(a, b) == 0 {
+			return fmt.Errorf(
 				"%w: %s and %s. Renumber the one not yet applied anywhere",
 				ErrDuplicateVersion,
-				a.ID(),
-				b.ID(),
+				a.at(),
+				b.at(),
 			)
 		}
 	}
 
-	return out, nil
+	return nil
 }
 
-// lastFile returns the newest versioned migration that is SQL, or nil.
-func (c *catalog) lastFile() *Migration {
-	for i := len(c.versioned) - 1; i >= 0; i-- {
-		if c.versioned[i].run == nil {
-			return &c.versioned[i]
+func byVersion(a, b Migration) int { return compareVersions(a.Version, b.Version) }
+
+// inOrder returns versioned migrations in the order they run: the files as their
+// folders list them, and each one that has no file, such as a Go migration, after
+// every one with a lower version. With no folders that is the order of the
+// versions.
+func inOrder(list []Migration) []Migration {
+	var out, loose []Migration
+
+	for _, m := range list {
+		if m.File == "" {
+			loose = append(loose, m)
+		} else {
+			out = append(out, m)
 		}
 	}
 
-	return nil
+	slices.SortStableFunc(out, byFile)
+	slices.SortStableFunc(loose, byVersion)
+
+	for _, m := range loose {
+		out = insertByVersion(out, m, func(m Migration) string { return m.Version })
+	}
+
+	return out
+}
+
+// insertByVersion puts item after everything in list with a version up to its
+// own.
+func insertByVersion[T any](list []T, item T, version func(T) string) []T {
+	at := 0
+
+	for i := range list {
+		if compareVersions(version(list[i]), version(item)) <= 0 {
+			at = i + 1
+		}
+	}
+
+	return slices.Insert(list, at, item)
+}
+
+// byFile orders migrations as a walk of their folders does, comparing the first
+// entries in which their paths differ. A file is compared by its version, and a
+// folder by the number its name starts with, so that 9 comes before 10 for both,
+// or else by its name.
+func byFile(a, b Migration) int {
+	x, y := strings.Split(a.File, "/"), strings.Split(b.File, "/")
+	i := 0
+
+	for i < len(x)-1 && i < len(y)-1 && x[i] == y[i] {
+		i++
+	}
+
+	key := func(m Migration, parts []string) string {
+		if i == len(parts)-1 {
+			return m.Version
+		}
+
+		name := parts[i]
+		if number := name[:len(name)-len(strings.TrimLeft(name, "0123456789"))]; number != "" {
+			return number
+		}
+
+		return name
+	}
+
+	return cmp.Or(compareVersions(key(a, x), key(b, y)), strings.Compare(x[i], y[i]))
+}
+
+// newest returns the versioned SQL migration with the highest version, which is
+// the last one written, or nil. In folders it need not be the last to run.
+func (c *catalog) newest() *Migration {
+	var out *Migration
+
+	for i := range c.versioned {
+		if m := &c.versioned[i]; m.run == nil && (out == nil || byVersion(*m, *out) > 0) {
+			out = m
+		}
+	}
+
+	return out
+}
+
+// folder returns the folder a new migration goes in to run after every other
+// one: that of the last file to run.
+func (c *catalog) folder() string {
+	for _, m := range slices.Backward(c.versioned) {
+		if m.run == nil {
+			return path.Dir(m.File)
+		}
+	}
+
+	return "."
+}
+
+// index returns where in the order the migration with a version is, or -1.
+func (c *catalog) index(version string) int {
+	return slices.IndexFunc(
+		c.versioned,
+		func(m Migration) bool { return compareVersions(m.Version, version) == 0 },
+	)
+}
+
+// through returns the versioned migrations up to the one with version, in the
+// order they run, or all of them if version is empty.
+func (c *catalog) through(version string) []Migration {
+	if version == "" {
+		return c.versioned
+	}
+
+	return c.versioned[:c.index(version)+1]
 }
 
 // supersededBy returns the baseline that replaces version, or nil.

@@ -234,14 +234,14 @@ Speed is one part of the decision. [Why trust ant](https://skudra.net/proof) has
 
 ## Features
 
-- [Queries](https://skudra.net/queries/conditions) the compiler checks: conditions, joins, projections, aggregates, subqueries, CTEs, window functions, and values [inside a JSON column](https://skudra.net/queries/json).
-- [Relations](https://skudra.net/relations/loading): one-to-one, one-to-many and many-to-many, loaded in batches with `Include`. Nothing loads behind your back.
-- [Change tracking](https://skudra.net/tracking/save-changes): load, edit, call `SaveChanges`, and only the changed columns are written.
-- [Writes](https://skudra.net/writing/insert): whole graphs in one call, `Upsert`, `MERGE`, `COPY` and bulk updates, and a guard against an `UPDATE` or `DELETE` with no condition.
-- [Transactions](https://skudra.net/transactions) with savepoints, isolation levels, retries and read replicas.
-- [Lifecycle](https://skudra.net/lifecycle/soft-deletes): soft deletes, timestamps, global filters (a tenant per request, say) that guard writes by key as well as reads, hooks, validation and optimistic concurrency.
-- [Migrations](https://skudra.net/migrations/overview): plain SQL that `diff` writes from your structs and `drift` checks against the database, with no down migrations and no lock-in.
-- [Tooling](https://skudra.net/tooling/diagnostics): tests that fail on N+1 queries, `log/slog` logging, a `go vet` analyzer, Prometheus metrics, OpenTelemetry spans and metrics, test helpers in `anttest`, and `anttest/containers`, which starts a database in Docker for a package's tests.
+- [Queries](https://skudra.net/queries/conditions) the compiler checks: conditions, joins, projections, aggregates, subqueries, CTEs, [window functions](https://skudra.net/queries/window-functions), [cursor paging](https://skudra.net/queries/ordering-and-paging), values [inside a JSON column](https://skudra.net/queries/json), and [raw SQL](https://skudra.net/queries/raw-sql) scanned into your structs.
+- [Relations](https://skudra.net/relations/loading): one-to-one, one-to-many and many-to-many, loaded in batches with `Include` and [filtered by their rows](https://skudra.net/relations/filtering). Nothing loads behind your back.
+- [Change tracking](https://skudra.net/tracking/save-changes): load, edit, call `SaveChanges`, and only the changed columns are written. [Relations follow](https://skudra.net/tracking/changing-relations): append to a loaded slice or delete from it, and the save does the rest.
+- [Writes](https://skudra.net/writing/insert): whole graphs in one call, `Upsert`, `MERGE`, `COPY` and [bulk updates](https://skudra.net/writing/bulk), and a guard against an `UPDATE` or `DELETE` with no condition.
+- [Transactions](https://skudra.net/transactions) with savepoints, isolation levels, [retries](https://skudra.net/transactions/retries) and [read replicas](https://skudra.net/transactions/connections).
+- [Lifecycle](https://skudra.net/lifecycle/soft-deletes): soft deletes, timestamps, [global filters](https://skudra.net/lifecycle/global-filters) (a tenant per request, say) that guard writes by key as well as reads, hooks, validation and optimistic concurrency.
+- [Migrations](https://skudra.net/migrations/overview): plain SQL that `diff` writes from your structs and `drift` checks against the database, in [folders](https://skudra.net/migrations/teams#folders) once there are many, with no down migrations and no lock-in.
+- [Tooling](https://skudra.net/tooling/diagnostics): tests that fail on N+1 queries, `log/slog` logging and a [readable log](https://skudra.net/tooling/logging#development) for development, [antvet](https://skudra.net/tooling/antvet), Prometheus metrics, OpenTelemetry spans and metrics, test helpers in `anttest`, and `anttest/containers`, which starts a database in Docker for a package's tests.
 
 ## In real code
 

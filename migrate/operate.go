@@ -144,11 +144,7 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 
 		var unrecorded []Migration
 
-		for _, m := range c.versioned {
-			if version != "" && compareVersions(m.Version, version) > 0 {
-				continue
-			}
-
+		for _, m := range c.through(version) {
 			if slices.ContainsFunc(
 				rows,
 				func(r record) bool {
@@ -678,16 +674,16 @@ func script(
 ) (string, error) {
 	var b strings.Builder
 
-	if from != "" && !slices.ContainsFunc(
-		c.versioned,
-		func(m Migration) bool { return compareVersions(m.Version, from) == 0 },
-	) {
-		return "", fmt.Errorf("%w: no migration has version %s", ErrBadMigration, from)
-	}
+	versioned := c.versioned
 
-	versioned := slices.DeleteFunc(slices.Clone(c.versioned), func(m Migration) bool {
-		return from != "" && compareVersions(m.Version, from) < 0
-	})
+	if from != "" {
+		first := c.index(from)
+		if first < 0 {
+			return "", fmt.Errorf("%w: no migration has version %s", ErrBadMigration, from)
+		}
+
+		versioned = versioned[first:]
+	}
 
 	if plain {
 		for _, m := range slices.Concat(versioned, c.repeatable) {

@@ -10,6 +10,10 @@ name: PR CI
 on:
   pull_request:
     branches: [main]
+  # The merge queue tests a pull request on top of main and of those queued
+  # before it, and waits for lint and test to report there too.
+  merge_group:
+    branches: [main]
   push:
     branches: [main]
 
@@ -41,7 +45,7 @@ jobs:
       - id: diff
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           code=true
 
@@ -302,6 +306,9 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          # As in docker-compose.yml: the packages run side by side, and together
+          # they can pass the default limit of 100 connections (SQLSTATE 53300).
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -392,6 +399,7 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -429,6 +437,7 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-

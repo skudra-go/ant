@@ -5,8 +5,8 @@ area: migrations
 status: amended
 tags: [migrate, Snapshot, diff, versions, repeatable, no-down, Main, fs.FS]
 issues: []
-related: [50, 55]
-changed_by: [55]
+related: [50, 55, 309]
+changed_by: [55, 309]
 code: [migrate/cli.go, migrate/source.go, migrate/config.go, schema/script.go]
 tests: [tests/features/migrations/diff_test.go, tests/features/migrations/up_test.go, tests/features/migrations/repeatable_test.go, tests/features/migrations/source_test.go]
 ---
@@ -15,7 +15,7 @@ tests: [tests/features/migrations/diff_test.go, tests/features/migrations/up_tes
 
 **In short:** Migrations diff Go structs against a stored snapshot into plain SQL files, run versioned and repeatable folders from an fs.FS, through migrate.Main, with no down migrations.
 
-> **Amended.** Decision 55 adds a prompt, --rename and the exact RENAME statement to the rename warning; the CLI also gained drift, squash, adopt and more (migrate/cli.go:122-265). Down files are ignored (source.go:130).
+> **Amended.** Decision 55 adds a prompt, --rename and the exact RENAME statement to the rename warning; the CLI also gained drift, squash, adopt and more (migrate/cli.go:122-265). Down files are ignored (source.go:130). Decision 309 gives `migrations/versions` folders of its own.
 
 ## Decision
 
