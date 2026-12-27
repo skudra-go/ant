@@ -414,6 +414,62 @@ func TestRelationConditionThatLeadsBackThroughASubqueryIsRefused(t *testing.T) {
 	})
 }
 
+// Porch reads a circle of two models that only its subquery names. No other test
+// may use Knock and Answer, which a context would then have configured.
+type Porch struct {
+	ID       int64
+	ParentID *int64
+	Loud     []Porch
+}
+
+type Knock struct {
+	ID       int64
+	AnswerID *int64
+	Answers  []Answer
+}
+
+type Answer struct {
+	ID      int64
+	KnockID *int64
+	Knocks  []Knock
+}
+
+var (
+	Porches = ant.Fields[Porch]()
+	Knocks  = ant.Fields[Knock]()
+	Answers = ant.Fields[Answer]()
+	knocks  ant.Table[Knock]
+)
+
+func (Porch) Configure(b *ant.ModelBuilder[Porch]) {
+	b.HasMany(&Porches.Loud).
+		ForeignKey(&Porches.ParentID).
+		Where(ant.Exists(knocks.Where(ant.Has(&Knocks.Answers))))
+}
+
+func (Knock) Configure(b *ant.ModelBuilder[Knock]) {
+	b.HasMany(&Knocks.Answers).ForeignKey(&Answers.KnockID).Where(ant.Has(&Answers.Knocks))
+}
+
+func (Answer) Configure(b *ant.ModelBuilder[Answer]) {
+	b.HasMany(&Answers.Knocks).ForeignKey(&Knocks.AnswerID).Where(ant.Has(&Knocks.Answers))
+}
+
+type PorchDB struct {
+	ant.Context
+	Porches ant.Table[Porch]
+}
+
+func TestRelationConditionThatReadsACircleElsewhereIsRefused(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+
+		_, err := ant.Wrap[PorchDB](target.Dialect, target.DB)
+		require.ErrorIs(t, err, ant.ErrBadSchema)
+		require.ErrorContains(t, err, "Porch.Loud")
+	})
+}
+
 // Crate has the same subqueries, which read a relation that leads nowhere.
 type Crate struct {
 	ID       int64

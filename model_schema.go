@@ -178,7 +178,12 @@ func checkScope(r *meta.Relation) error {
 	follow = func(d *qb.Deferred, path []*qb.Deferred) error {
 		if slices.Contains(path, d.Origin()) {
 			if d.Origin() != path[0] {
-				return nil // the relation path[0] is not part of the circle
+				return fmt.Errorf(
+					"%w: the Where of %s.%s reads a relation whose own Where leads back to itself, so it never ends: leave the condition out of that one, and put it in the query",
+					ErrBadSchema,
+					r.Owner.Type.Name(),
+					r.Name,
+				)
 			}
 
 			return fmt.Errorf(
