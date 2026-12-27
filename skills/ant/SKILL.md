@@ -17,8 +17,8 @@ unsure of a name, check before you write it:
 
 - `go doc github.com/skudra-go/ant <Name>`, or `go doc github.com/skudra-go/ant.Query`
   for a type's methods. This matches the version in the user's `go.mod`.
-- <https://skudra.net/llms.txt> lists every docs page as Markdown, and
-  <https://skudra.net/llms-full.txt> is all of them in one file. Fetch the page for
+- <https://antorm.dev/llms.txt> lists every docs page as Markdown, and
+  <https://antorm.dev/llms-full.txt> is all of them in one file. Fetch the page for
   the feature you are using.
 - The feature tests in the ant repo, `tests/features/<section>/`, are small,
   runnable examples of every feature.
@@ -634,7 +634,7 @@ PostgreSQL has everything. MySQL, MariaDB, SQLite and SQL Server have queries,
 writes, relations, tracking, transactions and migrations. Some features vary:
 SQL Server has no upsert (use `ant.Merge`), `MERGE` needs PostgreSQL 15 or SQL Server,
 `UpdateReturning` is not on MySQL or MariaDB. When unsure, fetch
-<https://skudra.net/reference/databases.md>.
+<https://antorm.dev/reference/databases.md>.
 
 ## Migrations
 

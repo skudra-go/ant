@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guide for coding agents, and for people, working on ant: a Go ORM where columns are field pointers (`&Users.Age`), models are plain structs, there is no code generation, and migrations are plain SQL generated from the structs. Its siblings are `ant-docs` (the site at skudra.net, which also type-checks every sample) and `ant-examples` (projects that use ant), usually checked out next to this repository.
+Guide for coding agents, and for people, working on ant: a Go ORM where columns are field pointers (`&Users.Age`), models are plain structs, there is no code generation, and migrations are plain SQL generated from the structs. Its siblings are `ant-docs` (the site at antorm.dev, which also type-checks every sample) and `ant-examples` (projects that use ant), usually checked out next to this repository.
 
 Most changes to this repository are written and read by coding agents. Two sections below are rules, not advice: [Required checks](#required-checks) and [Layout](#layout-what-goes-where-and-why). A change that breaks either is not finished, however good the code is.
 
