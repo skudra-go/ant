@@ -517,7 +517,12 @@ err = session.SaveChanges(ctx)
 - Close only the root from `Open`. A session or a transaction needs no closing, and
   its `Close` does nothing.
 - `ant.Add(ctx, session, entity)` queues an insert and `ant.Remove(ctx, session, entity)` a
-  delete, for the next `SaveChanges`.
+  delete, for the next `SaveChanges`. For a new graph, call `Add` only on the root.
+  For a tracked parent, just append the new child to its writable relation slice.
+  Calling `Add` on `&user.Posts[i]` as well can insert the post twice if an
+  `append` moves the slice. `Remove` on the same unsaved child cancels its
+  explicit `Add`. Take it out of `user.Posts` too, or `SaveChanges` will still
+  insert it through the parent.
 - **On a loaded relation, the slice is the truth.** Removing a post from
   `user.Posts` and calling `SaveChanges` deletes that post (or clears its foreign key
   if the key is nullable). Appending inserts. A relation that was never loaded (`nil`)
