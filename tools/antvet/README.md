@@ -1,6 +1,6 @@
 # antvet
 
-antvet finds ant mistakes that compile but fail when the query runs: a field pointer that is not from a probe, a condition on the wrong model, a `Find` key of the wrong type, and changes saved through a context that did not load them. [skudra.net/tooling/antvet](https://skudra.net/tooling/antvet) says what it reports and how to silence a report.
+antvet finds ant mistakes that compile but fail when the query runs: a field pointer that is not from a probe, a condition on the wrong model, a `Find` key of the wrong type, and changes saved through a context that did not load them. [antorm.dev/tooling/antvet](https://antorm.dev/tooling/antvet) says what it reports and how to silence a report.
 
 It is one analyzer, and it runs in four places:
 
