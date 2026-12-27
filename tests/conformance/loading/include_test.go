@@ -2,6 +2,7 @@ package loading
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,19 @@ type Nation struct {
 	Towns     []Town
 	Languages []Language
 }
+
+// AfterLoad refuses a nation read without its name. The extra read that asks
+// which keys the database matched must not run it: that read has only the key
+// (#733).
+func (n *Nation) AfterLoad(context.Context) error {
+	if n.Name == "" {
+		return errNationKeyOnly
+	}
+
+	return nil
+}
+
+var errNationKeyOnly = errors.New("nation loaded with only its key")
 
 func (Nation) Configure(b *ant.ModelBuilder[Nation]) {
 	b.Table("conf_nations")
@@ -285,6 +299,23 @@ func TestIncludeMatchesStringKeysByCollation(t *testing.T) {
 		for _, town := range loaded {
 			require.NotNil(t, town.Nation, town.Name)
 			require.Equal(t, town.Name == "Tartu", town.Nation.Code == "EE", town.Name)
+		}
+
+		// The extra key read keeps the include working when the shape orders
+		// and distincts by a column that read does not select, and AfterLoad
+		// sees each nation with its name (#733).
+		ordered, err := db.Towns.NoTracking().
+			IncludeOne(&Towns.Nation, func(q *ant.Query[Nation]) *ant.Query[Nation] {
+				return q.Distinct().OrderBy(&Nations.Name)
+			}).
+			OrderBy(&Towns.ID).
+			All(ctx)
+		require.NoError(t, err)
+		require.Len(t, ordered, len(towns))
+
+		for _, town := range ordered {
+			require.NotNil(t, town.Nation, town.Name)
+			require.NotEmpty(t, town.Nation.Name, town.Name)
 		}
 
 		lv, err := db.Nations.Find(ctx, "LV")

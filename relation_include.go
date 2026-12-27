@@ -513,22 +513,9 @@ func looseMatches[R any](
 		return nil, nil
 	}
 
-	probe := sub.next()
-	probe.noTracking = true
-	probe.selected = []*meta.Field{field}
-	probe.omitted, probe.computed, probe.includes, probe.inJoin = nil, nil, nil, nil
-
-	found, err := fetchRelated(ctx, probe, field, keys)
+	foundKeys, err := looseKeys(ctx, sub, field, keys)
 	if err != nil {
 		return nil, err
-	}
-
-	var foundKeys []any
-
-	for _, row := range found {
-		if key, ok := field.Key(unsafe.Pointer(row)); ok && !slices.Contains(foundKeys, key) {
-			foundKeys = append(foundKeys, key)
-		}
 	}
 
 	byLoose := looseIndex(foundKeys)
@@ -567,6 +554,59 @@ func looseMatches[R any](
 	}
 
 	return extra, nil
+}
+
+// looseKeys reads the keys the database matches to keys, by the column's
+// collation. It reads the key column alone and builds no entity, so AfterLoad
+// does not run on a row that holds nothing else, and a hook that checks another
+// column cannot fail the load. The include's order, distinct, limit and offset
+// stay off: a key read does not need them, and PostgreSQL, MySQL and SQL Server
+// refuse an order by a column a DISTINCT select of the key alone does not read
+// (#733).
+func looseKeys[R any](
+	ctx context.Context,
+	sub *Query[R],
+	field *meta.Field,
+	keys []any,
+) ([]any, error) {
+	if err := sub.readyToRead(); err != nil {
+		return nil, err
+	}
+
+	var found []any
+
+	for batch := range slices.Chunk(keys, loadSize(sub.state.dialect)) {
+		q := sub.next()
+		q.selected = []*meta.Field{field}
+		q.omitted, q.computed, q.includes, q.inJoin = nil, nil, nil, nil
+		q.distinct = false
+		q.order = nil
+		q.limit, q.offset = nil, nil
+		q.group, q.having = nil, nil
+
+		q.where = append(
+			q.where,
+			qb.In{Left: q.sources[0].col(field), Values: boundKeys(batch), Array: true},
+		)
+
+		rows, err := q.state.query(ctx, q.statement(q.selection()))
+		if err != nil {
+			return nil, err
+		}
+
+		pairs, err := collectKeys(rows, field)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, pair := range pairs {
+			if !slices.Contains(found, pair[0]) {
+				found = append(found, pair[0])
+			}
+		}
+	}
+
+	return found, nil
 }
 
 // boundKeys returns keys as the values of an IN. They are bound from one block,
@@ -994,6 +1034,7 @@ func fetchChildren[R any](
 		if len(sub.order) > 0 && len(links.keys) > loadSize(sub.state.dialect) {
 			children, rows, err := fetchOrdered(ctx, sub, links, groups)
 			owners.rows = rows
+			owners.groups, owners.field = links.parentKeys, links.field
 
 			return children, owners, err
 		}
@@ -1044,7 +1085,11 @@ func loadMany[R any](
 		}
 
 		for i := range extra {
-			owners[i] = append(slices.Clip(owners[i]), extra[i]...)
+			for _, p := range extra[i] {
+				if !slices.Contains(owners[i], p) {
+					owners[i] = append(owners[i], p)
+				}
+			}
 		}
 	}
 

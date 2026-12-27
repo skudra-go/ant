@@ -1,5 +1,5 @@
 ---
-id: 301
+id: 307
 title: "Include attaches what the database matched by collation"
 area: relations
 status: active
@@ -11,7 +11,7 @@ code: [relation_include.go]
 tests: [tests/conformance/loading/include_test.go]
 ---
 
-# 301. Include attaches what the database matched by collation
+# 307. Include attaches what the database matched by collation
 
 **In short:** a related row whose text key differs from its parent's only in case, or in trailing spaces, is attached to that parent when the database matched the two; under a collation that compares bytes, such keys stay apart.
 
@@ -22,7 +22,7 @@ An include reads the related rows with `key IN (...)`, which the database compar
 The database said which rows match some key, and a row is now given to the parents it matched:
 
 - **A row whose key is no parent's exactly** was read for one of them, so it belongs to those whose key it equals once case is folded, or failing that, once trailing spaces are dropped as well. This needs no more statements, and is all `Include` and `Load` need when the parents' key is their own key or another unique one: two parents' keys can differ only in case where the collation tells them apart.
-- **A key that no row matched**, when a row's key equals it once case and trailing spaces are ignored, may or may not have matched that row: it depends on the collation, which ant does not know. This happens where many parents refer to one row, as `IncludeOne` from the side that holds the foreign key does, and a join table does: towns with `LV` and `lv` both refer to `LV`, which matched `LV` exactly. Then ant asks the database, with one more statement that reads only the key column of the related rows for just those keys. A database that compares bytes returns none, so `LV` and `lv` stay apart; one that ignores case returns `LV`, which goes to the towns with `lv` too.
+- **A key that no row matched**, when a row's key equals it once case and trailing spaces are ignored, may or may not have matched that row: it depends on the collation, which ant does not know. This happens where many parents refer to one row, as `IncludeOne` from the side that holds the foreign key does, and a join table does: towns with `LV` and `lv` both refer to `LV`, which matched `LV` exactly. Then ant asks the database, with one more statement that reads only the key column of the related rows for just those keys. That statement builds no entity, so `AfterLoad` does not run on a row that holds only its key, and it leaves out the include's order, distinct, limit and offset. An ordered include that reads past one batch assigns parents by the same exact key, so that path asks the same question and attaches the parents the exact key missed. A database that compares bytes returns none, so `LV` and `lv` stay apart; one that ignores case returns `LV`, which goes to the towns with `lv` too.
 
 Keys that differ in other ways a collation may ignore, as accents under MySQL's and MariaDB's defaults (`José` and `jose`), are still compared exactly, so such a row is left out as before.
 
