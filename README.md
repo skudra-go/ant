@@ -12,12 +12,12 @@
 </p>
 
 <p align="center">
-  <a href="https://skudra.net">Documentation</a> ·
-  <a href="https://skudra.net/quick-start">Quick start</a> ·
-  <a href="https://skudra.net/proof">Why trust ant</a> ·
-  <a href="https://skudra.net/choose-your-path">Choose your path</a> ·
-  <a href="https://skudra.net/examples">Examples</a> ·
-  <a href="https://skudra.net/blog">Blog</a>
+  <a href="https://antorm.dev">Documentation</a> ·
+  <a href="https://antorm.dev/quick-start">Quick start</a> ·
+  <a href="https://antorm.dev/proof">Why trust ant</a> ·
+  <a href="https://antorm.dev/choose-your-path">Choose your path</a> ·
+  <a href="https://antorm.dev/examples">Examples</a> ·
+  <a href="https://antorm.dev/blog">Blog</a>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 ---
 
-ant is a typed ORM for Go on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server. `Users` below is a [field probe](https://skudra.net/models/field-probes): a `User` that never holds data and exists to be pointed into. ant knows which column `&Users.Age` belongs to, and the compiler checks the pointer and the value next to it like any other Go code.
+ant is a typed ORM for Go on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server. `Users` below is a [field probe](https://antorm.dev/models/field-probes): a `User` that never holds data and exists to be pointed into. ant knows which column `&Users.Age` belongs to, and the compiler checks the pointer and the value next to it like any other Go code.
 
 ```go
 type User struct {
@@ -82,7 +82,7 @@ ant's ⚠️ is [antvet](tools/antvet), an analyzer that runs with `go vet`, as 
 
 Each cell was tested by compiling the mistake. GORM also has an optional [CLI](https://github.com/go-gorm/cli) that generates typed field helpers.
 
-Not every mistake is one the compiler can see. ant refuses a model it would misread when the program starts, fails a test that runs N+1 queries, stops an `UPDATE` with no condition, and fails CI when a struct changed with no migration. [Mistakes ant catches](https://skudra.net/mistakes-ant-catches) lists them all.
+Not every mistake is one the compiler can see. ant refuses a model it would misread when the program starts, fails a test that runs N+1 queries, stops an `UPDATE` with no condition, and fails CI when a struct changed with no migration. [Mistakes ant catches](https://antorm.dev/mistakes-ant-catches) lists them all.
 
 ## See it
 
@@ -109,7 +109,7 @@ Requires Go 1.27 or later. `Include(&Users.Posts)` has to know it loads a `[]Pos
 
 ## Try it in a minute
 
-[hello](https://skudra.net/examples#hello) is one file on SQLite. It needs only Go:
+[hello](https://antorm.dev/examples#hello) is one file on SQLite. It needs only Go:
 
 ```sh
 go run github.com/skudra-go/ant-examples/examples/hello@latest
@@ -121,7 +121,7 @@ Alice is 30 and has 2 posts
 Happy birthday, Alice
 ```
 
-The first run takes about 30 seconds, mostly compiling the SQLite driver. To read or change the code, clone [ant-examples](https://github.com/skudra-go/ant-examples) and run `go run .` in `examples/hello`. The [quick start](https://skudra.net/quick-start) walks through the same program.
+The first run takes about 30 seconds, mostly compiling the SQLite driver. To read or change the code, clone [ant-examples](https://github.com/skudra-go/ant-examples) and run `go run .` in `examples/hello`. The [quick start](https://antorm.dev/quick-start) walks through the same program.
 
 To start a web service, let `antnew` write one. It asks for the router (`net/http`, chi, Gin, Echo or Fiber) and the database, and leaves a JSON API with a migrate command and tests that pass:
 
@@ -230,27 +230,27 @@ What the numbers say:
 - With `NoTracking` where it applies, ant uses the least memory of the four libraries in every operation. [tools/compare](tools/compare#results) has the memory and allocation tables.
 - Two defaults explain the outliers. Bun prepares each insert, and each lookup with a new key, as a new statement. ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
 
-Speed is one part of the decision. [Why trust ant](https://skudra.net/proof) has the rest: how it is tested, its record so far, and how to leave with your structs, SQL and migration files.
+Speed is one part of the decision. [Why trust ant](https://antorm.dev/proof) has the rest: how it is tested, its record so far, and how to leave with your structs, SQL and migration files.
 
 ## Features
 
-- [Queries](https://skudra.net/queries/conditions) the compiler checks: conditions, joins, projections, aggregates, subqueries, CTEs, window functions, and values [inside a JSON column](https://skudra.net/queries/json).
-- [Relations](https://skudra.net/relations/loading): one-to-one, one-to-many and many-to-many, loaded in batches with `Include`. Nothing loads behind your back.
-- [Change tracking](https://skudra.net/tracking/save-changes): load, edit, call `SaveChanges`, and only the changed columns are written.
-- [Writes](https://skudra.net/writing/insert): whole graphs in one call, `Upsert`, `MERGE`, `COPY` and bulk updates, and a guard against an `UPDATE` or `DELETE` with no condition.
-- [Transactions](https://skudra.net/transactions) with savepoints, isolation levels, retries and read replicas.
-- [Lifecycle](https://skudra.net/lifecycle/soft-deletes): soft deletes, timestamps, global filters (a tenant per request, say) that guard writes by key as well as reads, hooks, validation and optimistic concurrency.
-- [Migrations](https://skudra.net/migrations/overview): plain SQL that `diff` writes from your structs and `drift` checks against the database, with no down migrations and no lock-in.
-- [Tooling](https://skudra.net/tooling/diagnostics): tests that fail on N+1 queries, `log/slog` logging, a `go vet` analyzer, Prometheus metrics, OpenTelemetry spans and metrics, test helpers in `anttest`, and `anttest/containers`, which starts a database in Docker for a package's tests.
+- [Queries](https://antorm.dev/queries/conditions) the compiler checks: conditions, joins, projections, aggregates, subqueries, CTEs, [window functions](https://antorm.dev/queries/window-functions), [cursor paging](https://antorm.dev/queries/ordering-and-paging), values [inside a JSON column](https://antorm.dev/queries/json), and [raw SQL](https://antorm.dev/queries/raw-sql) scanned into your structs.
+- [Relations](https://antorm.dev/relations/loading): one-to-one, one-to-many and many-to-many, loaded in batches with `Include` and [filtered by their rows](https://antorm.dev/relations/filtering). Nothing loads behind your back.
+- [Change tracking](https://antorm.dev/tracking/save-changes): load, edit, call `SaveChanges`, and only the changed columns are written. [Relations follow](https://antorm.dev/tracking/changing-relations): append to a loaded slice or delete from it, and the save does the rest.
+- [Writes](https://antorm.dev/writing/insert): whole graphs in one call, `Upsert`, `MERGE`, `COPY` and [bulk updates](https://antorm.dev/writing/bulk), and a guard against an `UPDATE` or `DELETE` with no condition.
+- [Transactions](https://antorm.dev/transactions) with savepoints, isolation levels, [retries](https://antorm.dev/transactions/retries) and [read replicas](https://antorm.dev/transactions/connections).
+- [Lifecycle](https://antorm.dev/lifecycle/soft-deletes): soft deletes, timestamps, [global filters](https://antorm.dev/lifecycle/global-filters) (a tenant per request, say) that guard writes by key as well as reads, hooks, validation and optimistic concurrency.
+- [Migrations](https://antorm.dev/migrations/overview): plain SQL that `diff` writes from your structs and `drift` checks against the database, in [folders](https://antorm.dev/migrations/teams#folders) once there are many, with no down migrations and no lock-in.
+- [Tooling](https://antorm.dev/tooling/diagnostics): tests that fail on N+1 queries, `log/slog` logging and a [readable log](https://antorm.dev/tooling/logging#development) for development, [antvet](https://antorm.dev/tooling/antvet), Prometheus metrics, OpenTelemetry spans and metrics, test helpers in `anttest`, and `anttest/containers`, which starts a database in Docker for a package's tests.
 
 ## In real code
 
-Start a project from [starter](https://skudra.net/examples#starter), or see one program run on all five databases in [catalog](https://skudra.net/examples#catalog). Four more of the [example projects](https://skudra.net/examples) are much bigger than a demo, and each README writes down what didn't fit.
+Start a project from [starter](https://antorm.dev/examples#starter), or see one program run on all five databases in [catalog](https://antorm.dev/examples#catalog). Four more of the [example projects](https://antorm.dev/examples) are much bigger than a demo, and each README writes down what didn't fit.
 
-- [listmonk](https://skudra.net/examples#listmonk): part of the data layer of listmonk, a newsletter manager in Go, ported to ant on the schema its own installer creates. Each ported query is checked against listmonk's SQL on the same rows.
-- [pagila](https://skudra.net/examples#pagila): ant adopted on the Pagila sample database. The models were written by hand and checked with `drift`, then `adopt` and `baseline` started the history without touching the data.
-- [azugo](https://skudra.net/examples#azugo): a web service with a UUID key on every model from one embedded struct, validation errors returned as 422, and cursor paging over a nullable column.
-- [ledger](https://skudra.net/examples#ledger): double-entry bookkeeping for several tenants, with transfers that are safe to retry, balances the database enforces, an outbox and encrypted fields.
+- [listmonk](https://antorm.dev/examples#listmonk): part of the data layer of listmonk, a newsletter manager in Go, ported to ant on the schema its own installer creates. Each ported query is checked against listmonk's SQL on the same rows.
+- [pagila](https://antorm.dev/examples#pagila): ant adopted on the Pagila sample database. The models were written by hand and checked with `drift`, then `adopt` and `baseline` started the history without touching the data.
+- [azugo](https://antorm.dev/examples#azugo): a web service with a UUID key on every model from one embedded struct, validation errors returned as 422, and cursor paging over a nullable column.
+- [ledger](https://antorm.dev/examples#ledger): double-entry bookkeeping for several tenants, with transfers that are safe to retry, balances the database enforces, an outbox and encrypted fields.
 
 ## Databases
 
@@ -259,11 +259,11 @@ Start a project from [starter](https://skudra.net/examples#starter), or see one 
 | Queries and writes | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Migrations | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-PostgreSQL gets every feature first. [Databases](https://skudra.net/reference/databases) lists what each one lacks and how ant handles the differences.
+PostgreSQL gets every feature first. [Databases](https://antorm.dev/reference/databases) lists what each one lacks and how ant handles the differences.
 
 ## Stability
 
-From v0.9.0, the core query API (`Open`, `Session`, `Fields`, `Table` and `Query` with their conditions, ordering, paging, `Include` and `SaveChanges`) changes only by addition in every 0.x and 1.x release; a break waits for v2. A core name that gets a successor keeps working, marked `// Deprecated:`, until then, and a test fails if any of the [134 core declarations](tests/api/testdata/core.txt) disappears. [Decision 230](docs/decisions/230-the-core-query-api-changes-only-by-addition.md) has the details and what is out of scope. Every change is in the [release notes](https://github.com/skudra-go/ant/releases), and the [production checklist](https://skudra.net/production-checklist) covers what to set up before you ship.
+From v0.9.0, the core query API (`Open`, `Session`, `Fields`, `Table` and `Query` with their conditions, ordering, paging, `Include` and `SaveChanges`) changes only by addition in every 0.x and 1.x release; a break waits for v2. A core name that gets a successor keeps working, marked `// Deprecated:`, until then, and a test fails if any of the [134 core declarations](tests/api/testdata/core.txt) disappears. [Decision 230](docs/decisions/230-the-core-query-api-changes-only-by-addition.md) has the details and what is out of scope. Every change is in the [release notes](https://github.com/skudra-go/ant/releases), and the [production checklist](https://antorm.dev/production-checklist) covers what to set up before you ship.
 
 ## When to pick something else
 
@@ -272,22 +272,22 @@ From v0.9.0, the core query API (`Open`, `Session`, `Fields`, `Table` and `Query
 - Your team thinks in SQL and wants to keep writing it: sqlc.
 - You want the compiler to catch a column of the wrong model too, and don't mind `go generate`: ent.
 
-[ant vs GORM, ent, Bun and sqlc](https://skudra.net/guides/ant-vs-gorm-ent-sqlc) compares them in full.
+[ant vs GORM, ent, Bun and sqlc](https://antorm.dev/guides/ant-vs-gorm-ent-sqlc) compares them in full.
 
 ## What's missing
 
-- Migrations off PostgreSQL lack what each database lacks: MySQL and MariaDB cannot run a migration that changes tables in a transaction, SQLite rebuilds a table for most column changes, and [Databases](https://skudra.net/reference/databases) lists the rest.
+- Migrations off PostgreSQL lack what each database lacks: MySQL and MariaDB cannot run a migration that changes tables in a transaction, SQLite rebuilds a table for most column changes, and [Databases](https://antorm.dev/reference/databases) lists the rest.
 - ant is pre-1.0. The core query API is frozen (see [Stability](#stability)); the rest can still change, and each release lists its breaking changes.
 
 The [roadmap](docs/ROADMAP.md) lists what's planned, and why some items were skipped.
 
 ## Learn more
 
-- [Documentation](https://skudra.net): guides, recipes and reference.
-- Guides: migrating from [GORM](https://skudra.net/guides/migrating-from-gorm), [ent](https://skudra.net/guides/migrating-from-ent), [sqlc](https://skudra.net/guides/migrating-from-sqlc), [Bun](https://skudra.net/guides/migrating-from-bun) and [sqlx](https://skudra.net/guides/migrating-from-sqlx), [ant vs GORM, ent, Bun and sqlc](https://skudra.net/guides/ant-vs-gorm-ent-sqlc), [type-safe SQL in Go](https://skudra.net/guides/type-safe-sql-in-go), [database migrations in Go](https://skudra.net/guides/migrations-in-go), [UUID primary keys](https://skudra.net/guides/uuid-primary-keys) and [using an existing database](https://skudra.net/guides/existing-database).
-- Common problems, with the fix in the library you use now: [GORM skips zero values](https://skudra.net/guides/gorm-zero-values), [GORM `Save` overwrites changes](https://skudra.net/guides/gorm-save-updates-all-columns), [AutoMigrate in production](https://skudra.net/guides/gorm-automigrate-production), [renaming a struct field](https://skudra.net/guides/rename-struct-field-sql), [N+1 queries](https://skudra.net/guides/n-plus-one-queries-go) and [dynamic queries in sqlc](https://skudra.net/guides/sqlc-dynamic-queries).
+- [Documentation](https://antorm.dev): guides, recipes and reference.
+- Guides: migrating from [GORM](https://antorm.dev/guides/migrating-from-gorm), [ent](https://antorm.dev/guides/migrating-from-ent), [sqlc](https://antorm.dev/guides/migrating-from-sqlc), [Bun](https://antorm.dev/guides/migrating-from-bun) and [sqlx](https://antorm.dev/guides/migrating-from-sqlx), [ant vs GORM, ent, Bun and sqlc](https://antorm.dev/guides/ant-vs-gorm-ent-sqlc), [type-safe SQL in Go](https://antorm.dev/guides/type-safe-sql-in-go), [database migrations in Go](https://antorm.dev/guides/migrations-in-go), [UUID primary keys](https://antorm.dev/guides/uuid-primary-keys) and [using an existing database](https://antorm.dev/guides/existing-database).
+- Common problems, with the fix in the library you use now: [GORM skips zero values](https://antorm.dev/guides/gorm-zero-values), [GORM `Save` overwrites changes](https://antorm.dev/guides/gorm-save-updates-all-columns), [AutoMigrate in production](https://antorm.dev/guides/gorm-automigrate-production), [renaming a struct field](https://antorm.dev/guides/rename-struct-field-sql), [N+1 queries](https://antorm.dev/guides/n-plus-one-queries-go) and [dynamic queries in sqlc](https://antorm.dev/guides/sqlc-dynamic-queries).
 - [Feature examples](tests/features/): a short test for every feature, edge cases included.
-- [Example projects](https://skudra.net/examples): from one file on SQLite to a port of a real application.
+- [Example projects](https://antorm.dev/examples): from one file on SQLite to a port of a real application.
 - [Roadmap](docs/ROADMAP.md) and [design decisions](docs/decisions/README.md).
 
 ## With an AI assistant
@@ -296,12 +296,12 @@ ant is newer than most models' training data, so an assistant left to guess writ
 
 - **Claude Code**: `/plugin marketplace add skudra-go/ant`, then `/plugin install ant@ant`. The [skill](skills/ant/SKILL.md) loads whenever a task touches ant.
 - **Codex, Cursor, Copilot, Gemini CLI and other agents**: `npx skills add skudra-go/ant` installs the same skill.
-- **Any assistant**: point it at [skudra.net/llms.txt](https://skudra.net/llms.txt), the docs as Markdown, or [llms-full.txt](https://skudra.net/llms-full.txt), all of them in one file.
+- **Any assistant**: point it at [antorm.dev/llms.txt](https://antorm.dev/llms.txt), the docs as Markdown, or [llms-full.txt](https://antorm.dev/llms-full.txt), all of them in one file.
 
 To have every assistant on a project pick it up, add a line to its `AGENTS.md` or `CLAUDE.md`:
 
 ```md
-This project uses the ant ORM (github.com/skudra-go/ant), not GORM. Before writing ant code, read https://skudra.net/llms.txt.
+This project uses the ant ORM (github.com/skudra-go/ant), not GORM. Before writing ant code, read https://antorm.dev/llms.txt.
 ```
 
 ## Contributing
@@ -316,7 +316,7 @@ Thank you to everyone who has filed an issue, fixed a bug or improved the docs:
 
 ## About
 
-*Skudra* means *ant* in Latvian, which is where [skudra.net](https://skudra.net) gets its name :)
+*Skudra* means *ant* in Latvian, which is where the `skudra-go` organization gets its name :)
 
 The feature list started from the catalogs of Entity Framework Core, Laravel's Eloquent and the Go libraries above, so `Include` and `SaveChanges` will look familiar to anyone who has used EF Core.
 

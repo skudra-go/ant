@@ -306,6 +306,9 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          # As in docker-compose.yml: the packages run side by side, and together
+          # they can pass the default limit of 100 connections (SQLSTATE 53300).
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -328,7 +331,7 @@ jobs:
           make test PACKAGES="$packages" TESTFLAGS="-v -race -failfast" COVER=1
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.txt
@@ -338,7 +341,7 @@ jobs:
       - run: make test-modules TESTFLAGS="-v -race -failfast" COVER=1
       - name: Upload antvet coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: tools/antvet/coverage.txt
@@ -346,7 +349,7 @@ jobs:
           fail_ci_if_error: false
       - name: Upload antfmt coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: tools/antfmt/coverage.txt
@@ -354,7 +357,7 @@ jobs:
           fail_ci_if_error: false
       - name: Upload antnew coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: tools/antnew/coverage.txt
@@ -362,7 +365,7 @@ jobs:
           fail_ci_if_error: false
       - name: Upload otel coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: contrib/otel/coverage.txt
@@ -370,7 +373,7 @@ jobs:
           fail_ci_if_error: false
       - name: Upload containers coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: anttest/containers/coverage.txt
@@ -396,6 +399,7 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -433,6 +437,7 @@ jobs:
           POSTGRES_USER: ant
           POSTGRES_PASSWORD: ant
           POSTGRES_DB: ant_test
+          POSTGRES_INITDB_ARGS: "-c max_connections=500"
         ports:
           - "15432:5432"
         options: >-
@@ -563,7 +568,7 @@ jobs:
       # Both shards of a dialect upload under its flag, and Codecov merges them.
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.txt
@@ -589,7 +594,7 @@ jobs:
       - run: make test-sqlite TESTFLAGS=-failfast COVER=1
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.txt

@@ -266,6 +266,6 @@ case ant.KindConflict: // 409
 	fmt.Fprint(
 		t.out,
 		"\nIf the database has tables already, read this before you apply a migration:\n"+
-			"https://skudra.net/migrations/adopting\n",
+			"https://antorm.dev/migrations/adopting\n",
 	)
 }

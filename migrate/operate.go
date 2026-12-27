@@ -209,7 +209,9 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 }
 
 // reset removes everything in the schemas migrations use, then applies every
-// migration from the start. confirm must be the database's name.
+// migration from the start. confirm must be the database's name. It reads the
+// migrations first, so files that cannot be used leave the database as it was
+// (#794).
 func (e *engine) reset(
 	ctx context.Context,
 	schemas []string,
@@ -225,6 +227,10 @@ func (e *engine) reset(
 	}
 
 	err = e.locked(ctx, func(conn *sql.Conn) error {
+		if _, err := e.catalog(ctx); err != nil {
+			return err
+		}
+
 		wiped := slices.Concat([]string{""}, schemas)
 		if e.history.schema != "" && !slices.Contains(wiped, e.history.schema) {
 			wiped = append(wiped, e.history.schema)

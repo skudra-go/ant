@@ -1,6 +1,6 @@
 # antvet
 
-antvet finds ant mistakes that compile but fail when the query runs: a field pointer that is not from a probe, a condition on the wrong model, a `Find` key of the wrong type, and changes saved through a context that did not load them. [skudra.net/tooling/antvet](https://skudra.net/tooling/antvet) says what it reports and how to silence a report.
+antvet finds ant mistakes that compile but fail when the query runs: a field pointer that is not from a probe, a condition on the wrong model, a `Find` key of the wrong type, and changes saved through a context that did not load them. [antorm.dev/tooling/antvet](https://antorm.dev/tooling/antvet) says what it reports and how to silence a report.
 
 It is one analyzer, and it runs in four places:
 
@@ -24,7 +24,7 @@ In PowerShell, quote the whole flag:
 go vet "-vettool=$(go tool -n antvet)" ./...
 ```
 
-The `tool` line in your `go.mod` pins the version, so everyone who builds the module runs the same antvet, and `go get -tool ...@<version>` upgrades it. Until antvet has a release tag, `@latest` is a pseudo-version of `main`.
+The `tool` line in your `go.mod` pins the version, so everyone who builds the module runs the same antvet, and `go get -tool ...@<version>` upgrades it.
 
 To see reports with your other linters', build [antvet into golangci-lint](#golangci-lint). To fail a pull request on them, use [the GitHub Action](#in-ci).
 
