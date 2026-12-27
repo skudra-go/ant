@@ -37,6 +37,18 @@ func TestReset(t *testing.T) {
 			require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM accounts"))
 		})
 
+		t.Run("migrations that cannot be read leave it as it was", func(t *testing.T) {
+			for _, name := range []string{"0009_first.up.sql", "0009_second.up.sql"} {
+				p.write("versions/"+name, "SELECT 1;")
+				t.Cleanup(func() { require.NoError(t, removeFile(p, "versions/"+name)) })
+			}
+
+			_, err := run[V1DB](p, "reset", "--confirm", database)
+			require.ErrorIs(t, err, migrate.ErrDuplicateVersion)
+			require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM accounts"))
+			require.NotEmpty(t, p.columns("stray"))
+		})
+
 		t.Run("the right name wipes it and starts again", func(t *testing.T) {
 			must[V1DB](p, "reset", "--confirm", database)
 			require.Equal(t, 0, scalar[int](p, "SELECT count(*) FROM accounts"))
