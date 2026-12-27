@@ -703,6 +703,11 @@ one, so review every file it lists. A nullable column that becomes required need
 a PostgreSQL enum rebuilds its type, and fails while a row holds the value: add an
 `UPDATE` above the rebuild.
 
+`migrations/versions` may have folders inside it. A folder runs whole at its place among
+the entries next to it, by leading number or else by name, and a version is used once
+across all of them. `diff` writes next to the last migration to run. Folders that start
+with `.` or `_` are left out.
+
 After changing a model, run `diff` and show the user the SQL; don't hand-write the
 migration it would generate. `db.EnsureCreated(ctx)` creates tables straight from the
 structs, for experiments and tests only.

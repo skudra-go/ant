@@ -583,13 +583,13 @@ func (q *Query[T]) read(
 	ctx context.Context,
 	limit *int,
 	key *meta.Field,
-	keyValue any,
+	value any,
 ) ([]*T, error) {
 	if key != nil {
-		keyValue = asDay(key, keyValue)
+		value = keyValue(key, value)
 	}
 
-	if text, args, ok := q.cachedSQL(key, keyValue, limit); ok {
+	if text, args, ok := q.cachedSQL(key, value, limit); ok {
 		return q.fetchSQL(ctx, limit, text, args)
 	}
 
@@ -597,7 +597,7 @@ func (q *Query[T]) read(
 
 	if key != nil {
 		n = q.next()
-		n.where = append(n.where, keyEquals(q.model(), key, keyValue)...)
+		n.where = append(n.where, keyEquals(q.model(), key, value)...)
 	}
 
 	stmt := n.statement(n.selection())

@@ -24,7 +24,7 @@ In PowerShell, quote the whole flag:
 go vet "-vettool=$(go tool -n antvet)" ./...
 ```
 
-The `tool` line in your `go.mod` pins the version, so everyone who builds the module runs the same antvet, and `go get -tool ...@<version>` upgrades it. Until antvet has a release tag, `@latest` is a pseudo-version of `main`.
+The `tool` line in your `go.mod` pins the version, so everyone who builds the module runs the same antvet, and `go get -tool ...@<version>` upgrades it.
 
 To see reports with your other linters', build [antvet into golangci-lint](#golangci-lint). To fail a pull request on them, use [the GitHub Action](#in-ci).
 

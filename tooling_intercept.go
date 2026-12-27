@@ -135,7 +135,8 @@ func (l *logging) configure(options []LogOption) {
 
 // loggedArgs returns args as a log shows them: a pointer as what it points at,
 // or nil, and a driver.Valuer as the value it gives the database. A value that
-// says how it logs, as a sensitive one does, logs that way.
+// says how it logs, as a sensitive one does, is what it says: a slog.Handler does
+// not ask a value inside a list.
 func loggedArgs(args []any) []any {
 	out := make([]any, len(args))
 
@@ -148,13 +149,13 @@ func loggedArgs(args []any) []any {
 
 func loggedArg(arg any) any {
 	for range 8 { // a pointer to a Valuer that gives a pointer, and so on
-		if _, ok := arg.(slog.LogValuer); ok {
-			return arg
-		}
-
 		v := reflect.ValueOf(arg)
 		if v.Kind() == reflect.Pointer && v.IsNil() {
 			return nil
+		}
+
+		if _, ok := arg.(slog.LogValuer); ok {
+			return slog.AnyValue(arg).Resolve().Any()
 		}
 
 		if valuer, ok := arg.(driver.Valuer); ok {

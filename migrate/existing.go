@@ -15,13 +15,12 @@ import (
 // schema before ant, or its history is gone. up would stop at that table, or
 // drop it first where the file says so, as a baseline made from a MySQL dump did
 // before adopt left that out, and empty every table (#469). What such a database
-// needs is baseline. through is as up takes it.
+// needs is baseline.
 func (e *engine) unrecorded(
 	ctx context.Context,
 	q schema.Querier,
 	entries []Entry,
 	rows []record,
-	through string,
 ) error {
 	if slices.ContainsFunc(rows, func(r record) bool { return r.Kind == Versioned }) {
 		return nil
@@ -31,7 +30,7 @@ func (e *engine) unrecorded(
 		return entry.Kind == Versioned && entry.migration != nil
 	})
 
-	if i < 0 || entries[i].State != Pending || !within(*entries[i].migration, through) {
+	if i < 0 || entries[i].State != Pending {
 		return nil
 	}
 

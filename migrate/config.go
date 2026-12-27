@@ -76,9 +76,11 @@ type Config struct {
 	PerDialect bool
 
 	// Name chooses a new migration's file name. The default is DefaultName, and
-	// Timestamped is an alternative.
+	// Timestamped is an alternative. The file goes into the folder of the last
+	// migration to run, so that it runs after it, unless the name has a folder of
+	// its own, as 2027/0012_add_bio.up.sql does.
 	Name func(Next) string
-	// Parse reads a version and name from a file name. Set it if Name writes a
+	// Parse reads a version and name from a file name, without its folder. Set it if Name writes a
 	// form the default cannot read: 0001_name.up.sql, 0001_name.sql, and
 	// V1__name.sql all work without it.
 	Parse func(file string) (version, name string, ok bool)

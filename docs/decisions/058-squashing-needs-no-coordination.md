@@ -2,11 +2,11 @@
 id: 58
 title: "Squashing needs no coordination"
 area: migrations
-status: active
+status: amended
 tags: [squash, ant:replaces, baseline, --keep, migrations]
 issues: []
 related: [59]
-changed_by: []
+changed_by: [309]
 code: [migrate/migration.go, migrate/engine.go, migrate/cli.go, migrate/generate.go]
 tests: [tests/features/migrations/squash_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/migrations/squash_test.go]
 # 58. Squashing needs no coordination
 
 **In short:** A baseline with -- ant:replaces lists what it replaces: databases that have them record it without running, new ones run it, partway databases are refused; squash warns and --keep joins old files.
+
+> **Amended.** Where folders run another migration last than the one with the highest version, decision 309 has the directive name both.
 
 ## Decision
 

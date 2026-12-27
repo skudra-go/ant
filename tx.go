@@ -836,12 +836,22 @@ func (s *state) nestedTx[DB any](ctx context.Context, f func(tx *DB) error, o tx
 	})
 }
 
-// savepoint runs body in a savepoint ant opens in the transaction s is in.
+// savepoint runs body in a savepoint ant opens in the transaction s is in. A body
+// that panics is rolled back as one that fails, since a caller that recovers can
+// go on to commit the transaction (#779).
 func (s *state) savepoint(ctx context.Context, body func() error) error {
 	sp, err := s.openSavepoint(ctx)
 	if err != nil {
 		return err
 	}
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.undoSavepoint(ctx, sp)
+
+			panic(recovered)
+		}
+	}()
 
 	if err := body(); err != nil {
 		return joinCleanup(err, s.rollbackSavepoint(ctx, sp))
@@ -862,6 +872,17 @@ type savepointState struct {
 	waiting int
 	tracked int
 	done    bool
+	// closed is set once ending it has begun, so open counts it only once when
+	// an interceptor panics during that and it is rolled back.
+	closed bool
+}
+
+// close stops counting sp among the open savepoints of the transaction t.
+func (sp *savepointState) close(t *txState) {
+	if !sp.closed {
+		sp.closed = true
+		t.open--
+	}
 }
 
 // openSavepoint opens a savepoint in s's transaction.
@@ -889,7 +910,7 @@ func (s *state) openSavepoint(ctx context.Context) (*savepointState, error) {
 // changes and observers since it opened, and forgets what it began tracking.
 func (s *state) rollbackSavepoint(ctx context.Context, sp *savepointState) error {
 	root := s.tx
-	root.open--
+	sp.close(root)
 
 	// A savepoint opened before this one and ended first has taken these back
 	// already.
@@ -913,6 +934,23 @@ func (s *state) rollbackSavepoint(ctx context.Context, sp *savepointState) error
 
 	return nil
 }
+
+// undoSavepoint returns the transaction to sp after a panic. If an interceptor
+// panics during that too, the transaction may still hold the work since sp, so
+// it can only be rolled back.
+func (s *state) undoSavepoint(ctx context.Context, sp *savepointState) {
+	defer func() {
+		if !sp.done {
+			s.tx.lose(ctx, errSavepointPanic)
+		}
+	}()
+
+	_ = s.rollbackSavepoint(ctx, sp)
+}
+
+// errSavepointPanic is why a transaction is lost when returning to a savepoint
+// panicked.
+var errSavepointPanic = errors.New("returning to a savepoint panicked")
 
 // txExec runs statements in a transaction, and refuses them once the database
 // has ended it. With ends set, a deadlock or serialization failure ends it, as
@@ -970,7 +1008,7 @@ func (t *txState) lose(ctx context.Context, cause error) {
 // releaseSavepoint ends sp, keeping its changes in the transaction.
 func (s *state) releaseSavepoint(ctx context.Context, sp *savepointState) error {
 	root := s.tx
-	root.open--
+	sp.close(root)
 
 	if !root.sees() {
 		// What the savepoint kept is now the caller's transaction's, whose end

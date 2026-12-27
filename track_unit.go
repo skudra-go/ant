@@ -104,6 +104,37 @@ func (n *node) linked() []*meta.Field {
 	return n.writing.linked
 }
 
+// takesSecret reports whether f is a foreign key of n that takes the Sensitive key
+// of a parent.
+func (n *node) takesSecret(f *meta.Field) bool {
+	return slices.ContainsFunc(n.links(), func(l fkLink) bool {
+		return l.field == f && l.source.Sensitive
+	})
+}
+
+// param binds n's value of f, hidden from logs if f is Sensitive or takes a
+// Sensitive key.
+func (n *node) param(f *meta.Field) qb.Param {
+	return qb.Param{Value: n.bound(f, f.Bound(f.Value(n.entity).Interface()))}
+}
+
+// bound returns v, a value of f in n's row, as it is bound: marked as a day if f is a
+// date, and hidden from logs if f is Sensitive or takes a Sensitive key.
+func (n *node) bound(f *meta.Field, v any) any {
+	return hidden(asDay(f, v), f.Sensitive || n.takesSecret(f)).Value
+}
+
+// conflict is the ConcurrencyError of n's row, which prints no key that holds a
+// Sensitive one.
+func (n *node) conflict() *ConcurrencyError {
+	key, _ := n.model.KeyOf(n.entity)
+
+	err := concurrencyError(n.model, key)
+	err.redacted = err.redacted || slices.ContainsFunc(n.model.Keys, n.takesSecret)
+
+	return err
+}
+
 // scoped returns the relation's Eq values assigned to n.
 func (n *node) scoped() []*meta.Field {
 	if n.writing == nil {
@@ -1586,6 +1617,20 @@ func (u *unit) run(ctx context.Context) error {
 	// unit records it, for the reads that must see what the write saw.
 	u.inTx = !standing
 
+	// A save that panics leaves the entities as one that fails, for a caller that
+	// recovers and saves again, unless its writes were committed first (#779).
+	var settled bool
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if !settled {
+				u.failed(ctx, standing)
+			}
+
+			panic(recovered)
+		}
+	}()
+
 	err = u.s.transactHooked(
 		ctx,
 		several,
@@ -1654,34 +1699,16 @@ func (u *unit) run(ctx context.Context) error {
 
 			return u.touch(ctx, to)
 		},
-		u.saved,
+		func(ctx context.Context) {
+			settled = true
+
+			u.saved(ctx)
+		},
 	)
 	if err != nil {
-		for _, n := range u.order {
-			if standing && n.wrote {
-				continue
-			}
+		settled = true
 
-			for _, f := range slices.Concat(n.generated, n.stamped) {
-				f.Value(n.entity).SetZero()
-			}
-
-			n.generated, n.stamped = nil, nil
-
-			for _, p := range n.restore {
-				p.field.Value(n.entity).Set(p.value)
-			}
-
-			n.restore = nil
-		}
-
-		// What was written stays, so the tracker records it, and a retry writes
-		// only the rest instead of inserting those rows again.
-		if standing {
-			u.order = slices.DeleteFunc(u.order, func(n *node) bool { return !n.wrote })
-			u.commit(ctx)
-			u.notify(ctx)
-		}
+		u.failed(ctx, standing)
 
 		if f := u.s.settings.events.SaveFailed; f != nil && !u.clashed(err) {
 			f(ctx, err)
@@ -1691,6 +1718,37 @@ func (u *unit) run(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// failed takes back what a save that did not finish put in the entities: the
+// keys, times and versions of the rows it did not write. With standing set, each
+// statement stands once it ran, so what was written is recorded.
+func (u *unit) failed(ctx context.Context, standing bool) {
+	for _, n := range u.order {
+		if standing && n.wrote {
+			continue
+		}
+
+		for _, f := range slices.Concat(n.generated, n.stamped) {
+			f.Value(n.entity).SetZero()
+		}
+
+		n.generated, n.stamped = nil, nil
+
+		for _, p := range n.restore {
+			p.field.Value(n.entity).Set(p.value)
+		}
+
+		n.restore = nil
+	}
+
+	// What was written stays, so the tracker records it, and a retry writes
+	// only the rest instead of inserting those rows again.
+	if standing {
+		u.order = slices.DeleteFunc(u.order, func(n *node) bool { return !n.wrote })
+		u.commit(ctx)
+		u.notify(ctx)
+	}
 }
 
 // checkChildren refuses a save that would lose values of a row put into a
@@ -1805,7 +1863,13 @@ func (u *unit) compareChildren(
 		Columns: columns,
 		From:    qb.Source{Table: model.Table},
 		Where: append(
-			[]qb.Cond{qb.In{Left: model.ColumnOf(key), Values: boundKeys(keys), Array: true}},
+			[]qb.Cond{
+				qb.In{
+					Left:   model.ColumnOf(key),
+					Values: boundKeys(keys, key.Sensitive),
+					Array:  true,
+				},
+			},
 			writeFilters(model)...,
 		),
 	})
@@ -1969,7 +2033,7 @@ func (u *unit) touch(ctx context.Context, to exec.Executor) error {
 						qb.Compare{
 							Left:  link.Target.Col(link.Foreign),
 							Op:    qb.OpEq,
-							Right: qb.Param{Value: key},
+							Right: hidden(key, link.Sensitive()),
 						},
 					},
 					writeFilters(link.Target)...,
@@ -2170,7 +2234,7 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 
 		for i, f := range writable {
 			if !filled.has(i) {
-				values = append(values, fieldParam(f, f.Value(n.entity).Interface()).Value)
+				values = append(values, n.param(f).Value)
 			}
 		}
 
@@ -2296,10 +2360,17 @@ func (u *unit) createThenRead(
 		return nil
 	}
 
+	byKey := make([]qb.Cond, len(n.model.Keys))
+
+	for i, f := range n.model.Keys {
+		value := n.bound(f, f.Value(n.entity).Interface())
+		byKey[i] = qb.CompareValue(n.model.ColumnOf(f), qb.OpEq, value)
+	}
+
 	read := &qb.Select{
 		Columns: rest,
 		From:    qb.Source{Table: n.model.Table},
-		Where:   keyConditions(n.model, n.entity),
+		Where:   byKey,
 	}
 
 	text, args, err = u.s.dialect.Render(read)
@@ -2485,6 +2556,12 @@ func (u *unit) createMany(ctx context.Context, to exec.Executor, batch []*node) 
 		u.stamp(n)
 
 		stmt.Rows[i] = values.row(i, columns, n.entity)
+
+		for j, f := range columns {
+			if n.takesSecret(f) {
+				hideBare(stmt.Rows[i][j : j+1])
+			}
+		}
 	}
 
 	if !generated {
@@ -2533,9 +2610,9 @@ func (n *node) keyMatch() (rowMatch, error) {
 
 	for i, f := range keys {
 		if loaded {
-			m.values[i] = asDay(f, n.entry.OriginalValue(f).Interface())
+			m.values[i] = n.bound(f, n.entry.OriginalValue(f).Interface())
 		} else {
-			m.values[i] = asDay(f, f.Value(n.entity).Interface())
+			m.values[i] = n.bound(f, f.Value(n.entity).Interface())
 		}
 	}
 
@@ -2926,7 +3003,7 @@ func (u *unit) update(ctx context.Context, to exec.Executor, n *node) error {
 	w := rowWrite{match: match, set: n.changed, values: make([]any, len(n.changed))}
 
 	for i, f := range n.changed {
-		w.values[i] = fieldParam(f, f.Value(n.entity).Interface()).Value
+		w.values[i] = n.param(f).Value
 	}
 
 	// An untracked copy with no version does not know the stored one, so the
@@ -3003,9 +3080,7 @@ func (u *unit) readBack(
 			return err
 		}
 
-		key, _ := n.model.KeyOf(n.entity)
-
-		return concurrencyError(n.model, key)
+		return n.conflict()
 	}
 
 	dest := make([]any, len(back))
@@ -3087,9 +3162,11 @@ func (u *unit) check(n *node, m *rowMatch) {
 
 		if isNull(value) {
 			value = nil
+		} else {
+			value = n.bound(f, value)
 		}
 
-		m.values = append(m.values, asDay(f, value))
+		m.values = append(m.values, value)
 	}
 }
 
@@ -3212,9 +3289,7 @@ func (u *unit) writeRow(ctx context.Context, to exec.Executor, n *node, w *rowWr
 			}
 		}
 
-		key, _ := n.model.KeyOf(n.entity)
-
-		return concurrencyError(n.model, key)
+		return n.conflict()
 	}
 
 	return nil

@@ -440,6 +440,7 @@ func looseMatches[R any](
 	field *meta.Field,
 	groups *parentKeys,
 	rows []*R,
+	secret bool,
 ) ([][]int32, error) {
 	if len(groups.keys) == 0 || len(rows) == 0 {
 		return nil, nil
@@ -513,7 +514,7 @@ func looseMatches[R any](
 		return nil, nil
 	}
 
-	foundKeys, err := looseKeys(ctx, sub, field, keys)
+	foundKeys, err := looseKeys(ctx, sub, field, keys, secret)
 	if err != nil {
 		return nil, err
 	}
@@ -568,6 +569,7 @@ func looseKeys[R any](
 	sub *Query[R],
 	field *meta.Field,
 	keys []any,
+	secret bool,
 ) ([]any, error) {
 	if err := sub.readyToRead(); err != nil {
 		return nil, err
@@ -586,7 +588,7 @@ func looseKeys[R any](
 
 		q.where = append(
 			q.where,
-			qb.In{Left: q.sources[0].col(field), Values: boundKeys(batch), Array: true},
+			qb.In{Left: q.sources[0].col(field), Values: boundKeys(batch, secret), Array: true},
 		)
 
 		rows, err := q.state.query(ctx, q.statement(q.selection()))
@@ -610,14 +612,15 @@ func looseKeys[R any](
 }
 
 // boundKeys returns keys as the values of an IN. They are bound from one block,
-// by pointer, which puts each in its qb.Expr with no allocation.
-func boundKeys(keys []any) []qb.Expr {
+// by pointer, which puts each in its qb.Expr with no allocation, unless secret has
+// them hidden from logs.
+func boundKeys(keys []any, secret bool) []qb.Expr {
 	// One key, as the parent of a Find has, fits in one allocation.
 	if len(keys) == 1 {
 		one := &struct {
 			values [1]qb.Expr
 			param  qb.Param
-		}{param: qb.Param{Value: keys[0]}}
+		}{param: hidden(keys[0], secret)}
 
 		one.values[0] = &one.param
 
@@ -628,19 +631,21 @@ func boundKeys(keys []any) []qb.Expr {
 	params := make([]qb.Param, len(keys))
 
 	for i, k := range keys {
-		params[i].Value = k
+		params[i] = hidden(k, secret)
 		values[i] = &params[i]
 	}
 
 	return values
 }
 
-// fetchRelated returns the rows of sub whose column field is one of keys.
+// fetchRelated returns the rows of sub whose column field is one of keys, which
+// secret has hidden from logs.
 func fetchRelated[R any](
 	ctx context.Context,
 	sub *Query[R],
 	field *meta.Field,
 	keys []any,
+	secret bool,
 ) ([]*R, error) {
 	if err := sub.readyToRead(); err != nil {
 		return nil, err
@@ -649,7 +654,12 @@ func fetchRelated[R any](
 	var out []*R
 
 	for batch := range slices.Chunk(keys, loadSize(sub.state.dialect)) {
-		found, err := fetchWhere(ctx, sub, field, qb.In{Values: boundKeys(batch), Array: true})
+		found, err := fetchWhere(
+			ctx,
+			sub,
+			field,
+			qb.In{Values: boundKeys(batch, secret), Array: true},
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -682,11 +692,13 @@ func fetchWhere[R any](
 // several statements, each in order only by itself, and Go can't sort them as
 // the database's collation does (#725). So each statement reads all the rows of
 // some parents, and a row that belongs to parents in two statements comes twice.
+// secret hides the keys from logs.
 func fetchOrdered[R any](
 	ctx context.Context,
 	sub *Query[R],
 	links *pivotLinks,
 	groups *parentKeys,
+	secret bool,
 ) ([]*R, [][]int32, error) {
 	if err := sub.readyToRead(); err != nil {
 		return nil, nil, err
@@ -710,7 +722,7 @@ func fetchOrdered[R any](
 		first += len(batch)
 
 		// Of each pair, only the key of the related row, in no order.
-		pairs := links.pairs(boundKeys(batch))
+		pairs := links.pairs(boundKeys(batch, secret))
 		pairs.Columns, pairs.Order = pairs.Columns[1:], nil
 
 		found, err := fetchWhere(ctx, sub, links.field, qb.In{Sub: pairs})
@@ -894,7 +906,7 @@ func loadPivot[R any](
 	}
 
 	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
-		rows, err := sub.state.query(ctx, pairs(boundKeys(batch)))
+		rows, err := sub.state.query(ctx, pairs(boundKeys(batch, link.Sensitive())))
 		if err != nil {
 			return nil, err
 		}
@@ -1032,7 +1044,7 @@ func fetchChildren[R any](
 		sub.limit, sub.offset = nil, nil
 
 		if len(sub.order) > 0 && len(links.keys) > loadSize(sub.state.dialect) {
-			children, rows, err := fetchOrdered(ctx, sub, links, groups)
+			children, rows, err := fetchOrdered(ctx, sub, links, groups, link.Sensitive())
 			owners.rows = rows
 			owners.groups, owners.field = links.parentKeys, links.field
 
@@ -1042,7 +1054,7 @@ func fetchChildren[R any](
 		owners.groups, owners.field = links.parentKeys, links.field
 	}
 
-	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys)
+	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys, link.Sensitive())
 
 	return children, owners, err
 }
@@ -1079,7 +1091,7 @@ func loadMany[R any](
 	// The ordered path records those parents itself only by an exact key, so
 	// the same matching runs here when that path filled owners.
 	if r.Pivot != nil {
-		extra, err := looseMatches(ctx, q, whose.field, whose.groups, children)
+		extra, err := looseMatches(ctx, q, whose.field, whose.groups, children, link.Sensitive())
 		if err != nil {
 			return err
 		}
@@ -1278,7 +1290,7 @@ func loadOne[R any](
 
 	// Foreign keys that differ in case can refer to one row.
 	if r.Pivot != nil || link.BelongsTo {
-		extra, err := looseMatches(ctx, sub, owners.field, owners.groups, children)
+		extra, err := looseMatches(ctx, sub, owners.field, owners.groups, children, link.Sensitive())
 		if err != nil {
 			return err
 		}
@@ -1477,7 +1489,7 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 
 	q.where = append(
 		q.where,
-		relatedRows(r, link, q.sources[0], qb.Param{Value: asDay(link.Local, key)}),
+		relatedRows(r, link, q.sources[0], hidden(asDay(link.Local, key), link.Sensitive())),
 	)
 
 	q.filtered = true

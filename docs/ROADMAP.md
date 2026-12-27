@@ -454,7 +454,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] CLI entry point: `migrate.Main[AppDB](dialect)`
 - [x] Generate a migration: `go run ./cmd/migrate diff <name>`
 - [x] Generated migrations as plain, editable SQL
-- [x] Versioned folder: `migrations/versions`
+- [x] Versioned folder: `migrations/versions`, with folders inside it that run in place
 - [x] Repeatable folder: `migrations/code`
 - [x] Repeatable files rerun on checksum change, after versioned files
 - [x] Apply: `go run ./cmd/migrate up`

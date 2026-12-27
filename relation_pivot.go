@@ -612,7 +612,7 @@ func (s *state) showPairs(
 		}
 	}
 
-	return s.restorePairs(ctx, to, model, deleted)
+	return s.restorePairs(ctx, to, p, model, deleted)
 }
 
 // joinPair is one pair of a join table, and the row that says most for it.
@@ -671,6 +671,7 @@ func readPairs(
 func (s *state) restorePairs(
 	ctx context.Context,
 	to exec.Executor,
+	p *meta.Pivot,
 	model *meta.Model,
 	rows []unsafe.Pointer,
 ) error {
@@ -681,9 +682,12 @@ func (s *state) restorePairs(
 
 		for _, k := range model.Keys {
 			where = append(where, qb.Compare{
-				Left:  model.ColumnOf(k),
-				Op:    qb.OpEq,
-				Right: fieldParam(k, k.Value(row).Interface()),
+				Left: model.ColumnOf(k),
+				Op:   qb.OpEq,
+				Right: hidden(
+					asDay(k, k.Bound(k.Value(row).Interface())),
+					k.Sensitive || p.Hides(k.Column),
+				),
 			})
 		}
 
@@ -829,7 +833,7 @@ func pivotInsert(
 		rows := make([][]qb.Expr, 0, len(keys))
 
 		for _, key := range keys {
-			rows = append(rows, []qb.Expr{qb.Param{Value: local}, qb.Param{Value: key}})
+			rows = append(rows, []qb.Expr{hidden(local, p.Sensitive), hidden(key, p.Sensitive)})
 		}
 
 		columns := []string{p.Local, p.Foreign}
@@ -896,6 +900,12 @@ func pivotInsert(
 		stampPivotEntity(jm, ptr, now)
 
 		rows[i] = block.row(i, columns, ptr)
+
+		for j, f := range columns {
+			if p.Hides(f.Column) {
+				hideBare(rows[i][j : j+1])
+			}
+		}
 	}
 
 	if dialect.Supports(d, dialect.OnConflict) {
@@ -1032,11 +1042,11 @@ func pivotPairs(p *meta.Pivot, local any, foreign []any) []qb.Cond {
 	values := make([]qb.Expr, len(foreign))
 
 	for i, key := range foreign {
-		values[i] = qb.Param{Value: key}
+		values[i] = hidden(key, p.Sensitive)
 	}
 
 	return []qb.Cond{
-		qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: qb.Param{Value: local}},
+		qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: hidden(local, p.Sensitive)},
 		qb.In{Left: qb.Column{Name: p.Foreign}, Values: values},
 	}
 }

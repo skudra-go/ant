@@ -52,7 +52,8 @@ type Migration struct {
 	run              func(ctx context.Context, db any, tx *sql.Tx) error // a Go migration
 	noTransaction    bool
 	deferForeignKeys bool
-	replaces         string
+	replaces         string // the highest version a baseline replaces
+	replacesLast     string // the one that ran last, where that is another
 }
 
 // ID identifies the migration in messages and in the snapshot.
@@ -62,6 +63,16 @@ func (m Migration) ID() string {
 	}
 
 	return m.Version + "_" + m.Name
+}
+
+// at names the migration in a message about where it is: by its path, if it is
+// in a folder.
+func (m Migration) at() string {
+	if strings.Contains(m.File, "/") {
+		return m.File
+	}
+
+	return m.ID()
 }
 
 // utf8BOM is the byte order mark some editors write at the start of a UTF-8 file.
@@ -119,9 +130,11 @@ func (m *Migration) readDirectives() error {
 		case fields[0] == deferForeignKeysDirective:
 			m.deferForeignKeys = true
 		case fields[0] == replacesDirective:
-			if len(fields) != 2 {
+			last := len(fields) == 4 && fields[2] == "last"
+
+			if len(fields) != 2 && !last {
 				return fmt.Errorf(
-					"%w: %s: want -- %s <version>",
+					"%w: %s: want -- %s <version>, or <version> last <version>",
 					ErrBadMigration,
 					m.ID(),
 					replacesDirective,
@@ -129,6 +142,10 @@ func (m *Migration) readDirectives() error {
 			}
 
 			m.replaces = fields[1]
+
+			if last {
+				m.replacesLast = fields[3]
+			}
 		case strings.HasPrefix(fields[0], "ant:"):
 			// A misspelled directive would otherwise change how the file runs,
 			// without a word.

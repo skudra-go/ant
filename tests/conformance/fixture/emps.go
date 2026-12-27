@@ -32,8 +32,14 @@ type EmpDB struct {
 	Emps ant.Table[Emp]
 }
 
-// OpenEmps makes conf_emps and opens EmpDB on it, with a clock that reads now.
-func OpenEmps(t *testing.T, target testdb.Target, now *time.Time) *EmpDB {
+// OpenEmps makes conf_emps and opens EmpDB on it, with a clock that reads now and
+// any further options.
+func OpenEmps(
+	t *testing.T,
+	target testdb.Target,
+	now *time.Time,
+	options ...ant.Option,
+) *EmpDB {
 	t.Helper()
 
 	ctx := t.Context()
@@ -56,8 +62,11 @@ func OpenEmps(t *testing.T, target testdb.Target, now *time.Time) *EmpDB {
 		ctx,
 		target.Dialect,
 		target.DSN,
-		ant.WithTracking(true),
-		ant.WithNow(func() time.Time { return *now }),
+		append(
+			options,
+			ant.WithTracking(true),
+			ant.WithNow(func() time.Time { return *now }),
+		)...,
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Close() })

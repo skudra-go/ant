@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -196,7 +197,7 @@ func (e *engine) catalog(ctx context.Context) (*catalog, error) {
 // entries works out each migration's state.
 func (e *engine) entries(c *catalog, rows []record) []Entry {
 	applied := map[Kind]map[string]record{Versioned: {}, Repeatable: {}}
-	newest := ""
+	reached := reach{index: -1}
 
 	// lastVersioned is when the latest versioned migration was applied. A code
 	// file applied before it may define what that migration dropped or changed.
@@ -209,13 +210,30 @@ func (e *engine) entries(c *catalog, rows []record) []Entry {
 
 		applied[r.Kind][r.Key] = r
 
-		if r.Kind == Versioned && r.Success &&
-			(newest == "" || compareVersions(r.Key, newest) > 0) {
-			newest = r.Key
-		}
-
 		if r.Kind == Versioned && r.Success && r.AppliedAt.After(lastVersioned) {
 			lastVersioned = r.AppliedAt
+		}
+	}
+
+	unlisted := maps.Clone(applied[Versioned])
+
+	for i, m := range c.versioned {
+		if unlisted[m.Version].Success {
+			reached.any, reached.index = true, i
+		}
+
+		delete(unlisted, m.Version)
+	}
+
+	for key, r := range unlisted {
+		if !r.Success {
+			continue
+		}
+
+		reached.any = true
+
+		if reached.gone == "" || compareVersions(key, reached.gone) > 0 {
+			reached.gone = key
 		}
 	}
 
@@ -227,7 +245,7 @@ func (e *engine) entries(c *catalog, rows []record) []Entry {
 		r, ok := applied[Versioned][m.Version]
 		delete(applied[Versioned], m.Version)
 
-		entry.State = e.versionedState(c, m, r, ok, newest)
+		entry.State = e.versionedState(c, i, r, ok, reached)
 
 		if ok {
 			entry.AppliedAt, entry.Duration, entry.Error = r.AppliedAt, r.Duration, r.Error
@@ -247,26 +265,26 @@ func (e *engine) entries(c *catalog, rows []record) []Entry {
 		out = append(out, entry)
 	}
 
-	for key, r := range applied[Versioned] {
+	// A migration with no file has no place among the folders, so its version
+	// gives it one.
+	for _, key := range slices.SortedFunc(maps.Keys(applied[Versioned]), compareVersions) {
+		r := applied[Versioned][key]
 		state := Missing
 
 		if c.supersededBy(key) != nil {
 			state = Superseded
 		}
 
-		out = append(out, Entry{
+		entry := Entry{
 			Kind:      Versioned,
 			ID:        key + "_" + r.Name,
 			State:     state,
 			AppliedAt: r.AppliedAt,
 			Duration:  r.Duration,
-		})
-	}
+		}
 
-	slices.SortStableFunc(
-		out,
-		func(a, b Entry) int { return compareVersions(versionOf(a.ID), versionOf(b.ID)) },
-	)
+		out = insertByVersion(out, entry, func(e Entry) string { return versionOf(e.ID) })
+	}
 
 	for i := range c.repeatable {
 		m := &c.repeatable[i]
@@ -314,7 +332,23 @@ func versionOf(id string) string {
 	return version
 }
 
-func (e *engine) versionedState(c *catalog, m *Migration, r record, ok bool, newest string) State {
+// reach is how far a database has come.
+type reach struct {
+	any   bool   // it has a versioned migration
+	index int    // the last one of the catalog it has, or -1
+	gone  string // the highest version it has that the catalog has not, or ""
+}
+
+// past reports whether the database has a migration that runs after the one at i.
+// One with no file any more is compared by its version.
+func (r reach) past(c *catalog, i int) bool {
+	return i < r.index || r.gone != "" && compareVersions(c.versioned[i].Version, r.gone) < 0
+}
+
+// versionedState works out the state of the versioned migration at i.
+func (e *engine) versionedState(c *catalog, i int, r record, ok bool, reached reach) State {
+	m := &c.versioned[i]
+
 	switch {
 	case ok && !r.Success:
 		return Failed
@@ -326,9 +360,9 @@ func (e *engine) versionedState(c *catalog, m *Migration, r record, ok bool, new
 		return Skipped
 	case c.supersededBy(m.Version) != nil:
 		return Superseded
-	case m.replaces != "" && newest != "":
+	case m.replaces != "" && reached.any:
 		return Absorbed
-	case newest != "" && compareVersions(m.Version, newest) < 0:
+	case reached.past(c, i):
 		return Late
 	}
 
@@ -413,7 +447,7 @@ func (e *engine) validate(
 				problems = append(
 					problems,
 					fmt.Errorf(
-						"%w: %s. Renumber it after the newest applied migration, or set Config.OutOfOrder",
+						"%w: %s. Renumber it, or move it, to run after the newest applied migration, or set Config.OutOfOrder",
 						ErrOutOfOrder,
 						entry.ID,
 					),
@@ -422,16 +456,14 @@ func (e *engine) validate(
 		case Absorbed:
 			m := entry.migration
 
-			if !slices.ContainsFunc(rows, func(r record) bool {
-				return r.Kind == Versioned && r.Success && compareVersions(r.Key, m.replaces) >= 0
-			}) {
+			if version := m.lacks(rows); version != "" {
 				problems = append(
 					problems,
 					fmt.Errorf(
 						"%w: %s replaces everything through %s, which this database has not reached. Apply the older migrations from a release before the squash",
 						ErrBehindSquash,
 						m.ID(),
-						m.replaces,
+						version,
 					),
 				)
 			}
@@ -439,6 +471,29 @@ func (e *engine) validate(
 	}
 
 	return errors.Join(problems...)
+}
+
+// lacks returns a version that a database must have for baseline m to stand for
+// what it ran, and has not, or "". The highest version says so, except where
+// folders run another one last: a database that stopped before that one has the
+// highest already.
+func (m Migration) lacks(rows []record) string {
+	has := func(reached func(version string) bool) bool {
+		return slices.ContainsFunc(rows, func(r record) bool {
+			return r.Kind == Versioned && r.Success && reached(r.Key)
+		})
+	}
+
+	if !has(func(version string) bool { return compareVersions(version, m.replaces) >= 0 }) {
+		return m.replaces
+	}
+
+	if m.replacesLast != "" &&
+		!has(func(version string) bool { return compareVersions(version, m.replacesLast) == 0 }) {
+		return m.replacesLast
+	}
+
+	return ""
 }
 
 // renumbered is the error for a version applied as another migration than its
@@ -481,7 +536,7 @@ func (e *engine) up(ctx context.Context, to string) error {
 			return err
 		}
 
-		if err := e.unrecorded(ctx, conn, entries, rows, to); err != nil {
+		if err := e.unrecorded(ctx, conn, entries, rows); err != nil {
 			return err
 		}
 
@@ -496,7 +551,7 @@ func (e *engine) up(ctx context.Context, to string) error {
 			m := *entry.migration
 
 			switch {
-			case !within(m, to):
+			case !c.within(m, to):
 				continue
 			case entry.State == Absorbed:
 				if err := e.absorb(ctx, conn, m); err != nil {
@@ -522,12 +577,8 @@ func (e *engine) up(ctx context.Context, to string) error {
 
 // within reports whether up, through version to if it is set, reaches m. Through
 // a version, up applies no code file.
-func within(m Migration, to string) bool {
-	if to == "" {
-		return true
-	}
-
-	return m.Kind == Versioned && compareVersions(m.Version, to) <= 0
+func (c *catalog) within(m Migration, to string) bool {
+	return to == "" || m.Kind == Versioned && c.index(m.Version) <= c.index(to)
 }
 
 // runs reports whether up applies entry as it stands: a pending migration, or a
