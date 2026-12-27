@@ -66,6 +66,7 @@ type builder struct {
 	err          error
 	fromKey      bool // selects the model's stored key, which finds the rows to write
 	fromFiltered bool // has a condition that can exclude rows
+	fromKeyless  bool // is a query that does not select the model's whole key
 }
 
 // fail records err for the terminal call. A pointer that is not a probe field

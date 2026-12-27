@@ -27,7 +27,7 @@ type Query[T any] struct {
 	resolved   bool          // one instance per row, even with no tracking
 	inSlice    bool          // results become copies in a relation, tracked there
 	inherited  bool          // selected is the source's list, not an explicit Column
-	selected   []*meta.Field // chosen columns, or nil for all
+	selected   []*meta.Field // chosen columns, or nil for all; empty is none
 	omitted    []*meta.Field
 	computed   []computedColumn
 	includes   []include
@@ -426,7 +426,7 @@ func (q *Query[T]) computedIndex(column string) int {
 // a whole row, and the tracker never compares them.
 func (q *Query[T]) tracked() bool {
 	return !q.noTracking && q.state.settings.tracking && q.from == nil &&
-		len(q.selected) == 0 && len(q.omitted) == 0
+		q.selected == nil && len(q.omitted) == 0
 }
 
 // keepComputed copies the values With computed from a row the query read into
@@ -445,15 +445,17 @@ func (q *Query[T]) keepComputed(instance, row *T) {
 }
 
 // columns returns the fields the query reads: those Column chose, or all of
-// them, less those Omit left out, and always the ones its includes match rows
-// by. The list may be the model's own, so a caller must not change it.
+// them, less those Omit left out or With computes, and always the ones its
+// includes match rows by. The list may be the model's own, so a caller must not
+// change it.
 func (q *Query[T]) columns() []*meta.Field {
 	fields := q.selected
-	if len(fields) == 0 {
+	if fields == nil {
 		fields = q.model().Stored()
 	}
 
-	if len(q.omitted) == 0 && (len(q.selected) == 0 || len(q.includes) == 0) {
+	if len(q.omitted) == 0 &&
+		(q.selected == nil || len(q.includes) == 0 && len(q.computed) == 0) {
 		return fields
 	}
 
@@ -464,7 +466,8 @@ func (q *Query[T]) columns() []*meta.Field {
 	}
 
 	fields = slices.DeleteFunc(slices.Clone(fields), func(f *meta.Field) bool {
-		return slices.Contains(q.omitted, f) && !slices.Contains(linked, f)
+		return slices.Contains(q.omitted, f) && !slices.Contains(linked, f) ||
+			f.Computed && q.computedIndex(f.Column) >= 0
 	})
 
 	for _, f := range linked {
@@ -481,7 +484,7 @@ func (q *Query[T]) columns() []*meta.Field {
 // own copy.
 func (q *Query[T]) need(fields ...*meta.Field) {
 	for _, field := range fields {
-		if len(q.selected) > 0 && !slices.Contains(q.selected, field) {
+		if q.selected != nil && !slices.Contains(q.selected, field) {
 			q.selected = append(q.selected, field)
 		}
 
@@ -495,7 +498,7 @@ func (q *Query[T]) need(fields ...*meta.Field) {
 func (q *Query[T]) selection() []qb.Selected {
 	root := q.sources[0]
 
-	if len(q.selected) == 0 && len(q.omitted) == 0 && len(q.computed) == 0 && root.alias == "" {
+	if q.selected == nil && len(q.omitted) == 0 && len(q.computed) == 0 && root.alias == "" {
 		return root.model.Selection()
 	}
 
@@ -1518,13 +1521,14 @@ func (b *builder) writable() error {
 // first member names its columns; the rest match them by position.
 func (q *Query[T]) inheritColumns(sub *Query[T]) {
 	q.dropInherited(func(computedColumn) bool { return true })
+	q.fromKeyless = sub.keyColumns() == nil
 
-	if len(q.selected) > 0 && !q.inherited {
+	if q.selected != nil && !q.inherited {
 		return
 	}
 
 	q.selected = nil
-	q.inherited = len(sub.selected) > 0 || len(sub.omitted) > 0
+	q.inherited = sub.selected != nil || len(sub.omitted) > 0
 
 	if q.inherited {
 		q.selected = sub.columns()
@@ -1727,24 +1731,22 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		return out
 	}
 
-	for _, c := range q.computed {
-		if c.inherited {
-			out.fail(fmt.Errorf(
-				"%w: Recursive and RecursiveOne reach rows of the table, which have no %s.%s: "+
-					"the source they start from computed it. Call With before Recursive, or Omit the field",
-				ErrNotImplemented,
-				model.Type.Name(),
-				c.field.Name,
-			))
+	if f := q.sourceComputed(); f != nil {
+		out.fail(fmt.Errorf(
+			"%w: Recursive and RecursiveOne reach rows of the table, which have no computed %s.%s: "+
+				"call With before Recursive, or Omit the field",
+			ErrNotImplemented,
+			model.Type.Name(),
+			f.Name,
+		))
 
-			return out
-		}
+		return out
 	}
 
 	q = q.next()
 	q.need(recursiveReads(r, link)...)
 
-	if q.from == nil || q.fromKey {
+	if !q.fromKeyless {
 		q.need(model.Keys...)
 	}
 
@@ -1772,6 +1774,24 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	out.fromFiltered = q.narrowed()
 
 	return out
+}
+
+// sourceComputed returns a computed field that q reads as a column of its source
+// rather than from its own With, or nil.
+func (q *Query[T]) sourceComputed() *meta.Field {
+	for _, c := range q.computed {
+		if c.inherited {
+			return c.field
+		}
+	}
+
+	for _, f := range q.columns() {
+		if f.Computed {
+			return f
+		}
+	}
+
+	return nil
 }
 
 // recursable returns the error for a relation that one join of the model's own
