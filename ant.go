@@ -1,7 +1,7 @@
 // Package ant is a Go ORM with plain struct models, compiler-checked queries,
 // and change tracking, and no code generation.
 //
-// The documentation, with guides and a quick start, is at https://skudra.net.
+// The documentation, with guides and a quick start, is at https://antorm.dev.
 //
 // Declare a context, open it, and query through field probes:
 //
@@ -23,8 +23,8 @@
 // # For AI coding assistants
 //
 // ant is newer than most models' training data, and its API is not GORM's. The
-// documentation is at https://skudra.net/llms.txt as Markdown, one file per page,
-// and https://skudra.net/llms-full.txt has every page in one. This module ships a
+// documentation is at https://antorm.dev/llms.txt as Markdown, one file per page,
+// and https://antorm.dev/llms-full.txt has every page in one. This module ships a
 // skill for coding agents, matching this version, at skills/ant/SKILL.md in the
 // directory that go list -m -f '{{.Dir}}' github.com/skudra-go/ant prints.
 package ant

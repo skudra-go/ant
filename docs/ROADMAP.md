@@ -137,7 +137,7 @@ The work keeps to these. A change that breaks one needs a decision.
   - By [decision 134](decisions/134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md), with columns of the earlier defaults converted by [decision 135](decisions/135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md).
 - [x] Primitive collections stored as JSON: `ant.JSON[[]string]`
 - [x] Encrypted fields with key rotation: `secure.Value[T]`
-  - A field type rather than `.Encrypt`, so a value cannot be read as plain text by mistake. See [encrypted fields](https://skudra.net/recipes/encrypted-fields).
+  - A field type rather than `.Encrypt`, so a value cannot be read as plain text by mistake. See [encrypted fields](https://antorm.dev/recipes/encrypted-fields).
 - [x] Default values in the database: `ant:"default"`
 - [x] Computed columns, stored or virtual: `ant:"readonly"`
 - [x] Generated values on insert: `ant:"default"`, `ant:"readonly"`
@@ -406,9 +406,9 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Force primary: `ant.OnPrimary(ctx)`
 - [x] Retries: `ant.WithRetry(ant.Retry{...})`
 - [x] Deadlock and serialization retry for `Tx`: `ant.Attempts(5)`
-- [x] Commit failure guidance: [recipe](https://skudra.net/recipes/commit-failures)
+- [x] Commit failure guidance: [recipe](https://antorm.dev/recipes/commit-failures)
 - [x] Multiple contexts over one pool: `ant.Session(db)`
-- [x] Multi-database routing: [recipe](https://skudra.net/recipes/several-databases)
+- [x] Multi-database routing: [recipe](https://antorm.dev/recipes/several-databases)
 - [x] Advisory locks through raw SQL or `postgres` helpers
 
 ## Lifecycle
@@ -446,7 +446,7 @@ The work keeps to these. A change that breaks one needs a decision.
 
 ## Schema and migrations
 
-The model is defined in [decision 11](decisions/011-migration-model.md). The guide is [migrations](https://skudra.net/migrations/overview). Everything here works on all five databases, except what one lacks, which `diff` refuses with `schema.ErrUnsupported` ([databases](databases.md#migrations)).
+The model is defined in [decision 11](decisions/011-migration-model.md). The guide is [migrations](https://antorm.dev/migrations/overview). Everything here works on all five databases, except what one lacks, which `diff` refuses with `schema.ErrUnsupported` ([databases](databases.md#migrations)).
 
 - [x] Schema model built from struct metadata
 - [x] Schema snapshot file: `migrations/versions/schema.snapshot.json`
@@ -525,7 +525,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Which constraint a write broke: `ant.ConstraintName`, `ant.ConstraintColumns`
 - [x] Dialect capability flags with clear errors: `dialect.Supports`, `ant.ErrUnsupported`
 - [x] Third-party dialects: public `Dialect` and statement AST
-  - The AST moved from `internal/qb` to the public `qb` package, so a dialect outside this module can render it. The [compatibility policy](https://skudra.net/reference/compatibility) keeps it outside the stability promise until such a dialect exists.
+  - The AST moved from `internal/qb` to the public `qb` package, so a dialect outside this module can render it. The [compatibility policy](https://antorm.dev/reference/compatibility) keeps it outside the stability promise until such a dialect exists.
 
 ## Performance
 
@@ -538,8 +538,8 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Encoded cursors: `page.Next`
 - [x] Prepared statement cache: pgx caches statements per connection
 - [ ] Reuse of rendered SQL for repeated query shapes
-  - Skipped: Measured, and not worth it. Rendering a typical query takes about 7 µs, against hundreds for the round trip, and a cache key built from the same AST would cost about what it saves. pgx already caches prepared statements per connection. See [benchmarks](https://skudra.net/reference/benchmarks).
-- [x] Benchmarks against GORM, Bun, and `database/sql`: [benchmarks](https://skudra.net/reference/benchmarks)
+  - Skipped: Measured, and not worth it. Rendering a typical query takes about 7 µs, against hundreds for the round trip, and a cache key built from the same AST would cost about what it saves. pgx already caches prepared statements per connection. See [benchmarks](https://antorm.dev/reference/benchmarks).
+- [x] Benchmarks against GORM, Bun, and `database/sql`: [benchmarks](https://antorm.dev/reference/benchmarks)
   - Plain `database/sql` stands in for sqlc, whose generated code is the same query string and `Scan`. Adding sqlc itself would need a code generation step in this repository to measure the same thing.
 - [x] Allocation budget for query building and scanning
 - [x] Probe resolution benchmark
@@ -589,23 +589,23 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Transactional test isolation: `anttest.Isolate(t, db)`
 - [x] A database in Docker for a package's tests: module `anttest/containers`
 - [x] N+1 reads and cartesian joins fail a test: `anttest.Isolate`, through `ant.Diagnose`
-- [x] Testing guide: [testing](https://skudra.net/testing)
+- [x] Testing guide: [testing](https://antorm.dev/testing)
 - [ ] Reverse engineering structs from a database: `migrate scaffold`
-  - Skipped: Owner decision. A database does not say which integer is an enum, what a relation should be called, or what belongs together, so the output needs reading line by line anyway. Instead, [adopting a database](https://skudra.net/migrations/adopting) gives an AI assistant a prompt, and `drift` checks the result until nothing differs.
+  - Skipped: Owner decision. A database does not say which integer is an enum, what a relation should be called, or what belongs together, so the output needs reading line by line anyway. Instead, [adopting a database](https://antorm.dev/migrations/adopting) gives an AI assistant a prompt, and `drift` checks the result until nothing differs.
 - [x] Model inspection command: `migrate inspect`
 - [x] Database summary command: `migrate db-show`, with materialized views
-- [x] Documentation site: [skudra.net](https://skudra.net), built from [ant-docs](https://github.com/skudra-go/ant-docs)
+- [x] Documentation site: [antorm.dev](https://antorm.dev), built from [ant-docs](https://github.com/skudra-go/ant-docs)
   - Docusaurus, with every Go sample type-checked against ant.
 - [ ] Runnable examples for every public API
   - Skipped: Partly done, and left open on purpose. `example_test.go` has runnable examples for the core calls, and `tests/features/` shows every feature against a real database, but most calls need a server, which `go test` examples cannot assume. An example for each of the 900 lines in `docs/api.txt` would mostly repeat those tests.
-- [x] Recipe guides: [recipes](https://skudra.net/recipes/auditing)
+- [x] Recipe guides: [recipes](https://antorm.dev/recipes/auditing)
   - Also partitioning, several databases, and commit failures.
 - [ ] Public API freeze
   - Skipped: Left to the owner. `docs/api.txt` records the candidate, and `tests/api` fails on any change to it, so freezing is a matter of declaring it. The call should come after using it for real, since `Session` options, `exec.Wrap`, and `anttest.Isolate` all changed in this work.
-- [x] Security review: [security](https://skudra.net/reference/security)
+- [x] Security review: [security](https://antorm.dev/reference/security)
   - Done in-house, with known limits listed on that page. An outside review is still worth having before 1.0.
 - [x] Upgrade guide: each GitHub release lists its breaking changes
-- [x] Compatibility policy: [compatibility](https://skudra.net/reference/compatibility)
+- [x] Compatibility policy: [compatibility](https://antorm.dev/reference/compatibility)
 
 ## Not planned
 
