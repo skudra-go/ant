@@ -455,6 +455,29 @@ func TestDerivedComputedColumnsReplaced(t *testing.T) {
 			})
 		}
 
+		only := scored.Omit(&Scores.ID).Omit(&Scores.Name)
+
+		for name, c := range map[string]struct {
+			query *ant.Query[Scored]
+			want  int64
+		}{
+			"From":        {db.Scored.Query().From(only), ann.ID},
+			"FromCTE":     {db.Scored.Query().FromCTE("scores", only), ann.ID},
+			"Union":       {only.Union(only), ann.ID},
+			"nested":      {db.Scored.Query().From(only.Union(only)), ann.ID},
+			"With":        {db.Scored.Column(&Scores.Score).With(&Scores.Score, more), ann.ID + 100},
+			"With before": {db.Scored.With(&Scores.Score, ant.Col(&Scores.Score).Plus(100)).From(derived.Column(&Scores.Score)), ann.ID + 100},
+		} {
+			t.Run("only computed, "+name, func(t *testing.T) {
+				row, err := c.query.Single(ctx)
+				require.NoError(t, err)
+				require.Equal(t, &Scored{Score: c.want}, row)
+			})
+		}
+
+		_, err = db.Scored.Query().From(only).Omit(&Scores.Score).All(ctx)
+		require.ErrorIs(t, err, ant.ErrNoColumns)
+
 		row, err := derived.Single(ctx)
 		require.NoError(t, err)
 		require.Equal(t, &Scored{ann.ID, "ann", ann.ID}, row)

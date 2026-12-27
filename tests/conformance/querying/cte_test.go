@@ -302,6 +302,24 @@ func TestConformanceRecursiveReadsItsKeys(t *testing.T) {
 		rows, err := leaf.Column(&nodes.Name).RecursiveOne(&nodes.Parent).All(ctx)
 		require.NoError(t, err)
 		require.Len(t, rows, 2, "a cycle ends, though Column left the key out")
+
+		raw := ant.FromRaw[fixture.Node](db, "SELECT * FROM conf_nodes").
+			Where(ant.Eq(&nodes.Name, "kid"))
+
+		rows, err = raw.Column(&nodes.Name).
+			RecursiveOne(&nodes.Parent).
+			OrderBy(&nodes.Name).
+			All(ctx)
+		require.NoError(t, err)
+
+		require.Equal(
+			t,
+			[]*fixture.Node{
+				{ID: kid.ID, ParentID: &root.ID, Name: "kid"},
+				{ID: root.ID, ParentID: &kid.ID, Name: "root"},
+			},
+			rows,
+		)
 	})
 }
 
@@ -401,9 +419,20 @@ func TestConformanceRecursiveComputedColumns(t *testing.T) {
 
 		derived := db.Nodes.Query().From(scored)
 
-		_, err = derived.Recursive(&nodes.Children).All(ctx)
-		require.ErrorIs(t, err, ant.ErrNotImplemented)
-		require.ErrorContains(t, err, "ScoredNode.Score")
+		for name, query := range map[string]*ant.Query[ScoredNode]{
+			"inherited":     derived,
+			"Column after":  derived.Column(&nodes.Score),
+			"Column before": db.Nodes.Column(&nodes.Score).From(scored),
+		} {
+			_, err = query.Recursive(&nodes.Children).All(ctx)
+			require.ErrorIs(t, err, ant.ErrNotImplemented, name)
+			require.ErrorContains(t, err, "ScoredNode.Score", name)
+		}
+
+		rows, err = derived.Column(&nodes.ParentID).Column(&nodes.Score).With(&nodes.Score, id).
+			Recursive(&nodes.Children).OrderBy(&nodes.ID).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, rows)
 
 		rows, err = derived.With(&nodes.Score, id).Recursive(&nodes.Children).
 			OrderBy(&nodes.ID).All(ctx)
