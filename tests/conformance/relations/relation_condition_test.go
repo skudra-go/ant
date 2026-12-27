@@ -320,6 +320,165 @@ func TestRelationConditionThatLeadsBackIsRefused(t *testing.T) {
 	})
 }
 
+// Flag is a model with no relation, for subqueries inside a relation's condition.
+type Flag struct {
+	ID   int64
+	Name string
+}
+
+var (
+	Flags = ant.Fields[Flag]()
+	flags ant.Table[Flag]
+)
+
+func (Flag) Configure(b *ant.ModelBuilder[Flag]) {
+	b.Table("condition_flags")
+	b.Key(&Flags.ID).NotGenerated()
+}
+
+// Nest has relations whose conditions lead back to themselves from inside a
+// subquery that is not a relation's.
+type Nest struct {
+	ID       int64
+	ParentID *int64
+	Exists   []Nest
+	Missing  []Nest
+	Listed   []Nest
+	Chosen   []Nest
+	Grouped  []Nest
+	Joined   []Nest
+	Sorted   []Nest
+	Inner    []Nest
+	United   []Nest
+}
+
+var Nests = ant.Fields[Nest]()
+
+func (Nest) Configure(b *ant.ModelBuilder[Nest]) {
+	where := func(rel *[]Nest, c ant.Cond) {
+		b.HasMany(rel).ForeignKey(&Nests.ParentID).Where(c)
+	}
+
+	where(&Nests.Exists, ant.Exists(flags.Where(ant.Has(&Nests.Exists))))
+	where(&Nests.Missing, ant.NotExists(flags.Where(ant.Has(&Nests.Missing))))
+
+	where(&Nests.Listed, ant.InSub(
+		&Nests.ID,
+		ant.SubOf(flags.Where(ant.Has(&Nests.Listed)), &Flags.ID),
+	))
+
+	where(&Nests.Chosen, ant.InSub(
+		&Nests.ID,
+		ant.SubExpr(flags.Query(), ant.CountRelated(&Nests.Chosen)),
+	))
+
+	where(&Nests.Grouped, ant.Exists(
+		flags.Query().GroupBy(&Flags.Name).Having(ant.Has(&Nests.Grouped)),
+	))
+
+	where(&Nests.Joined, ant.Exists(
+		flags.Query().JoinOn[Critique](ant.Has(&Nests.Joined)),
+	))
+
+	where(&Nests.Sorted, ant.Exists(
+		flags.Query().Order(ant.CountRelated(&Nests.Sorted).Asc()).Limit(1),
+	))
+
+	where(&Nests.United, ant.Exists(
+		flags.Query().Union(flags.Where(ant.Has(&Nests.United))),
+	))
+
+	where(&Nests.Inner, ant.Exists(
+		flags.Where(ant.Exists(flags.Where(ant.Has(&Nests.Inner)))),
+	))
+}
+
+type NestDB struct {
+	ant.Context
+	Nests ant.Table[Nest]
+	Flags ant.Table[Flag]
+}
+
+func TestRelationConditionThatLeadsBackThroughASubqueryIsRefused(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+
+		_, err := ant.Wrap[NestDB](target.Dialect, target.DB)
+		require.ErrorIs(t, err, ant.ErrBadSchema)
+
+		for _, name := range []string{
+			"Exists", "Missing", "Listed", "Chosen", "Grouped", "Joined", "Sorted", "Inner", "United",
+		} {
+			require.ErrorContains(t, err, "the Where of Nest."+name+" reads")
+		}
+	})
+}
+
+// Crate has the same subqueries, which read a relation that leads nowhere.
+type Crate struct {
+	ID       int64
+	ParentID *int64
+	Flagged  []Crate
+	Listed   []Crate
+	Children []Crate
+}
+
+var Crates = ant.Fields[Crate]()
+
+func (Crate) Configure(b *ant.ModelBuilder[Crate]) {
+	b.Table("condition_crates")
+	b.Key(&Crates.ID).NotGenerated()
+
+	b.HasMany(&Crates.Flagged).
+		ForeignKey(&Crates.ParentID).
+		Where(ant.Exists(flags.Where(ant.Has(&Crates.Children))))
+
+	b.HasMany(&Crates.Listed).
+		ForeignKey(&Crates.ParentID).
+		Where(ant.InSub(
+			&Crates.ID,
+			ant.SubExpr(flags.Where(ant.Has(&Crates.Children)), ant.Col(&Crates.ID)),
+		))
+
+	b.HasMany(&Crates.Children).ForeignKey(&Crates.ParentID)
+}
+
+type CrateDB struct {
+	ant.Context
+	Crates ant.Table[Crate]
+	Flags  ant.Table[Flag]
+}
+
+func TestRelationConditionReadsARelationInASubquery(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+		ctx := t.Context()
+		db, err := ant.Wrap[CrateDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+		require.NoError(t, db.Flags.Insert(ctx, &Flag{ID: 1, Name: "on"}))
+
+		_, err = db.Crates.InsertMany(ctx, []*Crate{
+			{ID: 1},
+			{ID: 2, ParentID: new(int64(1))},
+			{ID: 3, ParentID: new(int64(1))},
+			{ID: 4, ParentID: new(int64(2))},
+		})
+		require.NoError(t, err)
+
+		top, err := db.Crates.Query().
+			Include(&Crates.Listed).
+			Include(&Crates.Flagged).
+			Where(ant.Eq(&Crates.ID, 1)).
+			Single(ctx)
+		require.NoError(t, err)
+		require.Len(t, top.Listed, 1)
+		require.EqualValues(t, 2, top.Listed[0].ID)
+		require.Len(t, top.Flagged, 1)
+		require.EqualValues(t, 2, top.Flagged[0].ID)
+	})
+}
+
 // Early is only used by the test that builds a condition before a context opens.
 type Early struct {
 	ID       int64

@@ -8,7 +8,7 @@ issues: [778]
 related: [65, 225, 243]
 changed_by: []
 code: [qb/qb.go, query_cond.go, query_expr.go, model_schema.go, dialect/render.go]
-tests: [tests/conformance/relations/relation_condition_test.go, tests/concurrency/configure_test.go]
+tests: [qb/deferred_test.go, tests/conformance/relations/relation_condition_test.go, tests/concurrency/configure_test.go]
 ---
 
 # 308. A relation's condition is built once its models are configured
@@ -21,7 +21,7 @@ tests: [tests/conformance/relations/relation_condition_test.go, tests/concurrenc
 
 The subquery is now a `qb.Deferred` while either model is not configured, on `qb.Exists` and on `qb.Subquery`. It is built the first time a statement needs it, and kept. The models it refers to and its depth (decision 225) are known without it. Once both models are configured, which every query after `Open` finds, the subquery is built at once as before.
 
-A relation whose condition leads back to itself, as `Busy` being the children that have `Busy` children, has no SQL. `Open` follows each relation's conditions and refuses such a circle, naming the relation. It also builds what was left for later, so a mistake in a condition shows there and not at the first query.
+A relation whose condition leads back to itself, as `Busy` being the children that have `Busy` children, has no SQL. `Open` follows each relation's conditions and refuses such a circle, naming the relation. It looks in every clause of the subqueries on the way, such as those of `Exists` and `InSub`. It also builds what was left for later, so a mistake in a condition shows there and not at the first query.
 
 ## Rejected alternatives
 

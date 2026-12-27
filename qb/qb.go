@@ -293,8 +293,8 @@ func (d *Deferred) Origin() *Deferred {
 	return d
 }
 
-// DeferredIn returns the deferred subqueries among conds, those inside a
-// relation's subquery that is built already included.
+// DeferredIn returns the deferred subqueries among conds, however deep they sit
+// in the clauses of a subquery that is built already.
 func DeferredIn(conds []Cond) []*Deferred {
 	var found []*Deferred
 
@@ -401,6 +401,12 @@ func (q requalify) matches(c Column) bool {
 // subquery is related for a subquery that may be deferred, which it stays.
 func (q requalify) subquery(s *Select, d *Deferred) (*Select, *Deferred) {
 	if d == nil {
+		if q.found != nil {
+			q.collect(s)
+
+			return s, nil
+		}
+
 		return q.related(s), nil
 	}
 
@@ -418,6 +424,55 @@ func (q requalify) subquery(s *Select, d *Deferred) (*Select, *Deferred) {
 
 			return q.related(built), nil
 		},
+	}
+}
+
+// collect adds the deferred subqueries in every clause of s to found, if it is
+// set.
+func (q requalify) collect(s *Select) {
+	if q.found == nil || s == nil {
+		return
+	}
+
+	for _, cte := range s.With {
+		q.collect(cte.Select)
+	}
+
+	for _, c := range s.Columns {
+		q.expr(c.Value)
+	}
+
+	q.collectSource(s.From)
+
+	for _, j := range s.Joins {
+		q.collectSource(j.Source)
+		q.conds(j.On)
+	}
+
+	q.conds(s.Where)
+	q.exprs(s.GroupBy)
+	q.conds(s.Having)
+
+	for _, set := range s.Sets {
+		q.collect(set.Select)
+	}
+
+	for _, o := range s.Order {
+		q.expr(o.Value)
+	}
+}
+
+func (q requalify) collectSource(s Source) {
+	q.collect(s.Sub)
+
+	if s.Raw != nil {
+		q.exprs(s.Raw.Args)
+	}
+
+	if s.Values != nil {
+		for _, row := range s.Values.Rows {
+			q.exprs(row)
+		}
 	}
 }
 
@@ -499,6 +554,8 @@ func (q requalify) cond(c Cond) Cond {
 			Escape:  c.Escape,
 		}
 	case In:
+		q.collect(c.Sub)
+
 		return In{expr(c.Left), q.exprs(c.Values), c.Sub, c.Negate, c.Array}
 	case Between:
 		return Between{expr(c.Left), expr(c.Low), expr(c.High)}
@@ -536,6 +593,8 @@ func (q requalify) cond(c Cond) Cond {
 		return c
 	case Exists:
 		if !c.Relation {
+			q.collect(c.Select)
+
 			return c
 		}
 
@@ -588,6 +647,8 @@ func (q requalify) expr(e Expr) Expr {
 	case Subquery:
 		if e.Relation {
 			e.Select, e.Deferred = q.subquery(e.Select, e.Deferred)
+		} else {
+			q.collect(e.Select)
 		}
 
 		return e

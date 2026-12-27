@@ -196,7 +196,7 @@ func checkScope(r *meta.Relation) error {
 
 		path = append(slices.Clip(path), d.Origin())
 
-		for _, next := range qb.DeferredIn(stmt.Where) {
+		for _, next := range qb.DeferredIn([]qb.Cond{qb.Exists{Select: stmt}}) {
 			if err := follow(next, path); err != nil {
 				return err
 			}
