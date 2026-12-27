@@ -1290,7 +1290,14 @@ func loadOne[R any](
 
 	// Foreign keys that differ in case can refer to one row.
 	if r.Pivot != nil || link.BelongsTo {
-		extra, err := looseMatches(ctx, sub, owners.field, owners.groups, children, link.Sensitive())
+		extra, err := looseMatches(
+			ctx,
+			sub,
+			owners.field,
+			owners.groups,
+			children,
+			link.Sensitive(),
+		)
 		if err != nil {
 			return err
 		}
