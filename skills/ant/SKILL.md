@@ -222,6 +222,8 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
   `numeric(20,0)` (a key the database generates stays `bigint`), and a plain slice
   is an array, as `[]string` is `text[]`. A type with no column type fails with
   `ant.ErrNoColumnType` until `b.Column(&...).Type("...")` names one.
+- A nullable column is a pointer or an `sql.Null[T]`; for a slice or a map use the
+  plain type, whose nil is `NULL`. `Open` refuses an `sql.Null` of one.
 - Only pgx converts slices, maps and plain structs. On MySQL, MariaDB, SQLite and
   SQL Server, `Open` refuses such a field with `ant.ErrNoColumnType`, naming it:
   wrap it as `ant.JSON[T]`, or give the type a `driver.Valuer` and `sql.Scanner`.

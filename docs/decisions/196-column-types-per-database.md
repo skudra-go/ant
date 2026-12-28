@@ -6,7 +6,7 @@ status: active
 tags: [Types, ColumnType, Facets, Facets.Long, varchar, nvarchar, uuid, decimal, time, bool, json]
 issues: [373, 305]
 related: [194, 195, 138]
-changed_by: []
+changed_by: [317]
 code: [dialect/mysql/migrations.go, dialect/sqlite/migrations.go, dialect/sqlserver/migrations.go, schema/dialect.go, migrate/history.go]
 tests: [tests/conformance/migrations/dialect_support_test.go, tests/features/migrations/native_types_test.go]
 ---

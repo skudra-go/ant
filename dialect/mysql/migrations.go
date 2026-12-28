@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -67,7 +68,9 @@ func (parts) ColumnType(d *schema.Dialect, t reflect.Type, f schema.Facets) (str
 		return "bigint", true
 	case t == reflect.TypeFor[json.RawMessage]():
 		return "json", true
-	case t == reflect.TypeFor[net.IP](), t == reflect.TypeFor[netip.Addr]():
+	case t == reflect.TypeFor[net.IP]():
+		return "varbinary(16)", true // the driver writes its bytes, not its text
+	case t == reflect.TypeFor[netip.Addr]():
 		return "varchar(45)", true
 	case t == reflect.TypeFor[netip.Prefix]():
 		return "varchar(49)", true
@@ -75,6 +78,8 @@ func (parts) ColumnType(d *schema.Dialect, t reflect.Type, f schema.Facets) (str
 		return "json", true
 	case t.PkgPath() == "github.com/shopspring/decimal" && t.Name() == "Decimal":
 		return "decimal(65,30)", true
+	case valuer.Bytes16(t):
+		return "binary(16)", true // such as oklog/ulid.ULID, which writes its bytes
 	case t.Kind() == reflect.Array && t.Len() == 16 && t.Elem().Kind() == reflect.Uint8:
 		return "char(36)", true // the shape of github.com/google/uuid.UUID, a Valuer of text
 	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:

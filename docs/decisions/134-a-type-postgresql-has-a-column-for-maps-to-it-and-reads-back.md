@@ -6,7 +6,7 @@ status: active
 tags: [ColumnType, interval, inet, cidr, jsonb, numeric, arrays, time.Duration, net.IP, netip, json.RawMessage, decimal, IntervalStyle, AvgOf, ErrNoColumnType]
 issues: [197]
 related: [25, 42, 84, 95, 109, 125]
-changed_by: []
+changed_by: [317]
 code: [dialect/postgres/ddl.go, internal/meta/read.go, internal/meta/interval.go, internal/scan/scan.go, model_schema.go, query_aggregate.go, dialect/bind.go, track_unit.go]
 tests: [tests/features/value_handling/native_types_test.go, internal/meta/read_test.go, dialect/postgres/ddl_test.go, tests/features/value_handling/probes]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/value_handling/native_types_test.go, internal/meta/read_t
 # 134. A type PostgreSQL has a column for maps to it, and reads back
 
 **In short:** On PostgreSQL, `time.Duration` is `interval`, `net.IP` and `netip.Addr` are `inet`, `netip.Prefix` is `cidr`, `json.RawMessage` and a map with string keys are `jsonb`, `decimal.Decimal` is `numeric` and a slice of a mapped type is an array of it; ant reads each back, an interval in any `IntervalStyle`.
+
+> `decimal.NullDecimal` has a column now, and an `sql.Null` of a slice or a map is refused (decision 317).
 
 ## Decision
 

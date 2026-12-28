@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -59,6 +60,8 @@ func (parts) ColumnType(d *schema.Dialect, t reflect.Type, f schema.Facets) (str
 		return "jsonb", true // read with json.Number, as ant.JSON is
 	case t.PkgPath() == "github.com/shopspring/decimal" && t.Name() == "Decimal":
 		return "numeric", true // named, as dialect/postgres imports no driver or library
+	case valuer.Bytes16(t):
+		return "bytea", true // such as oklog/ulid.ULID, which writes its bytes
 	case t.Kind() == reflect.Array && t.Len() == 16 && t.Elem().Kind() == reflect.Uint8:
 		return "uuid", true // the shape of github.com/google/uuid.UUID
 	case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:

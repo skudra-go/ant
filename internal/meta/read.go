@@ -937,7 +937,39 @@ func (d *mapDest) Scan(src any) error {
 // Plain reports whether database/sql alone writes the field, and whether it or
 // ant's own readers read it: what a driver that converts nothing of its own,
 // unlike pgx, takes and gives.
-func (f *Field) Plain() (writes, reads bool) { return sqlWrites(f.Type), !f.driverOnly }
+func (f *Field) Plain() (writes, reads bool) {
+	return sqlWrites(f.Type) && sqlWrites(nullValue(f.Type)), !f.driverOnly
+}
+
+// NullList reports whether f is an sql.Null of a slice or a map that converts
+// nothing of its own. No driver writes or reads one, not even pgx, which takes
+// the slice or the map itself.
+func (f *Field) NullList() bool {
+	t := nullValue(f.Type)
+	if t == f.Type || t.Implements(valuerType) || reflect.PointerTo(t).Implements(scannerType) {
+		return false
+	}
+
+	return t.Kind() == reflect.Map ||
+		t.Kind() == reflect.Slice && t.Elem().Kind() != reflect.Uint8
+}
+
+// nullValue returns the type an sql.Null holds, whose Value passes on whatever
+// is in it, for a driver to refuse, or t if it is none.
+func nullValue(t reflect.Type) reflect.Type {
+	inner := t
+	for inner.Kind() == reflect.Pointer {
+		inner = inner.Elem()
+	}
+
+	if inner.PkgPath() != "database/sql" || !strings.HasPrefix(inner.Name(), "Null[") {
+		return t
+	}
+
+	field, _ := inner.FieldByName("V")
+
+	return field.Type
+}
 
 // sqlWrites reports whether database/sql passes a value of type t to any
 // driver: a driver.Valuer, or a kind its default converter takes, behind any

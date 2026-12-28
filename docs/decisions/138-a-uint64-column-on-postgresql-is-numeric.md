@@ -6,7 +6,7 @@ status: active
 tags: [ColumnType, uint64, uint, numeric, bigint, identity, keys, foreign keys, KeyOf, ManyToMany]
 issues: [206]
 related: [134, 135]
-changed_by: []
+changed_by: [317]
 code: [dialect/postgres/ddl.go, model_schema.go, internal/meta/meta.go, exec.go, relation_include.go, relation_pivot.go]
 tests: [dialect/postgres/ddl_test.go, tests/features/value_handling/uint64_test.go, tests/features/migrations/uint64_test.go, tests/conformance/keys_and_identity/unsigned_keys_test.go, internal/meta/key_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [dialect/postgres/ddl_test.go, tests/features/value_handling/uint64_test.
 # 138. A uint64 column on PostgreSQL is numeric(20,0), and a uint64 key keeps its value
 
 **In short:** `uint64` is `numeric(20,0)`, except for a key the database generates and a foreign key to one, which stay `bigint`; a foreign key to a uint64 key takes its type; and a `uint` or `uint64` key past `math.MaxInt64` is read as a `uint64`, not wrapped into a negative `int64`.
+
+> An `sql.Null[uint64]` holds every value as well (decision 317).
 
 ## Decision
 

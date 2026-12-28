@@ -1,12 +1,15 @@
 package migrations
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"net"
 	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
@@ -225,5 +228,54 @@ func TestNativeTypesHaveNoDrift(t *testing.T) {
 			p.read("versions/0001_start.up.sql"),
 			`"codes" varchar(3)[]`,
 		)
+	})
+}
+
+// Token stores its 16 bytes as they are, as a ulid.ULID does.
+type Token [16]byte
+
+func (t Token) Value() (driver.Value, error) { return t[:], nil }
+
+func (t *Token) Scan(src any) error {
+	b, _ := src.([]byte)
+	copy(t[:], b)
+
+	return nil
+}
+
+// Visit has a field of each type that stores bytes and doesn't look like it.
+type Visit struct {
+	ID    int64
+	Token Token
+	From  net.IP
+	Via   sql.Null[net.IP]
+	Owner uuid.NullUUID
+	Price decimal.NullDecimal
+}
+
+// VisitDB holds Visit.
+type VisitDB struct {
+	ant.Context
+	Visits ant.Table[Visit]
+}
+
+// Each database gives these types a column that holds them, and finds no drift.
+func TestByteTypesHaveNoDrift(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		file := must[VisitDB](p, "diff", "start")
+		require.NotContains(t, file, "Warning")
+		must[VisitDB](p, "up")
+		require.Contains(t, must[VisitDB](p, "drift"), "No drift")
+
+		up := p.read("versions/0001_start.up.sql")
+
+		switch p.target.Name {
+		case "postgres":
+			require.Contains(t, up, `"token" bytea`)
+			require.Contains(t, up, `"owner" uuid`)
+		case "mysql", "mariadb", "sqlserver":
+			require.Contains(t, up, "binary(16)")
+			require.Contains(t, up, "varbinary(16)")
+		}
 	})
 }
