@@ -87,6 +87,7 @@ type Config struct {
 	Detailed     bool // put the SQL in an error's message
 	LateErrors   bool // dialect.Syntax.LateErrors
 	SwapsGUIDs   bool // dialect.Syntax.SwapsGUIDs
+	Postgres     bool
 }
 
 // Error is a failed statement. Its message is the driver's own, unless Detailed
@@ -176,6 +177,8 @@ func (p *Plain) QueryContext(ctx context.Context, query string, args ...any) (Ro
 	if err != nil {
 		return nil, &Error{query, err, p.Detailed}
 	}
+
+	rows = p.postgresArrays(rows)
 
 	// Keeping the statement costs each query an allocation, so a database that
 	// reports a failure when the statement is sent goes without.
@@ -328,7 +331,7 @@ func (o *Observed) QueryContext(ctx context.Context, query string, args ...any) 
 	}
 
 	observed := &observedRows{
-		Rows: rows,
+		Rows: o.postgresArrays(rows),
 		finish: func(err error, read int64) {
 			emit(Outcome{
 				Duration: answered,

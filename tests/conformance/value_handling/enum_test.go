@@ -1,8 +1,12 @@
 package value_handling
 
 import (
+	"context"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
@@ -96,6 +100,180 @@ var Banners = ant.Fields[Banner]()
 type BannerDB struct {
 	ant.Context
 	Banners ant.Table[Banner]
+}
+
+type Tone string
+
+type ToneList []string
+
+type TonePointer *ToneList
+
+type ScannedTone string
+
+func (t *ScannedTone) Scan(src any) error {
+	*t = ScannedTone("scanned " + src.(string))
+
+	return nil
+}
+
+type Pennant struct {
+	ID    int64
+	Tones []Tone
+	List  ToneList
+}
+
+var Pennants = ant.Fields[Pennant]()
+
+func (Pennant) Configure(b *ant.ModelBuilder[Pennant]) {
+	b.Column(&Pennants.Tones).Enum("Pennant Tone", "loud", "quiet", `a,"b"\c`, "NULL")
+	b.Column(&Pennants.List).Enum("Pennant Tone", "loud", "quiet", `a,"b"\c`, "NULL")
+}
+
+type PennantDB struct {
+	ant.Context
+	Pennants ant.Table[Pennant]
+}
+
+func TestConformanceNamedEnumArrays(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Wrap[PennantDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		first := Pennant{Tones: []Tone{"loud", `a,"b"\c`}, List: ToneList{"quiet", "NULL"}}
+		require.NoError(t, db.Pennants.Insert(ctx, &first))
+		require.NoError(t, db.Pennants.Insert(ctx, &Pennant{Tones: []Tone{}, List: ToneList{}}))
+
+		_, err = target.DB.ExecContext(
+			ctx,
+			"INSERT INTO pennants (tones, list) VALUES (NULL, NULL)",
+		)
+		require.NoError(t, err)
+
+		found, err := db.Pennants.Find(ctx, first.ID)
+		require.NoError(t, err)
+		require.Equal(t, first, *found)
+
+		session := ant.Session(db)
+		all, err := session.Pennants.OrderBy(&Pennants.ID).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, all, 3)
+		require.Equal(t, []Tone{}, all[1].Tones)
+		require.Equal(t, ToneList{}, all[1].List)
+		require.Nil(t, all[2].Tones)
+		require.Nil(t, all[2].List)
+
+		all[0].Tones = []Tone{"quiet"}
+		all[0].List = ToneList{"loud"}
+
+		require.NoError(t, session.SaveChanges(ctx))
+
+		reloaded, err := db.Pennants.Find(ctx, first.ID)
+		require.NoError(t, err)
+		require.Equal(t, *all[0], *reloaded)
+
+		values, err := ant.Values(db, first).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, values, 1)
+		require.Equal(t, first, *values[0])
+
+		tones, err := ant.Pluck(ctx, db.Pennants.OrderBy(&Pennants.ID), &Pennants.Tones)
+		require.NoError(t, err)
+		require.Equal(t, [][]Tone{{"quiet"}, {}, nil}, tones)
+
+		scanned, err := ant.Raw[[]ScannedTone](
+			db,
+			"SELECT tones FROM pennants WHERE id = ?",
+			first.ID,
+		).
+			All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, [][]ScannedTone{{"scanned quiet"}}, scanned)
+
+		pointers, err := ant.Raw[*TonePointer](
+			db,
+			"SELECT list FROM pennants WHERE id = ?",
+			first.ID,
+		).
+			All(ctx)
+		require.NoError(t, err)
+		require.Len(t, pointers, 1)
+		require.Equal(t, ToneList{"loud"}, **pointers[0])
+	})
+}
+
+func TestConformanceNamedEnumArraysWithDefaultDriverType(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		config, err := pgx.ParseConfig(target.DSN)
+		require.NoError(t, err)
+
+		pool := stdlib.OpenDB(
+			*config,
+			stdlib.OptionAfterConnect(func(_ context.Context, conn *pgx.Conn) error {
+				conn.TypeMap().RegisterDefaultPgType((*ToneList)(nil), "_text")
+
+				return nil
+			}),
+		)
+
+		t.Cleanup(func() { _ = pool.Close() })
+
+		db, err := ant.Wrap[PennantDB](target.Dialect, pool)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		_, err = pool.ExecContext(
+			ctx,
+			`INSERT INTO pennants (list) VALUES ('{{loud,quiet},{quiet,loud}}')`,
+		)
+		require.NoError(t, err)
+
+		found, err := db.Pennants.Query().Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, ToneList{"loud", "quiet", "quiet", "loud"}, found.List)
+	})
+}
+
+type ObjectTones []string
+
+func (t *ObjectTones) UnmarshalJSON([]byte) error {
+	*t = ObjectTones{"decoded object"}
+
+	return nil
+}
+
+type ToneProjection struct {
+	Object ObjectTones
+	Absent *ToneList
+	Flat   pgtype.FlatArray[string]
+}
+
+var ToneProjections = ant.Fields[ToneProjection]()
+
+func TestConformanceNamedArraysKeepNativeDecoders(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Wrap[PennantDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+		require.NoError(t, db.Pennants.Insert(ctx, &Pennant{}))
+
+		view, err := ant.Project[ToneProjection](
+			db.Pennants.Query(),
+			ant.IntoExpr(&ToneProjections.Object, ant.SQL[ObjectTones](`'{}'::jsonb`)),
+			ant.IntoExpr(&ToneProjections.Absent, ant.SQL[*ToneList](`'null'::jsonb`)),
+			ant.IntoExpr(
+				&ToneProjections.Flat,
+				ant.SQL[pgtype.FlatArray[string]](`'{{a,b},{c,d}}'::text[]`),
+			),
+		).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, ObjectTones{"decoded object"}, view.Object)
+		require.Nil(t, view.Absent)
+		require.Equal(t, pgtype.FlatArray[string]{"a", "b", "c", "d"}, view.Flat)
+	})
 }
 
 // An enum on a slice is an array of the enum on PostgreSQL, which inserts,

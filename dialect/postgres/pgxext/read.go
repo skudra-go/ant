@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/skudra-go/ant/internal/exec"
+	"github.com/skudra-go/ant/internal/valuer"
 )
 
 func init() {
@@ -630,9 +631,30 @@ func (r *rows) convert(c *column, src []byte, dest any) error {
 	}
 
 	if !scansValue(v.Type()) {
-		return r.locked(func(m *pgtype.Map) error {
+		var scanner sql.Scanner
+
+		err := r.locked(func(m *pgtype.Map) error {
+			_, known := m.TypeForOID(c.oid)
+			_, registered := m.TypeForValue(dest)
+
+			if c.text && !known && !registered {
+				scanner = valuer.NamedPostgresArray(dest)
+				if scanner != nil {
+					return nil
+				}
+			}
+
 			return m.Scan(c.oid, c.format, src, dest)
 		})
+		if err != nil || scanner == nil {
+			return err
+		}
+
+		if src == nil {
+			return scanner.Scan(nil)
+		}
+
+		return scanner.Scan(string(src))
 	}
 
 	value, err := r.value(c, src)

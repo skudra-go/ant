@@ -6,9 +6,76 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/skudra-go/ant/internal/valuer"
 )
+
+func (c *Config) postgresArrays(rows Rows) Rows {
+	if sqlRows, ok := rows.(*sql.Rows); ok && c.Postgres {
+		return (*postgresArrayRows)(sqlRows)
+	}
+
+	return rows
+}
+
+type postgresArrayRows sql.Rows
+
+func (r *postgresArrayRows) Next() bool   { return (*sql.Rows)(r).Next() }
+func (r *postgresArrayRows) Close() error { return (*sql.Rows)(r).Close() }
+func (r *postgresArrayRows) Err() error   { return (*sql.Rows)(r).Err() }
+func (r *postgresArrayRows) Columns() ([]string, error) {
+	return (*sql.Rows)(r).Columns()
+}
+
+func (r *postgresArrayRows) ColumnTypes() ([]*sql.ColumnType, error) {
+	return (*sql.Rows)(r).ColumnTypes()
+}
+
+func (r *postgresArrayRows) Scan(dest ...any) error {
+	var (
+		replaced []any
+		types    []*sql.ColumnType
+	)
+
+	for i, d := range dest {
+		scanner := valuer.NamedPostgresArray(d)
+		if scanner == nil {
+			continue
+		}
+
+		if types == nil {
+			var err error
+
+			types, err = r.ColumnTypes()
+			if err != nil {
+				return err
+			}
+		}
+
+		if i >= len(types) {
+			continue
+		}
+
+		if _, err := strconv.ParseUint(types[i].DatabaseTypeName(), 10, 32); err != nil {
+			continue
+		}
+
+		if replaced == nil {
+			replaced = append(replaced, dest...)
+		}
+
+		replaced[i] = scanner
+	}
+
+	if replaced != nil {
+		dest = replaced
+	}
+
+	return (*sql.Rows)(r).Scan(dest...)
+}
 
 // statementRows are the rows of one statement. An error they end with names the
 // statement, as one from QueryContext does: MariaDB's RETURNING and SQL Server's

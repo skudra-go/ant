@@ -19,8 +19,10 @@ func (LabelV1) Configure(b *ant.ModelBuilder[LabelV1]) { b.Table("labels") }
 // LabelV2 keeps them as an array of an enum.
 type LabelV2 struct {
 	ID   int64
-	Tags []string
+	Tags LabelTags
 }
+
+type LabelTags []string
 
 func (LabelV2) Configure(b *ant.ModelBuilder[LabelV2]) {
 	b.Table("labels")
@@ -86,7 +88,7 @@ func TestEnumOnASliceIsAnArray(t *testing.T) {
 
 		found, err := db.Labels.Find(t.Context(), label.ID)
 		require.NoError(t, err)
-		require.Equal(t, []string{"red", "blue"}, found.Tags)
+		require.Equal(t, LabelTags{"red", "blue"}, found.Tags)
 
 		_, err = p.target.DB.ExecContext(
 			t.Context(),
@@ -117,11 +119,95 @@ func TestTextArrayBecomesAnEnumArrayAndBack(t *testing.T) {
 		labelTags(t, p, "tag_kind[]")
 		kept(t)
 
+		db, err := ant.Wrap[LabelV2DB](p.target.Dialect, p.target.DB)
+		require.NoError(t, err)
+		labels, err := db.Labels.OrderBy(&LabelV2s.ID).All(t.Context())
+		require.NoError(t, err)
+		require.Len(t, labels, 2)
+		require.Equal(t, LabelTags{"red", "blue"}, labels[0].Tags)
+		require.Equal(t, LabelTags{}, labels[1].Tags)
+
 		must[LabelV1DB](p, "diff", "totext")
 		must[LabelV1DB](p, "up")
 		require.Contains(t, must[LabelV1DB](p, "drift"), "No drift")
 		labelTags(t, p, "text[]")
 		kept(t)
+	})
+}
+
+type RenamedLabel struct {
+	ID   int64
+	Tags []string
+}
+
+var RenamedLabels = ant.Fields[RenamedLabel]()
+
+func (RenamedLabel) Configure(b *ant.ModelBuilder[RenamedLabel]) {
+	b.Table("labels")
+	b.Column(&RenamedLabels.Tags).Enum("TAG_KIND", "red")
+}
+
+type RenamedLabelDB struct {
+	ant.Context
+	Labels ant.Table[RenamedLabel]
+}
+
+func TestEnumArrayChangesTypeName(t *testing.T) {
+	eachPostgres(t, func(t *testing.T, p *project) {
+		must[LabelV2DB](p, "diff", "start")
+		must[LabelV2DB](p, "up")
+		p.sql(`INSERT INTO labels (tags) VALUES ('{red}'), ('{}'), (NULL), ('{blue}')`)
+
+		must[RenamedLabelDB](p, "diff", "rename_kind")
+		_, err := run[RenamedLabelDB](p, "up")
+		require.ErrorContains(t, err, `invalid input value for enum "TAG_KIND": "blue"`)
+		labelTags(t, p, "tag_kind[]")
+
+		p.sql(`DELETE FROM labels WHERE tags = '{blue}'`)
+		must[RenamedLabelDB](p, "up")
+		require.Contains(t, must[RenamedLabelDB](p, "drift"), "No drift")
+		labelTags(t, p, `"TAG_KIND"[]`)
+
+		require.Equal(t, "{red} {} NULL", scalar[string](
+			p,
+			"SELECT string_agg(coalesce(tags::text, 'NULL'), ' ' ORDER BY id) FROM labels",
+		))
+	})
+}
+
+type ScalarLabel struct {
+	ID   int64
+	Tags *string
+}
+
+var ScalarLabels = ant.Fields[ScalarLabel]()
+
+func (ScalarLabel) Configure(b *ant.ModelBuilder[ScalarLabel]) {
+	b.Table("labels")
+	b.Column(&ScalarLabels.Tags).Enum("tag_kind", "red", "blue")
+}
+
+type ScalarLabelDB struct {
+	ant.Context
+	Labels ant.Table[ScalarLabel]
+}
+
+func TestScalarEnumBecomesAnEnumArray(t *testing.T) {
+	eachPostgres(t, func(t *testing.T, p *project) {
+		must[ScalarLabelDB](p, "diff", "start")
+		must[ScalarLabelDB](p, "up")
+		labelTags(t, p, "tag_kind")
+		p.sql("INSERT INTO labels (tags) VALUES ('red'), (NULL)")
+
+		must[LabelV2DB](p, "diff", "toarray")
+		must[LabelV2DB](p, "up")
+		require.Contains(t, must[LabelV2DB](p, "drift"), "No drift")
+		labelTags(t, p, "tag_kind[]")
+
+		require.Equal(t, "{red} NULL", scalar[string](
+			p,
+			"SELECT string_agg(coalesce(tags::text, 'NULL'), ' ' ORDER BY id) FROM labels",
+		))
 	})
 }
 

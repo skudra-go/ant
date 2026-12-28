@@ -237,7 +237,7 @@ func usesValue(s *Schema, value string) bool {
 }
 
 // enum reports whether typ is one of the old schema's enum types.
-func (p *phases) enum(typ string) bool { return slices.Contains(p.enums, typ) }
+func (p *phases) enum(typ string) bool { return slices.Contains(p.enums, enumOf(typ)) }
 
 // compareTypes works out what changes in enums and sequences. They come before
 // tables, which use them, and go after, once nothing does.
