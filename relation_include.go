@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
@@ -235,6 +237,9 @@ type parentKeys struct {
 	keys  []any // in first-seen order
 	// parents holds the places of the parents with each key.
 	parents [][]int32
+	// loose holds the places of the text keys by their looseText, made once
+	// all keys are in, when a row first matches none of them exactly.
+	loose [2]map[string][]int32
 }
 
 // groupByKey groups parents by the value of field. Parents with a NULL key are
@@ -309,26 +314,301 @@ func (g *parentKeys) add(key any, most int) int32 {
 
 // of returns the places of the parents whose key field holds in a related row.
 func (g *parentKeys) of(field *meta.Field, row unsafe.Pointer) []int32 {
-	var (
-		at   int32
-		seen bool
-	)
-
 	if n, ok, fast := field.IntKey(row); fast {
 		if !ok {
 			return nil
 		}
 
-		at, seen = g.ints[n]
-	} else if key, ok := field.Key(row); ok {
-		at, seen = g.find(key)
-	}
+		if at, seen := g.ints[n]; seen {
+			return g.parents[at]
+		}
 
-	if !seen {
 		return nil
 	}
 
-	return g.parents[at]
+	key, ok := field.Key(row)
+	if !ok {
+		return nil
+	}
+
+	return g.match(key)
+}
+
+// match returns the places of the parents with key, a key of a row the database
+// read for one of g's keys. It compared them by the column's collation, which
+// can ignore case and trailing spaces, as MySQL's, MariaDB's and SQL Server's do
+// by default. So a text key that is none of g's exactly is the one it equals
+// without regard to case, or else to trailing spaces as well (#733).
+func (g *parentKeys) match(key any) []int32 {
+	if at, seen := g.find(key); seen {
+		return g.parents[at]
+	}
+
+	text, ok := key.(string)
+	if !ok {
+		return nil
+	}
+
+	if places := g.loosePlaces(text); len(places) > 0 {
+		return g.parentsAt(places)
+	}
+
+	return nil
+}
+
+// loosePlaces returns the places of the keys that text equals without regard to
+// case, or else to trailing spaces as well.
+func (g *parentKeys) loosePlaces(text string) []int32 {
+	if g.loose[0] == nil {
+		g.loose = looseIndex(g.keys)
+	}
+
+	for i, loose := range looseText(text) {
+		if places := g.loose[i][loose]; len(places) > 0 {
+			return places
+		}
+	}
+
+	return nil
+}
+
+// parentsAt returns the places of the parents of the keys at places.
+func (g *parentKeys) parentsAt(places []int32) []int32 {
+	if len(places) == 1 {
+		return g.parents[places[0]]
+	}
+
+	var out []int32
+
+	for _, at := range places {
+		out = append(out, g.parents[at]...)
+	}
+
+	return out
+}
+
+// looseText returns text as a collation that ignores case compares it, and as
+// one that ignores trailing spaces as well.
+func looseText(text string) [2]string {
+	folded := strings.Map(foldCase, text)
+
+	return [2]string{folded, strings.TrimRight(folded, " ")}
+}
+
+// foldCase maps letters that differ only in case to the same one.
+func foldCase(r rune) rune { return unicode.ToLower(unicode.ToUpper(r)) }
+
+// looseIndex returns the places of the text keys among keys by each of their
+// looseText.
+func looseIndex(keys []any) [2]map[string][]int32 {
+	index := [2]map[string][]int32{{}, {}}
+
+	for at, key := range keys {
+		if text, ok := key.(string); ok {
+			for i, loose := range looseText(text) {
+				index[i][loose] = append(index[i][loose], int32(at))
+			}
+		}
+	}
+
+	return index
+}
+
+// textKey returns the key field holds in row, if it is text.
+func textKey(field *meta.Field, row unsafe.Pointer) (string, bool) {
+	key, ok := field.Key(row)
+	if !ok {
+		return "", false
+	}
+
+	text, ok := key.(string)
+
+	return text, ok
+}
+
+// looseMatches finds the text keys in groups that no row was matched to, though
+// the key of one of rows equals one without regard to case or trailing spaces.
+// Whether the database took the two for the same depends on the column's
+// collation, so it asks the database, in one more statement for those keys. It
+// returns, for each of rows, the places of the parents it matched that way, or
+// nil if there are none. A load needs it when the keys in groups are not unique
+// among the parents, as foreign keys are not, so that a row that matched one
+// key exactly may have matched others too (#733).
+func looseMatches[R any](
+	ctx context.Context,
+	sub *Query[R],
+	field *meta.Field,
+	groups *parentKeys,
+	rows []*R,
+	secret bool,
+) ([][]int32, error) {
+	if len(groups.keys) == 0 || len(rows) == 0 {
+		return nil, nil
+	}
+
+	// The keys of one field are all of one kind.
+	if _, ok := groups.keys[0].(string); !ok {
+		return nil, nil
+	}
+
+	hit := make([]bool, len(groups.keys))
+
+	for _, row := range rows {
+		text, ok := textKey(field, unsafe.Pointer(row))
+		if !ok {
+			continue
+		}
+
+		if at, seen := groups.find(text); seen {
+			hit[at] = true
+
+			continue
+		}
+
+		for _, at := range groups.loosePlaces(text) {
+			hit[at] = true
+		}
+	}
+
+	var missed map[string][]int32
+
+	for at, key := range groups.keys {
+		text, ok := key.(string)
+		if !ok || hit[at] || len(groups.parents[at]) == 0 {
+			continue
+		}
+
+		if missed == nil {
+			missed = map[string][]int32{}
+		}
+
+		loose := looseText(text)[1]
+		missed[loose] = append(missed[loose], int32(at))
+	}
+
+	var (
+		asked []int32
+		keys  []any
+	)
+
+	for _, row := range rows {
+		if len(missed) == 0 {
+			break
+		}
+
+		text, ok := textKey(field, unsafe.Pointer(row))
+		if !ok {
+			continue
+		}
+
+		loose := looseText(text)[1]
+		for _, at := range missed[loose] {
+			asked = append(asked, at)
+			keys = append(keys, groups.keys[at])
+		}
+
+		delete(missed, loose)
+	}
+
+	if len(asked) == 0 {
+		return nil, nil
+	}
+
+	foundKeys, err := looseKeys(ctx, sub, field, keys, secret)
+	if err != nil {
+		return nil, err
+	}
+
+	byLoose := looseIndex(foundKeys)
+
+	// The keys of rows each asked parent was matched to: those that equal its
+	// own without regard to case, or else to trailing spaces as well.
+	matched := map[any][]int32{}
+
+	for _, at := range asked {
+		for i, loose := range looseText(groups.keys[at].(string)) {
+			if places := byLoose[i][loose]; len(places) > 0 {
+				for _, f := range places {
+					matched[foundKeys[f]] = append(matched[foundKeys[f]], at)
+				}
+
+				break
+			}
+		}
+	}
+
+	var extra [][]int32
+
+	for i, row := range rows {
+		key, ok := field.Key(unsafe.Pointer(row))
+		if !ok || len(matched[key]) == 0 {
+			continue
+		}
+
+		if extra == nil {
+			extra = make([][]int32, len(rows))
+		}
+
+		for _, at := range matched[key] {
+			extra[i] = append(extra[i], groups.parents[at]...)
+		}
+	}
+
+	return extra, nil
+}
+
+// looseKeys reads the keys the database matches to keys, by the column's
+// collation. It reads the key column alone and builds no entity, so AfterLoad
+// does not run on a row that holds nothing else, and a hook that checks another
+// column cannot fail the load. The include's order, distinct, limit and offset
+// stay off: a key read does not need them, and PostgreSQL, MySQL and SQL Server
+// refuse an order by a column a DISTINCT select of the key alone does not read
+// (#733).
+func looseKeys[R any](
+	ctx context.Context,
+	sub *Query[R],
+	field *meta.Field,
+	keys []any,
+	secret bool,
+) ([]any, error) {
+	if err := sub.readyToRead(); err != nil {
+		return nil, err
+	}
+
+	var found []any
+
+	for batch := range slices.Chunk(keys, loadSize(sub.state.dialect)) {
+		q := sub.next()
+		q.selected = []*meta.Field{field}
+		q.omitted, q.computed, q.includes, q.inJoin = nil, nil, nil, nil
+		q.distinct = false
+		q.order = nil
+		q.limit, q.offset = nil, nil
+		q.group, q.having = nil, nil
+
+		q.where = append(
+			q.where,
+			qb.In{Left: q.sources[0].col(field), Values: boundKeys(batch, secret), Array: true},
+		)
+
+		rows, err := q.state.query(ctx, q.statement(q.selection()))
+		if err != nil {
+			return nil, err
+		}
+
+		pairs, err := collectKeys(rows, field)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, pair := range pairs {
+			if !slices.Contains(found, pair[0]) {
+				found = append(found, pair[0])
+			}
+		}
+	}
+
+	return found, nil
 }
 
 // boundKeys returns keys as the values of an IN. They are bound from one block,
@@ -425,9 +705,10 @@ func fetchOrdered[R any](
 	}
 
 	var (
-		out    []*R
-		owners [][]int32
-		first  int
+		out     []*R
+		owners  [][]int32
+		batchOf []map[int32]bool
+		first   int
 	)
 
 	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
@@ -461,9 +742,25 @@ func fetchOrdered[R any](
 
 			out = append(out, row)
 			owners = append(owners, of)
+			batchOf = append(batchOf, reads)
 		}
 
 		ctx = sub.state.ownRead(ctx)
+	}
+
+	// A row read by two batches is in out twice. Loose parents are found before
+	// the batch filter, so each copy goes only to the parents of its own batch.
+	extra, err := looseMatches(ctx, sub, links.field, links.parentKeys, out, secret)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for i := range extra {
+		for _, p := range extra[i] {
+			if batchOf[i][p] && !slices.Contains(owners[i], p) {
+				owners[i] = append(owners[i], p)
+			}
+		}
 	}
 
 	return out, owners, nil
@@ -646,9 +943,7 @@ func loadPivot[R any](
 				at = targets.add(key, len(found))
 			}
 
-			if from, ok := groups.find(local); ok {
-				targets.parents[at] = append(targets.parents[at], groups.parents[from]...)
-			}
+			targets.parents[at] = append(targets.parents[at], groups.match(local)...)
 		}
 	}
 
@@ -768,6 +1063,7 @@ func fetchChildren[R any](
 		if len(sub.order) > 0 && len(links.keys) > loadSize(sub.state.dialect) {
 			children, rows, err := fetchOrdered(ctx, sub, links, groups, link.Sensitive())
 			owners.rows = rows
+			owners.groups, owners.field = links.parentKeys, links.field
 
 			return children, owners, err
 		}
@@ -776,8 +1072,38 @@ func fetchChildren[R any](
 	}
 
 	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys, link.Sensitive())
+	if err != nil {
+		return nil, owners, err
+	}
 
-	return children, owners, err
+	// Past one statement, a case-insensitive key read can return the same
+	// related row in two batches. One copy is enough when no order was asked.
+	if r.Pivot != nil && len(owners.groups.keys) > loadSize(sub.state.dialect) {
+		children = oneRowPerKey(children, owners.field)
+	}
+
+	return children, owners, nil
+}
+
+// oneRowPerKey keeps the first row of each key.
+func oneRowPerKey[R any](rows []*R, field *meta.Field) []*R {
+	seen := make(map[any]bool, len(rows))
+	out := rows[:0]
+
+	for _, row := range rows {
+		key, ok := field.Key(unsafe.Pointer(row))
+		if ok && seen[key] {
+			continue
+		}
+
+		if ok {
+			seen[key] = true
+		}
+
+		out = append(out, row)
+	}
+
+	return out
 }
 
 // loadMany fills a one-to-many relation. Each parent's slice is built apart and
@@ -804,6 +1130,28 @@ func loadMany[R any](
 	// The parents of each row, found once.
 	owners := make([][]int32, len(children))
 
+	for i, child := range children {
+		owners[i] = whose.of(i, unsafe.Pointer(child))
+	}
+
+	// Rows of the join table that differ in case can refer to one related row.
+	// The ordered path past one batch already attached those parents, each to
+	// the copy of its own batch.
+	if r.Pivot != nil && whose.rows == nil {
+		extra, err := looseMatches(ctx, q, whose.field, whose.groups, children, link.Sensitive())
+		if err != nil {
+			return err
+		}
+
+		for i := range extra {
+			for _, p := range extra[i] {
+				if !slices.Contains(owners[i], p) {
+					owners[i] = append(owners[i], p)
+				}
+			}
+		}
+	}
+
 	// The rows are counted for each parent first, so that each slice is cut to
 	// its size from a block, not grown one row at a time: growing costs an
 	// allocation for most rows and leaves up to half of a slice unused. A slice
@@ -812,8 +1160,7 @@ func loadMany[R any](
 	counts := make([]int, len(parents))
 	total := 0
 
-	for i, child := range children {
-		owners[i] = whose.of(i, unsafe.Pointer(child))
+	for i := range children {
 		total += len(owners[i])
 
 		for _, p := range owners[i] {
@@ -984,6 +1331,29 @@ func loadOne[R any](
 		for _, p := range owners.of(i, unsafe.Pointer(child)) {
 			if loaded[p] == nil {
 				loaded[p] = child
+			}
+		}
+	}
+
+	// Foreign keys that differ in case can refer to one row.
+	if r.Pivot != nil || link.BelongsTo {
+		extra, err := looseMatches(
+			ctx,
+			sub,
+			owners.field,
+			owners.groups,
+			children,
+			link.Sensitive(),
+		)
+		if err != nil {
+			return err
+		}
+
+		for i, places := range extra {
+			for _, p := range places {
+				if loaded[p] == nil {
+					loaded[p] = children[i]
+				}
 			}
 		}
 	}
