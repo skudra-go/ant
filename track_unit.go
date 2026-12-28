@@ -2507,6 +2507,13 @@ func (u *unit) insertBatch(
 
 	generated := key != nil && key.Generated && key.Value(first.entity).IsZero()
 
+	// A row that writes no column is DEFAULT VALUES, which is one row.
+	if !slices.ContainsFunc(first.model.Writable(), func(f *meta.Field) bool {
+		return !generated || !f.Generated
+	}) {
+		return nil, nil
+	}
+
 	if slices.ContainsFunc(first.model.Relations, func(r *meta.Relation) bool { return r.Touch }) {
 		return nil, nil
 	}

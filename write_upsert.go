@@ -1327,6 +1327,9 @@ func (s *state) insertKeys(
 ) ([]int64, error) {
 	returning := s.dialect.SupportsReturning()
 
+	// A row of only defaults has no list of values.
+	count := max(len(stmt.Rows), 1)
+
 	if returning {
 		stmt.Returning = []qb.Selected{{Value: qb.Column{Name: key.Column}}}
 	}
@@ -1349,7 +1352,7 @@ func (s *state) insertKeys(
 			return nil, err
 		}
 
-		keys := make([]int64, len(stmt.Rows))
+		keys := make([]int64, count)
 
 		for i := range keys {
 			keys[i] = first + int64(i)*step
@@ -1368,11 +1371,11 @@ func (s *state) insertKeys(
 		return nil, err
 	}
 
-	if len(keys) != len(stmt.Rows) {
+	if len(keys) != count {
 		return nil, fmt.Errorf(
 			"ant: insert returned %d keys for %d rows",
 			len(keys),
-			len(stmt.Rows),
+			count,
 		)
 	}
 
