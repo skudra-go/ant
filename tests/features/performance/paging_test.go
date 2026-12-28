@@ -93,6 +93,40 @@ func TestPage(t *testing.T) {
 
 // After pages by position in the ordering, so deep pages cost the same as the
 // first, and rows added meanwhile do not shift them.
+// Page and After work on a table too, in the order of its key.
+func TestPageOfATable(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		seed(t, db, 25)
+		ctx := t.Context()
+
+		all, err := db.Users.OrderBy(&Users.ID).All(ctx)
+		require.NoError(t, err)
+
+		page, err := db.Users.Page(ctx, 2, 10)
+		require.NoError(t, err)
+		require.EqualValues(t, 25, page.Total)
+		require.Equal(t, 3, page.Pages())
+		require.Equal(t, fixture.Names(all[10:20]), fixture.Names(page.Items))
+
+		// Page adds its ordering to its own query, not to the table's next one.
+		again, err := db.Users.OrderByDesc(&Users.ID).Page(ctx, 1, 1)
+		require.NoError(t, err)
+		require.Equal(t, all[24].ID, again.Items[0].ID)
+
+		_, err = db.Users.Page(ctx, 0, 10)
+		require.ErrorIs(t, err, ant.ErrPaging)
+
+		first, err := db.Users.After(ctx, "", 20)
+		require.NoError(t, err)
+		require.Equal(t, fixture.Names(all[:20]), fixture.Names(first.Items))
+
+		last, err := db.Users.After(ctx, first.Next, 20)
+		require.NoError(t, err)
+		require.Equal(t, fixture.Names(all[20:]), fixture.Names(last.Items))
+		require.Empty(t, last.Next)
+	})
+}
+
 func TestAfter(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
 		seed(t, db, 25)

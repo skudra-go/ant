@@ -515,3 +515,29 @@ func (t *Table[T]) Single(ctx context.Context) (*T, error) { return t.query().Si
 
 // Each streams every row.
 func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error] { return t.query().Each(ctx) }
+
+// Page returns one page of the table in the order of its key, counted from 1, with
+// the total row count. For another order, or some of the rows, start with OrderBy
+// or Where. A model without a key returns ErrNoKey. See Query.Page.
+//
+//	page, err := db.Users.Page(ctx, 1, 20)
+func (t *Table[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
+	q := t.query()
+
+	model := q.model()
+	if len(model.Keys) == 0 {
+		return nil, noKey(model)
+	}
+
+	for _, key := range model.Keys {
+		q.order = append(q.order, qb.Order{Value: q.sources[0].col(key)})
+	}
+
+	return q.Page(ctx, number, size)
+}
+
+// After returns the page of the table that follows cursor, in the order of its
+// key. The cursor is empty for the first page. See Query.After.
+func (t *Table[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error) {
+	return t.query().After(ctx, cursor, size)
+}

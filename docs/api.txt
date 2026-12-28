@@ -375,6 +375,7 @@ ant: func (r FieldRef) Desc() Sort
 ant: func (s Sort) NullsFirst() Sort
 ant: func (s Sort) NullsLast() Sort
 ant: func (s Sub[V]) Expr() Expr[V]
+ant: func (t *Table[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error)
 ant: func (t *Table[T]) All(ctx context.Context) ([]*T, error)
 ant: func (t *Table[T]) AllRows() *Query[T]
 ant: func (t *Table[T]) Column[V any](field *V) *Query[T]
@@ -417,6 +418,7 @@ ant: func (t *Table[T]) OnlyDeleted() *Query[T]
 ant: func (t *Table[T]) Order(terms ...Sort) *Query[T]
 ant: func (t *Table[T]) OrderByDesc[V any](field *V) *Query[T]
 ant: func (t *Table[T]) OrderBy[V any](field *V) *Query[T]
+ant: func (t *Table[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
 ant: func (t *Table[T]) Prune(ctx context.Context, conds ...Cond) (int64, error)
 ant: func (t *Table[T]) Query() *Query[T]
 ant: func (t *Table[T]) Reload(ctx context.Context, e *T) error

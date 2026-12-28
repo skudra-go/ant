@@ -532,7 +532,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Streaming: `q.Each(ctx)`
 - [x] Batched reads: `q.Chunk(ctx, 500, fn)`
 - [x] Keyed batches: `q.ChunkByKey(ctx, 500, fn)`
-- [x] Offset paging helper: `q.Page(ctx, n, size)` returning items and total
+- [x] Offset paging helper: `q.Page(ctx, n, size)` returning items and total, and `db.Users.Page(ctx, n, size)` in key order
 - [x] Simple paging without a total: `q.Limit(n).Offset(m)`
 - [x] Keyset paging: `q.After(ctx, cursor, size)`
 - [x] Encoded cursors: `page.Next`

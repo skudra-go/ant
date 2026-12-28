@@ -183,6 +183,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md) | A cursor holds a value in a form that gives it back | active | `After` `cursor` `paging` `keyset` `ErrCursor` `Valuer` `Scanner` `JSON` |
 | [305](305-recursive-keeps-a-relations-own-conditions.md) | Recursive keeps a relation's own conditions | active | `Recursive` `RecursiveOne` `Where` `Morph` `Latest` `Oldest` `ManyToMany` `HasManyThrough` `ErrNotImplemented` `scope` |
 | [311](311-correlated-subqueries-follow-the-outer-alias.md) | Correlated subqueries follow the outer alias | active | `Exists` `InSub` `Aliased` `correlation` `subquery` |
+| [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md) | A page of a table is in the order of its key | active | `api` `Page` `After` `Table` `paging` `ErrNoKey` |
 
 #### Writes
 
@@ -675,7 +676,7 @@ Before changing a file, read the decisions about it.
 | `secure/secure.go` | [95](095-in-means-eq-and-other-value-rules.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `secure/secure_test.go` | [95](095-in-means-eq-and-other-value-rules.md) |
 | `skills/ant/SKILL.md` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) [226](226-transaction-controls-are-statements-to-interceptors.md) |
-| `table.go` | [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [22](022-inserts-run-one-statement-per-row.md) [39](039-global-filters-are-lazy.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [145](145-helpers-take-a-field-of-any-type.md) [154](154-the-ctx-carries-the-transaction.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [187](187-reads-that-serve-a-write-use-the-primary.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) [289](289-a-save-that-missed-a-row-runs-again-row-by-row.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) |
+| `table.go` | [3](003-find-takes-a-generic-key.md) [6](006-return-shapes-and-tracking.md) [22](022-inserts-run-one-statement-per-row.md) [39](039-global-filters-are-lazy.md) [40](040-soft-deletes-are-a-filter.md) [80](080-every-write-moves-the-version-on.md) [145](145-helpers-take-a-field-of-any-type.md) [154](154-the-ctx-carries-the-transaction.md) [166](166-find-reads-the-row-after-a-bulk-delete.md) [187](187-reads-that-serve-a-write-use-the-primary.md) [224](224-not-found-names-the-model-and-key.md) [231](231-probe-errors-name-the-call-and-the-fix.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) [289](289-a-save-that-missed-a-row-runs-again-row-by-row.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md) |
 | `tests/api/api_test.go` | [71](071-dependencies-stay-out-of-the-root-package.md) [242](242-the-core-holds-every-name-its-methods-need.md) |
 | `tests/api/core_test.go` | [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md) |
 | `tests/api/skill_test.go` | [104](104-a-skill-for-coding-agents-ships-in-the-module.md) |
@@ -729,6 +730,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/performance/cursor_value_test.go` | [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md) |
 | `tests/conformance/performance/keyset_plan_test.go` | [275](275-a-cursor-bounds-its-first-column.md) |
 | `tests/conformance/performance/keyset_test.go` | [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) |
+| `tests/conformance/performance/table_page_test.go` | [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md) |
 | `tests/conformance/querying/any_column_test.go` | [145](145-helpers-take-a-field-of-any-type.md) [160](160-sqlite-time-aggregates-read-text.md) |
 | `tests/conformance/querying/cte_test.go` | [305](305-recursive-keeps-a-relations-own-conditions.md) |
 | `tests/conformance/querying/dates_test.go` | [268](268-date-predicates-use-a-clock-with-matching-precision.md) [270](270-date-predicates-refuse-unix-integer-columns.md) [284](284-today-is-the-utc-date-on-mysql-and-mariadb.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) |
@@ -867,7 +869,7 @@ Before changing a file, read the decisions about it.
 | `tests/features/model_definition/table_groups_test.go` | [66](066-several-models-can-share-a-table.md) |
 | `tests/features/model_definition/table_name_test.go` | [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md) |
 | `tests/features/performance/chunk_test.go` | [142](142-chunk-lets-go-of-a-group-that-has-nothing-to-save.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) |
-| `tests/features/performance/paging_test.go` | [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) |
+| `tests/features/performance/paging_test.go` | [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md) |
 | `tests/features/querying/aggregates_test.go` | [241](241-a-name-says-what-it-lifts-runs-and-closes.md) |
 | `tests/features/querying/all_test.go` | [27](027-all-returns-t.md) |
 | `tests/features/querying/any_column_test.go` | [145](145-helpers-take-a-field-of-any-type.md) |
@@ -985,7 +987,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `_txlock`: [159](159-a-sqlite-dsn-names-its-lock-behavior.md) [167](167-sqlite-row-locks-in-a-transaction-that-holds-the-write-lock.md)
 - `add-column`: [52](052-new-not-null-columns-fill-existing-rows.md) [183](183-unique-not-null-column-defers-not-null-until-filled.md)
 - `adopt`: [59](059-adopting-an-existing-database.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [128](128-adopt-leaves-out-roles.md) [173](173-drift-names-the-types-the-models-use-and-do-not-create.md) [177](177-drift-names-what-it-compared.md) [236](236-adopt-leaves-out-what-drops-tables.md) [261](261-up-refuses-tables-it-has-no-record-of.md) [308](308-up-follows-search-path-and-failed-run-advice.md)
-- `After`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md)
+- `After`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md)
 - `AfterInsert`: [47](047-hooks-run-inside-the-write.md) [123](123-an-after-hooks-edit-is-a-change-to-save.md)
 - `aggregate`: [35](035-typed-expressions.md) [147](147-a-projection-reads-null-into-a-plain-field-as-zero.md)
 - `alias`: [34](034-self-joins.md) [225](225-relation-subqueries-alias-by-depth.md) [243](243-a-filter-may-read-through-relations.md)
@@ -999,7 +1001,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `anttest`: [188](188-load-keeps-generated-keys-ahead.md) [213](213-anttest-fails-a-test-on-diagnostics.md) [256](256-a-session-is-a-diagnostics-scope-of-its-own.md) [278](278-test-containers-are-a-module-of-their-own.md)
 - `antvet`: [4](004-conditions-are-not-tied-to-a-model.md) [71](071-dependencies-stay-out-of-the-root-package.md) [83](083-antvet-judges-only-what-it-can-see.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [215](215-antvet-reaches-golangci-lint-the-editor-and-ci-as-one-analyzer.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [234](234-antvet-does-not-read-raw-sql.md) [290](290-go-test-can-run-antvet-from-a-go-vet-file.md)
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
-- `api`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md) [282](282-validate-checks-an-entity-before-any-write.md)
+- `api`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md) [282](282-validate-checks-an-entity-before-any-write.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md)
 - `api.txt`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
 - `arrays`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md)
 - `Attach`: [110](110-a-version-the-application-sets-is-the-one-checked.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md)
@@ -1074,6 +1076,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `ErrCursor`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md)
 - `ErrNoColumnType`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [152](152-open-refuses-values-the-driver-cannot-take.md)
 - `ErrNoCondition`: [23](023-guarding-bulk-writes.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
+- `ErrNoKey`: [33](033-include-shape-functions.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md)
 - `ErrNotBaselined`: [261](261-up-refuses-tables-it-has-no-record-of.md) [308](308-up-follows-search-path-and-failed-run-advice.md)
 - `ErrNotImplemented`: [17](017-implemented-ahead-of-the-skeleton.md) [293](293-a-condition-on-a-picked-has-one-is-about-the-picked-row.md) [305](305-recursive-keeps-a-relations-own-conditions.md)
 - `ErrNotProbe`: [231](231-probe-errors-name-the-call-and-the-fix.md) [232](232-probe-mistakes-are-caught-by-antvet-not-the-compiler.md) [290](290-go-test-can-run-antvet-from-a-go-vet-file.md)
@@ -1219,8 +1222,8 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `orphan`: [30](030-tracking-follows-keys-not-addresses.md) [149](149-a-has-one-pointer-is-the-truth-about-its-row.md)
 - `otel`: [46](046-interceptors.md) [97](097-spans-name-the-database-the-dialect-talks-to.md) [206](206-driver-error-text-is-value-free-by-default.md) [226](226-transaction-controls-are-statements-to-interceptors.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md)
 - `outdated`: [116](116-code-files-rerun-after-versioned-migrations.md) [247](247-history-times-keep-the-order-migrations-ran-in.md)
-- `Page`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [176](176-ants-structs-have-camelcase-json-keys.md) [242](242-the-core-holds-every-name-its-methods-need.md)
-- `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md)
+- `Page`: [81](081-a-set-operations-members-keep-their-own-paging.md) [143](143-paging-arguments-out-of-range-are-errpaging.md) [176](176-ants-structs-have-camelcase-json-keys.md) [242](242-the-core-holds-every-name-its-methods-need.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md)
+- `paging`: [165](165-sql-server-orders-only-where-it-counts.md) [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md)
 - `parentKeys`: [263](263-include-sends-its-keys-as-one-array-on-postgresql.md) [307](307-include-attaches-what-the-database-matched-by-collation.md)
 - `partitions`: [72](072-partitions-are-not-migrations.md) [130](130-partitioning-is-part-of-the-table.md) [161](161-a-month-is-read-from-its-bounds.md)
 - `Past`: [145](145-helpers-take-a-field-of-any-type.md) [235](235-sqlite-stores-what-its-own-functions-read.md) [268](268-date-predicates-use-a-clock-with-matching-precision.md) [270](270-date-predicates-refuse-unix-integer-columns.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md)
@@ -1309,7 +1312,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `subquery`: [37](037-references-to-outer-queries.md) [38](038-bulk-writes.md) [83](083-antvet-judges-only-what-it-can-see.md) [165](165-sql-server-orders-only-where-it-counts.md) [175](175-antvet-follows-a-query-built-up-in-a-variable.md) [225](225-relation-subqueries-alias-by-depth.md) [311](311-correlated-subqueries-follow-the-outer-alias.md)
 - `Sum`: [190](190-arithmetic-on-integers-stays-integer.md) [205](205-a-decimal-compared-with-an-expression-is-cast-to-numeric-on-sqlite.md)
 - `SumOf`: [145](145-helpers-take-a-field-of-any-type.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md)
-- `Table`: [152](152-open-refuses-values-the-driver-cannot-take.md) [227](227-statements-name-their-table-for-spans-and-metrics.md)
+- `Table`: [152](152-open-refuses-values-the-driver-cannot-take.md) [227](227-statements-name-their-table-for-spans-and-metrics.md) [321](321-a-page-of-a-table-is-in-the-order-of-its-key.md)
 - `tags`: [125](125-open-refuses-a-model-it-would-misread.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md)
 - `templates`: [298](298-antnew-writes-a-project-and-pins-no-versions.md) [315](315-antnew-projects-are-laid-out-by-layer.md)
 - `tenant`: [39](039-global-filters-are-lazy.md) [203](203-wide-joins-filter-a-derived-table.md) [208](208-writes-by-key-carry-the-models-filters.md)
