@@ -5,7 +5,7 @@ area: queries
 status: active
 tags: [Exists, InSub, Aliased, correlation, subquery]
 issues: [778]
-related: [225, 308]
+related: [225, 314]
 changed_by: []
 code: [qb/qb.go, dialect/render.go]
 tests: [qb/aliased_test.go, qb/deferred_test.go, tests/conformance/relations/relation_condition_test.go]

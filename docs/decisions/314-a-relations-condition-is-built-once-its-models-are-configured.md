@@ -1,5 +1,5 @@
 ---
-id: 308
+id: 314
 title: "A relation's condition is built once its models are configured"
 area: relations
 status: active
@@ -11,7 +11,7 @@ code: [qb/qb.go, query_cond.go, query_expr.go, model_schema.go, dialect/render.g
 tests: [qb/deferred_test.go, tests/conformance/relations/relation_condition_test.go, tests/concurrency/configure_test.go]
 ---
 
-# 308. A relation's condition is built once its models are configured
+# 314. A relation's condition is built once its models are configured
 
 **In short:** `Has`, `HasOne`, `HasNone` and the aggregates of related rows leave their subquery for later while a model they read is not configured, so a relation's `Where` can use them on any model. A condition that leads back to its own relation is `ErrBadSchema` when the context opens.
 
