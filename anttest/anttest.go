@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/meta"
 )
 
 // Isolate returns a context bound to a transaction that rolls back when t ends, so
@@ -140,14 +142,23 @@ func Load[DB any](t testing.TB, db *DB, fsys fs.FS, files ...string) {
 		t.Fatalf("anttest: %T does not embed ant.Context", db)
 	}
 
+	tables := contextModels(db)
+
 	for _, file := range files {
-		if err := loadFile(t, h, h.Dialect(), fsys, file); err != nil {
+		if err := loadFile(t, h, h.Dialect(), tables, fsys, file); err != nil {
 			t.Fatalf("anttest: load %s: %v", file, err)
 		}
 	}
 }
 
-func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file string) error {
+func loadFile(
+	t testing.TB,
+	h ant.Handle,
+	d dialect.Dialect,
+	tables []*meta.Model,
+	fsys fs.FS,
+	file string,
+) error {
 	data, err := fs.ReadFile(fsys, file)
 	if err != nil {
 		return err
@@ -174,7 +185,7 @@ func loadFile(t testing.TB, h ant.Handle, d dialect.Dialect, fsys fs.FS, file st
 		return err
 	}
 
-	times, err := timeColumns(ctx, h, d, table)
+	times, err := timeColumns(ctx, h, d, tables, table)
 	if err != nil {
 		return err
 	}
@@ -415,9 +426,10 @@ func advanceSequences(
 // double quote is a string to MySQL and MariaDB, which quote with backticks. A null
 // is written as NULL, since SQL Server takes a bound nil for text, which a column
 // of bytes refuses. An array is read as the type that types gives its column, if any.
-// On SQLite, a value in a time column is parsed into a time.Time, and one in a DATE
-// column keeps only the day it shows, so it binds in the form ant writes and
-// comparisons match (#640).
+// On SQLite, a value in a time column whose Go field holds a time is parsed into a
+// time.Time, and one in a DATE column keeps only the day it shows, so it binds in
+// the form ant writes and comparisons match (#640). A string field stays the text
+// the fixture gave, so a date as text still matches a filter on that text.
 func insertRow(
 	d dialect.Dialect,
 	table string,
@@ -469,7 +481,7 @@ func insertRow(
 		switch times[strings.ToLower(column)] {
 		case "DATE":
 			value = loadDate(value)
-		case "DATETIME", "TIME", "TIMESTAMP":
+		case "TIME":
 			value = loadTime(value)
 		}
 
@@ -484,16 +496,24 @@ func insertRow(
 	), args, nil
 }
 
-// timeColumns gives the declared type of each column of table that holds a time,
-// as SQLite reports it. Other databases keep a time in a typed column and take
-// the text as it is written.
+// timeColumns gives the kind of time each column of table that holds one, as
+// SQLite reports it: "DATE" for a day and "TIME" for a time or timestamp. A
+// column whose model field does not hold a time is left out, so a string field
+// on a date column keeps the text the fixture gave. Other databases keep a time
+// in a typed column and take the text as it is written.
 func timeColumns(
 	ctx context.Context,
 	h ant.Handle,
 	d dialect.Dialect,
+	models []*meta.Model,
 	table string,
 ) (map[string]string, error) {
 	if d.Name() != "sqlite" {
+		return nil, nil
+	}
+
+	fields := timeFields(models, table)
+	if len(fields) == 0 {
 		return nil, nil
 	}
 
@@ -501,8 +521,7 @@ func timeColumns(
 
 	columns, err := ant.Raw[column](
 		h,
-		"SELECT name, UPPER(type) AS type FROM pragma_table_info(?) "+
-			"WHERE UPPER(type) IN ('DATE', 'DATETIME', 'TIME', 'TIMESTAMP')",
+		"SELECT name, type FROM pragma_table_info(?)",
 		table,
 	).All(ctx)
 	if err != nil {
@@ -512,10 +531,174 @@ func timeColumns(
 	out := make(map[string]string, len(columns))
 
 	for _, c := range columns {
-		out[strings.ToLower(c.Name)] = c.Type
+		column := strings.ToLower(c.Name)
+
+		if !fields[column] {
+			continue
+		}
+
+		if kind := sqliteTimeKind(c.Type); kind != "" {
+			out[column] = kind
+		}
+	}
+
+	if len(out) == 0 {
+		return nil, nil
 	}
 
 	return out, nil
+}
+
+// sqliteTimeKind returns "DATE" for a column declared a day, "TIME" for one
+// declared a time or timestamp, or "" for a column that holds no time. The
+// declaration is cut at its parameters and matched on its base name, so
+// timestamptz, timestamp(6), timestamp with time zone and datetime2 are all
+// times.
+func sqliteTimeKind(declared string) string {
+	t := strings.ToUpper(strings.TrimSpace(declared))
+	if i := strings.IndexByte(t, '('); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+
+	switch {
+	case t == "DATE":
+		return "DATE"
+	case strings.HasPrefix(t, "DATE"), strings.HasPrefix(t, "TIME"):
+		return "TIME"
+	}
+
+	return ""
+}
+
+// timeFields returns the columns of the models mapped to table whose Go field
+// holds a time, keyed by lower-case column name.
+func timeFields(models []*meta.Model, table string) map[string]bool {
+	out := map[string]bool{}
+
+	schema, name, qualified := strings.Cut(table, ".")
+	if !qualified {
+		name, schema = schema, ""
+	}
+
+	for _, m := range models {
+		if m.Table == nil || !strings.EqualFold(m.Table.Name, name) ||
+			qualified && !strings.EqualFold(m.Table.Schema, schema) {
+			continue
+		}
+
+		for _, f := range m.Fields {
+			if f.JSONPath == nil && holdsTime(f.Type) {
+				out[strings.ToLower(f.Column)] = true
+			}
+		}
+	}
+
+	return out
+}
+
+// holdsTime reports whether t is a Go type that holds a time: time.Time and the
+// pointer, slice and sql.Null forms ant reads as one, including ant.DeletedAt.
+func holdsTime(t reflect.Type) bool {
+	if meta.InUTC(t) != nil {
+		return true
+	}
+
+	if t.PkgPath() == "database/sql" && strings.HasPrefix(t.Name(), "Null[") {
+		return holdsTime(t.Field(0).Type)
+	}
+
+	switch t.Kind() {
+	case reflect.Pointer:
+		return holdsTime(t.Elem())
+	case reflect.Slice:
+		return t.Elem().Kind() != reflect.Uint8 && holdsTime(t.Elem())
+	}
+
+	return t.Kind() == reflect.Struct && t.ConvertibleTo(reflect.TypeFor[time.Time]())
+}
+
+// contextModels returns the configured models of a context struct and those its
+// relations reach. It follows the same path as ant's own model discovery, which
+// Load needs to know whether a column's Go field holds a time.
+func contextModels(db any) []*meta.Model {
+	var tables []reflect.Type
+
+	var walk func(t reflect.Type)
+	walk = func(t reflect.Type) {
+		for i := range t.NumField() {
+			f := t.Field(i)
+
+			if mt, ok := tableModelType(f.Type); ok {
+				if !slices.Contains(tables, mt) {
+					tables = append(tables, mt)
+				}
+
+				continue
+			}
+
+			if f.Type == reflect.TypeFor[ant.Context]() {
+				continue
+			}
+
+			if f.Type.Kind() == reflect.Struct {
+				walk(f.Type)
+			}
+		}
+	}
+
+	walk(reflect.TypeOf(db).Elem())
+
+	var out []*meta.Model
+
+	add := func(t reflect.Type) {
+		if t == nil {
+			return
+		}
+
+		m := meta.OfType(t)
+		if slices.Contains(out, m) {
+			return
+		}
+
+		out = append(out, m)
+	}
+
+	for _, t := range tables {
+		add(t)
+	}
+
+	for i := 0; i < len(out); i++ {
+		for _, r := range out[i].Relations {
+			add(r.Target)
+		}
+	}
+
+	return out
+}
+
+// tableModelType returns the model type of an ant.Table[T] field type.
+func tableModelType(t reflect.Type) (reflect.Type, bool) {
+	if t.PkgPath() != "github.com/skudra-go/ant" ||
+		!strings.HasPrefix(t.Name(), "Table[") {
+		return nil, false
+	}
+
+	query, ok := reflect.PointerTo(t).MethodByName("Query")
+	if !ok || query.Type.NumOut() != 1 {
+		return nil, false
+	}
+
+	all, ok := query.Type.Out(0).MethodByName("All")
+	if !ok || all.Type.NumOut() != 2 || all.Type.Out(0).Kind() != reflect.Slice {
+		return nil, false
+	}
+
+	elem := all.Type.Out(0).Elem()
+	if elem.Kind() != reflect.Pointer {
+		return nil, false
+	}
+
+	return elem.Elem(), true
 }
 
 // sqliteTimeLayouts are the forms a fixture may write a time in. SQLite keeps

@@ -149,6 +149,124 @@ func TestConformanceAnttestLoadDatesOnSQLite(t *testing.T) {
 	})
 }
 
+type stampRow struct {
+	ID       int64
+	Zoned    time.Time
+	Precise  time.Time
+	Spaced   time.Time
+	Datetime time.Time
+}
+
+func (stampRow) Configure(b *ant.ModelBuilder[stampRow]) {
+	b.Table("conf_stamp_rows")
+	b.Column(&StampRows.Zoned).Type("timestamptz")
+	b.Column(&StampRows.Precise).Type("timestamp(6)")
+	b.Column(&StampRows.Spaced).Type("timestamp with time zone")
+	b.Column(&StampRows.Datetime).Type("datetime2")
+}
+
+var StampRows = ant.Fields[stampRow]()
+
+type stampDB struct {
+	ant.Context
+	StampRows ant.Table[stampRow]
+}
+
+// On SQLite, Load recognizes a time column declared with parameters or a type
+// name that starts like one, so a filter on the loaded time matches.
+func TestConformanceAnttestLoadTimeDeclarationsOnSQLite(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name != "sqlite" {
+			t.Skip("only SQLite stores times as text")
+		}
+
+		ctx := t.Context()
+		db, err := ant.Open[stampDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		app := anttest.Isolate(t, db)
+
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		rows := `[
+			{"id": 1, "zoned": "2026-01-02T03:04:05Z",
+			 "precise": "2026-01-02 04:04:05+01:00",
+			 "spaced": "2026-01-02 03:04:05",
+			 "datetime": "2026-01-02T03:04:05Z"}
+		]`
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{"conf_stamp_rows.json": {Data: []byte(rows)}},
+			"conf_stamp_rows.json",
+		)
+
+		for name, cond := range map[string]ant.Cond{
+			"timestamptz":              ant.Eq(&StampRows.Zoned, at),
+			"timestamp(6)":             ant.Eq(&StampRows.Precise, at),
+			"timestamp with time zone": ant.Eq(&StampRows.Spaced, at),
+			"datetime2":                ant.Eq(&StampRows.Datetime, at),
+		} {
+			t.Run(name, func(t *testing.T) {
+				count, err := app.StampRows.Where(cond).Count(ctx)
+				require.NoError(t, err)
+				require.Equal(t, int64(1), count)
+			})
+		}
+	})
+}
+
+type dateTextRow struct {
+	ID  int64
+	Day string
+}
+
+func (dateTextRow) Configure(b *ant.ModelBuilder[dateTextRow]) {
+	b.Table("conf_date_text_rows")
+	b.Column(&DateTextRows.Day).Type("date")
+}
+
+var DateTextRows = ant.Fields[dateTextRow]()
+
+type dateTextDB struct {
+	ant.Context
+	DateTextRows ant.Table[dateTextRow]
+}
+
+// On SQLite, Load leaves a string field on a DATE column as the fixture wrote
+// it, so a filter on that string matches.
+func TestConformanceAnttestLoadStringDateOnSQLite(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name != "sqlite" {
+			t.Skip("only SQLite stores dates as text")
+		}
+
+		ctx := t.Context()
+		db, err := ant.Open[dateTextDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		app := anttest.Isolate(t, db)
+
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{
+				"conf_date_text_rows.json": {
+					Data: []byte(`[{"id": 1, "day": "2026-01-02"}]`),
+				},
+			},
+			"conf_date_text_rows.json",
+		)
+
+		count, err := app.DateTextRows.Where(ant.Eq(&DateTextRows.Day, "2026-01-02")).Count(ctx)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), count)
+	})
+}
+
 // The files give keys the database would generate. The next row a test inserts
 // takes a key past them: PostgreSQL's sequence is moved on, and SQL Server takes
 // explicit values into an IDENTITY column (#428).
