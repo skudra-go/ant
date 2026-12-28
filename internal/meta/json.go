@@ -192,7 +192,8 @@ func jsonColumn(t reflect.Type) bool {
 		t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
 }
 
-// Bound returns v, a value of f, as it is to be bound: a json.RawMessage in a
+// Bound returns v as it is to be bound to f. Maps and UUID slices carry their
+// column types into binding (see containerParam). A json.RawMessage in a
 // column whose type f names as binary is plain bytes there. SQL Server keeps one
 // in text otherwise, as migrations declare it, and takes no text in a binary
 // column. A nil slice is NULL, also one of a named type, which binding makes a
@@ -202,6 +203,13 @@ func (f *Field) Bound(v any) any {
 		rv.Type().Elem().Kind() != reflect.Uint8 {
 		if _, stores := v.(driver.Valuer); !stores {
 			return nil
+		}
+	}
+
+	if f.Type != nil {
+		switch f.Type.Kind() {
+		case reflect.Map, reflect.Slice, reflect.Pointer:
+			v = f.containerParam(v)
 		}
 	}
 

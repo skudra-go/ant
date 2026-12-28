@@ -119,6 +119,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md) | PostgreSQL binds times in UTC, and a date keeps its day | amended by [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) | `utc` `time` `timestamp` `timestamptz` `date` `postgres` `arrays` `raw-query` `Batch` |
 | [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) | A date is the day a time shows, on every database | active | `utc` `time` `date` `timestamp` `time-zone` `Past` `Future` `Today` `Now` `postgres` `mysql` `mariadb` `sqlite` `sqlserver` |
 | [317](317-a-value-fits-the-column-ant-made-for-it.md) | A value fits the column ant made for it | active | `ColumnType` `ulid` `"[16]byte"` `net.IP` `varbinary` `binary` `uint` `sql.Null` `NullUUID` `NullDecimal` `nil slice` `ErrNoColumnType` |
+| [323](323-postgres-parameters-without-a-description.md) | PostgreSQL writes maps and UUID arrays without a statement description | active | `pgx` `jsonb` `arrays` `UUID` `bind` |
 
 #### Relations
 
@@ -587,13 +588,15 @@ Before changing a file, read the decisions about it.
 | `internal/exec/stale_test.go` | [280](280-a-statement-a-migration-made-stale-runs-again.md) |
 | `internal/jsontext/jsontext.go` | [109](109-numbers-inside-an-interface-read-as-json-number.md) |
 | `internal/liveschema/liveschema.go` | [174](174-drift-checks-the-views-that-view-models-read.md) |
+| `internal/meta/bound_test.go` | [323](323-postgres-parameters-without-a-description.md) |
 | `internal/meta/interval.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) |
-| `internal/meta/json.go` | [217](217-a-probe-reaches-inside-a-json-column.md) [239](239-a-value-binds-as-what-its-column-holds.md) [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) [317](317-a-value-fits-the-column-ant-made-for-it.md) |
+| `internal/meta/json.go` | [217](217-a-probe-reaches-inside-a-json-column.md) [239](239-a-value-binds-as-what-its-column-holds.md) [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) [317](317-a-value-fits-the-column-ant-made-for-it.md) [323](323-postgres-parameters-without-a-description.md) |
 | `internal/meta/json_path_test.go` | [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [217](217-a-probe-reaches-inside-a-json-column.md) |
 | `internal/meta/json_test.go` | [217](217-a-probe-reaches-inside-a-json-column.md) |
 | `internal/meta/key_test.go` | [138](138-a-uint64-column-on-postgresql-is-numeric.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) |
 | `internal/meta/meta.go` | [19](019-a-zero-generated-key-means-assign-one.md) [25](025-scanning.md) [40](040-soft-deletes-are-a-filter.md) [41](041-automatic-timestamps.md) [51](051-modeling-added-for-migrations.md) [64](064-through-relations-are-read-only-pivots.md) [65](065-scoped-relations-use-the-same-filter-path.md) [66](066-several-models-can-share-a-table.md) [67](067-naming-and-conventions-are-global.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [87](087-an-embedded-field-must-be-a-struct-value.md) [92](092-tracked-values-compare-as-stored.md) [95](095-in-means-eq-and-other-value-rules.md) [98](098-an-explicit-write-refuses-the-columns-ant-keeps.md) [101](101-probes-are-pinned.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [107](107-hot-paths-allocate-for-the-operation-not-for-each-row.md) [108](108-kept-sql-by-shape-unboxed-keys-compact-snapshots-and.md) [125](125-open-refuses-a-model-it-would-misread.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md) [139](139-a-field-can-not-ask-for-two-things-ant-can-not-both-do.md) [151](151-deletedat-is-a-time-or-null-in-json.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [185](185-an-unexported-embedded-struct-promotes-its-exported-fields.md) [204](204-an-upsert-on-a-discriminated-model-updates-only-its-own-kind.md) [216](216-unix-milliseconds.md) [217](217-a-probe-reaches-inside-a-json-column.md) [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md) [228](228-naming-callbacks-receive-the-default-name.md) [239](239-a-value-binds-as-what-its-column-holds.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md) [264](264-tracked-rows-get-entries-when-something-asks-for-one.md) [269](269-relations-refuse-plain-integer-to-text-keys.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) |
 | `internal/meta/meta_test.go` | [66](066-several-models-can-share-a-table.md) [84](084-every-time-is-bound-in-utc-where-columns-keep-no-zone.md) [87](087-an-embedded-field-must-be-a-struct-value.md) [101](101-probes-are-pinned.md) [105](105-read-mostly-registries-are-copy-on-write-snapshots.md) [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md) |
+| `internal/meta/parameter.go` | [323](323-postgres-parameters-without-a-description.md) |
 | `internal/meta/proto.go` | [316](316-open-refuses-models-written-for-another-tool.md) |
 | `internal/meta/proto_test.go` | [316](316-open-refuses-models-written-for-another-tool.md) |
 | `internal/meta/read.go` | [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [152](152-open-refuses-values-the-driver-cannot-take.md) [160](160-sqlite-time-aggregates-read-text.md) [239](239-a-value-binds-as-what-its-column-holds.md) [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md) [317](317-a-value-fits-the-column-ant-made-for-it.md) |
@@ -772,6 +775,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/value_handling/local_days_test.go` | [304](304-a-date-is-the-day-a-time-shows-on-every-database.md) |
 | `tests/conformance/value_handling/local_times_test.go` | [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md) |
 | `tests/conformance/value_handling/netip_test.go` | [258](258-netip-values-convert-as-text-where-the-driver-converts-nothing.md) |
+| `tests/conformance/value_handling/postgres_parameters_test.go` | [323](323-postgres-parameters-without-a-description.md) |
 | `tests/conformance/value_handling/round_trip_test.go` | [317](317-a-value-fits-the-column-ant-made-for-it.md) |
 | `tests/conformance/value_handling/stored_bytes_test.go` | [239](239-a-value-binds-as-what-its-column-holds.md) |
 | `tests/conformance/value_handling/times_test.go` | [216](216-unix-milliseconds.md) [235](235-sqlite-stores-what-its-own-functions-read.md) [260](260-mysql-stores-the-zero-time-as-the-first-of-january-of-year-one.md) |
@@ -1007,7 +1011,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `antvet-ignore`: [83](083-antvet-judges-only-what-it-can-see.md) [221](221-antvet-checks-raw-select-columns-against-the-models.md)
 - `api`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md) [282](282-validate-checks-an-entity-before-any-write.md)
 - `api.txt`: [230](230-the-core-query-api-changes-only-by-addition.md) [242](242-the-core-holds-every-name-its-methods-need.md)
-- `arrays`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md)
+- `arrays`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [136](136-an-outer-joins-side-reads-what-only-the-driver-converts.md) [303](303-postgresql-binds-times-in-utc-and-a-date-keeps-its-day.md) [323](323-postgres-parameters-without-a-description.md)
 - `Attach`: [110](110-a-version-the-application-sets-is-the-one-checked.md) [153](153-changes-saved-through-another-context-are-reported-by-antvet.md)
 - `Attempts`: [99](099-a-retried-attempt-leaves-nothing-in-the-tracker.md) [121](121-a-rollback-forgets-what-its-transaction-began-tracking.md) [233](233-a-retry-puts-back-what-was-tracked-before.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
 - `b.Validate`: [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [240](240-bulk-writes-validate-by-default.md) [282](282-validate-checks-an-entity-before-any-write.md)
@@ -1020,6 +1024,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `BEGIN`: [126](126-a-migration-runs-as-it-says-or-not-at-all.md) [226](226-transaction-controls-are-statements-to-interceptors.md)
 - `Begin`: [106](106-begin-inside-a-transaction-opens-a-savepoint.md) [141](141-a-statement-inside-an-each-loop-on-one-connection-is-refused.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md)
 - `bigint`: [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [138](138-a-uint64-column-on-postgresql-is-numeric.md)
+- `bind`: [239](239-a-value-binds-as-what-its-column-holds.md) [323](323-postgres-parameters-without-a-description.md)
 - `breaking`: [176](176-ants-structs-have-camelcase-json-keys.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [223](223-default-names-follow-go-initialisms-and-generic-models-drop-package-paths.md) [240](240-bulk-writes-validate-by-default.md) [241](241-a-name-says-what-it-lifts-runs-and-closes.md) [316](316-open-refuses-models-written-for-another-tool.md)
 - `bulk-write`: [23](023-guarding-bulk-writes.md) [38](038-bulk-writes.md) [254](254-merge-has-the-guards-of-other-bulk-writes.md)
 - `change-tracking`: [92](092-tracked-values-compare-as-stored.md) [93](093-tracking-follows-what-a-save-wrote.md)
@@ -1165,7 +1170,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `join-table`: [44](044-many-to-many.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)
 - `JSON`: [42](042-converters-are-scanner-and-valuer.md) [109](109-numbers-inside-an-interface-read-as-json-number.md) [151](151-deletedat-is-a-time-or-null-in-json.md) [217](217-a-probe-reaches-inside-a-json-column.md) [218](218-json-conditions-work-on-every-database.md) [239](239-a-value-binds-as-what-its-column-holds.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md)
 - `json`: [176](176-ants-structs-have-camelcase-json-keys.md) [181](181-a-validation-error-names-the-json-field-and-check-audits-stored-rows.md) [196](196-column-types-per-database.md)
-- `jsonb`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md)
+- `jsonb`: [134](134-a-type-postgresql-has-a-column-for-maps-to-it-and-reads-back.md) [135](135-a-column-ant-made-for-an-earlier-default-is-converted-as-ant-stored-it.md) [323](323-postgres-parameters-without-a-description.md)
 - `keys`: [138](138-a-uint64-column-on-postgresql-is-numeric.md) [168](168-ids-uuidv7-makes-a-uuid-of-any-16-byte-type.md) [179](179-time-ordered-ids-increase-within-a-millisecond.md) [285](285-sensitive-keys-are-hidden-where-they-are-bound.md)
 - `keyset`: [171](171-after-pages-a-nullable-column-whose-order-places-its-nulls.md) [275](275-a-cursor-bounds-its-first-column.md) [294](294-a-cursor-holds-a-value-in-a-form-that-gives-it-back.md) [320](320-a-cursor-names-the-ordering-it-is-from.md)
 - `KindOf`: [180](180-one-kind-tells-a-handler-what-an-error-is.md) [209](209-mysql-data-errors-and-lock-wait-timeouts.md) [242](242-the-core-holds-every-name-its-methods-need.md) [277](277-opentelemetry-metrics-use-the-conventions-names.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
@@ -1234,7 +1239,7 @@ Tags on two or more decisions. Search the headers for the rest: `rg -l '^tags: .
 - `partitions`: [72](072-partitions-are-not-migrations.md) [130](130-partitioning-is-part-of-the-table.md) [161](161-a-month-is-read-from-its-bounds.md)
 - `Past`: [145](145-helpers-take-a-field-of-any-type.md) [235](235-sqlite-stores-what-its-own-functions-read.md) [268](268-date-predicates-use-a-clock-with-matching-precision.md) [270](270-date-predicates-refuse-unix-integer-columns.md) [304](304-a-date-is-the-day-a-time-shows-on-every-database.md)
 - `pg_dump`: [59](059-adopting-an-existing-database.md) [128](128-adopt-leaves-out-roles.md)
-- `pgx`: [267](267-pgxext-runs-queries-on-pgx-itself.md) [280](280-a-statement-a-migration-made-stale-runs-again.md)
+- `pgx`: [267](267-pgxext-runs-queries-on-pgx-itself.md) [280](280-a-statement-a-migration-made-stale-runs-again.md) [323](323-postgres-parameters-without-a-description.md)
 - `pgxext`: [71](071-dependencies-stay-out-of-the-root-package.md) [267](267-pgxext-runs-queries-on-pgx-itself.md)
 - `pivot`: [44](044-many-to-many.md) [64](064-through-relations-are-read-only-pivots.md) [182](182-modelled-join-tables-get-pair-unique-and-full-rows.md)
 - `placeholders`: [69](069-errors-carry-their-sql.md) [189](189-copies-of-a-grouped-expression-are-one-expression.md)
