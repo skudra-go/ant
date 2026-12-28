@@ -417,3 +417,76 @@ func TestUpSendsAnExistingDatabaseToBaseline(t *testing.T) {
 		require.Equal(t, 1, scalar[int](p, "SELECT count(*) FROM accounts"))
 	})
 }
+
+// A first migration that sets its own schema does not collide with a table of
+// the same name in another schema, and does collide with one in its own (#628).
+func TestUpChecksTablesInTheSchemaTheFileSets(t *testing.T) {
+	eachPostgres(t, func(t *testing.T, p *project) {
+		defer func() {
+			p.sql("DROP SCHEMA IF EXISTS app CASCADE")
+			p.sql("DROP TABLE IF EXISTS public.widgets")
+		}()
+
+		p.sql("CREATE TABLE public.widgets (id int)")
+
+		t.Run("a schema the file creates comes before public", func(t *testing.T) {
+			p.write(
+				"versions/0001_start.up.sql",
+				"CREATE SCHEMA app;\nSET search_path = app, public;\n"+
+					"CREATE TABLE widgets (id int);\n",
+			)
+
+			require.Contains(t, must[V1DB](p, "up"), "Applied 0001_start")
+		})
+
+		t.Run("a table in the first existing schema is refused", func(t *testing.T) {
+			p.write(
+				"versions/0001_start.up.sql",
+				"CREATE SCHEMA app;\nSET search_path = app;\n"+
+					"CREATE TABLE widgets (id int);\n",
+			)
+
+			p.sql("DELETE FROM ant_migrations")
+
+			_, err := run[V1DB](p, "up")
+			require.ErrorIs(t, err, migrate.ErrNotBaselined)
+			require.ErrorContains(t, err, "widgets")
+		})
+
+		t.Run("a schema the file does not create falls through to public", func(t *testing.T) {
+			p.sql("DROP SCHEMA app CASCADE")
+			p.sql("DELETE FROM ant_migrations")
+
+			p.write(
+				"versions/0001_start.up.sql",
+				"SET search_path = app, public;\nCREATE TABLE widgets (id int);\n",
+			)
+
+			_, err := run[V1DB](p, "up")
+			require.ErrorIs(t, err, migrate.ErrNotBaselined)
+			require.ErrorContains(t, err, "widgets")
+		})
+
+		t.Run("a missing user schema falls through to public", func(t *testing.T) {
+			userSchema := scalar[int](
+				p,
+				"SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = current_user",
+			)
+
+			if userSchema != 0 {
+				t.Skip("the current user's schema exists")
+			}
+
+			p.sql("DELETE FROM ant_migrations")
+
+			p.write(
+				"versions/0001_start.up.sql",
+				"SET search_path = \"$user\", public;\nCREATE TABLE widgets (id int);\n",
+			)
+
+			_, err := run[V1DB](p, "up")
+			require.ErrorIs(t, err, migrate.ErrNotBaselined)
+			require.ErrorContains(t, err, "widgets")
+		})
+	})
+}

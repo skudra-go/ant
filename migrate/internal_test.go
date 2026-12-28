@@ -646,3 +646,92 @@ func TestSquashWarnsAboutGoMigrations(t *testing.T) {
 		require.NotContains(t, out.String(), "Go migrations")
 	})
 }
+
+// A migration that sets search_path makes its unqualified tables in the first
+// schema of the path that exists or that the migration creates, so a table of
+// the same name in another schema is not what it is up against (#628).
+func TestCreatesFollowsSearchPath(t *testing.T) {
+	d, err := schema.Of(postgres.Dialect)
+	require.NoError(t, err)
+
+	e := &engine{d: d}
+
+	got := e.creates(
+		"CREATE SCHEMA app;\nSET search_path = app;\nCREATE TABLE widgets (id int);\n" +
+			"CREATE TABLE other.things (id int);\n",
+	)
+
+	require.Equal(
+		t,
+		[]createdTable{
+			{name: "widgets", path: []string{"app"}, created: []string{"app"}},
+			{name: "other.things", created: []string{"app"}},
+		},
+		got,
+	)
+
+	got = e.creates(
+		"SET search_path = app, public;\nCREATE SCHEMA IF NOT EXISTS \"My App\";\n" +
+			"SET search_path = \"My App\";\nCREATE TABLE widgets (id int);\n",
+	)
+
+	require.Equal(
+		t,
+		[]createdTable{
+			{name: "widgets", path: []string{"My App"}, created: []string{"My App"}},
+		},
+		got,
+	)
+
+	for sql, want := range map[string][]string{
+		"SET search_path TO app, public":        {"app", "public"},
+		"SET LOCAL search_path = \"My Schema\"": {"My Schema"},
+		"set session search_path = 'app'":       {"app"},
+		"SET search_path = \"$user\", public":   {"$user", "public"},
+		"SET search_path = \"My, Schema\", app": {"My, Schema", "app"},
+		"SET search_path=app":                   {"app"},
+		"SET search_path=DEFAULT":               nil,
+		"SET search_path = ''":                  {},
+	} {
+		path, ok := searchPath(sql)
+		require.True(t, ok, sql)
+		require.Equal(t, want, path, sql)
+	}
+
+	for _, sql := range []string{"SET timezone = 'UTC'", "SET search_paths = app", "SELECT 1"} {
+		_, ok := searchPath(sql)
+		require.False(t, ok, sql)
+	}
+}
+
+// A search path resolves to the first schema that exists, so a later schema is
+// not where PostgreSQL makes an unqualified table. $user stands for the current
+// user's schema.
+func TestResolveSearchPath(t *testing.T) {
+	existing := map[string]bool{"public": true}
+
+	schema, ok := resolveSearchPath([]string{"app", "public"}, existing, "")
+	require.True(t, ok)
+	require.Equal(t, "public", schema)
+
+	existing["app"] = true
+
+	schema, ok = resolveSearchPath([]string{"app", "public"}, existing, "")
+	require.True(t, ok)
+	require.Equal(t, "app", schema)
+
+	existing = map[string]bool{"public": true}
+
+	schema, ok = resolveSearchPath([]string{"$user", "public"}, existing, "ant")
+	require.True(t, ok)
+	require.Equal(t, "public", schema)
+
+	existing["ant"] = true
+
+	schema, ok = resolveSearchPath([]string{"$user", "public"}, existing, "ant")
+	require.True(t, ok)
+	require.Equal(t, "ant", schema)
+
+	_, ok = resolveSearchPath([]string{"missing"}, map[string]bool{}, "")
+	require.False(t, ok)
+}

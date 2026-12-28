@@ -267,11 +267,31 @@ func Unlink[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 	}
 
 	keys := pivotUniqueKeys(foreign)
-	batches := slices.Collect(slices.Chunk(keys, pivotBatch(s.dialect, len(keys))))
 
-	return s.transact(ctx, len(batches) > 1, func(to exec.Executor) error {
-		for _, batch := range batches {
-			if _, err := s.runOn(ctx, to, pivotDelete(pivot, model, local, batch)); err != nil {
+	stmt := pivotDelete(pivot, model, local, keys)
+
+	text, args, err := s.render(ctx, stmt)
+	if err != nil {
+		return err
+	}
+
+	over := len(args) - dialect.SyntaxOf(s.dialect).ParameterLimit()
+	if over <= 0 || len(keys) == 1 || len(args) < len(keys) {
+		return s.transact(ctx, false, func(to exec.Executor) error {
+			_, err := s.execOn(ctx, to, stmt, text, args)
+
+			return err
+		})
+	}
+
+	size := max(1, len(keys)-over)
+
+	return s.transact(ctx, true, func(to exec.Executor) error {
+		for batch := range slices.Chunk(keys, size) {
+			_, err := runShared(ctx, s, to, batch, 1, func(part []any) qb.Statement {
+				return pivotDelete(pivot, model, local, part)
+			})
+			if err != nil {
 				return err
 			}
 		}
@@ -293,39 +313,40 @@ func SyncLinks[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targ
 		return err
 	}
 
-	foreign = pivotUniqueKeys(foreign)
-
-	if len(foreign) > pivotBatch(s.dialect, len(foreign)) {
-		_, link, err := linkOf[R](rel)
-		if err != nil {
-			return err
-		}
-
-		return s.transact(ctx, true, func(to exec.Executor) error {
-			err := s.unlinkOthers(ctx, to, pivot, model, link.Foreign, local, foreign)
-			if err != nil {
-				return err
-			}
-
-			return s.linkPairs(ctx, to, pivot, local, foreign)
-		})
+	_, link, err := linkOf[R](rel)
+	if err != nil {
+		return err
 	}
+
+	foreign = pivotUniqueKeys(foreign)
 
 	return s.transact(ctx, true, func(to exec.Executor) error {
 		clear := pivotDelete(pivot, model, local, foreign)
 
-		if len(foreign) > 0 {
-			clear.Where[1] = qb.Not{Child: clear.Where[1]}
-		} else {
+		if len(foreign) == 0 {
 			clear.Where = slices.Delete(clear.Where, 1, 2)
-		}
+			_, err := s.runOn(ctx, to, clear)
 
-		if _, err := s.runOn(ctx, to, clear); err != nil {
 			return err
 		}
 
-		if len(foreign) == 0 {
-			return nil
+		clear.Where[1] = qb.Not{Child: clear.Where[1]}
+
+		text, args, err := s.render(ctx, clear)
+		if err != nil {
+			return err
+		}
+
+		if len(args) > dialect.SyntaxOf(s.dialect).ParameterLimit() &&
+			len(foreign) > 1 &&
+			len(args) >= len(foreign) {
+			err = s.unlinkOthers(ctx, to, pivot, model, link.Foreign, local, foreign)
+		} else {
+			_, err = s.execOn(ctx, to, clear, text, args)
+		}
+
+		if err != nil {
+			return err
 		}
 
 		return s.linkPairs(ctx, to, pivot, local, foreign)
@@ -386,17 +407,46 @@ func (s *state) filteredPivot(p *meta.Pivot) (*meta.Model, error) {
 	return model, nil
 }
 
-// pivotBatch is how many of n foreign keys one statement of the join table
-// takes in its IN list: all of them where the list is bound as one array, else
-// as many as the database's limit on bound values leaves room for, next to
-// local and the values of the join model's filters (#731).
-func pivotBatch(d dialect.Dialect, n int) int {
-	syntax := dialect.SyntaxOf(d)
-	if !syntax.NoArrayParams {
-		return max(n, 1)
+// queryPivot runs the query build makes of keys, splitting keys when the rendered
+// statement has more parameters than the database takes, and passes each batch's
+// rows to consume. Each key in keys binds one parameter (#787).
+func (s *state) queryPivot(
+	ctx context.Context,
+	to exec.Executor,
+	keys []any,
+	build func(batch []any) qb.Statement,
+	consume func(rows exec.Rows) error,
+) error {
+	if len(keys) == 0 {
+		return nil
 	}
 
-	return syntax.ParameterLimit() * 9 / 10
+	stmt := build(keys)
+
+	text, args, err := s.render(ctx, stmt)
+	if err != nil {
+		return err
+	}
+
+	over := len(args) - dialect.SyntaxOf(s.dialect).ParameterLimit()
+	if over <= 0 || len(keys) == 1 || len(args) < len(keys) {
+		rows, err := s.rowsOn(ctx, to, stmt, text, args)
+		if err != nil {
+			return err
+		}
+
+		return consume(rows)
+	}
+
+	size := max(1, len(keys)-over)
+
+	for part := range slices.Chunk(keys, size) {
+		if err := s.queryPivot(ctx, to, part, build, consume); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // pairsPerInsert is how many join rows one insert takes on the database: each
@@ -417,8 +467,10 @@ func (s *state) pairsPerInsert(p *meta.Pivot) (int, error) {
 }
 
 // unlinkOthers removes the join rows of local to any key that is not in
-// foreign, for SyncLinks with more targets than a NOT IN list can hold: it
-// reads the keys that are linked, and removes the others in batches.
+// foreign, for SyncLinks when a single NOT IN statement would pass the
+// parameter limit: it reads the linked keys, asks the database which of them
+// match foreign so the column's own collation decides, and deletes the others
+// in batches (#787).
 func (s *state) unlinkOthers(
 	ctx context.Context,
 	to exec.Executor,
@@ -442,14 +494,38 @@ func (s *state) unlinkOthers(
 	}
 
 	linked, err := collectKey(rows, key)
-	if err != nil {
+	if err != nil || len(linked) == 0 {
 		return err
 	}
 
-	keep := make(map[any]struct{}, len(foreign))
+	keep := make(map[any]struct{}, len(linked))
 
-	for _, k := range foreign {
-		keep[k] = struct{}{}
+	err = s.queryPivot(
+		ctx,
+		to,
+		foreign,
+		func(batch []any) qb.Statement {
+			return &qb.Select{
+				Columns: []qb.Selected{{Value: qb.Column{Name: p.Foreign}}},
+				From:    qb.Source{Table: p.Table},
+				Where:   pivotDelete(p, model, local, batch).Where,
+			}
+		},
+		func(rows exec.Rows) error {
+			matched, err := collectKey(rows, key)
+			if err != nil {
+				return err
+			}
+
+			for _, k := range matched {
+				keep[k] = struct{}{}
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return err
 	}
 
 	stale := slices.DeleteFunc(linked, func(k any) bool {
@@ -458,13 +534,15 @@ func (s *state) unlinkOthers(
 		return kept
 	})
 
-	for batch := range slices.Chunk(pivotUniqueKeys(stale), pivotBatch(s.dialect, len(stale))) {
-		if _, err := s.runOn(ctx, to, pivotDelete(p, model, local, batch)); err != nil {
-			return err
-		}
+	if len(stale) == 0 {
+		return nil
 	}
 
-	return nil
+	_, err = runShared(ctx, s, to, pivotUniqueKeys(stale), 1, func(batch []any) qb.Statement {
+		return pivotDelete(p, model, local, batch)
+	})
+
+	return err
 }
 
 // linkPairs adds the join rows of local to foreign, skipping pairs that are
@@ -487,9 +565,10 @@ func (s *state) linkPairs(
 		return err
 	}
 
+	keys := pivotUniqueKeys(foreign)
 	now := s.settings.timestamp()
 
-	for batch := range slices.Chunk(pivotUniqueKeys(foreign), per) {
+	for batch := range slices.Chunk(keys, per) {
 		stmt, err := pivotInsert(s.dialect, p, jm, now, local, batch)
 		if err != nil {
 			return err
@@ -505,13 +584,7 @@ func (s *state) linkPairs(
 		return err
 	}
 
-	for batch := range slices.Chunk(pivotUniqueKeys(foreign), loadSize(s.dialect)) {
-		if err := s.showPairs(ctx, to, p, model, local, batch); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return s.showPairs(ctx, to, p, model, local, keys)
 }
 
 // What a join row is to the filters of its model.
@@ -550,10 +623,7 @@ func (s *state) showPairs(
 		Then: number(pairShown),
 	}}
 
-	read := &qb.Select{
-		From:  qb.Source{Table: p.Table},
-		Where: pivotPairs(p, local, foreign),
-	}
+	var order []qb.Order
 
 	if soft := model.SoftDelete; soft != nil && !model.ReadOnly && len(model.Keys) > 0 {
 		whens = append(whens, qb.When{
@@ -568,51 +638,64 @@ func (s *state) showPairs(
 
 		// With a unique index that leaves deleted rows out, a pair may have been
 		// deleted more than once, and only the last one can come back.
-		read.Order = []qb.Order{{Value: model.ColumnOf(soft), Desc: true}}
+		order = []qb.Order{{Value: model.ColumnOf(soft), Desc: true}}
 	}
 
-	read.Columns = append(columns, qb.Selected{
+	columns = append(columns, qb.Selected{
 		Value: qb.Case{Whens: whens, Else: number(pairHidden)},
 	})
+
+	var lock *qb.Lock
 
 	// The lock also reads the rows as they are now, where a transaction would
 	// otherwise see them as they were when it began.
 	if !dialect.SyntaxOf(s.dialect).Lacks(dialect.RowLocks) {
-		read.Lock = &qb.Lock{Mode: "UPDATE"}
+		lock = &qb.Lock{Mode: "UPDATE"}
 	}
 
-	rows, err := s.queryOn(ctx, to, read)
-	if err != nil {
-		return err
-	}
+	return s.queryPivot(
+		ctx,
+		to,
+		foreign,
+		func(batch []any) qb.Statement {
+			return &qb.Select{
+				Columns: columns,
+				From:    qb.Source{Table: p.Table},
+				Where:   pivotPairs(p, local, batch),
+				Order:   order,
+				Lock:    lock,
+			}
+		},
+		func(rows exec.Rows) error {
+			pairs, err := readPairs(rows, model, fields, target)
+			if err != nil {
+				return err
+			}
 
-	pairs, err := readPairs(rows, model, fields, target)
-	if err != nil {
-		return err
-	}
+			var deleted []unsafe.Pointer
 
-	var deleted []unsafe.Pointer
+			for _, pair := range pairs {
+				switch pair.state {
+				case pairHidden:
+					secret := p.Sensitive || model.Column(p.Local).Sensitive || target.Sensitive
 
-	for _, pair := range pairs {
-		switch pair.state {
-		case pairHidden:
-			secret := p.Sensitive || model.Column(p.Local).Sensitive || target.Sensitive
+					return fmt.Errorf(
+						"%w: a filter of %s, the model of the join table, hides the row that links %v to %v, "+
+							"so nothing was linked; insert or update that row as a %[2]s with the values "+
+							"its filters ask for",
+						ErrConcurrency,
+						model.Type.Name(),
+						printed(local, secret),
+						printed(pair.target, secret),
+					)
+				case pairDeleted:
+					deleted = append(deleted, pair.row)
+				}
+			}
 
-			return fmt.Errorf(
-				"%w: a filter of %s, the model of the join table, hides the row that links %v to %v, "+
-					"so nothing was linked; insert or update that row as a %[2]s with the values "+
-					"its filters ask for",
-				ErrConcurrency,
-				model.Type.Name(),
-				printed(local, secret),
-				printed(pair.target, secret),
-			)
-		case pairDeleted:
-			deleted = append(deleted, pair.row)
-		}
-	}
-
-	return s.restorePairs(ctx, to, p, model, deleted)
+			return s.restorePairs(ctx, to, p, model, deleted)
+		},
+	)
 }
 
 // joinPair is one pair of a join table, and the row that says most for it.
@@ -727,70 +810,74 @@ func removeLinked(
 		return nil, err
 	}
 
-	var removed []any
-
-	for batch := range slices.Chunk(pivotUniqueKeys(foreign), pivotBatch(s.dialect, len(foreign))) {
-		found, err := removeLinkedBatch(ctx, s, to, pivot, model, key, local, batch)
-		if err != nil {
-			return nil, err
-		}
-
-		removed = append(removed, found...)
-	}
-
-	return removed, nil
-}
-
-// removeLinkedBatch is removeLinked for as many keys as one statement takes.
-func removeLinkedBatch(
-	ctx context.Context,
-	s *state,
-	to exec.Executor,
-	pivot *meta.Pivot,
-	model *meta.Model,
-	key *meta.Field,
-	local any,
-	foreign []any,
-) ([]any, error) {
-	removal := pivotDelete(pivot, model, local, foreign)
+	keys := pivotUniqueKeys(foreign)
 	column := []qb.Selected{{Value: qb.Column{Name: pivot.Foreign}}}
 
+	var removed []any
+
 	if dialect.Supports(s.dialect, dialect.ReturningDelete) {
-		removal.Returning = column
+		err = s.queryPivot(
+			ctx,
+			to,
+			keys,
+			func(batch []any) qb.Statement {
+				removal := pivotDelete(pivot, model, local, batch)
+				removal.Returning = column
 
-		rows, err := s.queryOn(ctx, to, removal)
-		if err != nil {
-			return nil, err
-		}
+				return removal
+			},
+			func(rows exec.Rows) error {
+				found, err := collectKey(rows, key)
+				if err != nil {
+					return err
+				}
 
-		return collectKey(rows, key)
+				removed = append(removed, found...)
+
+				return nil
+			},
+		)
+
+		return removed, err
 	}
 
-	read := &qb.Select{
-		Columns: column,
-		From:    qb.Source{Table: pivot.Table},
-		Where:   removal.Where,
-	}
+	var lock *qb.Lock
 
 	if !dialect.SyntaxOf(s.dialect).Lacks(dialect.RowLocks) {
-		read.Lock = &qb.Lock{Mode: "UPDATE"}
+		lock = &qb.Lock{Mode: "UPDATE"}
 	}
 
-	rows, err := s.queryOn(ctx, to, read)
-	if err != nil {
-		return nil, err
-	}
+	err = s.queryPivot(
+		ctx,
+		to,
+		keys,
+		func(batch []any) qb.Statement {
+			return &qb.Select{
+				Columns: column,
+				From:    qb.Source{Table: pivot.Table},
+				Where:   pivotDelete(pivot, model, local, batch).Where,
+				Lock:    lock,
+			}
+		},
+		func(rows exec.Rows) error {
+			found, err := collectKey(rows, key)
+			if err != nil || len(found) == 0 {
+				return err
+			}
 
-	found, err := collectKey(rows, key)
-	if err != nil || len(found) == 0 {
-		return found, err
-	}
+			if _, err := runShared(ctx, s, to, found, 1, func(part []any) qb.Statement {
+				return pivotDelete(pivot, model, local, part)
+			}); err != nil {
+				return err
+			}
 
-	if _, err := s.runOn(ctx, to, pivotDelete(pivot, model, local, found)); err != nil {
-		return nil, err
-	}
+			removed = append(removed, found...)
 
-	return found, nil
+			return nil
+		},
+	)
+
+	return removed, err
 }
 
 // collectKey reads one column of keys, as collectKeys does.

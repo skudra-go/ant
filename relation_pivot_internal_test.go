@@ -1,12 +1,19 @@
 package ant
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/sqlserver"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
@@ -102,4 +109,232 @@ func TestPivotDropDefaultColumnsAndMergeRender(t *testing.T) {
 	)
 
 	require.NotContains(t, text, "role")
+}
+
+type mockExecResult int64
+
+func (r mockExecResult) LastInsertId() (int64, error) { return 0, nil }
+func (r mockExecResult) RowsAffected() (int64, error) { return int64(r), nil }
+
+type mockStringRows struct {
+	values []string
+	index  int
+}
+
+func (r *mockStringRows) Next() bool {
+	if r.index >= len(r.values) {
+		return false
+	}
+
+	r.index++
+
+	return true
+}
+
+func (r *mockStringRows) Scan(dest ...any) error {
+	ptr, ok := dest[0].(*string)
+	if !ok {
+		return fmt.Errorf("unexpected scan dest %T", dest[0])
+	}
+
+	*ptr = r.values[r.index-1]
+
+	return nil
+}
+
+func (*mockStringRows) Close() error { return nil }
+func (*mockStringRows) Err() error   { return nil }
+func (*mockStringRows) Columns() ([]string, error) {
+	return []string{"member_code"}, nil
+}
+func (*mockStringRows) ColumnTypes() ([]*sql.ColumnType, error) { return nil, nil }
+
+type recordingPivotExec struct {
+	maxArgs int
+	queries int
+	execs   int
+	deleted []string
+	stored  []string
+}
+
+func (e *recordingPivotExec) record(args []any) {
+	if len(args) > e.maxArgs {
+		e.maxArgs = len(args)
+	}
+}
+
+func (e *recordingPivotExec) ExecContext(
+	_ context.Context,
+	_ string,
+	args ...any,
+) (sql.Result, error) {
+	e.record(args)
+	e.execs++
+
+	for _, a := range args {
+		if s, ok := a.(string); ok {
+			e.deleted = append(e.deleted, s)
+		}
+	}
+
+	return mockExecResult(1), nil
+}
+
+func (e *recordingPivotExec) QueryContext(
+	_ context.Context,
+	query string,
+	args ...any,
+) (exec.Rows, error) {
+	e.record(args)
+	e.queries++
+
+	if !strings.Contains(query, "[member_code] IN") &&
+		!strings.Contains(query, "`member_code` IN") {
+		return &mockStringRows{values: slices.Clone(e.stored)}, nil
+	}
+
+	// Simulate a case-insensitive column matching args against stored keys.
+	var matched []string
+
+	for _, stored := range e.stored {
+		for _, a := range args {
+			if candidate, ok := a.(string); ok && strings.EqualFold(stored, candidate) {
+				matched = append(matched, stored)
+
+				break
+			}
+		}
+	}
+
+	return &mockStringRows{values: matched}, nil
+}
+
+// On SQL Server (ParameterLimit 2000, no array parameters, no DELETE RETURNING),
+// a join model filter with 401 values and 2,200 targets must split both
+// unlinkOthers and removeLinked so no statement passes the parameter limit, and
+// unlinkOthers must keep a case-different stored key (#787).
+func TestPivotBatchingOnSQLServerWithWideFilter(t *testing.T) {
+	type member struct {
+		Code string
+	}
+
+	type joinRow struct {
+		TeamID     int64
+		MemberCode string
+		Kind       int
+	}
+
+	memberModel := meta.Of[member]()
+	joinModel := meta.Of[joinRow]()
+
+	kindCol := joinModel.Column("kind")
+	require.NotNil(t, kindCol)
+
+	kinds := make([]qb.Expr, 401)
+	for i := range kinds {
+		kinds[i] = qb.Param{Value: i}
+	}
+
+	joinModel.Filters = []meta.Filter{{
+		Name: "kinds",
+		Build: func(context.Context) (qb.Cond, error) {
+			return qb.In{Left: joinModel.ColumnOf(kindCol), Values: kinds}, nil
+		},
+	}}
+
+	pivot := &meta.Pivot{
+		Table:   joinModel.Table,
+		Local:   "team_id",
+		Foreign: "member_code",
+		Middle:  joinModel,
+	}
+
+	s := &state{
+		dialect: sqlserver.Dialect,
+	}
+
+	targets := make([]any, 2200)
+	for i := range targets {
+		targets[i] = fmt.Sprintf("M%d", i)
+	}
+
+	limit := dialect.SyntaxOf(sqlserver.Dialect).ParameterLimit()
+	keyField := memberModel.Column("code")
+	require.NotNil(t, keyField)
+
+	t.Run(
+		"unlinkOthers splits by real parameter count and keeps case-different keys",
+		func(t *testing.T) {
+			rec := &recordingPivotExec{stored: []string{"m0", "stale"}}
+
+			err := s.unlinkOthers(t.Context(), rec, pivot, joinModel, keyField, int64(1), targets)
+			require.NoError(t, err)
+			require.LessOrEqual(t, rec.maxArgs, limit)
+			require.Equal(t, 3, rec.queries, "1 read of linked keys + 2 batched IN queries")
+			require.Equal(t, 1, rec.execs)
+			require.Equal(t, []string{"stale"}, rec.deleted)
+		})
+
+	t.Run("removeLinked splits DELETE OUTPUT under the SQL Server limit", func(t *testing.T) {
+		rec := &recordingPivotExec{stored: []string{"M0", "M2199"}}
+
+		removed, err := removeLinked(t.Context(), s, rec, pivot, keyField, int64(1), targets)
+		require.NoError(t, err)
+		require.LessOrEqual(t, rec.maxArgs, limit)
+		require.Equal(t, 2, rec.queries, "2 batched DELETE ... OUTPUT queries")
+		require.Equal(t, []any{"M0", "M2199"}, removed)
+	})
+
+	t.Run(
+		"removeLinked splits SELECT and DELETE under the limit without RETURNING",
+		func(t *testing.T) {
+			type mysqlJoinRow struct {
+				TeamID     int64
+				MemberCode string
+				Kind       int
+			}
+
+			myLimit := dialect.SyntaxOf(mysql.Dialect).ParameterLimit()
+
+			wideKinds := make([]qb.Expr, myLimit-500)
+			for i := range wideKinds {
+				wideKinds[i] = qb.Param{Value: i}
+			}
+
+			myJoin := meta.Of[mysqlJoinRow]()
+			myKindCol := myJoin.Column("kind")
+			myJoin.Filters = []meta.Filter{{
+				Name: "kinds",
+				Build: func(context.Context) (qb.Cond, error) {
+					return qb.In{Left: myJoin.ColumnOf(myKindCol), Values: wideKinds}, nil
+				},
+			}}
+
+			myPivot := &meta.Pivot{
+				Table:   myJoin.Table,
+				Local:   "team_id",
+				Foreign: "member_code",
+				Middle:  myJoin,
+			}
+
+			ms := &state{dialect: mysql.Dialect}
+
+			myTargets := targets[:1000]
+			rec := &recordingPivotExec{stored: []string{"M0", "M999"}}
+
+			removed, err := removeLinked(
+				t.Context(),
+				ms,
+				rec,
+				myPivot,
+				keyField,
+				int64(1),
+				myTargets,
+			)
+			require.NoError(t, err)
+			require.LessOrEqual(t, rec.maxArgs, myLimit)
+			require.Equal(t, 3, rec.queries, "3 batched SELECT ... FOR UPDATE queries")
+			require.Equal(t, 2, rec.execs, "1 DELETE for each batch that matched a row")
+			require.Equal(t, []any{"M0", "M999"}, removed)
+		})
 }

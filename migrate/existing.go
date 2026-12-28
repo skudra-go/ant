@@ -51,7 +51,8 @@ func (e *engine) unrecorded(
 
 	return fmt.Errorf(
 		"%w: %s creates %s, which the database already has. If this database has that "+
-			"schema already, record the migration without running it: baseline %s",
+			"schema already, record the migration without running it: baseline %s. If an "+
+			"earlier run failed and left the table behind, remove what it made first",
 		ErrNotBaselined,
 		entries[i].ID,
 		table,
@@ -69,7 +70,7 @@ func (e *engine) unrecorded(
 // A project whose only migration was edited has its tables, so it is not taken
 // for one.
 func (e *engine) foreign(ctx context.Context, q schema.Querier, entries []Entry) (bool, error) {
-	var made []string
+	var made []createdTable
 
 	ran := false
 
@@ -141,31 +142,28 @@ func notOurs(entries []Entry) error {
 func (e *engine) present(
 	ctx context.Context,
 	q schema.Querier,
-	names, tables []string,
+	names []string,
+	tables []createdTable,
 ) (string, error) {
 	for _, table := range tables {
 		if !slices.ContainsFunc(names, func(name string) bool {
-			return strings.EqualFold(name, lastName(table))
+			return strings.EqualFold(name, lastName(table.name))
 		}) {
 			continue
 		}
 
 		// A table of that name can be in another schema than the file makes it
 		// in, so the server says whether the name as the file writes it is there.
-		found, err := q.QueryContext(ctx, "SELECT 1 FROM "+table+" WHERE 1 = 0")
+		exists, err := e.hasTable(ctx, q, table)
 		if err != nil {
-			if ctx.Err() != nil {
-				return "", err
-			}
-
-			continue
-		}
-
-		if err := found.Close(); err != nil {
 			return "", err
 		}
 
-		return table, nil
+		if !exists {
+			continue
+		}
+
+		return table.name, nil
 	}
 
 	return "", nil
@@ -200,13 +198,43 @@ func (e *engine) tableNames(ctx context.Context, q schema.Querier) ([]string, er
 	return out, rows.Err()
 }
 
+// createdTable is a table a script makes: its name as the script writes it,
+// the schemas a SET search_path in the script puts before it when the name is
+// not qualified, and the schemas the script created before it. A nil path means
+// the script set none, so the connection's search path decides.
+type createdTable struct {
+	name    string
+	path    []string
+	created []string
+}
+
 // creates returns the tables a script makes, each as the script writes its
 // name. One it makes only if it is missing is left out, as it is no conflict.
-func (e *engine) creates(script string) []string {
-	var out []string
+func (e *engine) creates(script string) []createdTable {
+	var (
+		out     []createdTable
+		path    []string
+		created []string
+	)
 
 	for _, statement := range e.d.Runner.Split(e.d, script) {
-		rest, ok := afterWords(unwrapped(statement), "CREATE", "TABLE")
+		statement = unwrapped(statement)
+
+		if p, ok := searchPath(statement); ok {
+			path = p
+
+			continue
+		}
+
+		if name, ok := createdSchema(statement); ok {
+			if !slices.Contains(created, name) {
+				created = append(created, name)
+			}
+
+			continue
+		}
+
+		rest, ok := afterWords(statement, "CREATE", "TABLE")
 		if !ok {
 			continue
 		}
@@ -216,11 +244,361 @@ func (e *engine) creates(script string) []string {
 		}
 
 		if name := qualifiedName(rest); name != "" {
-			out = append(out, name)
+			if hasSchema(name) {
+				out = append(out, createdTable{name: name, created: slices.Clone(created)})
+			} else {
+				out = append(
+					out,
+					createdTable{name: name, path: path, created: slices.Clone(created)},
+				)
+			}
 		}
 	}
 
 	return out
+}
+
+// createdSchema returns the schema a CREATE SCHEMA statement makes.
+func createdSchema(statement string) (string, bool) {
+	rest, ok := afterWords(statement, "CREATE", "SCHEMA")
+	if !ok {
+		return "", false
+	}
+
+	if after, ok := afterWords(rest, "IF"); ok {
+		after, ok = afterWords(after, "NOT")
+		if !ok {
+			return "", false
+		}
+
+		after, ok = afterWords(after, "EXISTS")
+		if !ok {
+			return "", false
+		}
+
+		rest = after
+	}
+
+	if after, ok := afterWords(rest, "AUTHORIZATION"); ok {
+		rest = after
+	}
+
+	name := qualifiedName(rest)
+	if name == "" {
+		return "", false
+	}
+
+	return normalizeIdentifier(name), true
+}
+
+// hasTable reports whether the database has the table as the script makes it.
+// A table the script does not qualify is looked for in the first schema its
+// SET search_path names that exists or that the script creates, as PostgreSQL
+// resolves it; otherwise the connection's search path decides.
+func (e *engine) hasTable(ctx context.Context, q schema.Querier, table createdTable) (bool, error) {
+	name := table.name
+
+	if table.path != nil && !hasSchema(table.name) {
+		schema, ok, err := e.resolveSchema(ctx, q, table)
+		if err != nil {
+			return false, err
+		}
+
+		if !ok {
+			return false, nil
+		}
+
+		name = e.d.Quote(schema) + "." + table.name
+	}
+
+	found, err := q.QueryContext(ctx, "SELECT 1 FROM "+name+" WHERE 1 = 0")
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, err
+		}
+
+		return false, nil
+	}
+
+	if err := found.Close(); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+// resolveSchema returns the schema a table made without one goes to: the first
+// in the script's SET search_path that exists or that the script creates. A
+// later schema is not where PostgreSQL puts the table when an earlier one is
+// there.
+func (e *engine) resolveSchema(
+	ctx context.Context,
+	q schema.Querier,
+	table createdTable,
+) (string, bool, error) {
+	existing, err := e.schemaNames(ctx, q)
+	if err != nil {
+		return "", false, err
+	}
+
+	if existing == nil {
+		existing = map[string]bool{}
+	}
+
+	for _, name := range table.created {
+		existing[name] = true
+	}
+
+	user := ""
+
+	if slices.Contains(table.path, "$user") {
+		user, err = e.currentUser(ctx, q)
+		if err != nil {
+			return "", false, err
+		}
+	}
+
+	schema, ok := resolveSearchPath(table.path, existing, user)
+
+	return schema, ok, nil
+}
+
+// resolveSearchPath returns the first schema in path that exists, with $user
+// standing for the current user's schema. existing is the database's schemas.
+func resolveSearchPath(path []string, existing map[string]bool, user string) (string, bool) {
+	for _, name := range path {
+		if name == "$user" {
+			if user == "" {
+				continue
+			}
+
+			name = user
+		}
+
+		if existing[name] {
+			return name, true
+		}
+	}
+
+	return "", false
+}
+
+// schemaNames returns the names of the database's schemas. A dialect of
+// someone else's whose database has no such list gets none.
+func (e *engine) schemaNames(ctx context.Context, q schema.Querier) (map[string]bool, error) {
+	if e.d.Name == "sqlite" {
+		return map[string]bool{}, nil
+	}
+
+	query := "SELECT schema_name FROM information_schema.schemata"
+
+	if e.d.Name == "postgres" {
+		query = "SELECT nspname FROM pg_catalog.pg_namespace"
+	}
+
+	rows, err := q.QueryContext(ctx, query)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		return map[string]bool{}, nil
+	}
+	defer rows.Close()
+
+	out := map[string]bool{}
+
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+
+		out[name] = true
+	}
+
+	return out, rows.Err()
+}
+
+// currentUser returns the database's current user, which a $user in
+// search_path stands for.
+func (e *engine) currentUser(ctx context.Context, q schema.Querier) (string, error) {
+	query := "SELECT current_user"
+
+	if e.d.Name == "mysql" || e.d.Name == "mariadb" {
+		query = "SELECT CURRENT_USER()"
+	}
+
+	rows, err := q.QueryContext(ctx, query)
+	if err != nil {
+		return "", ctx.Err()
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		return "", rows.Err()
+	}
+
+	var name string
+	if err := rows.Scan(&name); err != nil {
+		return "", err
+	}
+
+	return name, rows.Err()
+}
+
+// searchPath returns the schemas a SET search_path statement names, and
+// reports whether the statement is one. A reset to the default gives a nil
+// path and true.
+func searchPath(statement string) ([]string, bool) {
+	text := strings.TrimSpace(statement)
+
+	if strings.EqualFold(text, "RESET search_path") || strings.EqualFold(text, "RESET ALL") {
+		return nil, true
+	}
+
+	rest, ok := afterWords(text, "SET")
+	if !ok {
+		return nil, false
+	}
+
+	for _, modifier := range []string{"LOCAL", "SESSION"} {
+		if after, ok := afterWords(rest, modifier); ok {
+			rest = after
+
+			break
+		}
+	}
+
+	const word = "search_path"
+
+	rest = strings.TrimSpace(rest)
+	if len(rest) < len(word) || !strings.EqualFold(rest[:len(word)], word) {
+		return nil, false
+	}
+
+	rest = rest[len(word):]
+	if rest != "" && !strings.ContainsRune(" \t\r\n=", rune(rest[0])) {
+		return nil, false
+	}
+
+	rest = strings.TrimSpace(rest)
+	if strings.HasPrefix(rest, "=") {
+		rest = strings.TrimSpace(rest[1:])
+	} else if after, ok := afterWords(rest, "TO"); ok {
+		rest = after
+	} else {
+		return nil, false
+	}
+
+	if rest == "" {
+		return nil, false
+	}
+
+	path := []string{}
+
+	for _, item := range splitList(rest) {
+		name := strings.TrimSpace(item)
+		if name == "" {
+			continue
+		}
+
+		if strings.EqualFold(name, "DEFAULT") {
+			return nil, true
+		}
+
+		name = normalizeIdentifier(name)
+		if name == "" {
+			continue
+		}
+
+		path = append(path, name)
+	}
+
+	return path, true
+}
+
+// splitList splits a comma-separated list, keeping commas inside quotes.
+func splitList(text string) []string {
+	var (
+		out     []string
+		start   int
+		closing byte
+	)
+
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+
+		switch {
+		case closing != 0:
+			if c == closing {
+				if i+1 < len(text) && text[i+1] == closing {
+					i++
+				} else {
+					closing = 0
+				}
+			}
+		case c == '"' || c == '`' || c == '\'':
+			closing = c
+		case c == ',':
+			out = append(out, text[start:i])
+			start = i + 1
+		}
+	}
+
+	return append(out, text[start:])
+}
+
+// normalizeIdentifier is an identifier as PostgreSQL stores it: unquoted names
+// fold to lower case, quoted ones keep their case and lose their quotes.
+func normalizeIdentifier(name string) string {
+	if unquoted, ok := unquoteIdentifier(name); ok {
+		return unquoted
+	}
+
+	return strings.ToLower(name)
+}
+
+// unquoteIdentifier removes the quotes around a quoted identifier or string
+// literal, and reports whether name was quoted.
+func unquoteIdentifier(name string) (string, bool) {
+	if len(name) < 2 {
+		return name, false
+	}
+
+	quote := name[0]
+	if (quote != '"' && quote != '`' && quote != '\'') || name[len(name)-1] != quote {
+		return name, false
+	}
+
+	inside := name[1 : len(name)-1]
+	doubled := string([]byte{quote, quote})
+
+	return strings.ReplaceAll(inside, doubled, string(quote)), true
+}
+
+// hasSchema reports whether a table name as written carries a schema.
+func hasSchema(name string) bool {
+	var closing byte
+
+	for i := range len(name) {
+		c := name[i]
+
+		switch {
+		case closing != 0:
+			if c == closing {
+				closing = 0
+			}
+		case c == '"' || c == '`':
+			closing = c
+		case c == '[':
+			closing = ']'
+		case c == '.':
+			return true
+		}
+	}
+
+	return false
 }
 
 // afterWords returns what follows words at the start of text, in any case.

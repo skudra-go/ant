@@ -2,11 +2,11 @@
 id: 261
 title: "up refuses tables it has no record of"
 area: migrations
-status: active
+status: amended
 tags: [adopt, baseline, up, status, ErrNotBaselined, data loss]
 issues: [469]
 related: [194]
-changed_by: []
+changed_by: [308]
 code: [migrate/existing.go, migrate/engine.go, migrate/cli.go, migrate/config.go]
 tests: [tests/features/migrations/adopt_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/migrations/adopt_test.go]
 # 261. up refuses tables it has no record of
 
 **In short:** When no migration is recorded and the database already has a table the first one creates, `status` says to run `baseline`, and `up` refuses with `ErrNotBaselined`.
+
+> **Amended.** Decision 308 looks for an unqualified table in the first schema the file's `SET search_path` resolves to, and adds the advice to remove what a failed run made.
 
 ## Decision
 
