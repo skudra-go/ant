@@ -237,6 +237,49 @@ func TestAfter(t *testing.T) {
 			require.ErrorIs(t, err, ant.ErrCursor)
 		})
 
+		// An API that takes ?sort= and ?cursor= gets this when a client changes the
+		// sort and keeps the cursor.
+		t.Run("a cursor from another ordering", func(t *testing.T) {
+			first, err := db.Users.OrderBy(&Users.Name).After(ctx, "", 10)
+			require.NoError(t, err)
+
+			for name, q := range map[string]*ant.Query[fixture.User]{
+				"another column":    db.Users.OrderBy(&Users.Email),
+				"another direction": db.Users.OrderByDesc(&Users.Name),
+				"the key reversed":  db.Users.OrderBy(&Users.Name).ThenByDesc(&Users.ID),
+				"NULLs elsewhere":   db.Users.Order(ant.Col(&Users.Bio).Asc().NullsLast()),
+			} {
+				_, err := q.After(ctx, first.Next, 10)
+				require.ErrorIs(t, err, ant.ErrCursor, name)
+				require.ErrorContains(t, err, "another ordering", name)
+			}
+
+			// The key ends every ordering, whether or not the query says so.
+			second, err := db.Users.OrderBy(&Users.Name).
+				ThenBy(&Users.ID).
+				After(ctx, first.Next, 10)
+			require.NoError(t, err)
+
+			all, err := db.Users.OrderBy(&Users.Name).All(ctx)
+			require.NoError(t, err)
+			require.Equal(t, all[10].ID, second.Items[0].ID)
+		})
+
+		// Cursors are in links and in clients, so one from before they held their
+		// ordering is still read.
+		t.Run("a cursor from an older version", func(t *testing.T) {
+			last, err := db.Users.Where(ant.Eq(&Users.Name, "u009")).Single(ctx)
+			require.NoError(t, err)
+
+			old := base64.RawURLEncoding.EncodeToString(
+				fmt.Appendf(nil, `["u009",%d]`, last.ID),
+			)
+
+			page, err := db.Users.OrderBy(&Users.Name).After(ctx, old, 10)
+			require.NoError(t, err)
+			require.Equal(t, "u010", page.Items[0].Name)
+		})
+
 		t.Run("a cursor needs plain columns", func(t *testing.T) {
 			_, err := db.Users.Order(ant.Lower(&Users.Name).Asc()).After(ctx, "", 10)
 			require.ErrorIs(t, err, ant.ErrCursor)

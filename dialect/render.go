@@ -297,6 +297,10 @@ func boundValue(s *Syntax, v any) any {
 		v = exactDecimal(v, s.DecimalDigits)
 	}
 
+	if s.PlainValues {
+		v = checkedUint(v)
+	}
+
 	if plain(v) {
 		return v
 	}
@@ -307,6 +311,10 @@ func boundValue(s *Syntax, v any) any {
 		}
 	} else if unwrapped, ok := netipUnwrap(v); ok {
 		return unwrapped
+	} else if inner, ok := bareNull(v); ok {
+		if v = inner; plain(v) {
+			return v
+		}
 	}
 
 	if s.TypedBytes {

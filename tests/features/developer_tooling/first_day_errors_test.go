@@ -7,7 +7,6 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/postgres"
-	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -183,6 +182,12 @@ func TestFirstDayMistakesSayWhatToDo(t *testing.T) {
 			ant.ErrNoContext,
 			[]string{"developer_tooling.Badge: Open takes a struct type that embeds ant.Context"},
 		},
+		{
+			"a key spelled Id",
+			opened[BadgeDB],
+			ant.ErrNoKey,
+			[]string{"Badge.Id is not the key", "name it ID", "b.NoKey()"},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := c.err(t)
@@ -193,17 +198,6 @@ func TestFirstDayMistakesSayWhatToDo(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("a key spelled Id", func(t *testing.T) {
-		fixture.Each(t, func(t *testing.T, target testdb.Target) {
-			db := fixture.Open[BadgeDB](t, target)
-
-			_, err := db.Badges.Find(t.Context(), 1)
-			require.ErrorIs(t, err, ant.ErrNoKey)
-			require.ErrorContains(t, err, "Badge.Id is not the key")
-			require.ErrorContains(t, err, "name it ID")
-		})
-	})
 
 	t.Run("a write with nothing to write", func(t *testing.T) {
 		fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {

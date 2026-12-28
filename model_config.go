@@ -308,7 +308,10 @@ func (b *ModelBuilder[E]) View(name string) {
 }
 
 // NoKey removes the primary key, for rows with no identity.
-func (b *ModelBuilder[E]) NoKey() { b.model.SetKey() }
+func (b *ModelBuilder[E]) NoKey() {
+	b.model.SetKey()
+	b.model.Keyless = true
+}
 
 // NoTimestamps stops CreatedAt and UpdatedAt being maintained.
 func (b *ModelBuilder[E]) NoTimestamps() { b.model.Created, b.model.Updated = nil, nil }

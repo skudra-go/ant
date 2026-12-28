@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -186,6 +188,79 @@ func columnOf(t reflect.Type) byteColumn {
 	byteColumns.Store(t, in)
 
 	return in
+}
+
+// bareNull takes a sql.Null apart around a value that pgx encodes and the
+// wrapper's Value does not pass on whole: a duration came as an int64, a uint64
+// past math.MaxInt64 was refused, and a net.IP had no encoding at all. An invalid
+// one is NULL. A secret's value is taken apart the same way.
+func bareNull(v any) (any, bool) {
+	if secret, ok := v.(qb.Secret); ok {
+		inner, ok := bareNull(secret.V)
+
+		return qb.Secret{V: inner}, ok
+	}
+
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Struct || !isNull(t) {
+		return v, false
+	}
+
+	field, _ := t.FieldByName("V")
+	if !encodedBare(pointee(field.Type)) {
+		return v, false
+	}
+
+	rv := reflect.ValueOf(v)
+	if !rv.FieldByName("Valid").Bool() {
+		return nil, true
+	}
+
+	return rv.FieldByName("V").Interface(), true
+}
+
+// encodedBare reports whether pgx encodes a value of t and not an sql.Null of it.
+func encodedBare(t reflect.Type) bool {
+	if t.Implements(valuerType) || reflect.PointerTo(t).Implements(valuerType) {
+		return false
+	}
+
+	return t.Kind() == reflect.Uint || t.Kind() == reflect.Uint64 ||
+		t == durationType || t == ipType
+}
+
+// checkedUint returns a uint past math.MaxInt64 as a uint64, which a driver
+// refuses or stores whole. database/sql converts a uint to an int64 without a
+// check, so one was stored as a negative number, and read back as an error.
+func checkedUint(v any) any {
+	if secret, ok := v.(qb.Secret); ok {
+		return qb.Secret{V: checkedUint(secret.V)}
+	}
+
+	if n, ok := v.(uint); ok {
+		if uint64(n) > math.MaxInt64 {
+			return uint64(n)
+		}
+
+		return v
+	}
+
+	if plain(v) {
+		return v
+	}
+
+	t := reflect.TypeOf(v)
+	if k := pointee(t).Kind(); k != reflect.Uint && k != reflect.Uintptr ||
+		t.Implements(valuerType) || reflect.PointerTo(pointee(t)).Implements(valuerType) {
+		return v
+	}
+
+	rv := pointedAt(reflect.ValueOf(v))
+	if !rv.IsValid() || rv.Uint() <= math.MaxInt64 {
+		return v
+	}
+
+	return rv.Uint()
 }
 
 // addressed passes v by pointer when only its pointer converts itself, as a
@@ -453,6 +528,7 @@ var (
 	valuerType = reflect.TypeFor[driver.Valuer]()
 	// durationType is time.Duration, which pgx writes as an interval.
 	durationType = reflect.TypeFor[time.Duration]()
+	ipType       = reflect.TypeFor[net.IP]()
 )
 
 // maxSteps bounds the parts of a value one walk looks at. Parts that share

@@ -773,19 +773,23 @@ func (r *Relation) resolve() (Link, error) {
 func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 	owner, name := r.Owner.Type.Name(), target.Type.Name()
 
+	if advice := r.ValueAdvice(); advice != "" {
+		return fmt.Errorf("%w: %s.%s: %s", errs.ErrBadSchema, owner, r.Name, advice)
+	}
+
 	backs := make([]string, 0, len(owners))
 
 	for _, o := range owners {
 		backs = append(backs, name+"."+ModelName(o)+"ID")
 	}
 
-	looked := strings.Join(backs, " or ")
+	looked := strings.Join(backs, " or ") + r.misspelled(target, owners)
 
 	if r.Kind == One {
 		return fmt.Errorf(
 			"%w: %s.%s: looked for %s.%sID and %s; name the key in %s's Configure, "+
 				"as b.BelongsTo(&...%s).ForeignKey(&...Key) for a key on %s, "+
-				"or b.HasOne(&...%s).ForeignKey(&...Key) for one on %s",
+				"or b.HasOne(&...%s).ForeignKey(&...Key) for one on %s%s",
 			errs.ErrNoForeignKey,
 			owner,
 			r.Name,
@@ -797,13 +801,14 @@ func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 			owner,
 			r.Name,
 			name,
+			r.maybeValue(target),
 		)
 	}
 
 	return fmt.Errorf(
 		"%w: %s.%s: looked for %s, and for a %s relation back to %s; "+
 			"name the %s field that holds the key in %s's Configure, as b.HasMany(&...%s).ForeignKey(&...Key), "+
-			`or for a many-to-many relation, use b.ManyToMany(&...%s).Through("table")`,
+			`or for a many-to-many relation, use b.ManyToMany(&...%s).Through("table")%s`,
 		errs.ErrNoForeignKey,
 		owner,
 		r.Name,
@@ -814,6 +819,57 @@ func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 		owner,
 		r.Name,
 		r.Name,
+		r.maybeValue(target),
+	)
+}
+
+// misspelled names the fields that would be the key if they ended in ID, not Id,
+// as protoc and other generators write them.
+func (r *Relation) misspelled(target *Model, owners []reflect.Type) string {
+	var found []string
+
+	add := func(m *Model, want string) {
+		for _, f := range m.Fields {
+			if f.Short != want && strings.EqualFold(f.Short, want) {
+				found = append(found, m.Type.Name()+"."+f.Name)
+			}
+		}
+	}
+
+	if r.Kind == One {
+		add(r.Owner, r.Name+"ID")
+	}
+
+	for _, o := range owners {
+		add(target, ModelName(o)+"ID")
+	}
+
+	if len(found) == 0 {
+		return ""
+	}
+
+	return " (" + strings.Join(found, " and ") + " is spelled another way)"
+}
+
+// maybeValue says what to do if target, a struct with no key, was meant as a
+// value of the owner's row, such as a *Money, and not as a row of its own.
+func (r *Relation) maybeValue(target *Model) string {
+	if len(target.Keys) > 0 {
+		return ""
+	}
+
+	t, embed := r.Target.Name(), "embed it, "
+
+	if r.Kind == Many {
+		t, embed = "[]"+t, ""
+	}
+
+	return fmt.Sprintf(
+		"; if %s is a value of the row and not a row itself, %sstore it as ant.JSON[%s], "+
+			"or give it Value and Scan methods",
+		t,
+		embed,
+		t,
 	)
 }
 
@@ -906,6 +962,8 @@ type Model struct {
 
 	// Keys holds the primary key, of several fields for a composite one.
 	Keys []*Field
+	// Keyless means Configure said that the model has no key.
+	Keyless bool
 	// ReadOnly models, such as views, refuse writes.
 	ReadOnly bool
 	// Created and Updated are maintained on writes.
@@ -2223,6 +2281,7 @@ var (
 	unixMilliType = reflect.TypeFor[UnixMilli]()
 	scannerType   = reflect.TypeFor[sql.Scanner]()
 	valuerType    = reflect.TypeFor[driver.Valuer]()
+	jsonReader    = reflect.TypeFor[json.Unmarshaler]()
 )
 
 // relation reports whether t is a relation field: a slice of structs or a
@@ -2250,9 +2309,10 @@ func relation(t reflect.Type) (reflect.Type, RelationKind, bool) {
 
 // isModel reports whether t can be a relation's target: a struct that is no
 // value, with a field to map. One with no exported field, such as netip.Addr,
-// is a value the driver converts, so *netip.Addr is a nullable column.
+// is a value the driver converts, so *netip.Addr is a nullable column, and so is
+// one that only wraps a time, such as *struct{ time.Time }.
 func isModel(t reflect.Type) bool {
-	if IsValue(t) {
+	if IsValue(t) || WrapsTime(t) {
 		return false
 	}
 
@@ -2263,6 +2323,13 @@ func isModel(t reflect.Type) bool {
 	}
 
 	return false
+}
+
+// WrapsTime reports whether t is a struct of nothing but an embedded time.Time,
+// as generators declare a date.
+func WrapsTime(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t.NumField() == 1 &&
+		t.Field(0).Anonymous && t.Field(0).Type == timeType
 }
 
 // IsValue reports whether t holds a single column's value rather than a row:
@@ -2444,7 +2511,13 @@ func unknownKey(key, field string) error {
 			"declare it in Configure, as b.Index(&...%s), with .Unique() for a unique one",
 			field,
 		)
-	case "foreignkey", "references", "many2many", "constraint":
+	case "many2many":
+		hint = fmt.Sprintf(
+			"configure it in Configure, as b.ManyToMany(&...%s).Through(%q)",
+			field,
+			cmp.Or(value, "table"),
+		)
+	case "foreignkey", "references", "constraint":
 		hint = "configure relations in Configure, as b.HasMany(&...Rel).ForeignKey(&...Key)"
 	case "serializer":
 		hint = "store the field as JSON with ant.JSON[T]"

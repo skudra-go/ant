@@ -159,7 +159,9 @@ func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 
 	for _, m := range seen {
 		if m.Err() == nil {
-			problems = append(problems, plainValues(m, d))
+			problems = append(problems, plainValues(m, d), misread(m))
+		} else if err := fromProto(m); err != nil {
+			problems = append(problems, err)
 		}
 	}
 
@@ -223,10 +225,15 @@ func checkScope(r *meta.Relation) error {
 // a dialect whose driver converts nothing more, so that the mistake shows at
 // Open with the field named, not at the first write with the driver's message,
 // which names none (#300). A field only read needs only to be read, and one only
-// written, to be written.
+// written, to be written. pgx converts the rest, but not an sql.Null of a slice
+// or a map.
 func plainValues(m *meta.Model, d dialect.Dialect) error {
-	if d == nil || !dialect.SyntaxOf(d).PlainValues {
+	if d == nil {
 		return nil
+	}
+
+	if !dialect.SyntaxOf(d).PlainValues {
+		return nullLists(m, d)
 	}
 
 	var problems []error
@@ -260,6 +267,32 @@ func plainValues(m *meta.Model, d dialect.Dialect) error {
 			d.Name(),
 			cannot,
 			f.Type,
+		))
+	}
+
+	return errors.Join(problems...)
+}
+
+// nullLists refuses the fields of m that are an sql.Null of a slice or a map.
+func nullLists(m *meta.Model, d dialect.Dialect) error {
+	var problems []error
+
+	for _, f := range m.Fields {
+		if !f.NullList() {
+			continue
+		}
+
+		list, _ := columnValue(f.Type)
+
+		problems = append(problems, fmt.Errorf(
+			"%w: %s.%s has Go type %s, which the %s driver can't write or read: "+
+				"declare it %s, whose nil is NULL",
+			ErrNoColumnType,
+			m.Type.Name(),
+			f.Name,
+			f.Type,
+			d.Name(),
+			list,
 		))
 	}
 
@@ -300,6 +333,16 @@ func walkTables(v reflect.Value, path string, reachable bool, visit func(any) er
 					"%w: table %s is unexported, so ant cannot bind it",
 					ErrBadSchema,
 					name,
+				)
+			}
+
+			if tag, ok := field.Tag.Lookup("ant"); ok {
+				return fmt.Errorf(
+					"%w: table %s has the tag ant:%q, and a table takes none: "+
+						"name it in the model's Configure, as b.Table(\"...\")",
+					ErrBadSchema,
+					name,
+					tag,
 				)
 			}
 
@@ -1020,6 +1063,20 @@ func columnValue(t reflect.Type) (reflect.Type, bool) {
 		field, _ := t.FieldByName("V")
 
 		return field.Type, true
+	}
+
+	// The nullable types of the libraries whose plain types have a column. They
+	// are told by name, as ant imports neither.
+	switch t.PkgPath() + "." + t.Name() {
+	case "github.com/google/uuid.NullUUID", "github.com/gofrs/uuid.NullUUID",
+		"github.com/gofrs/uuid/v5.NullUUID":
+		if field, ok := t.FieldByName("UUID"); ok {
+			return field.Type, true
+		}
+	case "github.com/shopspring/decimal.NullDecimal":
+		if field, ok := t.FieldByName("Decimal"); ok {
+			return field.Type, true
+		}
 	}
 
 	if t.Kind() == reflect.Slice || t.Kind() == reflect.Map {

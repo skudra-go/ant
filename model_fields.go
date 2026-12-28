@@ -103,6 +103,16 @@ func readFieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 		// The model and relation are here even though the field is not, so the
 		// error names what it is: User.Posts, not just "a relation". A slice is
 		// filtered with Has, a pointer to one row with HasOne.
+		if advice := ref.Relation.ValueAdvice(); advice != "" {
+			return nil, nil, fmt.Errorf(
+				"%w: %s.%s: %s",
+				ErrNotColumn,
+				ref.Model.Type.Name(),
+				ref.Relation.Name,
+				advice,
+			)
+		}
+
 		has := "ant.HasOne"
 
 		if reflect.TypeFor[V]().Kind() == reflect.Slice {

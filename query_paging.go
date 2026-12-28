@@ -355,9 +355,9 @@ func (q *Query[T]) keyset() ([]sortColumn, error) {
 //
 //	db.Posts.Order(ant.Col(&Posts.PublishedAt).Desc().NullsLast()).After(ctx, cursor, 20)
 //
-// Pass Next from the previous page to continue. The cursor is made of the
-// ordering and the key, so those columns are read even if Column or Omit left
-// them out. A cursor holds a place and no count of the rows before it, so a
+// Pass Next from the previous page to continue, with the same ordering: a cursor
+// from another one returns ErrCursor. The cursor is made of the ordering and the
+// key, so those columns are read even if Column or Omit left them out. A cursor holds a place and no count of the rows before it, so a
 // query with a Limit or Offset is refused.
 func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error) {
 	if size < 1 {

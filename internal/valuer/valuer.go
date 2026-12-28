@@ -24,3 +24,22 @@ func Of(v any) (any, error) {
 
 	return valuer.Value()
 }
+
+// Bytes16 reports whether t is a 16-byte array that stores itself as bytes. One
+// with the shape of a UUID is taken for a UUID, whose Value gives its text, and
+// a column for that text can't hold the bytes.
+func Bytes16(t reflect.Type) bool {
+	if t.Kind() != reflect.Array || t.Len() != 16 || t.Elem().Kind() != reflect.Uint8 {
+		return false
+	}
+
+	stores, ok := reflect.New(t).Interface().(driver.Valuer)
+	if !ok {
+		return false
+	}
+
+	v, err := stores.Value()
+	_, bytes := v.([]byte)
+
+	return err == nil && bytes
+}

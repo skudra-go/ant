@@ -872,13 +872,19 @@ func (t *Tracker) identify(e *Entry) {
 }
 
 // Load tracks a loaded entity and returns the instance to use: an already
-// tracked one with the same key, or entity itself. Models with no key are not
-// tracked.
+// tracked one with the same key, or entity itself. A row of a model with no key is
+// tracked by its address, so that a save finds a change to it and can refuse it.
 func (t *Tracker) Load(m *meta.Model, entity unsafe.Pointer) unsafe.Pointer {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	t.wake()
+
+	if unkeyed(m) {
+		t.start(&Entry{}, m, entity, Unchanged, snapshotOf(m, entity), identity{}, false, nil)
+
+		return entity
+	}
 
 	id, ok := keyOf(m, entity)
 	if !ok {
@@ -906,6 +912,10 @@ func (t *Tracker) Load(m *meta.Model, entity unsafe.Pointer) unsafe.Pointer {
 	return entity
 }
 
+// unkeyed reports whether rows of m can be changed and have no key to save them
+// by. A view has none either, and nothing saves one.
+func unkeyed(m *meta.Model) bool { return len(m.Keys) == 0 && !m.ReadOnly }
+
 // LoadAll is Load for the rows of one query: it puts in place of each entity
 // the instance to use. The tracker is locked once, and the entries and
 // snapshots of the rows come from blocks, not one allocation each, or are not
@@ -914,7 +924,7 @@ func (t *Tracker) LoadAll(m *meta.Model, entities []unsafe.Pointer) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if len(m.Keys) == 0 || t.postpone(m, entities) {
+	if len(m.Keys) == 0 && !unkeyed(m) || t.postpone(m, entities) {
 		return
 	}
 
@@ -926,13 +936,23 @@ func (t *Tracker) LoadAll(m *meta.Model, entities []unsafe.Pointer) {
 		t.entries = make(map[unsafe.Pointer]*Entry, len(entities))
 	}
 
+	var from block
+
+	if unkeyed(m) {
+		for i, entity := range entities {
+			e, snapshot := from.next(m, len(entities)-i)
+			snapshotInto(m, snapshot, entity)
+			t.start(e, m, entity, Unchanged, snapshot, identity{}, false, nil)
+		}
+
+		return
+	}
+
 	known := t.first.of(m, true)
 
 	if len(known.ints) == 0 && len(entities) > 8 && m.IntegerKey() {
 		known.ints = make(map[int64]*Entry, len(entities))
 	}
-
-	var from block
 
 	for i, entity := range entities {
 		id, ok := keyOf(m, entity)
