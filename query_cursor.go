@@ -6,7 +6,9 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/fnv"
 	"reflect"
 	"time"
 	"unsafe"
@@ -15,9 +17,27 @@ import (
 	"github.com/skudra-go/ant/qb"
 )
 
-// A cursor holds the ordering columns' values of a page's last row, as a JSON
-// array. A value is in the JSON of its Go type, or, where that JSON does not give
-// the value back, in its database form, as a storedValue.
+// cursorText is a cursor before base64. Values are the ordering columns' values of
+// a page's last row. A value is in the JSON of its Go type, or, where that JSON
+// does not give the value back, in its database form, as a storedValue.
+//
+// A cursor from before Order was added is the array of values alone.
+type cursorText struct {
+	Order  string            `json:"order"`
+	Values []json.RawMessage `json:"values"`
+}
+
+// orderSum returns a short sum of an ordering: its columns, their directions and
+// where their NULLs go. The values of one ordering mark no place in another.
+func orderSum(columns []sortColumn) string {
+	sum := fnv.New32a()
+
+	for _, c := range columns {
+		fmt.Fprintf(sum, "%q %t %d,", c.field.Column, c.desc, c.nulls)
+	}
+
+	return fmt.Sprintf("%08x", sum.Sum32())
+}
 
 func encodeCursor(columns []sortColumn, entity unsafe.Pointer) (string, error) {
 	values := make([]json.RawMessage, len(columns))
@@ -36,7 +56,7 @@ func encodeCursor(columns []sortColumn, entity unsafe.Pointer) (string, error) {
 		values[i] = text
 	}
 
-	text, err := json.Marshal(values)
+	text, err := json.Marshal(cursorText{orderSum(columns), values})
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +71,21 @@ func decodeCursor(cursor string, columns []sortColumn) ([]any, error) {
 	}
 
 	var raw []json.RawMessage
-	if err := json.Unmarshal(text, &raw); err != nil {
+
+	if bytes.HasPrefix(text, []byte("[")) {
+		err = json.Unmarshal(text, &raw)
+	} else {
+		var parsed cursorText
+
+		err = json.Unmarshal(text, &parsed)
+		if err == nil && parsed.Order != orderSum(columns) {
+			err = errors.New("it is from a query with another ordering")
+		}
+
+		raw = parsed.Values
+	}
+
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCursor, err)
 	}
 
