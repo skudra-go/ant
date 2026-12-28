@@ -16,7 +16,12 @@ import (
 func typed(answers string) (terminal, *bytes.Buffer) {
 	var out bytes.Buffer
 
-	return terminal{in: bufio.NewReader(strings.NewReader(answers)), out: &out, asks: true}, &out
+	return terminal{
+		in:    bufio.NewReader(strings.NewReader(answers)),
+		out:   &out,
+		asks:  true,
+		marks: asciiMarks,
+	}, &out
 }
 
 // quiet is a terminal with nobody at it.
@@ -38,7 +43,7 @@ func projects(yield func(Project) bool) {
 						Router: router.name,
 						DB:     db,
 						Rules:  rule.name,
-						Store:  "internal/data",
+						Models: "internal/data",
 						Docker: extra&1 != 0,
 						OTel:   extra&2 != 0,
 						CI:     extra&4 != 0,
@@ -141,7 +146,7 @@ func TestAnswers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			term, out := typed(tt.answers)
 
-			p, err := choose(options{store: "internal/store"}, "", term)
+			p, err := choose(options{models: "models"}, "", term)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -178,8 +183,8 @@ func TestRefusals(t *testing.T) {
 		{"-yes -module a.b/c -rules none", "pick ant or validator"},
 		{"-yes -module a.b/c -with docker,redis", `no extra "redis"`},
 		{"-yes -module a.b/c -with ci", "ci needs docker"},
-		{"-yes -module a.b/c -store internal/tasks", "can't be the models' package"},
-		{"-yes -module a.b/c -store ../store", "can't be the models' package"},
+		{"-yes -module a.b/c -models internal/services", "can't be the models' package"},
+		{"-yes -module a.b/c -models ../models", "can't be the models' package"},
 		{"-yes -module a.b/c " + full, "isn't empty"},
 		{"-yes -module a.b/c one two", "one folder, not 2"},
 		{"-add " + full, "has no go.mod"},
@@ -243,7 +248,7 @@ require (
 	term, out := quiet()
 	if err := run(
 		t.Context(),
-		[]string{"-add", "-files-only", "-store", "db/models", dir},
+		[]string{"-add", "-files-only", "-models", "db/models", dir},
 		term,
 	); err != nil {
 		t.Fatal(err)
@@ -255,22 +260,22 @@ require (
 		}
 	}
 
-	text, err := os.ReadFile(filepath.Join(dir, "db/models/store.go"))
+	text, err := os.ReadFile(filepath.Join(dir, "db/models/db.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if !strings.Contains(string(text), "package models") ||
 		!strings.Contains(string(text), "sqlite.Dialect") {
-		t.Fatalf("store.go:\n%s", text)
+		t.Fatalf("db.go:\n%s", text)
 	}
 
 	if err := os.Remove(filepath.Join(dir, "cmd/migrate/main.go")); err != nil {
 		t.Fatal(err)
 	}
 
-	err = run(t.Context(), []string{"-add", "-files-only", "-store", "db/models", dir}, term)
-	if err == nil || !strings.Contains(err.Error(), "db/models/store.go") {
+	err = run(t.Context(), []string{"-add", "-files-only", "-models", "db/models", dir}, term)
+	if err == nil || !strings.Contains(err.Error(), "db/models/db.go") {
 		t.Fatalf("got %v", err)
 	}
 

@@ -1,10 +1,13 @@
 package transactions
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
@@ -289,5 +292,176 @@ func TestSaveChangesAfterPanicSavesAgain(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "committed", stored.Name)
 		require.Equal(t, first+3, stored.Version)
+	})
+}
+
+// A nested Tx or a write whose RELEASE fails, here since its ctx ends just
+// before, returns an error, so none of its work commits with the rest of the
+// transaction, and the tracker holds it as unsaved.
+func TestFailedReleaseRollsBack(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name == "sqlserver" {
+			t.Skip("the database has no RELEASE")
+		}
+
+		ctx := t.Context()
+		cancel := func() {}
+
+		app, err := ant.Open[fixture.AppDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithTracking(true),
+			ant.WithInterceptor(onStatement{prefix: "RELEASE", before: func() { cancel() }}),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { app.Close() })
+
+		user := func(name string) *fixture.User {
+			return &fixture.User{Name: name, Email: name + "@x"}
+		}
+
+		ownTx := func(run func(tx *fixture.AppDB) error) error { return app.Tx(ctx, run) }
+
+		// In a transaction ant does not end, the savepoint is all it sees.
+		usedTx := func(run func(tx *fixture.AppDB) error) error {
+			raw, err := app.DB().BeginTx(ctx, nil)
+			require.NoError(t, err)
+
+			defer func() { _ = raw.Rollback() }()
+
+			tx, err := ant.UseTx(app, raw)
+			require.NoError(t, err)
+
+			if err := run(tx); err != nil {
+				return err
+			}
+
+			return raw.Commit()
+		}
+
+		insertMany := func(ctx context.Context, tx *fixture.AppDB, arm func()) error {
+			arm()
+
+			_, err := tx.Users.InsertMany(ctx, []*fixture.User{user("one"), user("two")})
+
+			return err
+		}
+
+		// The insert has a savepoint of its own, which is released first.
+		nestedInsert := func(ctx context.Context, tx *fixture.AppDB, arm func()) error {
+			return tx.Tx(ctx, func(nested *fixture.AppDB) error {
+				defer arm()
+
+				return nested.Users.Insert(ctx, user("one"))
+			})
+		}
+
+		save := func(ctx context.Context, tx *fixture.AppDB, arm func()) error {
+			arm()
+
+			return tx.SaveChanges(ctx)
+		}
+
+		for _, tt := range []struct {
+			name string
+			in   func(run func(tx *fixture.AppDB) error) error
+			// run calls arm once the next RELEASE is the one to fail.
+			run   func(ctx context.Context, tx *fixture.AppDB, arm func()) error
+			added bool
+		}{
+			{"nested Tx", ownTx, nestedInsert, false},
+			{"InsertMany", ownTx, insertMany, false},
+			{"SaveChanges", ownTx, save, true},
+			{"nested Tx in UseTx", usedTx, nestedInsert, false},
+			{"SaveChanges in UseTx", usedTx, save, true},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				defer func() {
+					_, err := app.Users.AllRows().Delete(ctx)
+					require.NoError(t, err)
+				}()
+
+				want := []string{"before", "after"}
+
+				// A failure is returned, not required, so that the transaction ends.
+				require.NoError(t, tt.in(func(tx *fixture.AppDB) error {
+					if err := tx.Users.Insert(ctx, user("before")); err != nil {
+						return err
+					}
+
+					if tt.added {
+						if err := ant.Add(ctx, tx, user("added")); err != nil {
+							return err
+						}
+					}
+
+					short, end := context.WithCancel(ctx)
+					defer end()
+
+					err := tt.run(short, tx, func() { cancel = end })
+					cancel = func() {}
+
+					assert.ErrorIs(t, err, context.Canceled)
+
+					if tt.added {
+						want = []string{"before", "added", "after"}
+
+						if err := tx.SaveChanges(ctx); err != nil {
+							return fmt.Errorf("saving again: %w", err)
+						}
+					}
+
+					return tx.Users.Insert(ctx, user("after"))
+				}))
+
+				found, err := app.Users.NoTracking().OrderBy(&fixture.Users.ID).All(ctx)
+				require.NoError(t, err)
+				require.Equal(t, want, fixture.Names(found))
+			})
+		}
+	})
+}
+
+// PostgreSQL refuses to release a savepoint after a statement in it failed, even
+// if the caller ignored that failure. The transaction returns to the savepoint,
+// and can go on.
+func TestReleaseAfterAnIgnoredFailureKeepsTx(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenApp(t, target)
+		ctx := t.Context()
+
+		ignoring := func(tx *fixture.AppDB) error {
+			_, err := ant.Raw[any](tx, "SELECT * FROM missing").Exec(ctx)
+			require.Error(t, err)
+
+			return nil
+		}
+
+		for _, tt := range []struct {
+			name string
+			run  func(tx *fixture.AppDB) error
+		}{
+			{"Tx", func(tx *fixture.AppDB) error { return tx.Tx(ctx, ignoring) }},
+			{"Begin", func(tx *fixture.AppDB) error {
+				nested, err := ant.Begin(ctx, tx)
+				require.NoError(t, err)
+				require.NoError(t, ignoring(nested))
+
+				return nested.Commit()
+			}},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				require.NoError(t, app.Tx(ctx, func(tx *fixture.AppDB) error {
+					require.ErrorContains(t, tt.run(tx), "25P02")
+
+					return tx.Users.Insert(ctx, &fixture.User{Name: tt.name, Email: tt.name})
+				}))
+
+				found, err := app.Users.Where(ant.Eq(&fixture.Users.Name, tt.name)).Count(ctx)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, found)
+			})
+		}
 	})
 }

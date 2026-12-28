@@ -1,0 +1,19 @@
+package app
+
+import (
+	"{{.Module}}/{{.Models}}"
+	"{{.Module}}/services"
+)
+
+// Services is what the program does, by subject. A new service gets a line here.
+type Services struct {
+	Users *services.UserService
+	Posts *services.PostService
+}
+
+func newServices(db *{{.ModelsName}}.DB) *Services {
+	return &Services{
+		Users: services.NewUserService(db),
+		Posts: services.NewPostService(db),
+	}
+}

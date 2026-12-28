@@ -1,0 +1,112 @@
+// Package services is what the program does. It knows nothing of HTTP, so a command or
+// a job can call it too.
+package services
+
+import (
+	"context"
+	"strings"
+
+	"github.com/skudra-go/ant"
+
+	"{{.Module}}/{{.Models}}"
+)
+
+const pageSize = 20
+
+// UserService works on users.
+type UserService struct{ db *{{.ModelsName}}.DB }
+
+// NewUserService returns the service on db.
+func NewUserService(db *{{.ModelsName}}.DB) *UserService { return &UserService{db: db} }
+
+// NewUser is what a client sends to add a user. Decoding into {{.ModelsName}}.User instead
+// would let the client pick the key and the timestamps.
+type NewUser struct {
+	Name  string `json:"name"{{if .Validator}} validate:"required,max=100"{{end}}`
+	Email string `json:"email"{{if .Validator}} validate:"required,email"{{end}}`
+}
+
+// UserChanges is what a client may change. A field left out of the request is nil, and
+// stays as it is.
+type UserChanges struct {
+	Name  *string `json:"name"{{if .Validator}} validate:"omitnil,min=1,max=100"{{end}}`
+	Email *string `json:"email"{{if .Validator}} validate:"omitnil,email"{{end}}`
+}
+
+// List returns a page of users, the newest first. Pages start at 1.
+func (s *UserService) List(ctx context.Context, page int) (*ant.Page[{{.ModelsName}}.User], error) {
+	return s.db.Users.OrderByDesc(&{{.ModelsName}}.Users.ID).Page(ctx, page, pageSize)
+}
+
+// Get returns a user, or ant.ErrNotFound.
+func (s *UserService) Get(ctx context.Context, id int64) (*{{.ModelsName}}.User, error) {
+	return s.db.Users.Find(ctx, id)
+}
+
+// Create adds a user, and fills in its key and timestamps. An email that is taken is
+// refused by its unique index.
+func (s *UserService) Create(ctx context.Context, in NewUser) (*{{.ModelsName}}.User, error) {
+	in.Name, in.Email = strings.TrimSpace(in.Name), normalizeEmail(in.Email)
+{{if .Validator}}
+	if err := rules.Struct(in); err != nil {
+		return nil, err
+	}
+{{end}}
+	user := &{{.ModelsName}}.User{Name: in.Name, Email: in.Email}
+
+	if err := s.db.Users.Insert(ctx, user); err != nil {
+		return nil, err
+	}
+
+	return user, nil
+}
+
+// Update changes a user. A session tracks what it loads, so SaveChanges writes only
+// the columns that changed.
+func (s *UserService) Update(
+	ctx context.Context,
+	id int64,
+	in UserChanges,
+) (*{{.ModelsName}}.User, error) {
+	if in.Name != nil {
+		*in.Name = strings.TrimSpace(*in.Name)
+	}
+
+	if in.Email != nil {
+		*in.Email = normalizeEmail(*in.Email)
+	}
+{{if .Validator}}
+	if err := rules.Struct(in); err != nil {
+		return nil, err
+	}
+{{end}}
+	session := ant.Session(s.db)
+
+	user, err := session.Users.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	if in.Name != nil {
+		user.Name = *in.Name
+	}
+
+	if in.Email != nil {
+		user.Email = *in.Email
+	}
+
+	if err := session.SaveChanges(ctx); err != nil {
+		return nil, err
+	}
+
+	return user, nil
+}
+
+// Delete removes a user and the user's posts, or returns ant.ErrNotFound.
+func (s *UserService) Delete(ctx context.Context, id int64) error {
+	return s.db.Users.DeleteByID(ctx, id)
+}
+
+// normalizeEmail makes two spellings of an address the same, as the unique index may
+// tell upper case from lower.
+func normalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }

@@ -941,6 +941,11 @@ func unnameSlice(v any) any {
 	}
 
 	base := basicType(elem.Kind())
+
+	if elem.Kind() == reflect.Pointer && elem.Elem().Kind() == reflect.String {
+		base = reflect.TypeFor[*string]()
+	}
+
 	if base == nil {
 		return v
 	}
@@ -961,10 +966,20 @@ func unnameSlice(v any) any {
 		return v
 	}
 
+	if rv.IsNil() {
+		return reflect.Zero(reflect.SliceOf(base)).Interface()
+	}
+
 	out := reflect.MakeSlice(reflect.SliceOf(base), rv.Len(), rv.Len())
 
 	for i := range rv.Len() {
-		out.Index(i).Set(rv.Index(i).Convert(base))
+		item := rv.Index(i)
+
+		if elem.Kind() == reflect.Pointer && elem.Name() != "" {
+			item = item.Convert(reflect.PointerTo(elem.Elem()))
+		}
+
+		out.Index(i).Set(item.Convert(base))
 	}
 
 	return out.Interface()

@@ -1,0 +1,118 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/skudra-go/ant"
+
+	"{{.Module}}/{{.Models}}"
+)
+
+// PostService works on posts.
+type PostService struct{ db *{{.ModelsName}}.DB }
+
+// NewPostService returns the service on db.
+func NewPostService(db *{{.ModelsName}}.DB) *PostService { return &PostService{db: db} }
+
+// NewPost is what a client sends to add a post.
+type NewPost struct {
+	Title     string `json:"title"{{if .Validator}} validate:"required,max=200"{{end}}`
+	Body      string `json:"body"`
+	Published bool   `json:"published"`
+}
+
+// PostChanges is what a client may change. A field left out of the request is nil, and
+// stays as it is.
+type PostChanges struct {
+	Title     *string `json:"title"{{if .Validator}} validate:"omitnil,min=1,max=200"{{end}}`
+	Body      *string `json:"body"`
+	Published *bool   `json:"published"`
+}
+
+// List returns a page of published posts with their users, the newest first.
+func (s *PostService) List(ctx context.Context, page int) (*ant.Page[{{.ModelsName}}.Post], error) {
+	return s.db.Posts.
+		Where(ant.Eq(&{{.ModelsName}}.Posts.Published, true)).
+		IncludeOne(&{{.ModelsName}}.Posts.User).
+		OrderByDesc(&{{.ModelsName}}.Posts.ID).
+		Page(ctx, page, pageSize)
+}
+
+// Get returns a post with its user, or ant.ErrNotFound.
+func (s *PostService) Get(ctx context.Context, id int64) (*{{.ModelsName}}.Post, error) {
+	return s.db.Posts.IncludeOne(&{{.ModelsName}}.Posts.User).Find(ctx, id)
+}
+
+// Create adds a post by a user. A user that doesn't exist is ant.ErrNotFound.
+func (s *PostService) Create(ctx context.Context, userID int64, in NewPost) (*{{.ModelsName}}.Post, error) {
+	in.Title = strings.TrimSpace(in.Title)
+{{if .Validator}}
+	if err := rules.Struct(in); err != nil {
+		return nil, err
+	}
+{{end}}
+	post := &{{.ModelsName}}.Post{
+		UserID:    userID,
+		Title:     in.Title,
+		Body:      in.Body,
+		Published: in.Published,
+	}
+
+	err := s.db.Posts.Insert(ctx, post)
+	if ant.IsForeignKeyViolation(err) {
+		return nil, fmt.Errorf("user %d: %w", userID, ant.ErrNotFound)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return post, nil
+}
+
+// Update changes a post.
+func (s *PostService) Update(
+	ctx context.Context,
+	id int64,
+	in PostChanges,
+) (*{{.ModelsName}}.Post, error) {
+	if in.Title != nil {
+		*in.Title = strings.TrimSpace(*in.Title)
+	}
+{{if .Validator}}
+	if err := rules.Struct(in); err != nil {
+		return nil, err
+	}
+{{end}}
+	session := ant.Session(s.db)
+
+	post, err := session.Posts.Find(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	if in.Title != nil {
+		post.Title = *in.Title
+	}
+
+	if in.Body != nil {
+		post.Body = *in.Body
+	}
+
+	if in.Published != nil {
+		post.Published = *in.Published
+	}
+
+	if err := session.SaveChanges(ctx); err != nil {
+		return nil, err
+	}
+
+	return post, nil
+}
+
+// Delete removes a post, or returns ant.ErrNotFound.
+func (s *PostService) Delete(ctx context.Context, id int64) error {
+	return s.db.Posts.DeleteByID(ctx, id)
+}

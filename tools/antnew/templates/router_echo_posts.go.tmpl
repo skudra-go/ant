@@ -1,0 +1,93 @@
+package router
+
+import (
+	"net/http"
+
+	"github.com/labstack/echo/v5"
+
+	"{{.Module}}/services"
+)
+
+// listPosts answers GET /posts?page=1.
+func (r router) listPosts(c *echo.Context) error {
+	page, err := readPage(c.QueryParam("page"))
+	if err != nil {
+		return err
+	}
+
+	found, err := r.Services.Posts.List(c.Request().Context(), page)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, found)
+}
+
+// getPost answers GET /posts/{id}.
+func (r router) getPost(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	post, err := r.Services.Posts.Get(c.Request().Context(), id)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, post)
+}
+
+// createPost answers POST /users/{id}/posts.
+func (r router) createPost(c *echo.Context) error {
+	userID, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	var in services.NewPost
+	if err := c.Bind(&in); err != nil {
+		return err
+	}
+
+	post, err := r.Services.Posts.Create(c.Request().Context(), userID, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusCreated, post)
+}
+
+// updatePost answers PATCH /posts/{id}.
+func (r router) updatePost(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	var in services.PostChanges
+	if err := c.Bind(&in); err != nil {
+		return err
+	}
+
+	post, err := r.Services.Posts.Update(c.Request().Context(), id, in)
+	if err != nil {
+		return err
+	}
+
+	return c.JSON(http.StatusOK, post)
+}
+
+// deletePost answers DELETE /posts/{id}.
+func (r router) deletePost(c *echo.Context) error {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+
+	if err := r.Services.Posts.Delete(c.Request().Context(), id); err != nil {
+		return err
+	}
+
+	return c.NoContent(http.StatusNoContent)
+}

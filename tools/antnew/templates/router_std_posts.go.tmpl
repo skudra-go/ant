@@ -1,0 +1,115 @@
+package router
+
+import (
+	"net/http"
+
+	"{{.Module}}/services"
+)
+
+// listPosts answers GET /posts?page=1.
+func (r router) listPosts(w http.ResponseWriter, req *http.Request) {
+	page, err := readPage(req.URL.Query().Get("page"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	found, err := r.Services.Posts.List(req.Context(), page)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, found)
+}
+
+// getPost answers GET /posts/{id}.
+func (r router) getPost(w http.ResponseWriter, req *http.Request) {
+	id, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	post, err := r.Services.Posts.Get(req.Context(), id)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, post)
+}
+
+// createPost answers POST /users/{id}/posts.
+func (r router) createPost(w http.ResponseWriter, req *http.Request) {
+	userID, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	var in services.NewPost
+	if err := read(w, req, &in); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	post, err := r.Services.Posts.Create(req.Context(), userID, in)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusCreated, post)
+}
+
+// updatePost answers PATCH /posts/{id}.
+func (r router) updatePost(w http.ResponseWriter, req *http.Request) {
+	id, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	var in services.PostChanges
+	if err := read(w, req, &in); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	post, err := r.Services.Posts.Update(req.Context(), id, in)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, post)
+}
+
+// deletePost answers DELETE /posts/{id}.
+func (r router) deletePost(w http.ResponseWriter, req *http.Request) {
+	id, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	if err := r.Services.Posts.Delete(req.Context(), id); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}

@@ -1,0 +1,85 @@
+// Package router serves the program as a JSON API over HTTP.
+package router
+
+import (
+	"context"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+{{- if .OTel}}
+	"go.opentelemetry.io/otel"
+{{- end}}
+
+	app "{{.Module}}"
+)
+
+// maxBody is the largest body a request may send, in bytes.
+const maxBody = 1 << 20
+
+// router has a method for each route, in users.go and posts.go.
+type router struct{ *app.App }
+
+// New returns the routes of a.
+func New(a *app.App) *fiber.App {
+	r := router{a}
+
+	f := fiber.New(fiber.Config{ErrorHandler: answerErrors, BodyLimit: maxBody})
+	f.Use(recover.New(), deadline)
+
+	f.Get("/healthz", r.health)
+
+	f.Get("/users", r.listUsers)
+	f.Post("/users", r.createUser)
+	f.Get("/users/:id", r.getUser)
+	f.Patch("/users/:id", r.updateUser)
+	f.Delete("/users/:id", r.deleteUser)
+	f.Post("/users/:id/posts", r.createPost)
+
+	f.Get("/posts", r.listPosts)
+	f.Get("/posts/:id", r.getPost)
+	f.Patch("/posts/:id", r.updatePost)
+	f.Delete("/posts/:id", r.deletePost)
+
+	return f
+}
+
+// deadline gives every request a context that ends. Fiber runs on fasthttp, which
+// doesn't tell a handler that the client has left, so without a deadline a slow
+// query runs to its end.
+{{- if .OTel}} It also starts the request's span, which the statements go under.{{end}}
+func deadline(c fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+{{if .OTel}}
+	ctx, span := otel.Tracer("router").Start(ctx, c.Method())
+	defer func() {
+		span.SetName(c.Method() + " " + c.Route().Path)
+		span.End()
+	}()
+{{end}}
+	c.SetContext(ctx)
+
+	return c.Next()
+}
+
+// answerErrors answers every error a handler returns, Fiber's own included.
+func answerErrors(c fiber.Ctx, err error) error {
+	if own, ok := err.(*fiber.Error); ok {
+		return c.Status(own.Code).JSON(problem{Error: own.Message})
+	}
+
+	status, body := answerTo(err)
+
+	return c.Status(status).JSON(body)
+}
+
+// health answers whether the database does.
+func (r router) health(c fiber.Ctx) error {
+	if err := r.DB.DB().PingContext(c.Context()); err != nil {
+		return c.Status(fiber.StatusServiceUnavailable).
+			JSON(problem{Error: "database unavailable"})
+	}
+
+	return c.JSON(fiber.Map{"status": "ok"})
+}

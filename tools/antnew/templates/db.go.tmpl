@@ -1,0 +1,38 @@
+// Package {{.ModelsName}} holds the database: DB, which lists the tables, and a file for each
+// model. After changing a model, write the migration and apply it:
+//
+//	go run ./cmd/migrate diff <what_changed>
+//	go run ./cmd/migrate up
+package {{.ModelsName}}
+
+import (
+{{- if .Existing}}
+	"cmp"
+	"context"
+	"os"
+{{end}}
+	_ "{{.DB.Driver}}"
+
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/{{.DB.Package}}"
+)
+
+// Dialect is the database this program runs on. cmd/migrate uses it too.
+var Dialect = {{.DB.Dialect}}
+
+// LocalDSN connects to the database on your machine. DATABASE_URL replaces it.
+const LocalDSN = "{{.DB.DSN "app"}}"
+
+// DB is the database, with a table for each model. Open it once and share it.
+type DB struct {
+	ant.Context
+	Users ant.Table[User]
+	Posts ant.Table[Post]
+}
+{{- if .Existing}}
+
+// Open connects to DATABASE_URL, or to LocalDSN when that isn't set.
+func Open(ctx context.Context, options ...ant.Option) (*DB, error) {
+	return ant.Open[DB](ctx, Dialect, cmp.Or(os.Getenv("DATABASE_URL"), LocalDSN), options...)
+}
+{{- end}}

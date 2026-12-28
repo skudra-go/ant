@@ -388,13 +388,92 @@ func Toggle[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 			return was
 		})
 
-		if len(added) == 0 {
-			return nil
+		added, err = s.otherKeys(ctx, to, link, pivot.Sensitive, added, removed)
+		if err != nil || len(added) == 0 {
+			return err
 		}
 
 		return s.linkPairs(ctx, to, pivot, local, added)
 	})
 }
+
+// otherKeys returns the keys that are not one of removed to the database, which
+// may match text without regard to case or accents, as Go doesn't (#810). It asks
+// the linked table, whose key column has the collation of the join table's.
+func (s *state) otherKeys(
+	ctx context.Context,
+	to exec.Executor,
+	link meta.Link,
+	secret bool,
+	keys []any,
+	removed []any,
+) ([]any, error) {
+	if len(removed) == 0 || !slices.ContainsFunc(keys, isText) {
+		return keys, nil
+	}
+
+	column := qb.Column{Name: link.Foreign.Column}
+
+	// same returns the stored spelling of the keys that are among those of of.
+	same := func(keys, of []any) ([]any, error) {
+		var found []any
+
+		for part := range slices.Chunk(of, sameKeysBatch) {
+			err := s.queryPivot(
+				ctx,
+				to,
+				keys,
+				func(batch []any) qb.Statement {
+					return &qb.Select{
+						Columns: []qb.Selected{{Value: column}},
+						From:    qb.Source{Table: link.Target.Table},
+						Where: []qb.Cond{
+							qb.In{Left: column, Values: boundKeys(batch, secret)},
+							qb.In{Left: column, Values: boundKeys(part, secret)},
+						},
+					}
+				},
+				func(rows exec.Rows) error {
+					matched, err := collectKey(rows, link.Foreign)
+					found = append(found, matched...)
+
+					return err
+				},
+			)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		return found, nil
+	}
+
+	matched, err := same(keys, removed)
+	if err != nil || len(matched) == 0 {
+		return keys, err
+	}
+
+	// The rows say which stored keys match, not which of keys they match.
+	var other []any
+
+	for _, key := range keys {
+		found, err := same([]any{key}, matched)
+		if err != nil {
+			return nil, err
+		}
+
+		if len(found) == 0 {
+			other = append(other, key)
+		}
+	}
+
+	return other, nil
+}
+
+// sameKeysBatch is how many removed keys one statement of otherKeys names.
+const sameKeysBatch = 500
+
+func isText(key any) bool { return reflect.ValueOf(key).Kind() == reflect.String }
 
 // filteredPivot returns the model of a join table whose filters say which of its
 // rows are links, or nil if every row is one.

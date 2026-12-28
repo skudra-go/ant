@@ -1,0 +1,112 @@
+package router
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"{{.Module}}/services"
+)
+
+// listUsers answers GET /users?page=1.
+func (r router) listUsers(c *gin.Context) {
+	page, err := readPage(c.Query("page"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	// The request's context and not c, which is never canceled: a query would go on
+	// after the client has left.
+	found, err := r.Services.Users.List(c.Request.Context(), page)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusOK, found)
+}
+
+// getUser answers GET /users/{id}.
+func (r router) getUser(c *gin.Context) {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	user, err := r.Services.Users.Get(c.Request.Context(), id)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusOK, user)
+}
+
+// createUser answers POST /users.
+func (r router) createUser(c *gin.Context) {
+	var in services.NewUser
+	if c.ShouldBindJSON(&in) != nil {
+		_ = c.Error(errBadRequest)
+
+		return
+	}
+
+	user, err := r.Services.Users.Create(c.Request.Context(), in)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusCreated, user)
+}
+
+// updateUser answers PATCH /users/{id}.
+func (r router) updateUser(c *gin.Context) {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	var in services.UserChanges
+	if c.ShouldBindJSON(&in) != nil {
+		_ = c.Error(errBadRequest)
+
+		return
+	}
+
+	user, err := r.Services.Users.Update(c.Request.Context(), id, in)
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.JSON(http.StatusOK, user)
+}
+
+// deleteUser answers DELETE /users/{id}.
+func (r router) deleteUser(c *gin.Context) {
+	id, err := readID(c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	if err := r.Services.Users.Delete(c.Request.Context(), id); err != nil {
+		_ = c.Error(err)
+
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}

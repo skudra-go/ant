@@ -29,6 +29,16 @@ type scannedInts []int64
 
 func (*scannedInts) Scan(any) error { return nil }
 
+func TestEnumArrayConversionKeepsQuotedNamesDistinct(t *testing.T) {
+	change := schema.AlterColumn{
+		From:     &schema.Column{Type: `"Mood(1)"[]`},
+		To:       &schema.Column{Type: `"Mood(2)"[]`},
+		FromEnum: true,
+	}
+
+	require.Equal(t, `"moods"::text[]::"Mood(2)"[]`, columnConversion(change, `"moods"`))
+}
+
 // A type with a column type of PostgreSQL's own takes it.
 func TestColumnTypeForNativeTypes(t *testing.T) {
 	cases := map[string]struct {

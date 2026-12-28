@@ -439,5 +439,9 @@ func linkFor(r *meta.Relation) (meta.Link, error) {
 	configureModel(r.Owner)
 	configureModel(meta.OfType(r.Target))
 
+	if r.Pivot != nil && r.Pivot.Middle != nil {
+		configureModel(r.Pivot.Middle)
+	}
+
 	return r.Link()
 }

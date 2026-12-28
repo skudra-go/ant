@@ -1,0 +1,108 @@
+package router
+
+import (
+	"net/http"
+
+	"{{.Module}}/services"
+)
+
+// listUsers answers GET /users?page=1.
+func (r router) listUsers(w http.ResponseWriter, req *http.Request) {
+	page, err := readPage(req.URL.Query().Get("page"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	found, err := r.Services.Users.List(req.Context(), page)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, found)
+}
+
+// getUser answers GET /users/{id}.
+func (r router) getUser(w http.ResponseWriter, req *http.Request) {
+	id, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	user, err := r.Services.Users.Get(req.Context(), id)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, user)
+}
+
+// createUser answers POST /users.
+func (r router) createUser(w http.ResponseWriter, req *http.Request) {
+	var in services.NewUser
+	if err := read(w, req, &in); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	user, err := r.Services.Users.Create(req.Context(), in)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusCreated, user)
+}
+
+// updateUser answers PATCH /users/{id}.
+func (r router) updateUser(w http.ResponseWriter, req *http.Request) {
+	id, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	var in services.UserChanges
+	if err := read(w, req, &in); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	user, err := r.Services.Users.Update(req.Context(), id, in)
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	reply(w, http.StatusOK, user)
+}
+
+// deleteUser answers DELETE /users/{id}.
+func (r router) deleteUser(w http.ResponseWriter, req *http.Request) {
+	id, err := readID(req.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	if err := r.Services.Users.Delete(req.Context(), id); err != nil {
+		fail(w, err)
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}

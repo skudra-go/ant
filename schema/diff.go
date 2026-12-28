@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,7 +237,7 @@ func usesValue(s *Schema, value string) bool {
 }
 
 // enum reports whether typ is one of the old schema's enum types.
-func (p *phases) enum(typ string) bool { return slices.Contains(p.enums, typ) }
+func (p *phases) enum(typ string) bool { return slices.Contains(p.enums, enumOf(typ)) }
 
 // compareTypes works out what changes in enums and sequences. They come before
 // tables, which use them, and go after, once nothing does.
@@ -708,8 +709,9 @@ func enumOf(columnType string) string { return unquote(strings.TrimSuffix(column
 
 // recastColumns finds the columns, among those the plan keeps, that move to
 // another type while a check or a predicate may compare them with values of the
-// one they had: those of an enum the plan makes again, and those that become an
-// enum or stop being one.
+// one they had: those of an enum the plan makes again, those that become an enum
+// or stop being one, and on PostgreSQL those whose new type does not compare as
+// the old one did.
 func (p *phases) recastColumns(old, to *Schema) {
 	p.recast = map[Ref]columns{}
 
@@ -726,13 +728,86 @@ func (p *phases) recastColumns(old, to *Schema) {
 			}
 
 			retyped := next.Type != c.Type &&
-				(old.Enum(enumOf(c.Type)) != nil || to.Enum(enumOf(next.Type)) != nil)
+				(old.Enum(enumOf(c.Type)) != nil || to.Enum(enumOf(next.Type)) != nil ||
+					to.Dialect == "postgres" && !comparesAlike(c.Type, next.Type))
 
 			if retyped || p.rebuilds(enumOf(c.Type)) {
 				p.recast[t.Ref()] = append(p.recast[t.Ref()], c.Name)
 			}
 		}
 	}
+}
+
+// comparesAlike reports whether an expression that compares a PostgreSQL column
+// of type from with a value means the same once the column is of type to, so that
+// what holds one can stay while the type changes. It does when only a length or a
+// precision changes, between text and varchar, and when a number gets a wider
+// type. Two array types never compare with each other, whatever their elements.
+func comparesAlike(from, to string) bool {
+	a, b := comparedType(from), comparedType(to)
+	if a == b {
+		return true
+	}
+
+	was, now := slices.Index(numberTypes, a), slices.Index(numberTypes, b)
+
+	return a == "varchar" && b == "text" || a == "text" && b == "varchar" ||
+		was >= 0 && was < now
+}
+
+// numberTypes are PostgreSQL's number types, each after those it is wider than.
+var numberTypes = []string{"smallint", "integer", "bigint", "numeric", "real", "double precision"}
+
+// typeAliases are the other names of PostgreSQL's types, by the one compared.
+var typeAliases = map[string]string{
+	"int2":                        "smallint",
+	"int":                         "integer",
+	"int4":                        "integer",
+	"int8":                        "bigint",
+	"decimal":                     "numeric",
+	"float4":                      "real",
+	"float8":                      "double precision",
+	"float":                       "double precision",
+	"bool":                        "boolean",
+	"character varying":           "varchar",
+	"character":                   "char",
+	"bpchar":                      "char",
+	"bit varying":                 "varbit",
+	"timestamp without time zone": "timestamp",
+	"timestamp with time zone":    "timestamptz",
+	"time without time zone":      "time",
+	"time with time zone":         "timetz",
+}
+
+// typeSize is the length, precision or scale in a type's name.
+var typeSize = regexp.MustCompile(`\s*\([\d\s,]*\)`)
+
+// comparedType returns a PostgreSQL type's name with no length, precision or
+// scale, and one name for each type that has several.
+func comparedType(name string) string {
+	plain := typeSize.ReplaceAllString(name, "")
+	element, array := strings.CutSuffix(plain, "[]")
+
+	if strings.EqualFold(element, "float") {
+		if _, size, ok := strings.Cut(name, "("); ok {
+			precision, _, _ := strings.Cut(size, ")")
+			if bits, err := strconv.Atoi(strings.TrimSpace(precision)); err == nil && bits <= 24 {
+				element = "real"
+			}
+		}
+	}
+
+	if alias, ok := typeAliases[strings.ToLower(element)]; ok {
+		element = alias
+	} else if !strings.HasPrefix(element, `"`) {
+		element = strings.ToLower(element)
+	}
+
+	if array {
+		return element + "[]"
+	}
+
+	return element
 }
 
 // moveEnums gives each enum the plan makes again the columns to move over: those
@@ -1056,7 +1131,7 @@ func (p *phases) alterTable(o, t *Table, gone map[Ref]columns) {
 
 	here := gone[ref]
 	// A check or a predicate compares a column with values of its type, which
-	// stay of the old type when the column moves to or from an enum.
+	// stay of the old type when the column moves to another.
 	recast := p.recast[ref]
 
 	if o.Comment != t.Comment {

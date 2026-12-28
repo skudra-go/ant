@@ -204,7 +204,7 @@ func (c RenameColumn) String() string {
 }
 
 // AlterColumn changes a column from one definition to another. FromEnum says
-// From.Type is a native enum, which casts to another type only through text.
+// From.Type is a native enum or an array of one, which can cast through text.
 // Fill is the expression that replaces NULL in existing rows of a column that
 // becomes NOT NULL, which Backfill takes from the column's default.
 type AlterColumn struct {

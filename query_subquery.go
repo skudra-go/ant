@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
@@ -263,7 +264,16 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 		if err == nil {
 			valueType, _ := columnValue(f.Type)
 			types[i] = columnTypeFor(d, valueType, f.Storage)
-			enums[i] = f.Storage.Enum != nil && types[i] == f.Storage.Enum.Name
+
+			if e := f.Storage.Enum; e != nil && types[i] == e.Name {
+				held := enumType(d, valueType, f)
+
+				if strings.HasSuffix(held, "[]") {
+					types[i] = held
+				} else {
+					enums[i] = true
+				}
+			}
 		}
 	}
 

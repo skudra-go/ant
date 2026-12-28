@@ -2,11 +2,11 @@
 id: 298
 title: "antnew writes a project and pins no versions"
 area: tooling
-status: active
+status: amended
 tags: [antnew, templates, scaffolding, setup, routers, go-mod-tidy]
 issues: []
 related: [71]
-changed_by: []
+changed_by: [315]
 code: [tools/antnew/main.go, tools/antnew/project.go, tools/antnew/add.go, .github/workflows/antnew.yml]
 tests: [tools/antnew/main_test.go]
 ---
@@ -17,7 +17,7 @@ tests: [tools/antnew/main_test.go]
 
 ## Decision
 
-A new user had to put a project together from several pages: the driver, the migration command, the server, the tests. `antnew` writes one that runs, from choices given as answers or as flags. It is a module of its own with no dependencies, so `go run github.com/skudra-go/ant/tools/antnew@latest` has little to fetch, and ant's own module stays as it is.
+A new user had to put a project together from several pages: the driver, the migration command, the server, the tests. `antnew` writes one that runs, from choices given as answers or as flags. It is a module of its own with next to no dependencies (decision 315), so `go run github.com/skudra-go/ant/tools/antnew@latest` has little to fetch, and ant's own module stays as it is.
 
 The templates name no versions. `antnew` runs `go mod tidy` in the new project, which takes the latest release of ant, the router and the driver. The migration is not a template either: `antnew` runs the project's own `migrate diff init`, so its SQL is what ant writes for that database. What this costs is that a release of any of them can break a template with no change here. The *antnew* workflow therefore builds the projects and runs their tests each week, and on every change to the tool, on all five databases.
 

@@ -123,7 +123,7 @@ Happy birthday, Alice
 
 The first run takes about 30 seconds, mostly compiling the SQLite driver. To read or change the code, clone [ant-examples](https://github.com/skudra-go/ant-examples) and run `go run .` in `examples/hello`. The [quick start](https://antorm.dev/quick-start) walks through the same program.
 
-To start a web service, let `antnew` write one. It asks for the router (`net/http`, chi, Gin, Echo or Fiber) and the database, and leaves a JSON API with a migrate command and tests that pass:
+To start a web service, let `antnew` write one. Pick the router (`net/http`, chi, Gin, Echo or Fiber) and the database with the arrow keys, and it leaves a JSON API of users and posts, with a migrate command and tests that pass:
 
 ```sh
 go run github.com/skudra-go/ant/tools/antnew@latest shop

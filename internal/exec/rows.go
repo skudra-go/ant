@@ -6,9 +6,151 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/skudra-go/ant/internal/valuer"
 )
+
+func (c *Config) postgresArrays(rows Rows) Rows {
+	if sqlRows, ok := rows.(*sql.Rows); ok && c.Postgres {
+		return (*postgresArrayRows)(sqlRows)
+	}
+
+	return rows
+}
+
+type postgresArrayRows sql.Rows
+
+func (r *postgresArrayRows) Next() bool   { return (*sql.Rows)(r).Next() }
+func (r *postgresArrayRows) Close() error { return (*sql.Rows)(r).Close() }
+func (r *postgresArrayRows) Err() error   { return (*sql.Rows)(r).Err() }
+func (r *postgresArrayRows) Columns() ([]string, error) {
+	return (*sql.Rows)(r).Columns()
+}
+
+func (r *postgresArrayRows) ColumnTypes() ([]*sql.ColumnType, error) {
+	return (*sql.Rows)(r).ColumnTypes()
+}
+
+func (r *postgresArrayRows) Scan(dest ...any) error {
+	err := (*sql.Rows)(r).Scan(dest...)
+	if err == nil {
+		return nil
+	}
+
+	return (&arrayPlan{Rows: (*sql.Rows)(r)}).scanUnknown(dest, err)
+}
+
+// PlanArrays remembers which columns need an array decoder across a result set.
+func PlanArrays(rows Rows, needed bool) Rows {
+	switch r := rows.(type) {
+	case *postgresArrayRows:
+		if !needed {
+			return (*sql.Rows)(r)
+		}
+
+		return &arrayPlan{Rows: (*sql.Rows)(r)}
+	case *statementRows:
+		r.Rows = PlanArrays(r.Rows, needed)
+	case *observedRows:
+		r.Rows = PlanArrays(r.Rows, needed)
+	}
+
+	return rows
+}
+
+type arrayPlan struct {
+	*sql.Rows
+	columns []*arrayColumn
+	args    []any
+}
+
+type arrayColumn struct {
+	index   int
+	decoder *valuer.ArrayDecoder
+	dest    any
+}
+
+func (c *arrayColumn) Scan(src any) error {
+	return c.decoder.Decode(c.dest, src)
+}
+
+func (r *arrayPlan) Scan(dest ...any) error {
+	if len(r.columns) != 0 && len(dest) == len(r.args) {
+		copy(r.args, dest)
+
+		for _, c := range r.columns {
+			if c.decoder.Matches(dest[c.index]) {
+				c.dest = dest[c.index]
+				r.args[c.index] = c
+			}
+		}
+
+		dest = r.args
+	}
+
+	err := r.Rows.Scan(dest...)
+	if err == nil {
+		return nil
+	}
+
+	return r.scanUnknown(dest, err)
+}
+
+func (r *arrayPlan) scanUnknown(dest []any, err error) error {
+	var discard any
+
+	for start := 0; err != nil; {
+		cause := errors.Unwrap(err)
+		if cause == nil {
+			return err
+		}
+
+		message, ok := strings.CutPrefix(cause.Error(), "cannot scan unknown type (OID ")
+		if !ok {
+			return err
+		}
+
+		oid, target, ok := strings.Cut(message, ") in text format into ")
+		if _, parseErr := strconv.ParseUint(oid, 10, 32); !ok || parseErr != nil {
+			return err
+		}
+
+		column, ok := strings.CutPrefix(err.Error(), "sql: Scan error on column index ")
+		index, _, _ := strings.Cut(column, ",")
+
+		i, parseErr := strconv.Atoi(index)
+		if !ok || parseErr != nil || i < start || i >= len(dest) ||
+			fmt.Sprintf("%T", dest[i]) != target {
+			return err
+		}
+
+		decoder := valuer.NamedPostgresArray(dest[i])
+		if decoder == nil {
+			return err
+		}
+
+		if r.args == nil {
+			r.args = append([]any(nil), dest...)
+		}
+
+		scanner := &arrayColumn{index: i, decoder: decoder, dest: dest[i]}
+		r.columns = append(r.columns, scanner)
+
+		for j := start; j < i; j++ {
+			r.args[j] = &discard
+		}
+
+		r.args[i] = scanner
+		err = r.Rows.Scan(r.args...)
+		r.args[i] = &discard
+		start = i + 1
+	}
+
+	return nil
+}
 
 // statementRows are the rows of one statement. An error they end with names the
 // statement, as one from QueryContext does: MariaDB's RETURNING and SQL Server's

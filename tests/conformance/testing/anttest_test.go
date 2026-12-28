@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -41,6 +42,229 @@ func TestConformanceAnttestLoad(t *testing.T) {
 		require.Equal(t, "Ada", post.User.Name)
 		require.Equal(t, 36, post.User.Age)
 		require.Equal(t, 2026, post.User.CreatedAt.UTC().Year())
+	})
+}
+
+// On SQLite, Load binds a fixture's time in the form ant writes, so a filter on
+// the same instant matches (#640).
+func TestConformanceAnttestLoadTimesMatchOnSQLite(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name != "sqlite" {
+			t.Skip("only SQLite stores times as text")
+		}
+
+		now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+		app := anttest.Isolate(t, fixture.OpenEmps(t, target, &now))
+
+		emps := `[
+			{"id": 1, "name": "Ada", "version": 1, "updated_at": "2026-01-01T12:00:00Z"},
+			{"id": 2, "name": "Bob", "version": 1, "updated_at": "2026-01-01 13:00:00+01:00"},
+			{"id": 3, "name": "Cy", "version": 1, "updated_at": "2026-01-01 12:00:00"}
+		]`
+
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{"conf_emps.json": {Data: []byte(emps)}},
+			"conf_emps.json",
+		)
+
+		count, err := app.Emps.Where(ant.Eq(&fixture.Emps.UpdatedAt, now)).Count(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, int64(3), count)
+
+		count, err = app.Emps.Where(ant.Gt(&fixture.Emps.UpdatedAt, now.Add(-time.Hour))).
+			Count(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, int64(3), count)
+
+		count, err = app.Emps.Where(ant.Lte(&fixture.Emps.UpdatedAt, now)).Count(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, int64(3), count)
+	})
+}
+
+type calendarDay struct {
+	ID  int64
+	Day time.Time
+}
+
+func (calendarDay) Configure(b *ant.ModelBuilder[calendarDay]) {
+	b.Table("conf_days")
+	b.Column(&Days.Day).Type("date")
+}
+
+var Days = ant.Fields[calendarDay]()
+
+type calendarDB struct {
+	ant.Context
+	Days ant.Table[calendarDay]
+}
+
+// On SQLite, Load keeps a DATE column's calendar day as written, dropping a
+// clock and an offset rather than moving the day to UTC.
+func TestConformanceAnttestLoadDatesOnSQLite(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name != "sqlite" {
+			t.Skip("only SQLite stores dates as text")
+		}
+
+		ctx := t.Context()
+		db, err := ant.Open[calendarDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		app := anttest.Isolate(t, db)
+
+		days := `[
+			{"id": 1, "day": "2026-01-02 09:30:00"},
+			{"id": 2, "day": "2026-01-02T01:00:00+05:00"},
+			{"id": 3, "day": "2026-01-02"}
+		]`
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{"conf_days.json": {Data: []byte(days)}},
+			"conf_days.json",
+		)
+
+		day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+
+		count, err := app.Days.Where(ant.Eq(&Days.Day, day)).Count(ctx)
+		require.NoError(t, err)
+		require.Equal(t, int64(3), count)
+
+		count, err = app.Days.Where(ant.Eq(&Days.Day, day.AddDate(0, 0, -1))).Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, count)
+
+		rows, err := app.Days.OrderBy(&Days.ID).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+
+		for _, row := range rows {
+			require.Equal(t, day, row.Day)
+		}
+	})
+}
+
+type stampRow struct {
+	ID       int64
+	Zoned    time.Time
+	Precise  time.Time
+	Spaced   time.Time
+	Datetime time.Time
+}
+
+func (stampRow) Configure(b *ant.ModelBuilder[stampRow]) {
+	b.Table("conf_stamp_rows")
+	b.Column(&StampRows.Zoned).Type("timestamptz")
+	b.Column(&StampRows.Precise).Type("timestamp(6)")
+	b.Column(&StampRows.Spaced).Type("timestamp with time zone")
+	b.Column(&StampRows.Datetime).Type("datetime2")
+}
+
+var StampRows = ant.Fields[stampRow]()
+
+type stampDB struct {
+	ant.Context
+	StampRows ant.Table[stampRow]
+}
+
+// On SQLite, Load recognizes a time column declared with parameters or a type
+// name that starts like one, so a filter on the loaded time matches.
+func TestConformanceAnttestLoadTimeDeclarationsOnSQLite(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name != "sqlite" {
+			t.Skip("only SQLite stores times as text")
+		}
+
+		ctx := t.Context()
+		db, err := ant.Open[stampDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		app := anttest.Isolate(t, db)
+
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+		rows := `[
+			{"id": 1, "zoned": "2026-01-02T03:04:05Z",
+			 "precise": "2026-01-02 04:04:05+01:00",
+			 "spaced": "2026-01-02 03:04:05",
+			 "datetime": "2026-01-02T03:04:05Z"}
+		]`
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{"conf_stamp_rows.json": {Data: []byte(rows)}},
+			"conf_stamp_rows.json",
+		)
+
+		for name, cond := range map[string]ant.Cond{
+			"timestamptz":              ant.Eq(&StampRows.Zoned, at),
+			"timestamp(6)":             ant.Eq(&StampRows.Precise, at),
+			"timestamp with time zone": ant.Eq(&StampRows.Spaced, at),
+			"datetime2":                ant.Eq(&StampRows.Datetime, at),
+		} {
+			t.Run(name, func(t *testing.T) {
+				count, err := app.StampRows.Where(cond).Count(ctx)
+				require.NoError(t, err)
+				require.Equal(t, int64(1), count)
+			})
+		}
+	})
+}
+
+type dateTextRow struct {
+	ID  int64
+	Day string
+}
+
+func (dateTextRow) Configure(b *ant.ModelBuilder[dateTextRow]) {
+	b.Table("conf_date_text_rows")
+	b.Column(&DateTextRows.Day).Type("date")
+}
+
+var DateTextRows = ant.Fields[dateTextRow]()
+
+type dateTextDB struct {
+	ant.Context
+	DateTextRows ant.Table[dateTextRow]
+}
+
+// On SQLite, Load leaves a string field on a DATE column as the fixture wrote
+// it, so a filter on that string matches.
+func TestConformanceAnttestLoadStringDateOnSQLite(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if target.Name != "sqlite" {
+			t.Skip("only SQLite stores dates as text")
+		}
+
+		ctx := t.Context()
+		db, err := ant.Open[dateTextDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		app := anttest.Isolate(t, db)
+
+		anttest.Load(
+			t,
+			app,
+			fstest.MapFS{
+				"conf_date_text_rows.json": {
+					Data: []byte(`[{"id": 1, "day": "2026-01-02"}]`),
+				},
+			},
+			"conf_date_text_rows.json",
+		)
+
+		count, err := app.DateTextRows.Where(ant.Eq(&DateTextRows.Day, "2026-01-02")).Count(ctx)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), count)
 	})
 }
 

@@ -1,0 +1,33 @@
+package app
+
+import (
+	"cmp"
+	"errors"
+	"io/fs"
+	"os"
+
+	"github.com/joho/godotenv"
+
+	"{{.Module}}/{{.Models}}"
+)
+
+// Config is every setting. .env.example lists them.
+type Config struct {
+	// Addr is where the server listens.
+	Addr string
+	// DatabaseURL is the database. cmd/migrate reads the same variable.
+	DatabaseURL string
+}
+
+// LoadConfig reads the settings from the environment, and from .env if there is one.
+// A variable that is set wins over .env.
+func LoadConfig() (Config, error) {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Config{}, err
+	}
+
+	return Config{
+		Addr:        cmp.Or(os.Getenv("ADDR"), "localhost:8080"),
+		DatabaseURL: cmp.Or(os.Getenv("DATABASE_URL"), {{.ModelsName}}.LocalDSN),
+	}, nil
+}

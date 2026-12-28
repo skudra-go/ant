@@ -1005,10 +1005,28 @@ func (t *txState) lose(ctx context.Context, cause error) {
 	t.pending = nil
 }
 
-// releaseSavepoint ends sp, keeping its changes in the transaction.
+// releaseSavepoint ends sp, keeping its changes in the transaction. If the
+// release fails, as when ctx has ended, it returns to sp instead: the caller is
+// told the work failed, so the transaction must not commit it.
 func (s *state) releaseSavepoint(ctx context.Context, sp *savepointState) error {
 	root := s.tx
 	sp.close(root)
+
+	_, _, release := dialect.SyntaxOf(s.dialect).SavepointCommands()
+	if release != "" {
+		if _, err := s.exec.ExecContext(ctx, release+sp.name); err != nil {
+			// Nothing is left to return to in a transaction the database ended.
+			if root.lost != nil {
+				sp.done = true
+
+				return err
+			}
+
+			return joinCleanup(err, s.rollbackSavepoint(ctx, sp))
+		}
+	}
+
+	sp.done = true
 
 	if !root.sees() {
 		// What the savepoint kept is now the caller's transaction's, whose end
@@ -1022,17 +1040,7 @@ func (s *state) releaseSavepoint(ctx context.Context, sp *savepointState) error 
 		settle(ctx, steps, track.Change.Keep)
 	}
 
-	_, _, release := dialect.SyntaxOf(s.dialect).SavepointCommands()
-	if release == "" {
-		sp.done = true
-
-		return nil
-	}
-
-	_, err := s.exec.ExecContext(ctx, release+sp.name)
-	sp.done = true
-
-	return err
+	return nil
 }
 
 // savepointExec runs the statements of a context from Begin inside a

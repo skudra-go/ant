@@ -12,16 +12,25 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"text/template"
 )
 
 //go:embed templates
 var templates embed.FS
 
+// parsed reads the templates once.
+var parsed = sync.OnceValues(func() (*template.Template, error) {
+	return template.ParseFS(templates, "templates/*.tmpl")
+})
+
 // core is what ant needs in any project: the models, and the migrations.
 func core(p Project) map[string]string {
 	return map[string]string{
-		p.Store + "/store.go":          "store.go.tmpl",
+		p.Models + "/db.go":            "db.go.tmpl",
+		p.Models + "/base.go":          "base.go.tmpl",
+		p.Models + "/user.go":          "user.go.tmpl",
+		p.Models + "/post.go":          "post.go.tmpl",
 		"cmd/migrate/main.go":          "migrate.go.tmpl",
 		"migrations/migrations.go":     "migrations.go.tmpl",
 		"migrations/versions/.gitkeep": "",
@@ -32,21 +41,32 @@ func core(p Project) map[string]string {
 func whole(p Project) map[string]string {
 	files := core(p)
 
-	routes := "routes_" + p.Router + ".go.tmpl"
-
-	if p.Router == "http" || p.Router == "chi" {
-		routes = "routes_std.go.tmpl"
+	// The router of net/http and chi take the same handlers.
+	style := p.Router
+	if style == "http" || style == "chi" {
+		style = "std"
 	}
 
 	maps.Copy(files, map[string]string{
-		"cmd/server/main.go":           "server.go.tmpl",
-		"internal/tasks/tasks.go":      "tasks.go.tmpl",
-		"internal/httpapi/routes.go":   routes,
-		"internal/httpapi/errors.go":   "errors.go.tmpl",
-		"internal/httpapi/api_test.go": "api_test.go.tmpl",
-		"README.md":                    "README.md.tmpl",
-		".gitignore":                   "gitignore.tmpl",
+		"app.go":                "app.go.tmpl",
+		"config.go":             "config.go.tmpl",
+		"services.go":           "services.go.tmpl",
+		"cmd/server/main.go":    "server.go.tmpl",
+		"services/users.go":     "services_users.go.tmpl",
+		"services/posts.go":     "services_posts.go.tmpl",
+		"router/router.go":      "router_" + style + ".go.tmpl",
+		"router/users.go":       "router_" + style + "_users.go.tmpl",
+		"router/posts.go":       "router_" + style + "_posts.go.tmpl",
+		"router/errors.go":      "errors.go.tmpl",
+		"router/router_test.go": "router_test.go.tmpl",
+		"README.md":             "README.md.tmpl",
+		".env.example":          "env.example.tmpl",
+		".gitignore":            "gitignore.tmpl",
 	})
+
+	if p.Validator() {
+		files["services/rules.go"] = "services_rules.go.tmpl"
+	}
 
 	if p.Docker {
 		files["Dockerfile"] = "Dockerfile.tmpl"
@@ -62,7 +82,7 @@ func whole(p Project) map[string]string {
 	}
 
 	if p.OTel {
-		files["internal/telemetry/telemetry.go"] = "telemetry.go.tmpl"
+		files["telemetry/telemetry.go"] = "telemetry.go.tmpl"
 	}
 
 	if p.CI {
@@ -79,7 +99,7 @@ func whole(p Project) map[string]string {
 
 // render fills in the templates.
 func render(p Project, files map[string]string) (map[string][]byte, error) {
-	set, err := template.ParseFS(templates, "templates/*.tmpl")
+	set, err := parsed()
 	if err != nil {
 		return nil, err
 	}

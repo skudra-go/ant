@@ -220,7 +220,9 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
   `interval`, `net.IP` and `netip.Addr` are `inet`, `netip.Prefix` is `cidr`,
   `json.RawMessage` and `map[string]any` are `jsonb`, `decimal.Decimal` is `numeric`, `uint64` is
   `numeric(20,0)` (a key the database generates stays `bigint`), and a plain slice
-  is an array, as `[]string` is `text[]`. A type with no column type fails with
+  is an array, as `[]string` is `text[]`, or an array of the enum with
+  `.Enum("tag_kind", "a", "b")`. For `type Tag string`, use `[]Tag` for labels
+  or `[]*Tag` if individual elements can be `NULL`. A type with no column type fails with
   `ant.ErrNoColumnType` until `b.Column(&...).Type("...")` names one.
   In pgx's `exec` and `simple_protocol` modes ant uses the model field to write
   a map with string keys as JSON and a slice of Google UUIDs as `uuid[]`.

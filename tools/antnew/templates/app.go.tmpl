@@ -1,0 +1,40 @@
+// Package app puts the program together: the settings, the database, and the services
+// that work on it. cmd/server starts it, and package router serves it over HTTP.
+package app
+
+import (
+	"context"
+
+	"github.com/skudra-go/ant"
+
+	"{{.Module}}/{{.Models}}"
+)
+
+// App is the program. Every request shares one.
+type App struct {
+	Config   Config
+	DB       *{{.ModelsName}}.DB
+	Services *Services
+}
+
+// Open connects to the database in config.
+func Open(ctx context.Context, config Config, options ...ant.Option) (*App, error) {
+	db, err := ant.Open[{{.ModelsName}}.DB](ctx, {{.ModelsName}}.Dialect, config.DatabaseURL, options...)
+	if err != nil {
+		return nil, err
+	}
+
+	return New(config, db), nil
+}
+
+// New puts the program together on a database that is open, such as a test's.
+func New(config Config, db *{{.ModelsName}}.DB) *App {
+	return &App{
+		Config:   config,
+		DB:       db,
+		Services: newServices(db),
+	}
+}
+
+// Close closes the database.
+func (a *App) Close() error { return a.DB.Close() }
