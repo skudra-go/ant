@@ -204,6 +204,85 @@ func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) erro
 	}
 }
 
+// Update writes every column of each entity to the row with its key, in one
+// transaction, or returns ErrNotFound if a row is not there.
+//
+//	user := &User{ID: id, Name: in.Name, Email: in.Email, Age: in.Age}
+//	err := db.Users.Update(ctx, user)
+//
+// It writes the zero values too, so a field left out of the entity is cleared in the
+// row. That suits a PUT, or an entity read whole and edited. To change some columns,
+// as a PATCH does, use Where and Query.Update, or a Session and SaveChanges, which
+// write only those.
+//
+// UpdatedAt is set, and these keep what the row has: CreatedAt, the fields an update
+// never writes, and a WriteOnly field that is zero, since no read fills it. An entity
+// that does not hold its CreatedAt or version gets them from the row. Relation fields
+// are ignored, so set the foreign key itself.
+//
+// An entity that carries a version is checked against the row's, and a stale one
+// returns ErrConcurrency. Soft-deleted rows, and those the model's other filters leave
+// out, are not found. Rules, hooks and observers run as they do for SaveChanges.
+func (t *Table[T]) Update(ctx context.Context, entities ...*T) error {
+	model, err := t.model()
+	if err != nil {
+		return err
+	}
+
+	if len(model.Keys) == 0 {
+		return noKey(model)
+	}
+
+	t = t.in(ctx)
+
+	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+	if err != nil {
+		return err
+	}
+
+	defer release()
+
+	u := newUnit(t.state)
+
+	for _, e := range entities {
+		if e == nil {
+			return ErrNilEntity
+		}
+
+		if err := unsetKey(model, unsafe.Pointer(e)); err != nil {
+			return err
+		}
+
+		if err := u.whole(model, unsafe.Pointer(e)); err != nil {
+			return err
+		}
+	}
+
+	return u.run(ctx)
+}
+
+// unsetKey refuses an update of an entity whose generated key is zero, which no row
+// has: the key was not copied into it. A zero the application may have chosen is
+// looked for as any key is.
+func unsetKey(model *meta.Model, entity unsafe.Pointer) error {
+	if len(model.Keys) != 1 {
+		return nil
+	}
+
+	f := model.Keys[0]
+
+	if !f.Value(entity).IsZero() || !f.Generated && f.Generator == nil && meta.IsInteger(f.Type) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w: %s.%s is not set, and Update finds the row by it: set it first, or use Insert for a new row",
+		ErrZeroKey,
+		model.Type.Name(),
+		f.Short,
+	)
+}
+
 // Find returns the entity with the given primary key, or ErrNotFound. A tracked
 // entity is returned without a query, with any unsaved changes, unless it was
 // tracked before a bulk delete of its model: Delete, ForceDelete,

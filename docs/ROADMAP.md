@@ -322,6 +322,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Find or create: `db.Users.FirstOrCreate(ctx, v, conds...)`
 - [x] Find or initialize without saving: `db.Users.FirstOrNew(ctx, v, conds...)`
 - [x] Update or create: `db.Users.Upsert`
+- [x] Update a whole entity, with no session: `db.Users.Update(ctx, user)`
 - [x] Bulk update of different values per row: `db.Users.UpdateMany(ctx, users, ant.F(&Users.Age))`
 - [x] Bulk update from a query: `ant.SetExpr` with `ant.SubExpr`
 - [x] Bulk delete with a join: `ant.Has`, `ant.InSub`, or `ant.Exists` in `Where`

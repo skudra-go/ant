@@ -2047,7 +2047,7 @@ func (t *Table[T]) UpdateMany(
 
 	if len(fields) == 0 {
 		return 0, fmt.Errorf(
-			"%w: name the fields to write, as UpdateMany(ctx, rows, &...Name)",
+			"%w: name the fields to write, as UpdateMany(ctx, rows, &...Name), or write them all with Update(ctx, rows...)",
 			ErrNoAssignment,
 		)
 	}

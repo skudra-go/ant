@@ -427,6 +427,7 @@ ant: func (t *Table[T]) Scope(scopes ...func(*Query[T]) *Query[T]) *Query[T]
 ant: func (t *Table[T]) Single(ctx context.Context) (*T, error)
 ant: func (t *Table[T]) Truncate(ctx context.Context) error
 ant: func (t *Table[T]) Unfiltered() *Query[T]
+ant: func (t *Table[T]) Update(ctx context.Context, entities ...*T) error
 ant: func (t *Table[T]) UpdateMany(ctx context.Context, entities []*T, fields ...FieldRef) (int64, error)
 ant: func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error)
 ant: func (t *Table[T]) Where(c ...Cond) *Query[T]

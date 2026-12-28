@@ -251,7 +251,17 @@ func (n *node) checkRules(ctx context.Context) error {
 		return nil
 	}
 
-	return checkRules(n.model, n.entity, n.insert)
+	rules := n.model.Rules
+
+	// A field the write leaves alone keeps the value the row has, which passed its
+	// rules when it was written.
+	unknown := func(r meta.Rule) bool { return n.unknown(r.Field) }
+
+	if slices.ContainsFunc(rules, unknown) {
+		rules = slices.DeleteFunc(slices.Clone(rules), unknown)
+	}
+
+	return checkFields(n.model, n.entity, n.insert, rules, n.model.Writable())
 }
 
 // checkRules runs model's rules against entity and returns one

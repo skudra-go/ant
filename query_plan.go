@@ -109,6 +109,8 @@ type writeShape struct {
 	checks  int
 	version bool
 	nulls   uint64
+	// visible says the soft delete is among the filters.
+	visible bool
 }
 
 // plan is the SQL of a shape, and for each value it binds, the index of that
@@ -650,7 +652,7 @@ func (w *rowWrite) statement(values []any) qb.Statement {
 		sets++
 	}
 
-	where := matchConds(model, w.match.checks, values[sets:], true)
+	where := w.match.conds(values[sets:], true)
 
 	if w.remove {
 		return &qb.Delete{Table: model.Table, Where: where}
@@ -693,12 +695,21 @@ func (w *rowWrite) shape() (writeShape, bool) {
 		return writeShape{}, false
 	}
 
+	version := len(checks) == 1 && checks[0] == model.Version
+
+	// An entity written whole is checked by the tokens it holds, and the shape does
+	// not say which of several those are.
+	if w.match.visible && len(checks) > 0 && !version && len(checks) != len(model.Tokens()) {
+		return writeShape{}, false
+	}
+
 	shape := writeShape{
 		model:   model,
 		remove:  w.remove,
 		bump:    w.bump,
 		checks:  len(checks),
-		version: len(checks) == 1 && checks[0] == model.Version,
+		version: version,
+		visible: w.match.visible,
 	}
 	copy(shape.set[:], w.set)
 

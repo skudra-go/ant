@@ -395,6 +395,10 @@ conflict column reads it back by its supplied or auto-increment primary key.
 alice := &User{Name: "Alice", Email: "alice@example.com"}
 err := db.Users.Insert(ctx, alice) // fills alice.ID, CreatedAt, UpdatedAt
 
+// The whole entity, by its key: for a PUT, or an entity loaded whole and edited.
+// Zeros are written too, so a field left out is cleared. No session needed.
+err = db.Users.Update(ctx, alice)
+
 // Bulk update: explicit assignments, so zeros and nil are written.
 n, err := db.Users.
 	Where(ant.Eq(&Users.ID, alice.ID)).
@@ -413,7 +417,15 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
 - `InsertFrom` and `Merge` need a `GenerateKey` key mapped, since one statement
   inserts every row.
 
-- `Update` and `Delete` hang off a query, not the table: `db.Users.Where(...).Update`.
+- `db.Users.Update(ctx, user)` writes every column of the entity to the row with its key.
+  Use it for a PUT, never for a PATCH: name the columns there, with
+  `db.Users.Where(...).Update(ctx, ant.Set(...))`, or load, edit and `SaveChanges`. It
+  returns `ant.ErrNotFound` if the row is not there, soft-deleted or hidden by a filter,
+  `ant.ErrConcurrency` if the entity carries an older `Version`, and `ant.ErrZeroKey` if
+  its generated key was never set (`user.ID = id`). `CreatedAt`, immutable fields and a zero
+  `writeonly` field, such as a password hash, are left alone, and relations are
+  ignored. It takes several entities, in one transaction, and runs the hooks.
+- Bulk `Update` and `Delete` hang off a query, not the table: `db.Users.Where(...).Update`.
   With no condition they return `ant.ErrNoCondition`, as `Merge` does; `db.Users.AllRows()` opts out
   on purpose, and keeps the model's filters, which `IgnoreFilters` lifts. One assignment per field: `Set` and `Inc` on the same field is an error.
 - `Insert` also inserts the new entities a struct points at, parents first, and fills
@@ -427,7 +439,7 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   `"Posts": []` deletes them at `SaveChanges`.
 - Bulk `Update` and `Delete` run no hooks and don't change tracked structs.
 - `ant.SaveInterceptor` and `ant.Observer` run for `SaveChanges`, `Insert`,
-  `InsertOnly` and `FirstOrCreate` (when it inserts). `Upsert`, `DeleteByID`, bulk
+  `InsertOnly`, `Update` of an entity and `FirstOrCreate` (when it inserts). `Upsert`, `DeleteByID`, bulk
   writes and raw SQL bypass them (though `Upsert` still runs `Validate`,
   `BeforeInsert` and `AfterInsert`).
 - Every write checks the model's rules (`b.Validate`) first and sends nothing if one
