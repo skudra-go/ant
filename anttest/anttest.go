@@ -624,6 +624,7 @@ func contextModels(db any) []*meta.Model {
 	var tables []reflect.Type
 
 	var walk func(t reflect.Type)
+
 	walk = func(t reflect.Type) {
 		for i := range t.NumField() {
 			f := t.Field(i)

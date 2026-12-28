@@ -189,6 +189,7 @@ func TestConformanceAnttestLoadTimeDeclarationsOnSQLite(t *testing.T) {
 		app := anttest.Isolate(t, db)
 
 		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
 		rows := `[
 			{"id": 1, "zoned": "2026-01-02T03:04:05Z",
 			 "precise": "2026-01-02 04:04:05+01:00",
