@@ -611,21 +611,14 @@ func configureThrough[E, V, A, C any](
 		return out
 	}
 
-	configureModel(middle)
-
-	key := middle.Key()
-	if key == nil {
-		b.fail(ErrNoKey)
-
-		return out
-	}
-
+	// middle is not configured here: it may be the model whose Configure this is,
+	// or one with a relation through this model, and would wait for it for ever
+	// (#812).
 	if out.relation != nil {
 		out.relation.Pivot = &meta.Pivot{
 			Table:    middle.Table,
 			Middle:   middle,
-			Local:    parent.Column,
-			Foreign:  key.Column,
+			Parent:   parent,
 			ReadOnly: true,
 		}
 

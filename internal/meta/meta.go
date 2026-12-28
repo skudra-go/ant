@@ -522,8 +522,12 @@ type Relation struct {
 
 // Pivot is the join table of a many-to-many relation.
 type Pivot struct {
-	Table   *qb.TableRef
-	Middle  *Model
+	Table  *qb.TableRef
+	Middle *Model
+	// Parent is the field of Middle that refers to the relation's owner. Its
+	// column, and that of Middle's key, are known once Middle is configured, so
+	// the relation's Link fills in Local and Foreign.
+	Parent  *Field
 	Local   string // column referring to the relation's owner
 	Foreign string // column referring to its target
 	// ReadOnly means the table is a model of its own, reached in passing by a
@@ -554,7 +558,7 @@ type Link struct {
 func (l Link) Sensitive() bool { return l.Local.Sensitive || l.Foreign.Sensitive }
 
 // Link resolves the relation from configuration and conventions, once.
-// Configure both models first.
+// Configure both models first, and the one between them if it has one.
 func (r *Relation) Link() (Link, error) {
 	r.linkOnce.Do(func() {
 		r.link, r.linkErr = r.resolve()
@@ -634,6 +638,17 @@ func (r *Relation) resolve() (Link, error) {
 			return Link{}, noKey(r.Owner)
 		case foreign == nil && r.ThroughKey == nil:
 			return Link{}, noKey(target)
+		}
+
+		if p.Middle != nil {
+			key := p.Middle.Key()
+			if key == nil {
+				return Link{}, noKey(p.Middle)
+			}
+
+			// PivotColumns may have named others.
+			p.Local = cmp.Or(p.Local, p.Parent.Column)
+			p.Foreign = cmp.Or(p.Foreign, key.Column)
 		}
 
 		if p.Local == "" {
