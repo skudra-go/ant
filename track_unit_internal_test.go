@@ -1,12 +1,16 @@
 package ant
 
 import (
+	"context"
 	"testing"
 	"unsafe"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/qb"
 )
 
 type keyDigest []byte
@@ -77,4 +81,80 @@ func TestSetKey(t *testing.T) {
 		_, err = set(tt.field, tt.key, true)
 		require.ErrorContains(t, err, "the key [redacted] does not fit", tt.field)
 	}
+}
+
+// On SQL Server (ParameterLimit 2000, no array parameters), checkChildren must
+// split unread child keys by the real rendered parameter count when the model's
+// global filters bind many values (#811).
+func TestCheckChildrenBatchingOnSQLServerWithWideFilter(t *testing.T) {
+	type child struct {
+		ID   int64
+		Name string
+		Kind int
+	}
+
+	model := meta.Of[child]()
+	kindCol := model.Column("kind")
+	require.NotNil(t, kindCol)
+
+	kinds := make([]qb.Expr, 401)
+	for i := range kinds {
+		kinds[i] = qb.Param{Value: i}
+	}
+
+	model.Filters = []meta.Filter{{
+		Name: "kinds",
+		Build: func(context.Context) (qb.Cond, error) {
+			return qb.In{Left: model.ColumnOf(kindCol), Values: kinds}, nil
+		},
+	}}
+
+	rec := &recordingIncludeExec{}
+	u := newUnit(&state{dialect: sqlserver.Dialect, exec: rec})
+
+	for i := range 2000 {
+		entity := &child{ID: int64(i + 1), Name: "x"}
+		u.order = append(u.order, &node{
+			model:   model,
+			entity:  unsafe.Pointer(entity),
+			writing: &nodeWrite{child: true},
+		})
+	}
+
+	limit := dialect.SyntaxOf(sqlserver.Dialect).ParameterLimit()
+
+	require.NoError(t, u.checkChildren(t.Context(), rec))
+	require.LessOrEqual(t, rec.maxArgs, limit)
+	require.Len(t, rec.queries, 2)
+}
+
+func TestCheckChildrenSelectsFieldsPerChunk(t *testing.T) {
+	type child struct {
+		ID      int64
+		Name    string
+		Details string
+	}
+
+	d := &countedSelects{Dialect: sqlserver.Dialect}
+	u := newUnit(&state{dialect: d})
+	model := meta.Of[child]()
+
+	for i := range loadBatch + 1 {
+		row := &child{ID: int64(i + 1), Name: "x"}
+
+		if i == loadBatch {
+			row.Details = "extra"
+		}
+
+		u.order = append(u.order, &node{
+			model:   model,
+			entity:  unsafe.Pointer(row),
+			writing: &nodeWrite{child: true},
+		})
+	}
+
+	require.NoError(t, u.checkChildren(t.Context(), &recordingPivotExec{}))
+	require.Greater(t, len(d.queries), 1)
+	require.NotContains(t, d.queries[0], "[details]")
+	require.Contains(t, d.queries[len(d.queries)-1], "[details]")
 }

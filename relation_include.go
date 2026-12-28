@@ -3,12 +3,15 @@ package ant
 import (
 	"context"
 	"fmt"
+	"iter"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
 	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
 	"github.com/skudra-go/ant/qb"
@@ -18,10 +21,92 @@ import (
 // 65535 parameters.
 const loadBatch = 10000
 
-// loadSize returns the keys that fit in one statement on d, leaving room for the
-// query's own conditions.
-func loadSize(d dialect.Dialect) int {
-	return min(loadBatch, dialect.SyntaxOf(d).ParameterLimit()*9/10)
+// keyedRead is a SELECT of the rows of some keys, rendered.
+type keyedRead struct {
+	stmt *qb.Select
+	text string
+	args []any
+	keys []any
+}
+
+func (s *state) keyBatchSize() int {
+	syntax := dialect.SyntaxOf(s.dialect)
+	if syntax.NoArrayParams {
+		return min(loadBatch, syntax.ParameterLimit())
+	}
+
+	return loadBatch
+}
+
+func (s *state) renderKeyed(ctx context.Context, keys []any, stmt *qb.Select) (keyedRead, error) {
+	stmt = s.heldLock(ctx, stmt).(*qb.Select)
+
+	text, args, err := s.render(ctx, stmt)
+	if err != nil {
+		return keyedRead{}, err
+	}
+
+	return keyedRead{
+		stmt: stmt,
+		text: text,
+		args: args,
+		keys: keys,
+	}, nil
+}
+
+// keyedReads renders the SELECTs that build makes of keys, each of as many as fit
+// in one statement with the values it binds besides them (#811).
+func (s *state) keyedReads(
+	ctx context.Context,
+	keys []any,
+	build func(batch []any) *qb.Select,
+) iter.Seq2[keyedRead, error] {
+	return func(yield func(keyedRead, error) bool) {
+		size := s.keyBatchSize()
+
+		for len(keys) > 0 {
+			read, err := s.renderKeys(ctx, keys[:min(size, len(keys))], build)
+			if !yield(read, err) || err != nil {
+				return
+			}
+
+			size = len(read.keys)
+			keys = keys[size:]
+		}
+	}
+}
+
+// renderKeys renders the SELECT that build makes of keys, or of the first of them
+// if all would pass the database's parameter limit. A SELECT whose other values
+// pass it alone, or that no longer shrinks since its keys are bound as one array,
+// is left for the database to refuse.
+func (s *state) renderKeys(
+	ctx context.Context,
+	keys []any,
+	build func(batch []any) *qb.Select,
+) (keyedRead, error) {
+	limit := dialect.SyntaxOf(s.dialect).ParameterLimit()
+
+	for bound := math.MaxInt; ; {
+		read, err := s.renderKeyed(ctx, keys, build(keys))
+		if err != nil {
+			return keyedRead{}, err
+		}
+
+		over := len(read.args) - limit
+		if over <= 0 || len(keys) == 1 || len(read.args) >= bound {
+			return read, nil
+		}
+
+		bound = len(read.args)
+		keys = keys[:max(1, len(keys)-over)]
+	}
+}
+
+// queryKeyed runs read where the context's queries run.
+func (s *state) queryKeyed(ctx context.Context, read keyedRead) (exec.Rows, error) {
+	return s.reader(ctx, read.stmt).
+		QueryContext(s.withTable(ctx, tableOf(read.stmt)), read.text, read.args...)
 }
 
 // partitionColumn numbers rows per parent for a limited include.
@@ -575,9 +660,7 @@ func looseKeys[R any](
 		return nil, err
 	}
 
-	var found []any
-
-	for batch := range slices.Chunk(keys, loadSize(sub.state.dialect)) {
+	build := func(batch []any) *qb.Select {
 		q := sub.next()
 		q.selected = []*meta.Field{field}
 		q.omitted, q.computed, q.includes, q.inJoin = nil, nil, nil, nil
@@ -591,10 +674,22 @@ func looseKeys[R any](
 			qb.In{Left: q.sources[0].col(field), Values: boundKeys(batch, secret), Array: true},
 		)
 
-		rows, err := q.state.query(ctx, q.statement(q.selection()))
+		return q.statement(q.selection())
+	}
+
+	var found []any
+
+	for read, err := range sub.state.keyedReads(ctx, keys, build) {
 		if err != nil {
 			return nil, err
 		}
+
+		rows, err := sub.state.queryKeyed(ctx, read)
+		if err != nil {
+			return nil, err
+		}
+
+		ctx = sub.state.ownRead(ctx)
 
 		pairs, err := collectKeys(rows, field)
 		if err != nil {
@@ -639,51 +734,88 @@ func boundKeys(keys []any, secret bool) []qb.Expr {
 }
 
 // fetchRelated returns the rows of sub whose column field is one of keys, which
-// secret has hidden from logs.
+// secret has hidden from logs, and whether one statement reads them all. With
+// whole set, it reads nothing when one statement does not.
 func fetchRelated[R any](
 	ctx context.Context,
 	sub *Query[R],
 	field *meta.Field,
 	keys []any,
 	secret bool,
-) ([]*R, error) {
+	whole bool,
+) ([]*R, bool, error) {
 	if err := sub.readyToRead(); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+
+	q := sub.next()
+	q.need(field)
+
+	build := func(batch []any) *qb.Select {
+		return q.whereRelated(field, qb.In{Values: boundKeys(batch, secret), Array: true})
+	}
+
+	if whole && len(keys) > 0 {
+		if len(keys) > q.state.keyBatchSize() {
+			return nil, false, nil
+		}
+
+		read, err := q.state.renderKeyed(ctx, keys, build(keys))
+		if err != nil || len(read.args) > dialect.SyntaxOf(q.state.dialect).ParameterLimit() {
+			return nil, false, err
+		}
+
+		found, err := q.fetchKeyed(ctx, read)
+
+		return found, true, err
 	}
 
 	var out []*R
 
-	for batch := range slices.Chunk(keys, loadSize(sub.state.dialect)) {
-		found, err := fetchWhere(
-			ctx,
-			sub,
-			field,
-			qb.In{Values: boundKeys(batch, secret), Array: true},
-		)
+	fits := true
+
+	for read, err := range q.state.keyedReads(ctx, keys, build) {
 		if err != nil {
-			return nil, err
+			return nil, false, err
+		}
+
+		fits = len(read.keys) == len(keys)
+
+		found, err := q.fetchKeyed(ctx, read)
+		if err != nil {
+			return nil, false, err
 		}
 
 		out = append(out, found...)
-		ctx = sub.state.ownRead(ctx)
+		ctx = q.state.ownRead(ctx)
 	}
 
-	return out, nil
+	return out, fits, nil
 }
 
-// fetchWhere returns the rows of sub whose column field is in what in lists.
-func fetchWhere[R any](
-	ctx context.Context,
-	sub *Query[R],
-	field *meta.Field,
-	in qb.In,
-) ([]*R, error) {
-	q := sub.next()
+// whereRelated returns the SELECT of the rows of q whose column field is in what
+// in lists, with the includes q joins.
+func (q *Query[T]) whereRelated(field *meta.Field, in qb.In) *qb.Select {
 	in.Left = q.sources[0].col(field)
-	q.where = append(q.where, in)
-	q.need(field)
 
-	return q.fetch(ctx, q.relatedStatement(field))
+	n := *q
+	n.where = append(slices.Clip(q.where), in)
+
+	stmt := n.relatedStatement(field)
+	n.addJoined(stmt)
+
+	return stmt
+}
+
+// fetchKeyed is fetch for a read of q's rows by their keys.
+func (q *Query[T]) fetchKeyed(ctx context.Context, read keyedRead) ([]*T, error) {
+	return q.fetchWith(ctx, read.stmt.Limit, func(ctx context.Context) (exec.Rows, error) {
+		if q.debug {
+			q.state.debugStatement(ctx, read.stmt)
+		}
+
+		return q.state.queryKeyed(ctx, read)
+	})
 }
 
 // fetchOrdered returns the rows of sub that links pairs with the parents in
@@ -704,6 +836,17 @@ func fetchOrdered[R any](
 		return nil, nil, err
 	}
 
+	q := sub.next()
+	q.need(links.field)
+
+	// Of each pair, only the key of the related row, in no order.
+	build := func(batch []any) *qb.Select {
+		pairs := links.pairs(boundKeys(batch, secret))
+		pairs.Columns, pairs.Order = pairs.Columns[1:], nil
+
+		return q.whereRelated(links.field, qb.In{Sub: pairs})
+	}
+
 	var (
 		out     []*R
 		owners  [][]int32
@@ -711,22 +854,22 @@ func fetchOrdered[R any](
 		first   int
 	)
 
-	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
-		reads := make(map[int32]bool, len(batch))
+	for read, err := range q.state.keyedReads(ctx, groups.keys, build) {
+		if err != nil {
+			return nil, nil, err
+		}
 
-		for _, parents := range groups.parents[first : first+len(batch)] {
+		reads := make(map[int32]bool, len(read.keys))
+
+		for _, parents := range groups.parents[first : first+len(read.keys)] {
 			for _, p := range parents {
 				reads[p] = true
 			}
 		}
 
-		first += len(batch)
+		first += len(read.keys)
 
-		// Of each pair, only the key of the related row, in no order.
-		pairs := links.pairs(boundKeys(batch, secret))
-		pairs.Columns, pairs.Order = pairs.Columns[1:], nil
-
-		found, err := fetchWhere(ctx, sub, links.field, qb.In{Sub: pairs})
+		found, err := q.fetchKeyed(ctx, read)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -745,7 +888,7 @@ func fetchOrdered[R any](
 			batchOf = append(batchOf, reads)
 		}
 
-		ctx = sub.state.ownRead(ctx)
+		ctx = q.state.ownRead(ctx)
 	}
 
 	// A row read by two batches is in out twice. Loose parents are found before
@@ -922,8 +1065,14 @@ func loadPivot[R any](
 		}
 	}
 
-	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
-		rows, err := sub.state.query(ctx, pairs(boundKeys(batch, link.Sensitive())))
+	build := func(batch []any) *qb.Select { return pairs(boundKeys(batch, link.Sensitive())) }
+
+	for read, err := range sub.state.keyedReads(ctx, groups.keys, build) {
+		if err != nil {
+			return nil, err
+		}
+
+		rows, err := sub.state.queryKeyed(ctx, read)
 		if err != nil {
 			return nil, err
 		}
@@ -1060,29 +1209,36 @@ func fetchChildren[R any](
 		sub = sub.next()
 		sub.limit, sub.offset = nil, nil
 
-		if len(sub.order) > 0 && len(links.keys) > loadSize(sub.state.dialect) {
-			children, rows, err := fetchOrdered(ctx, sub, links, groups, link.Sensitive())
-			owners.rows = rows
-			owners.groups, owners.field = links.parentKeys, links.field
+		owners.groups, owners.field = links.parentKeys, links.field
+
+		ordered := len(sub.order) > 0
+
+		children, fits, err := fetchRelated(
+			ctx,
+			sub,
+			links.field,
+			links.keys,
+			link.Sensitive(),
+			ordered,
+		)
+
+		switch {
+		case err != nil || fits:
+			return children, owners, err
+		case ordered:
+			children, owners.rows, err = fetchOrdered(ctx, sub, links, groups, link.Sensitive())
 
 			return children, owners, err
+		default:
+			// Past one statement, a case-insensitive key read can return the same
+			// related row in two batches. One copy is enough when no order was asked.
+			return oneRowPerKey(children, links.field), owners, nil
 		}
-
-		owners.groups, owners.field = links.parentKeys, links.field
 	}
 
-	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys, link.Sensitive())
-	if err != nil {
-		return nil, owners, err
-	}
+	children, _, err := fetchRelated(ctx, sub, link.Foreign, groups.keys, link.Sensitive(), false)
 
-	// Past one statement, a case-insensitive key read can return the same
-	// related row in two batches. One copy is enough when no order was asked.
-	if r.Pivot != nil && len(owners.groups.keys) > loadSize(sub.state.dialect) {
-		children = oneRowPerKey(children, owners.field)
-	}
-
-	return children, owners, nil
+	return children, owners, err
 }
 
 // oneRowPerKey keeps the first row of each key.

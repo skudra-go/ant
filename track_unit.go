@@ -1887,7 +1887,7 @@ func (u *unit) checkChildren(ctx context.Context, to exec.Executor) error {
 	}
 
 	for _, model := range models {
-		for batch := range slices.Chunk(unread[model], loadSize(u.s.dialect)) {
+		for batch := range slices.Chunk(unread[model], u.s.keyBatchSize()) {
 			if err := u.compareChildren(ctx, to, model, batch); err != nil {
 				return err
 			}
@@ -1917,22 +1917,22 @@ func (n *node) given() []*meta.Field {
 	return out
 }
 
-// compareChildren reads the rows of a batch of untracked children, and returns an
+// compareChildren reads the rows of untracked children of model, and returns an
 // error for the first one that holds a value its row does not. A row that is
 // not there is left to the update, which reports it.
 func (u *unit) compareChildren(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
-	batch []*node,
+	children []*node,
 ) error {
 	// Only a row whose key ant or the database generates can be known to exist, so
 	// the key is one column.
 	key := model.Key()
 	fields := []*meta.Field{key}
-	keys := make([]any, len(batch))
+	keys := make([]any, len(children))
 
-	for i, n := range batch {
+	for i, n := range children {
 		keys[i] = key.Value(n.entity).Interface()
 
 		for _, f := range n.given() {
@@ -1948,30 +1948,42 @@ func (u *unit) compareChildren(
 		columns[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
 	}
 
-	stored, err := u.childRows(ctx, to, model, fields, &qb.Select{
-		Columns: columns,
-		From:    qb.Source{Table: model.Table},
-		Where: append(
-			[]qb.Cond{
-				qb.In{
-					Left:   model.ColumnOf(key),
-					Values: boundKeys(keys, key.Sensitive),
-					Array:  true,
+	build := func(batch []any) *qb.Select {
+		return &qb.Select{
+			Columns: columns,
+			From:    qb.Source{Table: model.Table},
+			Where: append(
+				[]qb.Cond{
+					qb.In{
+						Left:   model.ColumnOf(key),
+						Values: boundKeys(batch, key.Sensitive),
+						Array:  true,
+					},
 				},
-			},
-			writeFilters(model)...,
-		),
-	})
-	if err != nil {
-		return err
+				writeFilters(model)...,
+			),
+		}
 	}
 
-	for _, n := range batch {
-		if row, ok := stored[n.row()]; ok {
-			if err := n.loses(row); err != nil {
-				return err
+	for read, err := range u.s.keyedReads(ctx, keys, build) {
+		if err != nil {
+			return err
+		}
+
+		stored, err := u.childRows(ctx, to, model, fields, read)
+		if err != nil {
+			return err
+		}
+
+		for _, n := range children[:len(read.keys)] {
+			if row, ok := stored[n.row()]; ok {
+				if err := n.loses(row); err != nil {
+					return err
+				}
 			}
 		}
+
+		children = children[len(read.keys):]
 	}
 
 	return nil
@@ -2005,15 +2017,15 @@ func (n *node) loses(row unsafe.Pointer) error {
 	)
 }
 
-// childRows runs stmt, which selects fields of model, and returns its rows.
+// childRows runs read, which selects fields of model, and returns its rows.
 func (u *unit) childRows(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
 	fields []*meta.Field,
-	stmt *qb.Select,
+	read keyedRead,
 ) (map[rowID]unsafe.Pointer, error) {
-	rows, err := u.s.queryOn(ctx, to, stmt)
+	rows, err := u.s.rowsOn(ctx, to, read.stmt, read.text, read.args)
 	if err != nil {
 		return nil, err
 	}

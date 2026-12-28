@@ -8,29 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
-	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/testdb"
+	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
-
-// fewParameters is a dialect that takes 20 bound values in a statement, so that
-// an Include reads 18 keys at a time, where databases take thousands.
-type fewParameters struct {
-	dialect.Dialect
-}
-
-func (d fewParameters) Syntax() *dialect.Syntax {
-	syntax := *dialect.SyntaxOf(d.Dialect)
-	syntax.MaxParameters = 20
-
-	return &syntax
-}
 
 // An ordered Include through a join table, or a table in between, is in order as
 // a whole when its related rows take more than one statement to read (#725).
 func TestConformanceIncludeOrderPastOneBatch(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		const (
-			venues = 20 // more than one batch of parents
+			venues = 24 // more than one batch of parents
 			many   = 50 // of each relation, for the first venue
 		)
 
@@ -99,7 +86,11 @@ func TestConformanceIncludeOrderPastOneBatch(t *testing.T) {
 			require.NoError(t, seed.Venues.Insert(ctx, venue))
 		}
 
-		db, err := ant.Open[VenueDB](ctx, fewParameters{target.Dialect}, target.DSN)
+		db, err := ant.Open[VenueDB](
+			ctx,
+			fixture.FewParameters{Dialect: target.Dialect},
+			target.DSN,
+		)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 

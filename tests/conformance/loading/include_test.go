@@ -233,6 +233,20 @@ func caseInsensitive(name string) string {
 	}
 }
 
+// createCaseInsensitive creates the collation that caseInsensitive names, where the
+// database has none built in.
+func createCaseInsensitive(t *testing.T, target testdb.Target) {
+	t.Helper()
+
+	if target.Name != "postgres" {
+		return
+	}
+
+	_, err := target.DB.ExecContext(t.Context(), `CREATE COLLATION conf_nocase
+		(provider = icu, locale = 'und-u-ks-level2', deterministic = false)`)
+	require.NoError(t, err)
+}
+
 // binary is a collation that compares text by its bytes, spelled as each
 // database spells it.
 func binary(name string) string {
@@ -256,11 +270,7 @@ func TestIncludeMatchesStringKeysByCollation(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 
-		if target.Name == "postgres" {
-			_, err := target.DB.ExecContext(ctx, `CREATE COLLATION conf_nocase
-				(provider = icu, locale = 'und-u-ks-level2', deterministic = false)`)
-			require.NoError(t, err)
-		}
+		createCaseInsensitive(t, target)
 
 		db := openNations(t, target, caseInsensitive(target.Name))
 
@@ -418,11 +428,7 @@ func TestIncludePastOneBatchKeepsOneRow(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 
-		if target.Name == "postgres" {
-			_, err := target.DB.ExecContext(ctx, `CREATE COLLATION conf_nocase
-				(provider = icu, locale = 'und-u-ks-level2', deterministic = false)`)
-			require.NoError(t, err)
-		}
+		createCaseInsensitive(t, target)
 
 		db := openNations(t, target, caseInsensitive(target.Name))
 		past := 10001
@@ -551,5 +557,61 @@ func TestJoinSelect(t *testing.T) {
 			All(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, []Summary{{"Alice", "Hello"}}, summaries)
+	})
+}
+
+// Include splits parent keys by the rendered parameter count when the related
+// query's own condition binds many values (#811).
+func TestIncludeWithWideCondition(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		app := fixture.OpenApp(t, target)
+
+		var condCount, parentCount int
+
+		switch target.Name {
+		case "sqlite":
+			condCount = 32500
+			parentCount = 400
+		default:
+			condCount = 401
+			parentCount = 2000
+		}
+
+		users := make([]*fixture.User, parentCount)
+		for i := range users {
+			users[i] = &fixture.User{
+				Name:  fmt.Sprintf("u%d", i),
+				Email: fmt.Sprintf("u%d@example.com", i),
+				Age:   20,
+			}
+		}
+
+		_, err := app.Users.InsertMany(ctx, users)
+		require.NoError(t, err)
+
+		seeded, err := app.Users.OrderBy(&fixture.Users.ID).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, seeded, parentCount)
+
+		firstPost := &fixture.Post{UserID: seeded[0].ID, Title: "first"}
+		lastPost := &fixture.Post{UserID: seeded[parentCount-1].ID, Title: "last"}
+		require.NoError(t, app.Posts.Insert(ctx, firstPost, lastPost))
+
+		ids := make([]int64, condCount)
+		for i := range ids {
+			ids[i] = int64(i + 1)
+		}
+
+		got, err := app.Users.
+			OrderBy(&fixture.Users.ID).
+			Include(&fixture.Users.Posts, func(q *ant.Query[fixture.Post]) *ant.Query[fixture.Post] {
+				return q.Where(ant.In(&fixture.Posts.ID, ids...))
+			}).
+			All(ctx)
+		require.NoError(t, err)
+		require.Len(t, got, parentCount)
+		require.Equal(t, []string{"first"}, fixture.Titles(got[0].Posts))
+		require.Equal(t, []string{"last"}, fixture.Titles(got[parentCount-1].Posts))
 	})
 }
