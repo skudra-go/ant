@@ -74,8 +74,8 @@ const (
 	// KindNotFound is ErrNotFound: the row is no longer there.
 	KindNotFound
 	// KindInvalid is the request's fault: a ValidationError, a cursor or paging
-	// value the query cannot use, a data exception (class 22), or a NOT NULL or
-	// CHECK failure.
+	// value the query cannot use, an update with nothing to set, as an empty PATCH
+	// makes, a data exception (class 22), or a NOT NULL or CHECK failure.
 	KindInvalid
 	// KindConflict is a row changed under the caller, or a unique constraint.
 	KindConflict
@@ -161,7 +161,7 @@ func KindOf(err error) ErrorKind {
 		return KindConflict
 	}
 
-	if errors.Is(err, ErrCursor) || errors.Is(err, ErrPaging) {
+	if errors.Is(err, ErrCursor) || errors.Is(err, ErrPaging) || errors.Is(err, ErrNoAssignment) {
 		return KindInvalid
 	}
 

@@ -174,17 +174,22 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
   to the first `ant.Open`. This maps `OrderItem` to `tbl_order_items`.
   Both callbacks receive the Go name and its conventional database name.
   For embedded fields, ant adds the embedded prefix after the column callback.
-- A field named `ID` is the primary key. A zero integer key means "generate one",
-  and the database's key is copied back after an insert. A key of another type,
-  such as `uuid.UUID` or `string`, is yours to fill: set it, generate it in
-  `Configure` with `ant.GenerateKey(b, &Docs.ID, uuid.New)`, or give it a default
-  (`ant:"default=gen_random_uuid()"`). Inserting one at its zero value returns
-  `ant.ErrZeroKey`. For keys that sort by time, even within one millisecond,
-  generate with `ids.UUIDv7[uuid.UUID]` (package `ant/ids`): a `uuid.UUID` key
-  is a `uuid` column, while a `string` key, such as one `ids.UUID` fills, is a
-  `text` column. An app's own base struct, embedded in every model, can carry
-  the generator in its own `Configure(b *ant.ModelBuilder[Entity])`: it runs on
+- A field named `ID` is the primary key. `Id` is not: `Open` refuses a model with one
+  and no key, so name it `ID`, or call `b.Key(&Docs.Id)` or `b.NoKey()`. A zero
+  integer key means "generate one", and the database's key is copied back after an
+  insert. A key of another type, such as `uuid.UUID` or `string`, is yours to fill:
+  set it, generate it in `Configure` with `ant.GenerateKey(b, &Docs.ID, uuid.New)`, or
+  give it a default (`ant:"default=gen_random_uuid()"`). Inserting one at its zero
+  value returns `ant.ErrZeroKey`. For keys that sort by time, even within one
+  millisecond, generate with `ids.UUIDv7[uuid.UUID]` (package `ant/ids`): a
+  `uuid.UUID` key is a `uuid` column, while a `string` key, such as one `ids.UUID`
+  fills, is a `text` column. An app's own base struct, embedded in every model, can
+  carry the generator in its own `Configure(b *ant.ModelBuilder[Entity])`: it runs on
   each model that embeds it, before the model's own `Configure`.
+- Don't use a type `protoc` generated as a model, or `*timestamppb.Timestamp` as a
+  field: `Open` refuses it. Keep a model with `time.Time`, and convert to and from the
+  message in one function each way. GORM's method that names a table is not called either:
+  name the table with `b.Table("...")` in `Configure`.
 - `time.Time` fields named `CreatedAt` and `UpdatedAt` are maintained by ant, on any
   model. `ant.Base` is just `ID`, `CreatedAt` and `UpdatedAt`. A zero `UpdatedAt`,
   as in a struct decoded from a request body, is stamped on every save.
@@ -457,7 +462,7 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
 ```go
 switch ant.KindOf(err) {
 case ant.KindNotFound: // 404
-case ant.KindInvalid: // 400
+case ant.KindInvalid: // 400, and for an Update with nothing to set
 case ant.KindConflict: // 409
 case ant.KindRetry, ant.KindUnavailable: // 503
 case ant.KindCanceled: // the client stopped waiting

@@ -22,6 +22,7 @@ import (
 func TestKindOfSentinels(t *testing.T) {
 	require.Equal(t, ant.KindNotFound, ant.KindOf(ant.ErrNotFound))
 	require.Equal(t, ant.KindInvalid, ant.KindOf(ant.ErrPaging))
+	require.Equal(t, ant.KindInvalid, ant.KindOf(ant.ErrNoAssignment))
 	require.Equal(t, ant.KindInvalid, ant.KindOf(ant.ErrCursor))
 	require.Equal(t, ant.KindConflict, ant.KindOf(ant.ErrConcurrency))
 	require.Equal(t, ant.KindConflict, ant.KindOf(&ant.ConcurrencyError{Model: "User", Key: 1}))

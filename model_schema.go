@@ -159,7 +159,9 @@ func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 
 	for _, m := range seen {
 		if m.Err() == nil {
-			problems = append(problems, plainValues(m, d))
+			problems = append(problems, plainValues(m, d), misread(m))
+		} else if err := fromProto(m); err != nil {
+			problems = append(problems, err)
 		}
 	}
 
@@ -300,6 +302,16 @@ func walkTables(v reflect.Value, path string, reachable bool, visit func(any) er
 					"%w: table %s is unexported, so ant cannot bind it",
 					ErrBadSchema,
 					name,
+				)
+			}
+
+			if tag, ok := field.Tag.Lookup("ant"); ok {
+				return fmt.Errorf(
+					"%w: table %s has the tag ant:%q, and a table takes none: "+
+						"name it in the model's Configure, as b.Table(\"...\")",
+					ErrBadSchema,
+					name,
+					tag,
 				)
 			}
 
