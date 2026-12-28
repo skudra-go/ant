@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -197,11 +198,18 @@ func openNations(t *testing.T, target testdb.Target, collation string) *NationDB
 func linkLanguages(t *testing.T, target testdb.Target, codes ...string) {
 	t.Helper()
 
-	for i := 0; i < len(codes); i += 2 {
+	// One statement for many rows: SQLite flushes the file for each statement.
+	for chunk := range slices.Chunk(codes, 1000) {
+		rows := make([]string, 0, len(chunk)/2)
+
+		for pair := range slices.Chunk(chunk, 2) {
+			rows = append(rows, "('"+pair[0]+"', '"+pair[1]+"')")
+		}
+
 		_, err := target.DB.ExecContext(
 			t.Context(),
-			"INSERT INTO conf_nation_languages (nation_code, language_code) VALUES ('"+
-				codes[i]+"', '"+codes[i+1]+"')",
+			"INSERT INTO conf_nation_languages (nation_code, language_code) VALUES "+
+				strings.Join(rows, ", "),
 		)
 		require.NoError(t, err)
 	}
