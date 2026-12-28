@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// NamedPostgresArray returns a scanner for a named string slice or a slice of
+// NamedPostgresArray returns a decoder for a named string slice or a slice of
 // named strings when a PostgreSQL array has no registered driver type.
-func NamedPostgresArray(dest any) sql.Scanner {
+func NamedPostgresArray(dest any) *ArrayDecoder {
 	v := reflect.ValueOf(dest)
 	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return nil
@@ -30,22 +30,38 @@ func NamedPostgresArray(dest any) sql.Scanner {
 		t = t.Elem()
 	}
 
-	if t.Kind() != reflect.Slice || t.Elem().Kind() != reflect.String ||
-		t == reflect.TypeFor[[]string]() {
+	if t.Kind() != reflect.Slice || t == reflect.TypeFor[[]string]() ||
+		t == reflect.TypeFor[[]*string]() {
 		return nil
 	}
 
-	return &namedArrayDest{dst: v.Elem(), slice: t}
+	elem := t.Elem()
+	if elem.Kind() == reflect.Pointer {
+		elem = elem.Elem()
+	}
+
+	if elem.Kind() != reflect.String {
+		return nil
+	}
+
+	return &ArrayDecoder{target: v.Type(), slice: t}
 }
 
-type namedArrayDest struct {
-	dst   reflect.Value
-	slice reflect.Type
+// ArrayDecoder decodes one PostgreSQL array column into matching destinations.
+type ArrayDecoder struct {
+	target reflect.Type
+	slice  reflect.Type
 }
 
-func (d *namedArrayDest) Scan(src any) error {
+func (d *ArrayDecoder) Matches(dest any) bool {
+	return d != nil && reflect.TypeOf(dest) == d.target && !reflect.ValueOf(dest).IsNil()
+}
+
+func (d *ArrayDecoder) Decode(dest any, src any) error {
+	dst := reflect.ValueOf(dest).Elem()
+
 	if src == nil {
-		d.dst.SetZero()
+		dst.SetZero()
 
 		return nil
 	}
@@ -59,7 +75,9 @@ func (d *namedArrayDest) Scan(src any) error {
 		text = body
 	}
 
-	items, err := parsePostgresArray(text, true)
+	var nulls []int
+
+	items, err := parsePostgresArray(text, &nulls)
 	if err != nil {
 		return err
 	}
@@ -68,6 +86,22 @@ func (d *namedArrayDest) Scan(src any) error {
 
 	for i, item := range items {
 		value := out.Index(i)
+
+		if len(nulls) > 0 && nulls[0] == i {
+			if value.Kind() != reflect.Pointer {
+				return fmt.Errorf("postgres: cannot scan NULL into %s", value.Type())
+			}
+
+			nulls = nulls[1:]
+
+			continue
+		}
+
+		if value.Kind() == reflect.Pointer {
+			value.Set(reflect.New(value.Type().Elem()))
+			value = value.Elem()
+		}
+
 		if scanner, ok := value.Addr().Interface().(sql.Scanner); ok {
 			if err := scanner.Scan(item); err != nil {
 				return err
@@ -77,7 +111,7 @@ func (d *namedArrayDest) Scan(src any) error {
 		}
 	}
 
-	setStringArray(d.dst, out)
+	setStringArray(dst, out)
 
 	return nil
 }
@@ -97,10 +131,12 @@ func setStringArray(dst, array reflect.Value) {
 // ParsePostgresArray splits a one-dimensional PostgreSQL array into strings,
 // rejecting NULL elements.
 func ParsePostgresArray(text string) ([]string, error) {
-	return parsePostgresArray(text, false)
+	return parsePostgresArray(text, nil)
 }
 
-func parsePostgresArray(text string, flatten bool) ([]string, error) {
+func parsePostgresArray(text string, nulls *[]int) ([]string, error) {
+	flatten := nulls != nil
+
 	if len(text) < 2 || text[0] != '{' || text[len(text)-1] != '}' {
 		return nil, fmt.Errorf("postgres: bad array %q", text)
 	}
@@ -120,10 +156,14 @@ func parsePostgresArray(text string, flatten bool) ([]string, error) {
 
 	end := func() error {
 		if !quotes && strings.EqualFold(current.String(), "NULL") {
-			return fmt.Errorf(
-				"postgres: array %s has a NULL element, which an Array cannot hold",
-				text,
-			)
+			if nulls == nil {
+				return fmt.Errorf(
+					"postgres: array %s has a NULL element, which an Array cannot hold",
+					text,
+				)
+			}
+
+			*nulls = append(*nulls, len(out))
 		}
 
 		out = append(out, current.String())

@@ -206,6 +206,7 @@ var buffers = sync.Pool{New: func() any { return new([]byte) }}
 const maxPooled = 1 << 20
 
 type column struct {
+	array  *valuer.ArrayDecoder
 	name   string
 	oid    uint32
 	format int16
@@ -631,30 +632,29 @@ func (r *rows) convert(c *column, src []byte, dest any) error {
 	}
 
 	if !scansValue(v.Type()) {
-		var scanner sql.Scanner
+		if c.array.Matches(dest) {
+			return decodeArray(c.array, dest, src)
+		}
+
+		var decoder *valuer.ArrayDecoder
 
 		err := r.locked(func(m *pgtype.Map) error {
-			_, known := m.TypeForOID(c.oid)
-			_, registered := m.TypeForValue(dest)
-
-			if c.text && !known && !registered {
-				scanner = valuer.NamedPostgresArray(dest)
-				if scanner != nil {
+			if c.format == pgtype.TextFormatCode && needsArrayDecoder(m, c.oid, dest) {
+				decoder = valuer.NamedPostgresArray(dest)
+				if decoder != nil {
 					return nil
 				}
 			}
 
 			return m.Scan(c.oid, c.format, src, dest)
 		})
-		if err != nil || scanner == nil {
+		if err != nil || decoder == nil {
 			return err
 		}
 
-		if src == nil {
-			return scanner.Scan(nil)
-		}
+		c.array = decoder
 
-		return scanner.Scan(string(src))
+		return decodeArray(decoder, dest, src)
 	}
 
 	value, err := r.value(c, src)
@@ -663,6 +663,39 @@ func (r *rows) convert(c *column, src []byte, dest any) error {
 	}
 
 	return sql.ConvertAssign(driver.ScanContext{}, dest, value)
+}
+
+func decodeArray(decoder *valuer.ArrayDecoder, dest any, src []byte) error {
+	if src == nil {
+		return decoder.Decode(dest, nil)
+	}
+
+	return decoder.Decode(dest, string(src))
+}
+
+func needsArrayDecoder(m *pgtype.Map, oid uint32, dest any) bool {
+	if _, known := m.TypeForOID(oid); known {
+		return false
+	}
+
+	for range 64 {
+		if _, ok := dest.(pgtype.TextScanner); ok {
+			return false
+		}
+
+		if _, registered := m.TypeForValue(dest); registered {
+			return false
+		}
+
+		t := reflect.TypeOf(dest)
+		if t.Kind() != reflect.Pointer || t.Elem().Kind() != reflect.Pointer {
+			return true
+		}
+
+		dest = reflect.Zero(t.Elem()).Interface()
+	}
+
+	return false
 }
 
 // locked runs use with the connection's type map, which its other users change.

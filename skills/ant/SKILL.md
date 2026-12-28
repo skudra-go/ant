@@ -216,7 +216,8 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
   `json.RawMessage` and `map[string]any` are `jsonb`, `decimal.Decimal` is `numeric`, `uint64` is
   `numeric(20,0)` (a key the database generates stays `bigint`), and a plain slice
   is an array, as `[]string` is `text[]`, or an array of the enum with
-  `.Enum("tag_kind", "a", "b")`. A type with no column type fails with
+  `.Enum("tag_kind", "a", "b")`. For `type Tag string`, use `[]Tag` for labels
+  or `[]*Tag` if individual elements can be `NULL`. A type with no column type fails with
   `ant.ErrNoColumnType` until `b.Column(&...).Type("...")` names one.
 - Only pgx converts slices, maps and plain structs. On MySQL, MariaDB, SQLite and
   SQL Server, `Open` refuses such a field with `ant.ErrNoColumnType`, naming it:

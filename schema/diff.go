@@ -788,6 +788,15 @@ func comparedType(name string) string {
 	plain := typeSize.ReplaceAllString(name, "")
 	element, array := strings.CutSuffix(plain, "[]")
 
+	if strings.EqualFold(element, "float") {
+		if _, size, ok := strings.Cut(name, "("); ok {
+			precision, _, _ := strings.Cut(size, ")")
+			if bits, err := strconv.Atoi(strings.TrimSpace(precision)); err == nil && bits <= 24 {
+				element = "real"
+			}
+		}
+	}
+
 	if alias, ok := typeAliases[strings.ToLower(element)]; ok {
 		element = alias
 	} else if !strings.HasPrefix(element, `"`) {

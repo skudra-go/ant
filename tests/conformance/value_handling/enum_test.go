@@ -106,7 +106,107 @@ type Tone string
 
 type ToneList []string
 
+type TextTones []string
+
+func (t *TextTones) ScanText(text pgtype.Text) error {
+	*t = TextTones{"decoded", text.String}
+
+	return nil
+}
+
+type ToneScanCount int
+
+func (c *ToneScanCount) Scan(any) error {
+	*c++
+
+	return nil
+}
+
+func TestConformanceEnumArrayTextScanner(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Wrap[PennantDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		got, err := ant.Raw[TextTones](db, `SELECT '{quiet}'::"Pennant Tone"[]`).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []TextTones{{"decoded", "{quiet}"}}, got)
+
+		nullable, err := ant.Raw[*TextTones](db, `SELECT '{quiet}'::"Pennant Tone"[]`).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*TextTones{{"decoded", "{quiet}"}}, nullable)
+
+		type Result struct {
+			Calls ToneScanCount
+			Left  []Tone
+			Right ToneList
+		}
+
+		rows, err := ant.Raw[Result](db, `
+			SELECT 1 AS calls, a AS "left", b AS "right"
+			FROM (VALUES
+				(1, NULL::"Pennant Tone"[], '{quiet}'::"Pennant Tone"[]),
+				(2, '{loud}', '{loud}'),
+				(3, '{quiet}', NULL)
+			) AS tones(id, a, b) ORDER BY id`).All(ctx)
+		require.NoError(t, err)
+
+		require.Equal(
+			t,
+			[]Result{
+				{Calls: 1, Right: ToneList{"quiet"}},
+				{Calls: 1, Left: []Tone{"loud"}, Right: ToneList{"loud"}},
+				{Calls: 1, Left: []Tone{"quiet"}},
+			},
+			rows,
+		)
+	})
+}
+
 type TonePointer *ToneList
+
+type ToneRef *Tone
+
+type NullablePennant struct {
+	ID    int64
+	Tones []*Tone
+}
+
+var NullablePennants = ant.Fields[NullablePennant]()
+
+func (NullablePennant) Configure(b *ant.ModelBuilder[NullablePennant]) {
+	b.Column(&NullablePennants.Tones).Enum("nullable_tone", "quiet", "NULL")
+}
+
+type NullablePennantDB struct {
+	ant.Context
+	Pennants ant.Table[NullablePennant]
+}
+
+func TestConformanceNullableEnumElements(t *testing.T) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Wrap[NullablePennantDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		row := NullablePennant{Tones: []*Tone{new(Tone("quiet")), nil, new(Tone("NULL"))}}
+		require.NoError(t, db.Pennants.Insert(ctx, &row))
+
+		found, err := db.Pennants.Find(ctx, row.ID)
+		require.NoError(t, err)
+		require.Equal(t, row, *found)
+
+		refs := []ToneRef{new(Tone("quiet")), nil}
+		got, err := ant.Raw[[]ToneRef](db, "SELECT ?::nullable_tone[]", refs).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, [][]ToneRef{refs}, got)
+
+		_, err = ant.Raw[[]Tone](db, `SELECT '{NULL}'::nullable_tone[]`).All(ctx)
+		require.Error(t, err)
+	})
+}
 
 type ScannedTone string
 
@@ -213,6 +313,7 @@ func TestConformanceNamedEnumArraysWithDefaultDriverType(t *testing.T) {
 			*config,
 			stdlib.OptionAfterConnect(func(_ context.Context, conn *pgx.Conn) error {
 				conn.TypeMap().RegisterDefaultPgType((*ToneList)(nil), "_text")
+				conn.TypeMap().RegisterDefaultPgType((*ObjectTones)(nil), "jsonb")
 
 				return nil
 			}),
@@ -233,6 +334,10 @@ func TestConformanceNamedEnumArraysWithDefaultDriverType(t *testing.T) {
 		found, err := db.Pennants.Query().Single(ctx)
 		require.NoError(t, err)
 		require.Equal(t, ToneList{"loud", "quiet", "quiet", "loud"}, found.List)
+
+		decoded, err := ant.Raw[ObjectTones](db, `SELECT '{}'::"Pennant Tone"[]`).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []ObjectTones{{"decoded object"}}, decoded)
 	})
 }
 
