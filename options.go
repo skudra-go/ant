@@ -42,6 +42,7 @@ func (s *settings) running(replica bool) exec.Config {
 		Detailed:     s.detailed,
 		LateErrors:   s.lateErrors,
 		SwapsGUIDs:   s.swapsGUIDs,
+		Postgres:     s.dialect != nil && s.dialect.Name() == "postgres",
 	}
 }
 

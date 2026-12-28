@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/internal/valuer"
 )
 
 // JSONText reads a value inside a JSON column as text, following path. A
@@ -337,7 +338,7 @@ func (a *Array[V]) Scan(src any) error {
 		return fmt.Errorf("postgres: cannot scan %T into an array", src)
 	}
 
-	items, err := parseArray(text)
+	items, err := valuer.ParsePostgresArray(text)
 	if err != nil {
 		return err
 	}
@@ -377,67 +378,4 @@ func parseElement[V string | int | int32 | int64 | float64 | bool](text string, 
 	}
 
 	return err
-}
-
-// parseArray splits a one-dimensional array literal into its elements. A NULL
-// element, which PostgreSQL writes as an unquoted NULL, is an error: an Array
-// holds plain values, so it would read as the text "NULL", false, or a parse
-// failure, and the next save would write that back in place of the NULL.
-func parseArray(text string) ([]string, error) {
-	if len(text) < 2 || text[0] != '{' || text[len(text)-1] != '}' {
-		return nil, fmt.Errorf("postgres: bad array %q", text)
-	}
-
-	body := text[1 : len(text)-1]
-	if body == "" {
-		return []string{}, nil
-	}
-
-	var (
-		out     []string
-		current strings.Builder
-		quoted  bool // inside quotes
-		quotes  bool // the current element has quotes
-	)
-
-	end := func() error {
-		if !quotes && strings.EqualFold(current.String(), "NULL") {
-			return fmt.Errorf(
-				"postgres: array %s has a NULL element, which an Array cannot hold",
-				text,
-			)
-		}
-
-		out = append(out, current.String())
-
-		current.Reset()
-
-		quotes = false
-
-		return nil
-	}
-
-	for i := 0; i < len(body); i++ {
-		switch c := body[i]; {
-		case c == '\\' && quoted && i+1 < len(body):
-			i++
-			current.WriteByte(body[i])
-		case c == '"':
-			quoted, quotes = !quoted, true
-		case c == ',' && !quoted:
-			if err := end(); err != nil {
-				return nil, err
-			}
-		case c == '{' && !quoted:
-			return nil, fmt.Errorf("postgres: nested arrays are not supported: %q", text)
-		default:
-			current.WriteByte(c)
-		}
-	}
-
-	if err := end(); err != nil {
-		return nil, err
-	}
-
-	return out, nil
 }

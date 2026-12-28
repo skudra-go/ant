@@ -27,11 +27,19 @@ type Query[T any] struct {
 	resolved   bool          // one instance per row, even with no tracking
 	inSlice    bool          // results become copies in a relation, tracked there
 	inherited  bool          // selected is the source's list, not an explicit Column
-	selected   []*meta.Field // chosen columns, or nil for all
+	selected   []*meta.Field // chosen columns, or nil for all; empty is none
 	omitted    []*meta.Field
-	computed   []qb.Selected
+	computed   []computedColumn
 	includes   []include
 	inJoin     []joinedInclude // relations read in the main statement
+}
+
+// computedColumn is the value of a computed field: the expression With gave, or
+// the column of a derived source that already holds it.
+type computedColumn struct {
+	qb.Selected
+	field     *meta.Field
+	inherited bool // the source's, not an explicit With
 }
 
 func newQuery[T any](s *state) *Query[T] {
@@ -333,6 +341,8 @@ func (q *Query[T]) Column[V any](field *V) *Query[T] {
 		n.inherited = false
 	}
 
+	n.dropInherited(func(computedColumn) bool { return true })
+
 	n.selected = append(n.selected, f)
 
 	return n
@@ -353,14 +363,28 @@ func (q *Query[T]) Omit[V any](field *V) *Query[T] {
 
 	n.refs = append(n.refs, model)
 	n.omitted = append(n.omitted, f)
+	n.dropInherited(func(c computedColumn) bool { return c.Alias == f.Column })
 
 	return n
+}
+
+// dropInherited removes the computed columns of q's source that match. q is the
+// caller's own copy, and the list is copied, since q shares it with others.
+func (q *Query[T]) dropInherited(match func(computedColumn) bool) {
+	if len(q.computed) == 0 {
+		return
+	}
+
+	q.computed = slices.DeleteFunc(slices.Clone(q.computed), func(c computedColumn) bool {
+		return c.inherited && match(c)
+	})
 }
 
 // With fills a field tagged ant:"computed" from an expression, such as a count
 // of related rows. The rows are whole, so a session tracks them: the computed
 // field is neither compared nor written, and an entity the session already
-// holds gets the new value and keeps its unsaved changes.
+// holds gets the new value and keeps its unsaved changes. A later With of the
+// same field replaces an earlier one, and the value a From source gave it.
 func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 	n := q.next()
 
@@ -373,10 +397,27 @@ func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 		n.fail(value.err)
 	default:
 		n.refs = append(append(n.refs, model), value.refs...)
-		n.computed = append(n.computed, qb.Selected{Value: value.node, Alias: f.Column})
+
+		column := computedColumn{
+			Selected: qb.Selected{Value: value.node, Alias: f.Column},
+			field:    f,
+		}
+
+		if i := n.computedIndex(f.Column); i >= 0 {
+			n.computed = slices.Clone(n.computed)
+			n.computed[i] = column
+		} else {
+			n.computed = append(n.computed, column)
+		}
 	}
 
 	return n
+}
+
+// computedIndex returns the position in q.computed of the field stored under
+// column, or -1.
+func (q *Query[T]) computedIndex(column string) int {
+	return slices.IndexFunc(q.computed, func(c computedColumn) bool { return c.Alias == column })
 }
 
 // tracked reports whether results go to the change tracker. A partial row
@@ -385,7 +426,7 @@ func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 // a whole row, and the tracker never compares them.
 func (q *Query[T]) tracked() bool {
 	return !q.noTracking && q.state.settings.tracking && q.from == nil &&
-		len(q.selected) == 0 && len(q.omitted) == 0
+		q.selected == nil && len(q.omitted) == 0
 }
 
 // keepComputed copies the values With computed from a row the query read into
@@ -404,15 +445,17 @@ func (q *Query[T]) keepComputed(instance, row *T) {
 }
 
 // columns returns the fields the query reads: those Column chose, or all of
-// them, less those Omit left out, and always the ones its includes match rows
-// by. The list may be the model's own, so a caller must not change it.
+// them, less those Omit left out or With computes, and always the ones its
+// includes match rows by. The list may be the model's own, so a caller must not
+// change it.
 func (q *Query[T]) columns() []*meta.Field {
 	fields := q.selected
-	if len(fields) == 0 {
+	if fields == nil {
 		fields = q.model().Stored()
 	}
 
-	if len(q.omitted) == 0 && (len(q.selected) == 0 || len(q.includes) == 0) {
+	if len(q.omitted) == 0 &&
+		(q.selected == nil || len(q.includes) == 0 && len(q.computed) == 0) {
 		return fields
 	}
 
@@ -423,7 +466,8 @@ func (q *Query[T]) columns() []*meta.Field {
 	}
 
 	fields = slices.DeleteFunc(slices.Clone(fields), func(f *meta.Field) bool {
-		return slices.Contains(q.omitted, f) && !slices.Contains(linked, f)
+		return slices.Contains(q.omitted, f) && !slices.Contains(linked, f) ||
+			f.Computed && q.computedIndex(f.Column) >= 0
 	})
 
 	for _, f := range linked {
@@ -440,7 +484,7 @@ func (q *Query[T]) columns() []*meta.Field {
 // own copy.
 func (q *Query[T]) need(fields ...*meta.Field) {
 	for _, field := range fields {
-		if len(q.selected) > 0 && !slices.Contains(q.selected, field) {
+		if q.selected != nil && !slices.Contains(q.selected, field) {
 			q.selected = append(q.selected, field)
 		}
 
@@ -454,7 +498,7 @@ func (q *Query[T]) need(fields ...*meta.Field) {
 func (q *Query[T]) selection() []qb.Selected {
 	root := q.sources[0]
 
-	if len(q.selected) == 0 && len(q.omitted) == 0 && len(q.computed) == 0 && root.alias == "" {
+	if q.selected == nil && len(q.omitted) == 0 && len(q.computed) == 0 && root.alias == "" {
 		return root.model.Selection()
 	}
 
@@ -466,7 +510,11 @@ func (q *Query[T]) selection() []qb.Selected {
 		out = append(out, qb.Selected{Value: root.col(f)})
 	}
 
-	return append(out, q.computed...)
+	for _, c := range q.computed {
+		out = append(out, c.Selected)
+	}
+
+	return out
 }
 
 // ready is the builder's ready, which names a field of a model outside the
@@ -1147,7 +1195,7 @@ func (q *Query[T]) keyIndex() int {
 	switch {
 	case key == nil, q.from != nil && !q.fromKey:
 		return -1
-	case slices.ContainsFunc(q.computed, func(c qb.Selected) bool { return c.Alias == key.Column }):
+	case q.computedIndex(key.Column) >= 0:
 		return -1
 	}
 
@@ -1468,18 +1516,41 @@ func (b *builder) writable() error {
 	return err
 }
 
-// inheritColumns makes a derived table's fields the default selection. A
-// set's first member names its columns; the rest match them by position.
+// inheritColumns makes a derived table's fields the default selection, those it
+// computes included, which are read by name and not computed again. A set's
+// first member names its columns; the rest match them by position.
 func (q *Query[T]) inheritColumns(sub *Query[T]) {
-	if len(q.selected) > 0 && !q.inherited {
+	q.dropInherited(func(computedColumn) bool { return true })
+	q.fromKeyless = sub.keyColumns() == nil
+
+	if q.selected != nil && !q.inherited {
 		return
 	}
 
 	q.selected = nil
-	q.inherited = len(sub.selected) > 0 || len(sub.omitted) > 0
+	q.inherited = sub.selected != nil || len(sub.omitted) > 0
 
 	if q.inherited {
 		q.selected = sub.columns()
+	}
+
+	for _, c := range sub.computed {
+		omitted := slices.ContainsFunc(q.omitted, func(f *meta.Field) bool {
+			return f.Column == c.Alias
+		})
+
+		if omitted || q.computedIndex(c.Alias) >= 0 {
+			continue
+		}
+
+		q.computed = append(q.computed, computedColumn{
+			Selected: qb.Selected{
+				Value: qb.Column{Table: q.model().Table, Name: c.Alias, Alias: q.sources[0].alias},
+				Alias: c.Alias,
+			},
+			field:     c.field,
+			inherited: true,
+		})
 	}
 }
 
@@ -1545,8 +1616,23 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 		return n
 	}
 
-	combined := q.member()
-	combined.Sets = append(combined.Sets, qb.SetOp{Kind: kind, All: all, Select: other.member()})
+	left, right := q.selection(), other.selection()
+	if !q.alignComputed(other, left, right) {
+		n.fail(
+			fmt.Errorf(
+				"ant: both sides of %s must select the same computed fields at the same positions",
+				kind,
+			),
+		)
+
+		return n
+	}
+
+	combined := q.member(left)
+	combined.Sets = append(
+		combined.Sets,
+		qb.SetOp{Kind: kind, All: all, Select: other.member(right)},
+	)
 
 	out := newQuery[T](q.state)
 	out.noTracking = q.noTracking
@@ -1558,13 +1644,77 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 	return out
 }
 
+// alignComputed puts right's computed fields in left's order. Stored columns
+// keep their SQL positions. Only a query's own selection has computed fields.
+func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) bool {
+	if q.selected == nil && other.selected == nil {
+		if len(q.computed) != len(other.computed) {
+			return false
+		}
+
+		if len(q.computed) == 0 {
+			return true
+		}
+
+		if len(left) != len(right) {
+			return false
+		}
+
+		left = left[len(left)-len(q.computed):]
+		right = right[len(right)-len(other.computed):]
+	}
+
+	name := func(columns []qb.Selected, i int) string {
+		if i >= len(columns) {
+			return ""
+		}
+
+		c := columns[i]
+		if c.Alias != "" {
+			return c.Alias
+		}
+
+		if col, ok := c.Value.(qb.Column); ok {
+			if f := q.model().Column(col.Name); f != nil && f.Computed {
+				return col.Name
+			}
+		}
+
+		return ""
+	}
+
+	for i := range max(len(left), len(right)) {
+		a, b := name(left, i), name(right, i)
+		if a == b {
+			continue
+		}
+
+		if a == "" || b == "" {
+			return false
+		}
+
+		j := i + 1
+		for j < len(right) && name(right, j) != a {
+			j++
+		}
+
+		if j == len(right) {
+			return false
+		}
+
+		right[i], right[j] = right[j], right[i]
+	}
+
+	return true
+}
+
 // member returns q as one side of a set operation. Its ordering and paging are
 // its own, but a SELECT's ORDER BY and LIMIT would apply to the whole set, and
 // some databases refuse them on a member. So a paged member becomes a derived
 // table, and an ordering with no paging, which cannot change which rows a set
 // holds, is left out.
-func (q *Query[T]) member() *qb.Select {
-	stmt := q.statement(q.selection())
+func (q *Query[T]) member(columns []qb.Selected) *qb.Select {
+	stmt := q.statement(columns)
 
 	if stmt.Limit == nil && stmt.Offset == nil {
 		stmt.Order = nil
@@ -1611,13 +1761,16 @@ func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", fa
 // Recursive extends q with rows reached by repeatedly following a one-to-many
 // relation of the same model, such as a folder and everything under it. The
 // relation's Where conditions hold for every row it reaches, not for the rows q
-// starts from. It returns ErrNotImplemented for a many-to-many or HasManyThrough
-// relation.
+// starts from. The key and the columns the relation is followed by are read even
+// if Column or Omit left them out. It returns ErrNotImplemented for a
+// many-to-many or HasManyThrough relation, and for a field that the source of
+// From or a set operation computed, which the rows it reaches do not have: call
+// With before Recursive, or Omit the field.
 func (q *Query[T]) Recursive(rel *[]T) *Query[T] { return recursive(q, rel) }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
 // relation of the same model, such as a folder and all its ancestors. The
-// relation's conditions apply as in Recursive.
+// relation's conditions apply, and columns are read, as in Recursive.
 func (q *Query[T]) RecursiveOne(rel **T) *Query[T] { return recursive(q, rel) }
 
 // recursiveName is the WITH name of a recursive query.
@@ -1657,6 +1810,25 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		return out
 	}
 
+	if f := q.sourceComputed(); f != nil {
+		out.fail(fmt.Errorf(
+			"%w: Recursive and RecursiveOne reach rows of the table, which have no computed %s.%s: "+
+				"call With again immediately before this recursive step, or Omit the field",
+			ErrNotImplemented,
+			model.Type.Name(),
+			f.Name,
+		))
+
+		return out
+	}
+
+	q = q.next()
+	q.need(recursiveReads(r, link)...)
+
+	if !q.fromKeyless {
+		q.need(model.Keys...)
+	}
+
 	step := &qb.Select{
 		Columns: q.selection(),
 		From:    qb.Source{Table: model.Table},
@@ -1671,7 +1843,7 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		}},
 	}
 
-	seed := q.member()
+	seed := q.member(q.selection())
 	seed.Sets = []qb.SetOp{{Kind: "UNION", Select: step}}
 	out.with = []qb.CTE{{Name: recursiveName, Select: seed, Key: q.keyColumns()}}
 	out.recursive = true
@@ -1681,6 +1853,24 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	out.fromFiltered = q.narrowed()
 
 	return out
+}
+
+// sourceComputed returns a computed field that q reads as a column of its source
+// rather than from its own With, or nil.
+func (q *Query[T]) sourceComputed() *meta.Field {
+	for _, c := range q.computed {
+		if c.inherited {
+			return c.field
+		}
+	}
+
+	for _, f := range q.columns() {
+		if f.Computed {
+			return f
+		}
+	}
+
+	return nil
 }
 
 // recursable returns the error for a relation that one join of the model's own
@@ -1704,6 +1894,19 @@ func recursable(r *meta.Relation) error {
 		r.Name,
 		why,
 	)
+}
+
+// recursiveReads returns the fields each step of a recursive query reads from the
+// rows before it: the relation's own side of the key, and the type of a morph
+// relation, which recursiveScope takes from them.
+func recursiveReads(r *meta.Relation, link meta.Link) []*meta.Field {
+	reads := []*meta.Field{link.Local}
+
+	if link.BelongsTo && r.MorphField != nil && r.Owner.Has(r.MorphField) {
+		reads = append(reads, r.MorphField)
+	}
+
+	return reads
 }
 
 // recursiveScope returns the relation's scope for each step of a recursive

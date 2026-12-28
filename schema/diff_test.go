@@ -1507,3 +1507,85 @@ func TestIdentityDefaultIsNoChange(t *testing.T) {
 		"a column that is not an identity keeps its default as the model says",
 	)
 }
+
+// A check or a partial index that compares a column holds values of the type it
+// had, so on PostgreSQL both go before the type changes and come back after it,
+// unless they compare the new type as they did the old one (#781).
+func TestRetypeRebuildsWhatComparesTheColumn(t *testing.T) {
+	plan := func(t *testing.T, database, from, to string) string {
+		t.Helper()
+
+		of := func(columnType string) *schema.Schema {
+			return &schema.Schema{
+				Dialect: database,
+				Tables: []*schema.Table{
+					{
+						Name: "items",
+						Columns: []*schema.Column{
+							{Name: "ref", Type: columnType},
+							{Name: "n", Type: "bigint"},
+						},
+						Checks: []*schema.Check{{Name: "items_ref", Expr: "ref <> 'x'"}},
+						Indexes: []*schema.Index{{
+							Name:  "items_n",
+							Parts: []schema.IndexPart{{Column: "n"}},
+							Where: "ref = 'y'",
+						}},
+					},
+				},
+			}
+		}
+
+		plan, err := schema.Diff(of(from), of(to))
+		require.NoError(t, err)
+
+		steps := make([]string, len(plan.Changes))
+
+		for i, change := range plan.Changes {
+			steps[i] = strings.TrimPrefix(reflect.TypeOf(change).String(), "schema.")
+		}
+
+		return strings.Join(steps, " ")
+	}
+
+	const (
+		alone   = "AlterColumn"
+		rebuilt = "DropConstraint DropIndex AlterColumn AddCheck CreateIndex"
+	)
+
+	for _, c := range []struct{ from, to, want string }{
+		{"text", "uuid", rebuilt},
+		{"uuid", "text", rebuilt},
+		{"text", "citext", rebuilt},
+		{"text", "char(3)", rebuilt},
+		{"text", "integer", rebuilt},
+		{"bigint", "integer", rebuilt},
+		{"date", "timestamp", rebuilt},
+		{"timestamp", "timestamptz", rebuilt},
+		{"json", "jsonb", rebuilt},
+		{"integer[]", "bigint[]", rebuilt},
+		{"float(24)[]", "float(53)[]", rebuilt},
+		{"float(25)[]", "FLOAT ( 24 )[]", rebuilt},
+		{"float(24)[]", "real[]", alone},
+		{"float(25)[]", "double precision[]", alone},
+		{"varchar(3)[]", "text[]", rebuilt},
+		{"varchar(10)", "varchar(20)", alone},
+		{"varchar(10)", "text", alone},
+		{"text", "character varying(10)", alone},
+		{"varchar(3)[]", "varchar(9)[]", alone},
+		{"integer", "bigint", alone},
+		{"int4", "numeric(10,2)", alone},
+		{"numeric(10,2)", "decimal(12,2)", alone},
+		{"timestamp(3) with time zone", "timestamptz", alone},
+	} {
+		t.Run(c.from+" to "+c.to, func(t *testing.T) {
+			require.Equal(t, c.want, plan(t, "postgres", c.from, c.to))
+		})
+	}
+
+	for _, database := range []string{"mysql", "mariadb", "sqlite", "sqlserver"} {
+		t.Run(database, func(t *testing.T) {
+			require.Equal(t, alone, plan(t, database, "text", "uuid"))
+		})
+	}
+}

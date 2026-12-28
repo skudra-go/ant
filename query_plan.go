@@ -375,7 +375,7 @@ func (q *Query[T]) shapeOf(
 	if q.debug || b.from != nil || len(b.with) > 0 || b.recursive || b.distinct ||
 		b.lock != nil || b.comment != "" || b.hint != "" || len(b.joins) > 0 ||
 		len(b.group) > 0 || len(b.having) > 0 || len(b.sources) != 1 ||
-		b.sources[0].alias != "" || len(q.inJoin) > 0 || len(q.selected) > 0 ||
+		b.sources[0].alias != "" || len(q.inJoin) > 0 || q.selected != nil ||
 		len(q.omitted) > 0 || len(q.computed) > 0 {
 		return selectShape{}, false
 	}

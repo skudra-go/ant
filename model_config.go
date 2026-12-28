@@ -809,7 +809,8 @@ func StartAt(n int64) SequenceOption { return func(s *meta.Sequence) { s.Start =
 func IncrementBy(n int64) SequenceOption { return func(s *meta.Sequence) { s.Increment = n } }
 
 // Enum stores the column as a native enum type, which migrations create and
-// extend. Removing a value takes a migration by hand, since rows may hold it.
+// extend. Removing a value takes a migration by hand, since rows may hold it. On
+// PostgreSQL, a slice that is stored as an array is an array of the enum.
 func (c *ColumnBuilder) Enum(name string, values ...string) *ColumnBuilder {
 	return c.set(func(f *meta.Field) {
 		f.Storage.Type = name

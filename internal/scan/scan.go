@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 )
 
@@ -61,8 +62,17 @@ func valueError(rows Row, t reflect.Type, err error) error {
 	)
 }
 
-func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error) {
+func arrayReader(rows Row, needed bool) Row {
+	if r, ok := rows.(exec.Rows); ok {
+		return exec.PlanArrays(r, needed)
+	}
+
+	return rows
+}
+
+func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, error) {
 	if t := reflect.TypeFor[T](); meta.IsValue(t) {
+		rows := arrayReader(source, t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer)
 		utc := meta.InUTC(t)
 		read := meta.ReaderFor(t)
 
@@ -112,7 +122,7 @@ func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error
 		}, nil
 	}
 
-	columns, err := rows.Columns()
+	columns, err := source.Columns()
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +134,8 @@ func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error
 	// block with fields, so finding them allocates nothing more.
 	block := make([]*meta.Field, 2*len(columns))
 	fields, times := block[:len(columns)], block[len(columns):len(columns)]
+
+	var driverOnly bool
 
 	for i, c := range columns {
 		fields[i] = model.Column(c)
@@ -148,8 +160,11 @@ func reader[T any](rows Row, zero func(*meta.Field) bool) (func(*T) error, error
 		if fields[i].HoldsTime() {
 			times = append(times, fields[i])
 		}
+
+		driverOnly = driverOnly || fields[i].DriverOnly()
 	}
 
+	rows := arrayReader(source, driverOnly)
 	dest := make([]any, len(columns))
 
 	var zeroed []*zeroNull

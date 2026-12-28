@@ -908,7 +908,7 @@ func (b *schemaBuilder) column(m *meta.Model, f *meta.Field) (*schema.Column, er
 	}
 
 	if e := storage.Enum; e != nil && c.Type == e.Name {
-		c.Type = b.d.Types.Enum(b.d, f.Column, &schema.Enum{Name: e.Name, Values: e.Values}).Type
+		c.Type = enumType(b.d, valueType, f)
 	}
 
 	if c.Type == "" {
@@ -1017,6 +1017,22 @@ func columnTypeFor(d *schema.Dialect, t reflect.Type, s meta.Storage) string {
 	})
 
 	return out
+}
+
+// enumType returns the type of a column that holds an enum, or an array of the
+// enum where the field's Go type would be an array without it.
+func enumType(d *schema.Dialect, t reflect.Type, f *meta.Field) string {
+	e := f.Storage.Enum
+	held := d.Types.Enum(d, f.Column, &schema.Enum{Name: e.Name, Values: e.Values}).Type
+
+	plain := f.Storage
+	plain.Type, plain.Enum = "", nil
+
+	if strings.HasSuffix(columnTypeFor(d, t, plain), "[]") {
+		return held + "[]"
+	}
+
+	return held
 }
 
 var nullWrappers = map[reflect.Type]reflect.Type{
