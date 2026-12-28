@@ -705,9 +705,10 @@ func fetchOrdered[R any](
 	}
 
 	var (
-		out    []*R
-		owners [][]int32
-		first  int
+		out     []*R
+		owners  [][]int32
+		batchOf []map[int32]bool
+		first   int
 	)
 
 	for batch := range slices.Chunk(groups.keys, loadSize(sub.state.dialect)) {
@@ -741,9 +742,25 @@ func fetchOrdered[R any](
 
 			out = append(out, row)
 			owners = append(owners, of)
+			batchOf = append(batchOf, reads)
 		}
 
 		ctx = sub.state.ownRead(ctx)
+	}
+
+	// A row read by two batches is in out twice. Loose parents are found before
+	// the batch filter, so each copy goes only to the parents of its own batch.
+	extra, err := looseMatches(ctx, sub, links.field, links.parentKeys, out, secret)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for i := range extra {
+		for _, p := range extra[i] {
+			if batchOf[i][p] && !slices.Contains(owners[i], p) {
+				owners[i] = append(owners[i], p)
+			}
+		}
 	}
 
 	return out, owners, nil
@@ -1055,8 +1072,38 @@ func fetchChildren[R any](
 	}
 
 	children, err := fetchRelated(ctx, sub, owners.field, owners.groups.keys, link.Sensitive())
+	if err != nil {
+		return nil, owners, err
+	}
 
-	return children, owners, err
+	// Past one statement, a case-insensitive key read can return the same
+	// related row in two batches. One copy is enough when no order was asked.
+	if r.Pivot != nil && len(owners.groups.keys) > loadSize(sub.state.dialect) {
+		children = oneRowPerKey(children, owners.field)
+	}
+
+	return children, owners, nil
+}
+
+// oneRowPerKey keeps the first row of each key.
+func oneRowPerKey[R any](rows []*R, field *meta.Field) []*R {
+	seen := make(map[any]bool, len(rows))
+	out := rows[:0]
+
+	for _, row := range rows {
+		key, ok := field.Key(unsafe.Pointer(row))
+		if ok && seen[key] {
+			continue
+		}
+
+		if ok {
+			seen[key] = true
+		}
+
+		out = append(out, row)
+	}
+
+	return out
 }
 
 // loadMany fills a one-to-many relation. Each parent's slice is built apart and
@@ -1088,9 +1135,9 @@ func loadMany[R any](
 	}
 
 	// Rows of the join table that differ in case can refer to one related row.
-	// The ordered path records those parents itself only by an exact key, so
-	// the same matching runs here when that path filled owners.
-	if r.Pivot != nil {
+	// The ordered path past one batch already attached those parents, each to
+	// the copy of its own batch.
+	if r.Pivot != nil && whose.rows == nil {
 		extra, err := looseMatches(ctx, q, whose.field, whose.groups, children, link.Sensitive())
 		if err != nil {
 			return err

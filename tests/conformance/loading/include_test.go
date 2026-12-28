@@ -3,6 +3,8 @@ package loading
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -399,6 +401,109 @@ func townNames(towns []Town) []string {
 	}
 
 	return names
+}
+
+// Past one batch, a many-to-many Include gives a parent each related row once,
+// also when two parents spell one key differently and those parents fall in
+// different batches (#733).
+func TestIncludePastOneBatchKeepsOneRow(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+
+		if target.Name == "postgres" {
+			_, err := target.DB.ExecContext(ctx, `CREATE COLLATION conf_nocase
+				(provider = icu, locale = 'und-u-ks-level2', deterministic = false)`)
+			require.NoError(t, err)
+		}
+
+		db := openNations(t, target, caseInsensitive(target.Name))
+		past := 10001
+
+		if target.Name == "sqlserver" {
+			past = 1801
+		}
+
+		nations := make([]*Nation, past)
+		languages := make([]*Language, 0, past+2)
+
+		for i := range nations {
+			nations[i] = &Nation{Code: fmt.Sprintf("N%05d", i), Name: "Nation"}
+			languages = append(languages, &Language{Code: fmt.Sprintf("L%05d", i), Name: "Lang"})
+		}
+
+		languages = append(languages,
+			&Language{Code: "OTH", Name: "Aaa"},
+			&Language{Code: "LAT", Name: "Latvian"})
+
+		for chunk := range slices.Chunk(nations, 400) {
+			require.NoError(t, db.Nations.Insert(ctx, chunk...))
+		}
+
+		for chunk := range slices.Chunk(languages, 400) {
+			require.NoError(t, db.Languages.Insert(ctx, chunk...))
+		}
+
+		first, last := nations[0].Code, nations[len(nations)-1].Code
+		links := make([]string, 0, 2*past+6)
+		links = append(links, first, "LAT", last, "lat", last, "OTH")
+
+		for i := 1; i < len(nations)-1; i++ {
+			links = append(links, nations[i].Code, languages[i].Code)
+		}
+
+		linkLanguages(t, target, links...)
+
+		for _, ordered := range []bool{false, true} {
+			spoken, err := db.Nations.NoTracking().
+				Include(&Nations.Languages, func(q *ant.Query[Language]) *ant.Query[Language] {
+					if ordered {
+						return q.OrderBy(&Languages.Name)
+					}
+
+					return q
+				}).
+				OrderBy(&Nations.Code).
+				All(ctx)
+			require.NoError(t, err)
+			require.Len(t, spoken, past)
+			require.Equal(t, first, spoken[0].Code)
+			require.Equal(t, last, spoken[len(spoken)-1].Code)
+
+			if ordered {
+				require.Equal(
+					t,
+					[]string{"Latvian"},
+					languageNames(spoken[0].Languages),
+					"ordered %v",
+					ordered,
+				)
+
+				require.Equal(
+					t,
+					[]string{"Aaa", "Latvian"},
+					languageNames(spoken[len(spoken)-1].Languages),
+					"ordered %v",
+					ordered,
+				)
+			} else {
+				require.Equal(
+					t,
+					[]string{"Latvian"},
+					languageNames(spoken[0].Languages),
+					"ordered %v",
+					ordered,
+				)
+
+				require.ElementsMatch(
+					t,
+					[]string{"Aaa", "Latvian"},
+					languageNames(spoken[len(spoken)-1].Languages),
+					"ordered %v",
+					ordered,
+				)
+			}
+		}
+	})
 }
 
 func languageNames(languages []Language) []string {
