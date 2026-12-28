@@ -183,6 +183,18 @@ func (s *state) queryOn(
 		return nil, err
 	}
 
+	return s.rowsOn(ctx, to, stmt, text, args)
+}
+
+// rowsOn runs a read stmt, already rendered as text and args, on a chosen
+// executor.
+func (s *state) rowsOn(
+	ctx context.Context,
+	to exec.Executor,
+	stmt qb.Statement,
+	text string,
+	args []any,
+) (exec.Rows, error) {
 	s.wrote()
 
 	return to.QueryContext(s.withTable(s.ownRead(ctx), tableOf(stmt)), text, args...)

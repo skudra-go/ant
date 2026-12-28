@@ -371,15 +371,26 @@ CREATE TABLE never (id int);
 			require.ErrorContains(t, err, "run repair")
 		})
 
-		t.Run("repair clears it, and a fixed file runs again", func(t *testing.T) {
-			p.sql("DROP TABLE half")
-
+		t.Run("repair clears it, and up says to remove what was left", func(t *testing.T) {
 			p.write(
 				"versions/0001_half.up.sql",
 				"-- ant:no-transaction\nCREATE TABLE half (id int);\n",
 			)
 
-			require.Contains(t, must[V1DB](p, "repair"), "Cleared the failed run")
+			out := must[V1DB](p, "repair")
+			require.Contains(t, out, "Cleared the failed run")
+
+			require.Contains(
+				t,
+				out,
+				"If it left tables behind, remove them first. If you finished it by hand instead, run baseline 0001.",
+			)
+
+			_, err := run[V1DB](p, "up")
+			require.ErrorIs(t, err, migrate.ErrNotBaselined)
+			require.ErrorContains(t, err, "remove what it made")
+
+			p.sql("DROP TABLE half")
 			must[V1DB](p, "up")
 
 			require.Equal(
@@ -412,19 +423,42 @@ WHERE datname = current_database() AND pid <> pg_backend_pid() AND query LIKE '%
 
 		done := make(chan error, 1)
 
-		go func() {
+		var wg sync.WaitGroup
+
+		wg.Go(func() {
 			_, err := run[V1DB](p, "up")
 			done <- err
-		}()
+		})
+		// If the wait fails, t.Context cancels up before cleanup. Let it finish
+		// before the test removes its files and drops its schema.
+		t.Cleanup(wg.Wait)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+
+		for {
+			select {
+			case err := <-done:
+				t.Fatalf("up finished before pg_sleep: %v", err)
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for up to reach pg_sleep")
+			case <-tick.C:
+			}
+
+			var n int
+
+			err := p.target.DB.QueryRowContext(ctx, "SELECT count(*) "+sleeping).Scan(&n)
+			require.NoError(t, err)
+
+			if n == 1 {
+				break
+			}
+		}
 
 		// Ending its connection in the sleep is what a killed process does.
-		require.Eventually(
-			t,
-			func() bool { return scalar[int](p, "SELECT count(*) "+sleeping) == 1 },
-			10*time.Second,
-			10*time.Millisecond,
-		)
-
 		p.sql("SELECT pg_terminate_backend(pid) " + sleeping)
 		require.Error(t, <-done)
 
