@@ -670,7 +670,14 @@ func (u *unit) reconcile(n *node, claimed map[rowID]claim) error {
 
 		for _, entity := range r.Related(n.entity) {
 			if key, ok := link.Target.KeyOf(entity); ok {
-				if entry := members[key]; entry != nil && entry.Entity != entity {
+				entry := members[key]
+
+				switch {
+				case entry == nil || entry.Entity == entity:
+				case r.Pivot != nil && keyOnly(link.Target, entity):
+					// It names a row to link, which is linked already.
+					u.vacate(entry)
+				default:
 					u.relocate(entry, entity)
 				}
 			}
@@ -848,6 +855,17 @@ func (u *unit) vacate(entry *track.Entry) {
 	u.order = append(u.order, n)
 }
 
+// keyOnly reports whether entity holds its key and nothing else.
+func keyOnly(model *meta.Model, entity unsafe.Pointer) bool {
+	for _, f := range model.Fields {
+		if !f.Primary && !f.Value(entity).IsZero() {
+			return false
+		}
+	}
+
+	return true
+}
+
 // isNew reports whether a related entity the tracker does not know must be
 // inserted rather than linked: it has no key yet, or one the application chose.
 func isNew(model *meta.Model, entity unsafe.Pointer) bool {
@@ -960,11 +978,13 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 	seen := u.nodes[entity] != nil
 
 	other := u.add(link.Target, entity)
-	if !seen && other.entry == nil && isNew(link.Target, entity) {
+	unmoved := u.unmoved(n, r, link, entity)
+
+	// A target that was linked when last seen is a row, also with a key the
+	// application chose.
+	if !seen && other.entry == nil && isNew(link.Target, entity) && (r.Pivot == nil || !unmoved) {
 		other.insert = true
 	}
-
-	unmoved := u.unmoved(n, r, link, entity)
 
 	if r.Pivot == nil && !link.BelongsTo && other.entry == nil && !other.insert {
 		u.writing(other).child = true
@@ -1583,6 +1603,10 @@ func (u *unit) run(ctx context.Context) error {
 		return err
 	}
 
+	if err := u.unsaveable(order); err != nil {
+		return err
+	}
+
 	removals := u.removals()
 
 	count := u.writes()
@@ -1715,6 +1739,28 @@ func (u *unit) run(ctx context.Context) error {
 		}
 
 		return err
+	}
+
+	return nil
+}
+
+// unsaveable returns an error for a loaded row that was changed and has no key to
+// find it by, before anything is written.
+func (u *unit) unsaveable(order []*node) error {
+	for _, n := range order {
+		if len(n.model.Keys) > 0 || n.entry == nil || n.insert || n.remove {
+			continue
+		}
+
+		if changed := n.pending(nil); len(changed) > 0 {
+			return fmt.Errorf(
+				"%w: %s was changed (%s) and can't be saved without one: name a key with b.Key, "+
+					"or write the row with Update and a condition",
+				ErrNoKey,
+				n.model.Type.Name(),
+				changed[0].Name,
+			)
+		}
 	}
 
 	return nil

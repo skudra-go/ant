@@ -168,14 +168,48 @@ func TestRemoveMovesNothingElse(t *testing.T) {
 	tr.Remove(m, unsafe.Pointer(a)) // a second Remove is harmless
 }
 
-func TestNoKeyIsNotTracked(t *testing.T) {
-	type keyless struct{ Name string }
+// A row without a key is tracked by its address, so that a save sees an edit of
+// it, and a view's row, which nothing saves, is not.
+func TestNoKeyIsTrackedByAddress(t *testing.T) {
+	type (
+		keyless struct{ Name string }
+		viewed  struct{ Name string }
+	)
 
-	tr, m := New(), meta.Of[keyless]()
+	tr, m, view := New(), meta.Of[keyless](), meta.Of[viewed]()
+	view.ReadOnly = true
 
-	v := &keyless{"a"}
-	if got := tr.Load(m, unsafe.Pointer(v)); got != unsafe.Pointer(v) || tr.Len() != 0 {
-		t.Error("keyless entity was tracked")
+	seen := &viewed{"a"}
+
+	if got := tr.Load(view, unsafe.Pointer(seen)); got != unsafe.Pointer(seen) || tr.Len() != 0 {
+		t.Error("a view's row was tracked")
+	}
+
+	tr.LoadAll(view, []unsafe.Pointer{unsafe.Pointer(seen)})
+
+	if tr.Len() != 0 {
+		t.Error("LoadAll tracked a view's row")
+	}
+
+	a, b, c := &keyless{"a"}, &keyless{"a"}, &keyless{"a"}
+
+	if got := tr.Load(m, unsafe.Pointer(a)); got != unsafe.Pointer(a) {
+		t.Error("another instance took the place of a row without a key")
+	}
+
+	loaded := []unsafe.Pointer{unsafe.Pointer(b), unsafe.Pointer(c)}
+	tr.LoadAll(m, loaded)
+
+	if tr.Len() != 3 || loaded[0] != unsafe.Pointer(b) || loaded[1] != unsafe.Pointer(c) {
+		t.Fatalf("tracked %d rows, want 3 of their own", tr.Len())
+	}
+
+	b.Name = "b"
+
+	for v, dirty := range map[*keyless]bool{a: false, b: true, c: false} {
+		if e := tr.Get(unsafe.Pointer(v)); e == nil || e.Dirty() != dirty {
+			t.Errorf("row %q: dirty is not %v", v.Name, dirty)
+		}
 	}
 }
 
@@ -1553,18 +1587,8 @@ func TestLoadAllMatchesLoad(t *testing.T) {
 	}
 }
 
-func TestLoadAllSkipsWhatHasNoKey(t *testing.T) {
-	type keyless struct{ Name string }
-
+func TestLoadAllSkipsANullKey(t *testing.T) {
 	tr := New()
-
-	v := &keyless{"a"}
-	loaded := []unsafe.Pointer{unsafe.Pointer(v)}
-	tr.LoadAll(meta.Of[keyless](), loaded)
-
-	if loaded[0] != unsafe.Pointer(v) || tr.Len() != 0 {
-		t.Error("keyless entity was tracked")
-	}
 
 	type optional struct {
 		ID   *int64
@@ -1573,7 +1597,7 @@ func TestLoadAllSkipsWhatHasNoKey(t *testing.T) {
 
 	// A NULL key is no key, and the rows after it are still tracked.
 	rows := []*optional{{Name: "a"}, {ID: new(int64(2))}}
-	loaded = []unsafe.Pointer{unsafe.Pointer(rows[0]), unsafe.Pointer(rows[1])}
+	loaded := []unsafe.Pointer{unsafe.Pointer(rows[0]), unsafe.Pointer(rows[1])}
 	tr.LoadAll(meta.Of[optional](), loaded)
 
 	if tr.Len() != 1 || tr.Get(unsafe.Pointer(rows[1])) == nil {

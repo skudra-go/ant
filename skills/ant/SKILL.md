@@ -432,6 +432,11 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   `DeletedAt`, and its relations, which `Insert` inserts too. `InsertOnly` drops
   the relations, not the rest. Decoded into a tracked entity loaded with its posts,
   `"Posts": []` deletes them at `SaveChanges`.
+- To set a tracked entity's many-to-many links from ids, give the slice elements
+  with only the key set, `post.Tags = []Tag{{ID: 1}, {ID: 9}}`: `SaveChanges` links
+  those rows and changes nothing in them. An element with other values set is an edit.
+- An edited row of a model without a key is `ant.ErrNoKey` at `SaveChanges`: write
+  it with `Update` and a condition.
 - Bulk `Update` and `Delete` run no hooks and don't change tracked structs.
 - `ant.SaveInterceptor` and `ant.Observer` run for `SaveChanges`, `Insert`,
   `InsertOnly` and `FirstOrCreate` (when it inserts). `Upsert`, `DeleteByID`, bulk
