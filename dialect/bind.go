@@ -966,10 +966,8 @@ func unnameSlice(v any) any {
 		return v
 	}
 
-	if rv.IsNil() {
-		return reflect.Zero(reflect.SliceOf(base)).Interface()
-	}
-
+	// A nil list is an empty one here, as an argument of <> ALL(?) in raw SQL. One
+	// that a column takes is NULL before it comes this far: see meta.Field.Bound.
 	out := reflect.MakeSlice(reflect.SliceOf(base), rv.Len(), rv.Len())
 
 	for i := range rv.Len() {
