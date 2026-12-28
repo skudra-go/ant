@@ -410,6 +410,10 @@ CREATE TABLE never (id int);
 // refuses to run it again from the first statement.
 func TestNoTransactionMigrationCutOff(t *testing.T) {
 	eachPostgres(t, func(t *testing.T, p *project) {
+		// The migration lock is the database's, and named for the history table. With
+		// a table of its own, up waits for no other test's lock (#782).
+		p.config.HistoryTable = "cut_off_history"
+
 		p.write("versions/0001_items.up.sql", "CREATE TABLE items (name text);")
 
 		p.write("versions/0002_once.up.sql", `-- ant:no-transaction
