@@ -1616,8 +1616,23 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 		return n
 	}
 
-	combined := q.member()
-	combined.Sets = append(combined.Sets, qb.SetOp{Kind: kind, All: all, Select: other.member()})
+	left, right := q.selection(), other.selection()
+	if !q.alignComputed(other, left, right) {
+		n.fail(
+			fmt.Errorf(
+				"ant: both sides of %s must select the same computed fields at the same positions",
+				kind,
+			),
+		)
+
+		return n
+	}
+
+	combined := q.member(left)
+	combined.Sets = append(
+		combined.Sets,
+		qb.SetOp{Kind: kind, All: all, Select: other.member(right)},
+	)
 
 	out := newQuery[T](q.state)
 	out.noTracking = q.noTracking
@@ -1629,13 +1644,77 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 	return out
 }
 
+// alignComputed puts right's computed fields in left's order. Stored columns
+// keep their SQL positions. Only a query's own selection has computed fields.
+func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) bool {
+	if q.selected == nil && other.selected == nil {
+		if len(q.computed) != len(other.computed) {
+			return false
+		}
+
+		if len(q.computed) == 0 {
+			return true
+		}
+
+		if len(left) != len(right) {
+			return false
+		}
+
+		left = left[len(left)-len(q.computed):]
+		right = right[len(right)-len(other.computed):]
+	}
+
+	name := func(columns []qb.Selected, i int) string {
+		if i >= len(columns) {
+			return ""
+		}
+
+		c := columns[i]
+		if c.Alias != "" {
+			return c.Alias
+		}
+
+		if col, ok := c.Value.(qb.Column); ok {
+			if f := q.model().Column(col.Name); f != nil && f.Computed {
+				return col.Name
+			}
+		}
+
+		return ""
+	}
+
+	for i := range max(len(left), len(right)) {
+		a, b := name(left, i), name(right, i)
+		if a == b {
+			continue
+		}
+
+		if a == "" || b == "" {
+			return false
+		}
+
+		j := i + 1
+		for j < len(right) && name(right, j) != a {
+			j++
+		}
+
+		if j == len(right) {
+			return false
+		}
+
+		right[i], right[j] = right[j], right[i]
+	}
+
+	return true
+}
+
 // member returns q as one side of a set operation. Its ordering and paging are
 // its own, but a SELECT's ORDER BY and LIMIT would apply to the whole set, and
 // some databases refuse them on a member. So a paged member becomes a derived
 // table, and an ordering with no paging, which cannot change which rows a set
 // holds, is left out.
-func (q *Query[T]) member() *qb.Select {
-	stmt := q.statement(q.selection())
+func (q *Query[T]) member(columns []qb.Selected) *qb.Select {
+	stmt := q.statement(columns)
 
 	if stmt.Limit == nil && stmt.Offset == nil {
 		stmt.Order = nil
@@ -1734,7 +1813,7 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	if f := q.sourceComputed(); f != nil {
 		out.fail(fmt.Errorf(
 			"%w: Recursive and RecursiveOne reach rows of the table, which have no computed %s.%s: "+
-				"call With before Recursive, or Omit the field",
+				"call With again immediately before this recursive step, or Omit the field",
 			ErrNotImplemented,
 			model.Type.Name(),
 			f.Name,
@@ -1764,7 +1843,7 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		}},
 	}
 
-	seed := q.member()
+	seed := q.member(q.selection())
 	seed.Sets = []qb.SetOp{{Kind: "UNION", Select: step}}
 	out.with = []qb.CTE{{Name: recursiveName, Select: seed, Key: q.keyColumns()}}
 	out.recursive = true

@@ -1,5 +1,5 @@
 ---
-id: 311
+id: 319
 title: "Derived queries read computed columns, and Recursive its keys"
 area: queries
 status: active
@@ -11,13 +11,15 @@ code: [query.go, query_builder.go, query_plan.go]
 tests: [tests/conformance/querying/set_operations_test.go, tests/conformance/querying/cte_test.go]
 ---
 
-# 311. Derived queries read computed columns, and Recursive its keys
+# 319. Derived queries read computed columns, and Recursive its keys
 
 **In short:** `From`, `FromCTE`, set operations and `Recursive` read the fields their source filled `With`, by name. `Recursive` and `RecursiveOne` also read the model's key and the columns they follow the relation by, whatever `Column` and `Omit` say.
 
 ## Decision
 
 A derived query took its source's stored columns and not its computed ones, so `q.Union(q)` gave rows whose computed field was zero, with no error (#780). It now reads each computed column from the derived table by its name. The expression runs once, in the source. A source that selects only computed columns gives only those.
+
+SQL matches set members by position. `Union`, `UnionAll`, `Intersect` and `Except` put the second member's computed fields in the first member's order before paging. Different computed fields, or a computed field opposite a stored column, fail before SQL runs. Stored columns still match by position (#734).
 
 The outer query has the last word, before or after `From`, as it has on stored columns (#734). `With` replaces the source's value, an explicit `Column` list leaves it out unless it names the field, and `Omit` leaves it out. A second `With` of one field replaces the first on every query, since a derived table cannot have two columns of one name.
 

@@ -351,6 +351,87 @@ type ScoredDB struct {
 
 var Scores = ant.Fields[Scored]()
 
+type Ranked struct {
+	ID    int64
+	Score int64 `ant:"computed"`
+	Rank  int64 `ant:"computed"`
+}
+
+type RankedDB struct {
+	ant.Context
+	Rows ant.Table[Ranked]
+}
+
+func TestSetComputedFields(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		target.Connect(t)
+
+		db, err := ant.Wrap[RankedDB](target.Dialect, target.DB)
+		require.NoError(t, err)
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		row := &Ranked{}
+		require.NoError(t, db.Rows.Insert(ctx, row))
+
+		f := ant.Fields[Ranked]()
+		score := ant.Col(&f.ID).Plus(10)
+		rank := ant.Col(&f.ID).Plus(20)
+		left := db.Rows.With(&f.Score, score).With(&f.Rank, rank)
+		right := db.Rows.With(&f.Rank, rank).With(&f.Score, score)
+		want := &Ranked{ID: row.ID, Score: row.ID + 10, Rank: row.ID + 20}
+
+		for name, tc := range map[string]struct {
+			query *ant.Query[Ranked]
+			count int
+		}{
+			"union":       {left.Union(right), 1},
+			"union all":   {left.UnionAll(right), 2},
+			"intersect":   {left.Intersect(right), 1},
+			"except":      {left.Except(right), 0},
+			"paged":       {left.Union(right.Limit(1)), 1},
+			"nested":      {right.Union(left.Union(right)), 1},
+			"before From": {left.Union(db.Rows.With(&f.Rank, rank).From(left)), 1},
+			"after From":  {left.Union(db.Rows.Query().From(left).With(&f.Rank, rank)), 1},
+			"explicit":    {left.Union(db.Rows.Query().From(right).Column(&f.ID).Column(&f.Rank).Column(&f.Score)), 1},
+		} {
+			t.Run(name, func(t *testing.T) {
+				rows, err := tc.query.All(ctx)
+				require.NoError(t, err)
+				require.Len(t, rows, tc.count)
+
+				for _, got := range rows {
+					require.Equal(t, want, got)
+				}
+			})
+		}
+
+		different := right.With(&f.Rank, ant.Col(&f.ID).Plus(30))
+		rows, err := left.UnionAll(different).OrderBy(&f.Rank).All(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []*Ranked{want, {ID: row.ID, Score: row.ID + 10, Rank: row.ID + 30}}, rows)
+
+		one := db.Rows.With(&f.Score, score)
+		other := db.Rows.With(&f.Rank, rank)
+
+		for _, query := range []*ant.Query[Ranked]{
+			one.Union(other),
+			one.UnionAll(other),
+			one.Intersect(other),
+			one.Except(other),
+			one.Union(left),
+			left.Union(one),
+			one.Union(db.Rows.Query()),
+			left.Union(right.Omit(&f.ID)),
+			one.Union(db.Rows.Query().From(right).Column(&f.ID).Column(&f.Rank)),
+			left.Union(db.Rows.Query().From(right).Column(&f.Rank).Column(&f.Score).Column(&f.ID)),
+		} {
+			_, _, err := query.ToSQL()
+			require.ErrorContains(t, err, "same computed fields")
+		}
+	})
+}
+
 // A derived query reads the columns its source computes, as it reads the
 // source's stored ones (#780).
 func TestDerivedComputedColumns(t *testing.T) {

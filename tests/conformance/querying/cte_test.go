@@ -419,6 +419,9 @@ func TestConformanceRecursiveComputedColumns(t *testing.T) {
 
 		derived := db.Nodes.Query().From(scored)
 
+		_, err = scored.Recursive(&nodes.Children).Recursive(&nodes.Children).All(ctx)
+		require.ErrorContains(t, err, "With again")
+
 		for name, query := range map[string]*ant.Query[ScoredNode]{
 			"inherited":     derived,
 			"Column after":  derived.Column(&nodes.Score),
