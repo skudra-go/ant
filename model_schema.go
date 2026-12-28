@@ -17,6 +17,7 @@ import (
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/liveschema"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -142,6 +143,12 @@ func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 
 			if _, err := linkFor(r); err != nil {
 				problems = append(problems, err)
+
+				continue
+			}
+
+			if err := checkScope(r); err != nil {
+				problems = append(problems, err)
 			}
 		}
 	}
@@ -161,6 +168,55 @@ func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 	}
 
 	return filteredPivotModels(seen)
+}
+
+// checkScope builds what the conditions of r's Where left for later, and refuses
+// one that leads back to itself, which has no SQL.
+func checkScope(r *meta.Relation) error {
+	var follow func(d *qb.Deferred, path []*qb.Deferred) error
+
+	follow = func(d *qb.Deferred, path []*qb.Deferred) error {
+		if slices.Contains(path, d.Origin()) {
+			if d.Origin() != path[0] {
+				return fmt.Errorf(
+					"%w: the Where of %s.%s reads a relation whose own Where leads back to itself, so it never ends: leave the condition out of that one, and put it in the query",
+					ErrBadSchema,
+					r.Owner.Type.Name(),
+					r.Name,
+				)
+			}
+
+			return fmt.Errorf(
+				"%w: the Where of %s.%s reads a relation that leads back to %[2]s.%[3]s, so it never ends: leave the condition out of one of them, and put it in the query",
+				ErrBadSchema,
+				r.Owner.Type.Name(),
+				r.Name,
+			)
+		}
+
+		stmt, err := d.Build()
+		if err != nil {
+			return fmt.Errorf("the Where of %s.%s: %w", r.Owner.Type.Name(), r.Name, err)
+		}
+
+		path = append(slices.Clip(path), d.Origin())
+
+		for _, next := range qb.DeferredIn([]qb.Cond{qb.Exists{Select: stmt}}) {
+			if err := follow(next, path); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+
+	for _, d := range qb.DeferredIn(r.Scope) {
+		if err := follow(d, nil); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // plainValues refuses the fields of m that database/sql can't write or read, on

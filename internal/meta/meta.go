@@ -1277,6 +1277,9 @@ func (m *Model) Configure(f func() error) {
 	})
 }
 
+// Configured reports whether Configure is over, with or without an error.
+func (m *Model) Configured() bool { return m.frozen.Load() }
+
 // roles refuses a field whose tags and configuration ask ant for two things it
 // can't both do, and two fields that take a role a model has once, of which ant
 // kept the last without a word (#208). It runs once Configure has, since

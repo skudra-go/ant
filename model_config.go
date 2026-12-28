@@ -1047,6 +1047,9 @@ func (r *RelationBuilder) OnUpdate(action Action) *RelationBuilder {
 // rows that meet conds.
 //
 //	b.HasMany(&Users.LivePosts).ForeignKey(&Posts.UserID).Where(ant.Eq(&Posts.Published, true))
+//
+// A condition may read other relations, with Has or CountRelated, of the same
+// model too. One that leads back to this relation is ErrBadSchema.
 func (r *RelationBuilder) Where(conds ...Cond) *RelationBuilder {
 	if r.relation == nil {
 		return r

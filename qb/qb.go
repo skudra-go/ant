@@ -131,6 +131,8 @@ type Subquery struct {
 	Select *Select
 	// Relation is Exists.Relation, for the rows of a relation read as a value.
 	Relation bool
+	// Deferred is Exists.Deferred.
+	Deferred *Deferred
 }
 
 // When is one branch of a Case.
@@ -268,8 +270,37 @@ type IsNull struct {
 type Exists struct {
 	Select *Select
 	Negate bool
-	// Relation marks a subquery built for a relation condition, which correlates to the query around it, so a rename of that query's table must reach it.
+	// Relation marks a subquery built for a relation condition.
 	Relation bool
+	// Deferred, if set, builds the subquery, and Select is nil.
+	Deferred *Deferred
+}
+
+// Deferred is a relation's subquery that is built when the statement is written,
+// as the models it reads are not configured before.
+type Deferred struct {
+	Build func() (*Select, error)
+
+	origin *Deferred
+}
+
+// Origin returns the Deferred that d is a renamed copy of, or d itself.
+func (d *Deferred) Origin() *Deferred {
+	if d.origin != nil {
+		return d.origin
+	}
+
+	return d
+}
+
+// DeferredIn returns the deferred subqueries among conds, however deep they sit
+// in the clauses of a subquery that is built already.
+func DeferredIn(conds []Cond) []*Deferred {
+	var found []*Deferred
+
+	requalify{found: &found}.conds(conds)
+
+	return found
 }
 
 // Lazy is a condition built at render time, when the call's context is known.
@@ -339,13 +370,8 @@ func matchesNone(c Cond) bool {
 	return false
 }
 
-// Aliased returns c with columns of table qualified by alias instead, however
-// deep they sit in its expressions. It lets a subquery use its outer table's
-// conditions on a self-reference. A nested SELECT is left as it is, since its
-// columns belong to its own FROM, unless it reads the rows of a relation, which
-// correlates to the query around it. One of those that has the name alias
-// itself gets another, or the columns it takes from outside would read as its
-// own.
+// Aliased qualifies references to table with alias, including correlations
+// inside subqueries where a local table does not hide the outer qualifier.
 func Aliased(c Cond, table *TableRef, alias string) Cond {
 	return requalify{table: table, to: alias}.cond(c)
 }
@@ -356,64 +382,306 @@ type requalify struct {
 	table *TableRef
 	from  string
 	to    string
+	found *[]*Deferred // if set, gets each deferred subquery met
+	names map[string]bool
+	probe *bool
 }
 
 func (q requalify) matches(c Column) bool {
-	if q.table == nil {
-		return c.Alias == q.from
+	if q.table != nil {
+		return c.Table == q.table && c.Alias == ""
 	}
 
-	return c.Table == q.table && c.Alias == ""
+	return columnQualifier(c) == q.from
 }
 
-// related returns a relation's subquery with the columns it takes from outside
-// moved.
+func (q requalify) selectNode(s *Select) *Select {
+	if q.found != nil || q.names != nil {
+		q.collect(s)
+
+		return s
+	}
+
+	if s == nil {
+		return nil
+	}
+
+	return q.related(s)
+}
+
+// subquery is related for a subquery that may be deferred, which it stays.
+func (q requalify) subquery(s *Select, d *Deferred) (*Select, *Deferred) {
+	if d == nil {
+		return q.selectNode(s), nil
+	}
+
+	if q.found != nil {
+		*q.found = append(*q.found, d)
+	}
+
+	if q.found != nil || q.names != nil {
+		return s, d
+	}
+
+	if q.probe != nil {
+		*q.probe = true
+
+		return s, d
+	}
+
+	return nil, &Deferred{
+		origin: d.Origin(),
+		Build: func() (*Select, error) {
+			built, err := d.Build()
+			if err != nil {
+				return nil, err
+			}
+
+			return q.selectNode(built), nil
+		},
+	}
+}
+
+// collect adds the deferred subqueries in every clause of s to found, if it is
+// set.
+func (q requalify) collect(s *Select) {
+	if s == nil {
+		return
+	}
+
+	for _, cte := range s.With {
+		q.collect(cte.Select)
+	}
+
+	for _, c := range s.Columns {
+		q.expr(c.Value)
+	}
+
+	q.collectSource(s.From)
+
+	for _, j := range s.Joins {
+		q.collectSource(j.Source)
+		q.conds(j.On)
+	}
+
+	q.conds(s.Where)
+	q.exprs(s.GroupBy)
+	q.conds(s.Having)
+
+	for _, set := range s.Sets {
+		q.collect(set.Select)
+	}
+
+	for _, o := range s.Order {
+		q.expr(o.Value)
+	}
+}
+
+func (q requalify) collectSource(s Source) {
+	if q.names != nil {
+		q.names[strings.ToLower(s.qualifier())] = true
+	}
+
+	q.collect(s.Sub)
+
+	if s.Raw != nil {
+		q.exprs(s.Raw.Args)
+	}
+
+	if s.Values != nil {
+		for _, row := range s.Values.Rows {
+			q.exprs(row)
+		}
+	}
+}
+
+// related returns a copy of a subquery with its outer references moved.
 func (q requalify) related(s *Select) *Select {
-	if q.table == nil && s.From.Alias == q.from {
-		return s // it names its own table so, which hides the one outside
-	}
-
-	if s.From.Alias == q.to {
-		renamed := requalify{from: q.to, to: nextAlias(q.to)}
-		s = renamed.inside(s)
-		s.From.Alias = renamed.to
-	}
-
-	return q.inside(s)
-}
-
-// inside returns a copy of s with the columns its clauses name moved.
-func (q requalify) inside(s *Select) *Select {
 	out := *s
-	out.Where = q.conds(s.Where)
+	out.With = slices.Clone(s.With)
+	out.Sets = slices.Clone(s.Sets)
+	out.Joins = slices.Clone(s.Joins)
 
-	if s.Columns != nil {
-		out.Columns = make([]Selected, len(s.Columns))
-
-		for i, c := range s.Columns {
-			out.Columns[i] = Selected{Value: q.expr(c.Value), Alias: c.Alias}
-		}
+	for i := range out.With {
+		out.With[i].Select = q.selectNode(out.With[i].Select)
 	}
 
-	if s.Joins != nil {
-		out.Joins = make([]Join, len(s.Joins))
-
-		for i, j := range s.Joins {
-			j.On = q.conds(j.On)
-			out.Joins[i] = j
-		}
+	for i := range out.Sets {
+		out.Sets[i].Select = q.selectNode(out.Sets[i].Select)
 	}
 
-	if s.Order != nil {
-		out.Order = make([]Order, len(s.Order))
+	from := q.from
 
-		for i, o := range s.Order {
-			o.Value = q.expr(o.Value)
-			out.Order[i] = o
-		}
+	if q.table != nil {
+		from = q.table.Name
 	}
+
+	conflict := out.binding(q.to)
+	if q.probe == nil && conflict != nil && q.movesOuter(&out, from) {
+		names := map[string]bool{strings.ToLower(from): true}
+		requalify{names: names}.collect(s)
+
+		alias := nextAlias(conflict.qualifier())
+		for names[strings.ToLower(alias)] {
+			alias = nextAlias(alias)
+		}
+
+		out.rename(conflict, alias)
+	}
+
+	q.outer(&out, from)
 
 	return &out
+}
+
+func (q requalify) movesOuter(s *Select, from string) bool {
+	var moved bool
+
+	probe := *s
+	probe.Joins = slices.Clone(s.Joins)
+	q.probe = &moved
+	q.outer(&probe, from)
+
+	return moved
+}
+
+func (s *Select) binding(name string) *Source {
+	if name == "" {
+		return nil
+	}
+
+	if s.From.qualifier() == name {
+		return &s.From
+	}
+
+	var folded *Source
+
+	if strings.EqualFold(s.From.qualifier(), name) {
+		folded = &s.From
+	}
+
+	for i := range s.Joins {
+		source := &s.Joins[i].Source
+		if source.qualifier() == name {
+			return source
+		}
+
+		if folded == nil && strings.EqualFold(source.qualifier(), name) {
+			folded = source
+		}
+	}
+
+	return folded
+}
+
+func columnQualifier(c Column) string {
+	if c.Alias == "" && c.Table != nil {
+		return c.Table.Name
+	}
+
+	return c.Alias
+}
+
+func (s Source) qualifier() string {
+	switch {
+	case s.Alias != "":
+		return s.Alias
+	case s.Name != "":
+		return s.Name
+	case s.Table != nil:
+		return s.Table.Name
+	default:
+		return ""
+	}
+}
+
+func (q requalify) source(s Source) Source {
+	s.Sub = q.selectNode(s.Sub)
+
+	if s.Raw != nil {
+		raw := *s.Raw
+		raw.Args = q.exprs(raw.Args)
+		s.Raw = &raw
+	}
+
+	if s.Values != nil {
+		values := *s.Values
+		values.Rows = make([][]Expr, len(s.Values.Rows))
+
+		for i, row := range s.Values.Rows {
+			values.Rows[i] = q.exprs(row)
+		}
+
+		s.Values = &values
+	}
+
+	return s
+}
+
+func (q requalify) outer(s *Select, from string) {
+	s.From = q.source(s.From)
+	visible := s.From.qualifier() != from
+
+	for i := range s.Joins {
+		j := &s.Joins[i]
+		if !j.Lateral || visible {
+			j.Source = q.source(j.Source)
+		}
+
+		visible = visible && j.Source.qualifier() != from
+		if visible {
+			j.On = q.conds(j.On)
+		}
+	}
+
+	if visible {
+		q.inside(s)
+	}
+}
+
+func (s *Select) rename(binding *Source, alias string) {
+	q := requalify{from: binding.qualifier(), to: alias}
+	visible := binding == &s.From
+
+	for i := range s.Joins {
+		j := &s.Joins[i]
+		if j.Lateral && visible {
+			j.Source = q.source(j.Source)
+		}
+
+		visible = visible || binding == &j.Source
+		if visible {
+			j.On = q.conds(j.On)
+		}
+	}
+
+	binding.Alias = alias
+
+	q.inside(s)
+
+	if s.Lock != nil && s.Lock.Of == q.from {
+		lock := *s.Lock
+		lock.Of = alias
+		s.Lock = &lock
+	}
+}
+
+func (q requalify) inside(s *Select) {
+	s.Where = q.conds(s.Where)
+	s.GroupBy = q.exprs(s.GroupBy)
+	s.Having = q.conds(s.Having)
+
+	s.Columns = slices.Clone(s.Columns)
+
+	for i := range s.Columns {
+		s.Columns[i].Value = q.expr(s.Columns[i].Value)
+	}
+
+	s.Order = slices.Clone(s.Order)
+
+	for i := range s.Order {
+		s.Order[i].Value = q.expr(s.Order[i].Value)
+	}
 }
 
 // nextAlias returns the name a relation's subquery takes when alias, its own, is
@@ -444,7 +712,7 @@ func (q requalify) cond(c Cond) Cond {
 			Escape:  c.Escape,
 		}
 	case In:
-		return In{expr(c.Left), q.exprs(c.Values), c.Sub, c.Negate, c.Array}
+		return In{expr(c.Left), q.exprs(c.Values), q.selectNode(c.Sub), c.Negate, c.Array}
 	case Between:
 		return Between{expr(c.Left), expr(c.Low), expr(c.High)}
 	case IsNull:
@@ -454,6 +722,12 @@ func (q requalify) cond(c Cond) Cond {
 
 		return c
 	case Lazy:
+		if q.probe != nil {
+			*q.probe = true
+
+			return c
+		}
+
 		return Lazy{
 			Key: c.Key,
 			Build: func(ctx context.Context) (Cond, error) {
@@ -480,11 +754,7 @@ func (q requalify) cond(c Cond) Cond {
 
 		return c
 	case Exists:
-		if !c.Relation {
-			return c
-		}
-
-		c.Select = q.related(c.Select)
+		c.Select, c.Deferred = q.subquery(c.Select, c.Deferred)
 
 		return c
 	}
@@ -525,17 +795,27 @@ func (q requalify) expr(e Expr) Expr {
 
 	switch e := e.(type) {
 	case Column:
+		if q.names != nil {
+			q.names[strings.ToLower(columnQualifier(e))] = true
+
+			return e
+		}
+
 		if q.matches(e) {
+			if q.probe != nil {
+				*q.probe = true
+			}
+
 			e.Alias = q.to
 		}
 
 		return e
 	case Subquery:
-		if e.Relation {
-			e.Select = q.related(e.Select)
-		}
+		e.Select, e.Deferred = q.subquery(e.Select, e.Deferred)
 
 		return e
+	case Exists:
+		return q.cond(e).(Exists)
 	case Func:
 		e.Args = q.exprs(e.Args)
 		e.Filter = q.conds(e.Filter)

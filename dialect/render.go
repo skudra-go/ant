@@ -88,6 +88,8 @@ type renderer struct {
 	err  error
 	now  time.Time
 
+	deferred []*qb.Deferred
+
 	top          *qb.Select // the statement itself, when it is a SELECT
 	rows         *qb.Select // the SELECT of an INSERT, whose order is the statement's
 	duplicateKey bool       // inside ON DUPLICATE KEY UPDATE
@@ -608,7 +610,7 @@ func (r *renderer) node(e qb.Expr) {
 		r.binary(e)
 	case qb.Subquery:
 		r.write("(")
-		r.subquery(e.Select, false)
+		r.related(e.Select, e.Deferred, false)
 		r.write(")")
 	case qb.Case:
 		r.write("CASE")
@@ -2008,6 +2010,40 @@ func (r *renderer) writes(table *qb.TableRef, body func()) {
 	body()
 }
 
+// related writes the subquery of an Exists or a Subquery, and builds it first if
+// it is deferred.
+func (r *renderer) related(s *qb.Select, d *qb.Deferred, exists bool) {
+	if d == nil {
+		r.subquery(s, exists)
+
+		return
+	}
+
+	if r.err != nil {
+		return
+	}
+
+	origin := d.Origin()
+	if slices.Contains(r.deferred, origin) {
+		r.err = fmt.Errorf("%w: cyclic relation condition", errs.ErrBadSchema)
+
+		return
+	}
+
+	built, err := d.Build()
+	if err != nil {
+		r.err = err
+
+		return
+	}
+
+	r.deferred = append(r.deferred, origin)
+
+	defer func() { r.deferred = r.deferred[:len(r.deferred)-1] }()
+
+	r.subquery(built, exists)
+}
+
 // subquery writes the SELECT of IN, EXISTS, or a scalar subquery. MySQL refuses
 // an UPDATE or DELETE whose subquery reads the table being written, at any
 // depth, but reads a derived table, which it materializes before writing. So
@@ -2321,7 +2357,7 @@ func (r *renderer) cond(c qb.Cond) {
 		}
 
 		r.write("EXISTS (")
-		r.subquery(c.Select, true)
+		r.related(c.Select, c.Deferred, true)
 		r.write(")")
 	case qb.Fragment:
 		r.write("(")

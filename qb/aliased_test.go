@@ -9,8 +9,7 @@ import (
 	"github.com/skudra-go/ant/qb"
 )
 
-// Aliased requalifies the table's columns in every node that holds an
-// expression, and leaves other tables' columns and nested SELECTs alone.
+// TestAliasedReachesEveryNode checks that correlations follow the outer alias.
 func TestAliasedReachesEveryNode(t *testing.T) {
 	table := &qb.TableRef{Name: "posts"}
 	other := &qb.TableRef{Name: "users"}
@@ -18,7 +17,6 @@ func TestAliasedReachesEveryNode(t *testing.T) {
 	want := qb.Column{Table: table, Alias: "ant_related", Name: "title"}
 	outer := qb.Column{Table: other, Name: "name"}
 	param := qb.Param{Value: 1}
-	sub := &qb.Select{Where: []qb.Cond{qb.IsNull{Left: col}}}
 
 	window := func(c qb.Expr) qb.Expr {
 		return qb.Func{
@@ -93,10 +91,13 @@ func TestAliasedReachesEveryNode(t *testing.T) {
 				},
 			}
 		},
-		"subquery stays": func(qb.Expr) qb.Cond {
+		"correlated subquery": func(c qb.Expr) qb.Cond {
+			sub := &qb.Select{Where: []qb.Cond{qb.IsNull{Left: c}}}
+
 			return qb.And{
 				Children: []qb.Cond{
 					qb.Exists{Select: sub},
+					qb.Exists{Select: &qb.Select{From: qb.Source{Sub: sub, Alias: "derived"}}},
 					qb.In{Left: outer, Sub: sub},
 					qb.Compare{Left: qb.Subquery{Select: sub}, Right: param},
 				},
@@ -185,30 +186,119 @@ func TestAliasedKeepsCompareOptions(t *testing.T) {
 	require.Equal(t, "ant_related", got.Left.(qb.Column).Alias)
 }
 
-// Aliased reaches into a relation Exists subquery so its outer correlation
-// follows the enclosing alias, while leaving a plain Exists untouched.
-func TestAliasedRelationExists(t *testing.T) {
+func TestAliasedSubqueryCorrelation(t *testing.T) {
 	table := &qb.TableRef{Name: "posts"}
 	col := qb.Column{Table: table, Name: "title"}
 	where := []qb.Cond{qb.Compare{Left: col, Op: qb.OpEq, Right: qb.Param{Value: "hello"}}}
+	moved := qb.Column{Table: table, Alias: "ant_related", Name: "title"}
 
-	relation := qb.Aliased(
-		qb.Exists{Select: &qb.Select{Where: where}, Relation: true},
-		table,
-		"ant_related",
+	for _, relation := range []bool{true, false} {
+		c := qb.Exists{Select: &qb.Select{Where: where}, Relation: relation}
+		got := qb.Aliased(c, table, "ant_related").(qb.Exists).Select
+		require.Equal(t, moved, got.Where[0].(qb.Compare).Left)
+	}
+
+	for _, stmt := range []*qb.Select{
+		{From: qb.Source{Table: table}, Where: where},
+		{Joins: []qb.Join{{Source: qb.Source{Table: table}}}, Where: where},
+	} {
+		c := qb.Exists{Select: stmt}
+		got := qb.Aliased(c, table, "ant_related").(qb.Exists).Select
+		require.Equal(t, col, got.Where[0].(qb.Compare).Left)
+	}
+
+	c := qb.Exists{
+		Select: &qb.Select{
+			Joins: []qb.Join{{Source: qb.Source{Name: "visible_posts", Alias: "ant_related"}}},
+			Where: []qb.Cond{qb.Compare{
+				Left:  col,
+				Op:    qb.OpEq,
+				Right: qb.Column{Alias: "ant_related", Name: "title"},
+			}},
+		},
+	}
+	got := qb.Aliased(c, table, "ant_related").(qb.Exists).Select
+	require.Equal(t, "ant_related_f1", got.Joins[0].Source.Alias)
+	require.Equal(t, moved, got.Where[0].(qb.Compare).Left)
+
+	require.Equal(
+		t,
+		qb.Column{Alias: "ant_related_f1", Name: "title"},
+		got.Where[0].(qb.Compare).Right,
 	)
 
-	gotRel := relation.(qb.Exists).Select.Where[0].(qb.Compare).Left.(qb.Column)
-	require.Equal(t, qb.Column{Table: table, Alias: "ant_related", Name: "title"}, gotRel)
+	require.Equal(t, "ant_related", c.Select.Joins[0].Source.Alias)
+}
 
-	plain := qb.Aliased(
-		qb.Exists{Select: &qb.Select{Where: where}, Relation: false},
-		table,
-		"ant_related",
-	)
+func TestAliasedSubqueryReservesReferencedQualifiers(t *testing.T) {
+	outer := &qb.TableRef{Name: "posts"}
+	local := &qb.TableRef{Schema: "public", Name: "ANT_RELATED"}
+	reserved := &qb.TableRef{Name: "ant_related_f1"}
+	localCol := qb.Column{Table: local, Name: "id"}
+	reservedCol := qb.Column{Table: reserved, Name: "id"}
+	stmt := &qb.Select{
+		From:    qb.Source{Table: local},
+		Columns: []qb.Selected{{Value: localCol}, {Value: reservedCol}},
+	}
 
-	gotPlain := plain.(qb.Exists).Select.Where[0].(qb.Compare).Left.(qb.Column)
-	require.Equal(t, col, gotPlain)
+	uncorrelated := qb.Aliased(qb.Exists{Select: stmt}, outer, "ant_related").(qb.Exists)
+	require.Equal(t, stmt, uncorrelated.Select)
+
+	stmt.Where = []qb.Cond{qb.Compare{
+		Left:  localCol,
+		Op:    qb.OpEq,
+		Right: qb.Column{Table: outer, Name: "id"},
+	}}
+
+	got := qb.Aliased(qb.Exists{Select: stmt}, outer, "ant_related").(qb.Exists).Select
+	require.Equal(t, "ANT_RELATED_f2", got.From.Alias)
+	require.Equal(t, "ANT_RELATED_f2", got.Columns[0].Value.(qb.Column).Alias)
+	require.Equal(t, reservedCol, got.Columns[1].Value)
+	require.Equal(t, "ant_related", got.Where[0].(qb.Compare).Right.(qb.Column).Alias)
+}
+
+func TestAliasedSubqueryPrefersExactAliasCollision(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	c := qb.Exists{
+		Select: &qb.Select{
+			From:  qb.Source{Name: "ANT_RELATED"},
+			Joins: []qb.Join{{Source: qb.Source{Name: "ant_related"}}},
+			Where: []qb.Cond{qb.IsNull{Left: qb.Column{Table: table, Name: "id"}}},
+		},
+	}
+
+	got := qb.Aliased(c, table, "ant_related").(qb.Exists).Select
+	require.Empty(t, got.From.Alias)
+	require.Equal(t, "ant_related_f1", got.Joins[0].Source.Alias)
+	require.Equal(t, "ant_related", got.Where[0].(qb.IsNull).Left.(qb.Column).Alias)
+}
+
+func TestAliasedSubqueryRewritesLazyCorrelation(t *testing.T) {
+	table := &qb.TableRef{Name: "posts"}
+	c := qb.Exists{
+		Select: &qb.Select{
+			From: qb.Source{Name: "ant_related"},
+			Where: []qb.Cond{qb.Lazy{
+				Build: func(context.Context) (qb.Cond, error) {
+					return qb.Compare{
+						Left:  qb.Column{Alias: "ant_related", Name: "post_id"},
+						Op:    qb.OpEq,
+						Right: qb.Column{Table: table, Name: "id"},
+					}, nil
+				},
+			}},
+		},
+	}
+
+	got := qb.Aliased(c, table, "ant_related").(qb.Exists).Select
+	built, err := got.Where[0].(qb.Lazy).Build(t.Context())
+	require.NoError(t, err)
+
+	match := built.(qb.Compare)
+
+	require.Equal(t, "ant_related_f1", got.From.Alias)
+	require.Equal(t, got.From.Alias, match.Left.(qb.Column).Alias)
+	require.Equal(t, "ant_related", match.Right.(qb.Column).Alias)
 }
 
 // A relation's subquery whose name is the one its outer columns move to takes
@@ -252,25 +342,25 @@ func TestAliasedRenamesARelationThatHasTheAlias(t *testing.T) {
 		).(qb.IsNull).Left.(qb.Subquery).Select,
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.Equal(t, "ant_related_f1", got.From.Alias)
-			require.Equal(t, "ant_related_f1", got.Columns[0].Value.(qb.Column).Alias)
+			require.Equal(t, "ant_related_f2", got.From.Alias)
+			require.Equal(t, "ant_related_f2", got.Columns[0].Value.(qb.Column).Alias)
 
 			on := got.Where[0].(qb.Compare)
-			require.Equal(t, "ant_related_f1", on.Left.(qb.Column).Alias, "its own row")
+			require.Equal(t, "ant_related_f2", on.Left.(qb.Column).Alias, "its own row")
 			require.Equal(t, "ant_related", on.Right.(qb.Column).Alias, "the row outside")
 
 			nested := got.Where[1].(qb.Exists).Select
-			require.Equal(t, "ant_related_f2", nested.From.Alias)
+			require.Equal(t, "ant_related_f1", nested.From.Alias)
 			on = nested.Where[0].(qb.Compare)
-			require.Equal(t, "ant_related_f2", on.Left.(qb.Column).Alias)
-			require.Equal(t, "ant_related_f1", on.Right.(qb.Column).Alias)
+			require.Equal(t, "ant_related_f1", on.Left.(qb.Column).Alias)
+			require.Equal(t, "ant_related_f2", on.Right.(qb.Column).Alias)
 
 			lazy := got.Where[2].(qb.Lazy)
 			require.Equal(t, "live", lazy.Key)
 
 			built, err := lazy.Build(t.Context())
 			require.NoError(t, err)
-			require.Equal(t, "ant_related_f1", built.(qb.IsNull).Left.(qb.Column).Alias)
+			require.Equal(t, "ant_related_f2", built.(qb.IsNull).Left.(qb.Column).Alias)
 		})
 	}
 
