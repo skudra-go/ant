@@ -2077,6 +2077,12 @@ func (r *renderer) related(s *qb.Select, d *qb.Deferred, exists bool) {
 		return
 	}
 
+	r.deferredSelect(d, func(built *qb.Select) { r.subquery(built, exists) })
+}
+
+// deferredSelect builds d and calls write with it, unless it is being written
+// already, which would never end.
+func (r *renderer) deferredSelect(d *qb.Deferred, write func(built *qb.Select)) {
 	if r.err != nil {
 		return
 	}
@@ -2099,7 +2105,7 @@ func (r *renderer) related(s *qb.Select, d *qb.Deferred, exists bool) {
 
 	defer func() { r.deferred = r.deferred[:len(r.deferred)-1] }()
 
-	r.subquery(built, exists)
+	write(built)
 }
 
 // subquery writes the SELECT of IN, EXISTS, or a scalar subquery. MySQL refuses
@@ -2380,7 +2386,7 @@ func (r *renderer) cond(c qb.Cond) {
 	case *qb.Compare:
 		r.compare(*c)
 	case qb.In:
-		if bind := r.jsonOperand(c.Left); bind != nil && c.Sub == nil {
+		if bind := r.jsonOperand(c.Left); bind != nil && c.List() {
 			values := make([]qb.Expr, len(c.Values))
 
 			for i, v := range c.Values {
@@ -2473,6 +2479,15 @@ func (r *renderer) group(conds []qb.Cond, sep, empty string) {
 // constant: nothing is a member of it. A paged subquery goes inside a derived
 // table where the database refuses LIMIT in IN, as MySQL and MariaDB do.
 func (r *renderer) in(c qb.In) {
+	if d := c.Deferred; d != nil {
+		r.deferredSelect(d, func(built *qb.Select) {
+			c.Sub, c.Deferred = built, nil
+			r.in(c)
+		})
+
+		return
+	}
+
 	if c.Sub == nil && len(c.Values) == 0 {
 		if c.Negate {
 			r.write("1 = 1")

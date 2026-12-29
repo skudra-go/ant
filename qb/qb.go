@@ -245,7 +245,7 @@ func CompareOf(c Cond) (Compare, bool) {
 	return Compare{}, false
 }
 
-// In tests membership in a list, or in a subquery if Sub is set.
+// In tests membership in a list, or in a subquery if Sub or Deferred is set.
 type In struct {
 	Left   Expr
 	Values []Expr
@@ -255,7 +255,12 @@ type In struct {
 	// that the statement is the same however many there are. Values that are not
 	// all integers or all text go as a list all the same.
 	Array bool
+	// Deferred, if set, builds the subquery, and Sub is nil.
+	Deferred *Deferred
 }
+
+// List reports whether c tests membership in a list, not in a subquery.
+func (c In) List() bool { return c.Sub == nil && c.Deferred == nil }
 
 // Between tests an inclusive range.
 type Between struct {
@@ -279,8 +284,8 @@ type Exists struct {
 	Deferred *Deferred
 }
 
-// Deferred is a relation's subquery that is built when the statement is written,
-// as the models it reads are not configured before.
+// Deferred is a subquery that is built when the statement is written, as the
+// models it reads were not configured before.
 type Deferred struct {
 	Build func() (*Select, error)
 
@@ -347,7 +352,7 @@ func MatchesAll(c Cond) bool {
 	case Or:
 		return slices.ContainsFunc(c.Children, MatchesAll)
 	case In:
-		return c.Negate && c.Sub == nil && len(c.Values) == 0
+		return c.Negate && c.List() && len(c.Values) == 0
 	case Not:
 		return matchesNone(c.Child)
 	}
@@ -365,7 +370,7 @@ func matchesNone(c Cond) bool {
 			func(child Cond) bool { return !matchesNone(child) },
 		)
 	case In:
-		return !c.Negate && c.Sub == nil && len(c.Values) == 0
+		return !c.Negate && c.List() && len(c.Values) == 0
 	case Not:
 		return MatchesAll(c.Child)
 	}
@@ -855,7 +860,10 @@ func (q requalify) cond(c Cond) Cond {
 			Escape:  c.Escape,
 		}
 	case In:
-		return In{expr(c.Left), q.exprs(c.Values), q.selectNode(c.Sub), c.Negate, c.Array}
+		c.Left, c.Values = expr(c.Left), q.exprs(c.Values)
+		c.Sub, c.Deferred = q.subquery(c.Sub, c.Deferred)
+
+		return c
 	case Between:
 		return Between{expr(c.Left), expr(c.Low), expr(c.High)}
 	case IsNull:

@@ -1122,9 +1122,14 @@ type Model struct {
 	// can express, such as a key of several columns.
 	Constraints []*ForeignKey
 
-	columns   map[string]*Field
-	configure sync.Once
-	err       error
+	columns map[string]*Field
+	// configuring is set once Configure started, and configured is closed when it
+	// is over.
+	configuring atomic.Bool
+	configured  chan struct{}
+	// awaited is set when something gave up waiting for Configure.
+	awaited atomic.Bool
+	err     error
 	// frozen is set once configuration is over and the fields no longer change,
 	// and lists holds what is derived from them from then on.
 	frozen   atomic.Bool
@@ -1458,23 +1463,65 @@ func (m *Model) field(short string) *Field {
 // Has reports whether f is a field of m.
 func (m *Model) Has(f *Field) bool { return slices.Contains(m.Fields, f) }
 
-// Configure runs f once, recording the error it returns.
+// ConfigureLimit is how long a Configure that is running is waited for. It only
+// declares things, so one that takes longer waits for itself. Only tests change
+// it.
+var ConfigureLimit = 5 * time.Second
+
+// Configure runs f once, recording the error it returns, and waits for another
+// call that runs it. A Configure can lead back to itself, as one that joins its
+// own model does, and would then wait without end and say nothing. So the wait
+// has a limit, past which the model gets an error and the caller goes on.
 func (m *Model) Configure(f func() error) {
-	m.configure.Do(func() {
-		if m.err == nil {
-			m.err = f()
-		}
+	if m.frozen.Load() {
+		return
+	}
 
-		if m.err == nil {
-			m.err = m.distinctColumns()
-		}
+	if m.configuring.CompareAndSwap(false, true) {
+		// Also after a panic, as what waits would wait on.
+		defer close(m.configured)
 
-		if m.err == nil {
-			m.err = m.roles()
-		}
+		m.configureWith(f)
 
-		m.frozen.Store(true)
-	})
+		return
+	}
+
+	if m.awaited.Load() {
+		return
+	}
+
+	limit := time.NewTimer(ConfigureLimit)
+	defer limit.Stop()
+
+	select {
+	case <-m.configured:
+	case <-limit.C:
+		m.awaited.Store(true)
+	}
+}
+
+func (m *Model) configureWith(f func() error) {
+	if m.err == nil {
+		m.err = f()
+	}
+
+	if m.awaited.Load() {
+		m.err = fmt.Errorf(
+			"%w: %s.Configure waits for itself: something in it needs %[2]s configured first, such as a relation's Where with a subquery that joins or includes. Use ant.Has or a subquery without them there, or put the condition in the query",
+			errs.ErrBadSchema,
+			m.Type.Name(),
+		)
+	}
+
+	if m.err == nil {
+		m.err = m.distinctColumns()
+	}
+
+	if m.err == nil {
+		m.err = m.roles()
+	}
+
+	m.frozen.Store(true)
 }
 
 // Configured reports whether Configure is over, with or without an error.
@@ -2122,9 +2169,10 @@ func notStruct(t reflect.Type) error {
 
 func build(t reflect.Type) *Model {
 	m := &Model{
-		Type:    t,
-		Table:   &qb.TableRef{Name: TableName(ModelName(t))},
-		columns: map[string]*Field{},
+		configured: make(chan struct{}),
+		Type:       t,
+		Table:      &qb.TableRef{Name: TableName(ModelName(t))},
+		columns:    map[string]*Field{},
 	}
 
 	if t.Kind() != reflect.Struct {

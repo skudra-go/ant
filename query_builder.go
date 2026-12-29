@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/exec"
@@ -22,9 +23,19 @@ type source struct {
 	alloc    func() unsafe.Pointer
 }
 
-func sourceOf[T any]() source {
+// sourceOf returns T as a source of a query of s. A query with no context cannot
+// run, and may be a condition of a model that is being configured, so it leaves
+// T to be configured when something needs that: waiting for it here could wait
+// without end (#812).
+func sourceOf[T any](s *state) source {
+	model := meta.Of[T]()
+
+	if s != nil {
+		configureModel(model)
+	}
+
 	return source{
-		model: configure[T](),
+		model: model,
 		alloc: func() unsafe.Pointer { return unsafe.Pointer(new(T)) },
 	}
 }
@@ -581,8 +592,43 @@ func (b *builder) conditions() []qb.Cond {
 	return append(slices.Clip(b.where), b.filters(b.sources[0])...)
 }
 
+// configure configures the models b reads, which sourceOf may have left.
+func (b *builder) configure() {
+	for _, s := range b.sources {
+		if !s.model.Configured() {
+			configureModel(s.model)
+		}
+	}
+}
+
+// subselect returns the SELECT of value as a subquery, or how to build it once
+// the models b reads are configured.
+func (b *builder) subselect(value qb.Expr) (*qb.Select, *qb.Deferred) {
+	columns := []qb.Selected{{Value: value}}
+
+	if !slices.ContainsFunc(b.sources, func(s source) bool { return !s.model.Configured() }) {
+		return b.statement(columns), nil
+	}
+
+	return nil, &qb.Deferred{
+		Build: sync.OnceValues(func() (*qb.Select, error) {
+			b.configure()
+
+			for _, s := range b.sources {
+				if err := s.model.Err(); err != nil {
+					return nil, err
+				}
+			}
+
+			return b.statement(columns), nil
+		}),
+	}
+}
+
 // statement returns the SELECT for the given list.
 func (b *builder) statement(columns []qb.Selected) *qb.Select {
+	b.configure()
+
 	root := b.sources[0]
 
 	from := qb.Source{Table: root.model.Table, Alias: root.alias}

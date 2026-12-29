@@ -12,12 +12,12 @@ func joinChained[J, V any](b *builder, kind qb.JoinKind, rel *V) {
 	r, link, err := linkOf[J](rel)
 	if err != nil {
 		b.fail(err)
-		b.addSource(sourceOf[J](), kind)
+		b.addSource(sourceOf[J](b.state), kind)
 
 		return
 	}
 
-	joinRelation(b, kind, sourceOf[J](), r, link)
+	joinRelation(b, kind, sourceOf[J](b.state), r, link)
 }
 
 // joinedSQL returns the SELECT of every column of every model in a join, which
@@ -175,7 +175,7 @@ func (j *Join2[A, B]) LeftJoinMany[C any](rel *[]C) *Join3[A, B, C] {
 // JoinOn adds a model on conditions.
 func (j *Join2[A, B]) JoinOn[C any](on ...Cond) *Join3[A, B, C] {
 	n := j.next()
-	joinOn(&n.builder, qb.InnerJoin, sourceOf[C](), on)
+	joinOn(&n.builder, qb.InnerJoin, sourceOf[C](n.state), on)
 
 	return &Join3[A, B, C]{builder: n.builder}
 }
@@ -183,7 +183,7 @@ func (j *Join2[A, B]) JoinOn[C any](on ...Cond) *Join3[A, B, C] {
 // LeftJoinOn adds a model on conditions, keeping unmatched rows.
 func (j *Join2[A, B]) LeftJoinOn[C any](on ...Cond) *Join3[A, B, C] {
 	n := j.next()
-	joinOn(&n.builder, qb.LeftJoin, sourceOf[C](), on)
+	joinOn(&n.builder, qb.LeftJoin, sourceOf[C](n.state), on)
 
 	return &Join3[A, B, C]{builder: n.builder}
 }
@@ -337,7 +337,7 @@ func (j *Join3[A, B, C]) LeftJoinMany[D any](rel *[]D) *Join4[A, B, C, D] {
 // JoinOn adds a model on conditions.
 func (j *Join3[A, B, C]) JoinOn[D any](on ...Cond) *Join4[A, B, C, D] {
 	n := j.next()
-	joinOn(&n.builder, qb.InnerJoin, sourceOf[D](), on)
+	joinOn(&n.builder, qb.InnerJoin, sourceOf[D](n.state), on)
 
 	return &Join4[A, B, C, D]{builder: n.builder}
 }
@@ -345,7 +345,7 @@ func (j *Join3[A, B, C]) JoinOn[D any](on ...Cond) *Join4[A, B, C, D] {
 // LeftJoinOn adds a model on conditions, keeping unmatched rows.
 func (j *Join3[A, B, C]) LeftJoinOn[D any](on ...Cond) *Join4[A, B, C, D] {
 	n := j.next()
-	joinOn(&n.builder, qb.LeftJoin, sourceOf[D](), on)
+	joinOn(&n.builder, qb.LeftJoin, sourceOf[D](n.state), on)
 
 	return &Join4[A, B, C, D]{builder: n.builder}
 }

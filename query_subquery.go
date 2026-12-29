@@ -15,9 +15,11 @@ import (
 
 // Sub is a query for one column of type V, for use in a condition or as a value.
 type Sub[V any] struct {
-	stmt *qb.Select
-	refs []*meta.Model
-	err  error
+	// stmt is the subquery, or deferred builds it.
+	stmt     *qb.Select
+	deferred *qb.Deferred
+	refs     []*meta.Model
+	err      error
 }
 
 // SubOf makes q a subquery selecting field. A subquery can refer to models of
@@ -38,12 +40,19 @@ func SubExpr[V any](q Selectable, value Expr[V]) Sub[V] {
 
 	b.refs = append(b.refs, value.refs...)
 
-	return Sub[V]{stmt: b.statement([]qb.Selected{{Value: value.node}}), refs: b.outerRefs()}
+	out := Sub[V]{refs: b.outerRefs()}
+	out.stmt, out.deferred = b.subselect(value.node)
+
+	return out
 }
 
 // Expr uses the subquery as a single value. It must return at most one row.
 func (s Sub[V]) Expr() Expr[V] {
-	return Expr[V]{node: qb.Subquery{Select: s.stmt}, refs: s.refs, err: s.err}
+	return Expr[V]{
+		node: qb.Subquery{Select: s.stmt, Deferred: s.deferred},
+		refs: s.refs,
+		err:  s.err,
+	}
 }
 
 func inSub[V any](field *V, sub Sub[V], negate bool) Cond {
@@ -52,7 +61,12 @@ func inSub[V any](field *V, sub Sub[V], negate bool) Cond {
 	}
 
 	c := on(field, func(col qb.Expr) qb.Cond {
-		return qb.In{Left: col, Sub: sub.stmt, Negate: negate}
+		return qb.In{
+			Left:     col,
+			Sub:      sub.stmt,
+			Deferred: sub.deferred,
+			Negate:   negate,
+		}
 	})
 	c.refs = append(c.refs, sub.refs...)
 
@@ -72,9 +86,12 @@ func exists(q Selectable, negate bool) Cond {
 		return Cond{err: b.err}
 	}
 
-	stmt := b.statement([]qb.Selected{{Value: qb.Fragment{SQL: "1"}}})
+	stmt, deferred := b.subselect(qb.Fragment{SQL: "1"})
 
-	return Cond{node: qb.Exists{Select: stmt, Negate: negate}, refs: b.outerRefs()}
+	return Cond{
+		node: qb.Exists{Select: stmt, Deferred: deferred, Negate: negate},
+		refs: b.outerRefs(),
+	}
 }
 
 // Exists matches rows for which q returns anything. Conditions in q can refer to

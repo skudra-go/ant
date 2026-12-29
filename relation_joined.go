@@ -43,7 +43,7 @@ func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T] {
 		return n
 	}
 
-	target := sourceOf[R]()
+	target := sourceOf[R](q.state)
 
 	if err := pickable(r, link); err != nil {
 		n.fail(err)

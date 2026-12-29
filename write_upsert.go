@@ -742,7 +742,7 @@ func guardColumns(node any, read map[string]bool) bool {
 	case qb.Between:
 		return all(n.Left, n.Low, n.High)
 	case qb.In:
-		known := n.Sub == nil && guardColumns(n.Left, read)
+		known := n.List() && guardColumns(n.Left, read)
 
 		for _, v := range n.Values {
 			known = guardColumns(v, read) && known

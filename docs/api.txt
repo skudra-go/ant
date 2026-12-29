@@ -946,6 +946,7 @@ qb: const OpNe
 qb: const RightJoin
 qb: func (Secret) LogValue() slog.Value
 qb: func (Secret) String() string
+qb: func (c In) List() bool
 qb: func (d *Deferred) Origin() *Deferred
 qb: func (s Secret) Value() (driver.Value, error)
 qb: func Aliased(c Cond, table *TableRef, alias string) Cond

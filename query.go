@@ -43,7 +43,7 @@ type computedColumn struct {
 }
 
 func newQuery[T any](s *state) *Query[T] {
-	return &Query[T]{state: s, sources: []source{sourceOf[T]()}}
+	return &Query[T]{state: s, sources: []source{sourceOf[T](s)}}
 }
 
 // next returns a copy of q for a builder method to add to. See builder.cloned
@@ -60,7 +60,15 @@ func (q *Query[T]) next() *Query[T] {
 	return &c
 }
 
-func (q *Query[T]) model() *meta.Model { return q.sources[0].model }
+// model returns T's metadata, configured.
+func (q *Query[T]) model() *meta.Model {
+	model := q.sources[0].model
+	if !model.Configured() {
+		configureModel(model)
+	}
+
+	return model
+}
 
 // Where adds conditions, all of which must match.
 func (q *Query[T]) Where(c ...Cond) *Query[T] {
@@ -257,8 +265,11 @@ func (q *Query[T]) WithDeleted() *Query[T] { return q.IgnoreFilters(meta.SoftDel
 // OnlyDeleted returns only soft-deleted rows.
 func (q *Query[T]) OnlyDeleted() *Query[T] {
 	n := q.WithDeleted()
-	if soft := n.model().SoftDelete; soft != nil {
-		n.where = append(n.where, qb.IsNull{Left: n.model().Col(soft), Negate: true})
+
+	// Its fields say which one is the soft delete, before it is configured too.
+	model := n.sources[0].model
+	if soft := model.SoftDelete; soft != nil {
+		n.where = append(n.where, qb.IsNull{Left: model.Col(soft), Negate: true})
 		n.filtered = true
 	}
 
@@ -496,6 +507,8 @@ func (q *Query[T]) need(fields ...*meta.Field) {
 // column, which most are, it is the model's own list, made once: appending to
 // it copies it, and no caller changes it in place.
 func (q *Query[T]) selection() []qb.Selected {
+	q.configure()
+
 	root := q.sources[0]
 
 	if q.selected == nil && len(q.omitted) == 0 && len(q.computed) == 0 && root.alias == "" {
@@ -1979,7 +1992,7 @@ func (q *Query[T]) JoinUsing[J, V any](field *V) *Join2[T, J] {
 
 	root := n.sources[0]
 
-	joinOn(&n.builder, qb.InnerJoin, sourceOf[J](), nil)
+	joinOn(&n.builder, qb.InnerJoin, sourceOf[J](n.state), nil)
 
 	joined := n.joined[len(n.joined)-1]
 
@@ -2046,12 +2059,12 @@ func joinQuery[T, J any](
 
 	if err := sub.problems(); err != nil {
 		n.fail(err)
-		n.addSource(sourceOf[J](), kind)
+		n.addSource(sourceOf[J](n.state), kind)
 
 		return &Join2[T, J]{builder: n.builder}
 	}
 
-	s := n.addSource(sourceOf[J](), kind)
+	s := n.addSource(sourceOf[J](n.state), kind)
 
 	on := make([]qb.Cond, 0, len(conds))
 
@@ -2090,9 +2103,9 @@ func joinThrough[T, J, V any](q *Query[T], kind qb.JoinKind, rel *V) *Join2[T, J
 	r, link, err := linkOf[J](rel)
 	if err != nil {
 		n.fail(err)
-		n.addSource(sourceOf[J](), kind)
+		n.addSource(sourceOf[J](n.state), kind)
 	} else {
-		joinRelation(&n.builder, kind, sourceOf[J](), r, link)
+		joinRelation(&n.builder, kind, sourceOf[J](n.state), r, link)
 	}
 
 	return &Join2[T, J]{builder: n.builder}
@@ -2100,7 +2113,7 @@ func joinThrough[T, J, V any](q *Query[T], kind qb.JoinKind, rel *V) *Join2[T, J
 
 func joinWith[T, J any](q *Query[T], kind qb.JoinKind, on []Cond) *Join2[T, J] {
 	n := q.next()
-	joinOn(&n.builder, kind, sourceOf[J](), on)
+	joinOn(&n.builder, kind, sourceOf[J](n.state), on)
 
 	return &Join2[T, J]{builder: n.builder}
 }
