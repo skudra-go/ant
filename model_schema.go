@@ -1485,15 +1485,22 @@ func typeAsTarget(column *schema.Column, field, ref *meta.Field, target *schema.
 		return
 	}
 
-	column.Type = to.Type
+	column.Type = plainType(to.Type)
+}
 
-	if plain, ok := map[string]string{
-		"smallserial": "smallint",
-		"serial":      "integer",
-		"bigserial":   "bigint",
-	}[strings.ToLower(to.Type)]; ok {
-		column.Type = plain
+// plainType returns the type a column declared as sql holds: the integer of a
+// serial, which is no type of its own, and sql for any other.
+func plainType(sql string) string {
+	switch strings.ToLower(sql) {
+	case "smallserial":
+		return "smallint"
+	case "serial":
+		return "integer"
+	case "bigserial":
+		return "bigint"
 	}
+
+	return sql
 }
 
 // isUint64 reports whether f holds a uint64, as a pointer or an sql.Null too.

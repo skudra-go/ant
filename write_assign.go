@@ -3,6 +3,7 @@ package ant
 import (
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"unsafe"
 
@@ -149,13 +150,67 @@ func SetExpr[V any](field *V, value Expr[V]) Assignment {
 	}
 
 	return Assignment{
-		node: qb.Assignment{
-			Column: f.Column,
-			Value:  daysInCase(castCaseIntoEnum(value.node, f.Storage.Enum), f),
-		},
+		node:  qb.Assignment{Column: f.Column, Value: caseInto(f, value.node)},
 		model: model,
 		refs:  value.refs,
 	}
+}
+
+// caseInto returns node as it is written to f, with the bound values of a CASE
+// marked and cast as the type of f needs. A cast to the type of the value would
+// convert it once more on the way in: a timestamptz goes into a timestamp or a
+// date by the session's time zone, so the row got another time (#768).
+func caseInto(f *meta.Field, node qb.Expr) qb.Expr {
+	return castCase(daysInCase(node, f), f.Storage.Enum, plainType(f.Storage.Type))
+}
+
+// precision is the length or precision of a type, as in numeric(10,2).
+var precision = regexp.MustCompile(`\s*\([^)]*\)`)
+
+// caseBeside is caseInto for a CASE that is compared with f. The cast leaves the
+// precision of the type out, as PostgreSQL does for a lone value beside a column:
+// a value rounded to it could match a row it does not equal.
+func caseBeside(f *meta.Field, node qb.Expr) qb.Expr {
+	if _, ok := node.(qb.Case); !ok {
+		return node
+	}
+
+	return castCase(
+		daysInCase(node, f),
+		f.Storage.Enum,
+		precision.ReplaceAllString(plainType(f.Storage.Type), ""),
+	)
+}
+
+// castCase casts the bound values of a CASE to an enum, or else to typ, unless
+// that is empty.
+func castCase(node qb.Expr, enum *meta.Enum, typ string) qb.Expr {
+	if enum != nil {
+		return castCaseIntoEnum(node, enum)
+	}
+
+	c, ok := node.(qb.Case)
+	if !ok || typ == "" {
+		return node
+	}
+
+	untyped := valuer.OnlyParams(c)
+
+	cast := func(e qb.Expr) qb.Expr {
+		if _, isParam := qb.ParamOf(e); isParam && untyped {
+			return qb.Cast{Value: e, Type: typ, Untyped: true}
+		}
+
+		return castCase(e, nil, typ)
+	}
+
+	out := qb.Case{Whens: make([]qb.When, len(c.Whens)), Else: cast(c.Else)}
+
+	for i, w := range c.Whens {
+		out.Whens[i] = qb.When{If: w.If, Then: cast(w.Then)}
+	}
+
+	return out
 }
 
 // castCaseIntoEnum casts the parameters of a CASE to the enum type the column
@@ -203,7 +258,7 @@ func daysInCase(node qb.Expr, f *meta.Field) qb.Expr {
 	mark := func(e qb.Expr) qb.Expr {
 		p, ok := qb.ParamOf(e)
 		if !ok {
-			return e
+			return daysInCase(e, f)
 		}
 
 		if secret, ok := p.Value.(qb.Secret); ok {

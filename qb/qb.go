@@ -161,6 +161,9 @@ type Cast struct {
 	// database with no enum types, as Syntax.NoEnumTypes says, writes the
 	// value alone.
 	Enum bool
+	// Untyped says the cast is only for a bound value that the database cannot
+	// type by itself, as Syntax.ValueType says. Any other is written alone.
+	Untyped bool
 }
 
 // Row is a parenthesized list of values, as in (a, b) IN ((1, 2)).
@@ -991,7 +994,7 @@ func (q requalify) expr(e Expr) Expr {
 	case Collate:
 		return Collate{expr(e.Value), e.Collation}
 	case Cast:
-		return Cast{expr(e.Value), e.Type, e.Enum}
+		return Cast{expr(e.Value), e.Type, e.Enum, e.Untyped}
 	case Row:
 		return Row{q.exprs(e.Values)}
 	case JSONValue:

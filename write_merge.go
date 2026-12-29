@@ -160,7 +160,7 @@ func (m *Merger[T]) WhenNotMatched(insert ...Mapping) *Merger[T] {
 		}
 
 		action.Columns = append(action.Columns, mapping.dst.Column)
-		action.Values = append(action.Values, mapping.node)
+		action.Values = append(action.Values, caseInto(mapping.dst, mapping.node))
 	}
 
 	n := m.add(action)

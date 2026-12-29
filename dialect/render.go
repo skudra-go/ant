@@ -93,6 +93,7 @@ type renderer struct {
 	top          *qb.Select // the statement itself, when it is a SELECT
 	rows         *qb.Select // the SELECT of an INSERT, whose order is the statement's
 	duplicateKey bool       // inside ON DUPLICATE KEY UPDATE
+	returned     bool       // the CASE about to be written is a column of top
 
 	// keyed holds, with RecursiveUnionAll, the key of each recursive CTE in
 	// scope that is read once per key, by its lowered name, and unbounded that
@@ -621,18 +622,32 @@ func (r *renderer) node(e qb.Expr) {
 		r.related(e.Select, e.Deferred, false)
 		r.write(")")
 	case qb.Case:
+		returned, typed := r.returned, r.s.ValueType != nil && valuer.OnlyParams(e)
+		r.returned = false
+
+		result := func(e qb.Expr) {
+			if typed {
+				e = r.typedValue(e, returned)
+			}
+
+			_, isCase := e.(qb.Case)
+			r.returned = returned && isCase
+
+			r.expr(e)
+		}
+
 		r.write("CASE")
 
 		for _, w := range e.Whens {
 			r.write(" WHEN ")
 			r.cond(w.If)
 			r.write(" THEN ")
-			r.expr(w.Then)
+			result(w.Then)
 		}
 
 		if e.Else != nil {
 			r.write(" ELSE ")
-			r.expr(e.Else)
+			result(e.Else)
 		}
 
 		r.write(" END")
@@ -660,7 +675,7 @@ func (r *renderer) node(e qb.Expr) {
 
 		r.write(e.Collation)
 	case qb.Cast:
-		if e.Enum && r.s.NoEnumTypes {
+		if e.Enum && r.s.NoEnumTypes || e.Untyped && r.valueType(e.Value, true) == "" {
 			r.expr(e.Value)
 
 			return
@@ -698,6 +713,26 @@ func (r *renderer) node(e qb.Expr) {
 	default:
 		r.fail("expression", e)
 	}
+}
+
+// typedValue returns a bound value with a cast to its type, if it needs one.
+func (r *renderer) typedValue(e qb.Expr, returned bool) qb.Expr {
+	if name := r.valueType(e, returned); name != "" {
+		return qb.Cast{Value: e, Type: name}
+	}
+
+	return e
+}
+
+// valueType returns the type that Syntax.ValueType gives a bound value, or "" if
+// it needs none or e is not one.
+func (r *renderer) valueType(e qb.Expr, returned bool) string {
+	p, ok := qb.ParamOf(e)
+	if !ok || r.s.ValueType == nil {
+		return ""
+	}
+
+	return r.s.ValueType(p.Value, returned)
 }
 
 func (r *renderer) function(f qb.Func) {
@@ -1371,7 +1406,13 @@ func (r *renderer) selectStmt(s *qb.Select) {
 	}
 
 	r.grouped = grouped
-	list(r, s.Columns, r.selected)
+	list(r, s.Columns, func(c qb.Selected) {
+		// A set operation may give the column the type of another SELECT's.
+		_, isCase := c.Value.(qb.Case)
+		r.returned = isCase && s == r.top && len(s.Sets) == 0
+
+		r.selected(c)
+	})
 	r.grouped = nil
 
 	if s.From.Table != nil || s.From.Sub != nil || s.From.Name != "" || s.From.Raw != nil ||

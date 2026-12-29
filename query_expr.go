@@ -23,17 +23,21 @@ type Expr[V any] struct {
 	// nullable says the expression reads a column that can hold NULL, so Ne
 	// matches NULL, as ant.Ne does.
 	nullable bool
-	// day says the expression gives a value of a column declared date, so a
-	// time it is compared with is the day it shows.
-	day bool
+	// column is the field whose values the expression gives, or nil: a time
+	// compared with a column declared date is the day it shows, and a CASE takes
+	// the type of the column.
+	column *meta.Field
 }
 
-// ofDay returns e with day set to whether it gives a value of a date column.
-func (e Expr[V]) ofDay(day bool) Expr[V] {
-	e.day = day
+// of returns e as an expression that gives the values of f.
+func (e Expr[V]) of(f *meta.Field) Expr[V] {
+	e.column = f
 
 	return e
 }
+
+// isDay reports whether e gives the values of a column declared date.
+func (e Expr[V]) isDay() bool { return e.column != nil && e.column.IsDate() }
 
 // Col returns the expression for a column, or for a value inside an ant.JSON
 // column, as &Users.Meta.V.Address.City, read as its Go type (decision 217).
@@ -47,7 +51,7 @@ func Col[V any](field *V) Expr[V] {
 		node:     model.ColumnOf(f),
 		refs:     model.Self(),
 		nullable: canBeNull(f),
-		day:      f.IsDate(),
+		column:   f,
 	}
 }
 
@@ -116,7 +120,7 @@ func (e Expr[V]) canBeNull() bool { return e.nullable }
 func (e Expr[V]) compare(op qb.Op, v V) Cond {
 	var value any = v
 
-	if e.day {
+	if e.isDay() {
 		value = markDay(v)
 	}
 
@@ -188,9 +192,18 @@ func (e Expr[V]) Lte(v V) Cond { return e.compare(qb.OpLte, v) }
 
 func (e Expr[V]) compareExpr(op qb.Op, other Expr[V]) Cond {
 	err := errors.Join(e.err, other.err)
+	left, right := e.node, other.node
+
+	if e.column != nil {
+		right = caseBeside(e.column, right)
+	}
+
+	if other.column != nil {
+		left = caseBeside(other.column, left)
+	}
 
 	return Cond{
-		node: qb.Compare{Left: e.node, Op: op, Right: other.node},
+		node: qb.Compare{Left: left, Op: op, Right: right},
 		refs: append(slices.Clone(e.refs), other.refs...),
 		err:  err,
 	}
@@ -263,7 +276,7 @@ func (e Expr[V]) Over(w Window) Expr[V] {
 		refs:     append(e.refs, w.refs...),
 		err:      e.err,
 		nullable: e.nullable,
-		day:      e.day,
+		column:   e.column,
 	}
 }
 
@@ -290,7 +303,7 @@ func (e Expr[V]) Filter(conds ...Cond) Expr[V] {
 		refs:     refs,
 		err:      e.err,
 		nullable: e.nullable,
-		day:      e.day,
+		column:   e.column,
 	}
 }
 
@@ -402,7 +415,7 @@ func aggregateRelated[O, R, V any](
 		return Expr[O]{err: err}
 	}
 
-	return relatedExpr[O, R](rel, conds, func(alias string) qb.Expr {
+	e := relatedExpr[O, R](rel, conds, func(alias string) qb.Expr {
 		var value qb.Expr = qb.Column{Alias: alias, Name: f.Column}
 
 		if j := f.JSONPath; j != nil {
@@ -414,7 +427,14 @@ func aggregateRelated[O, R, V any](
 		}
 
 		return wrap(qb.Func{Name: name, Args: []qb.Expr{value}})
-	}).ofDay(f.IsDate())
+	})
+
+	// A sum or an average has a type of its own.
+	if name == "MIN" || name == "MAX" {
+		return e.of(f)
+	}
+
+	return e
 }
 
 func unchanged(e qb.Expr) qb.Expr { return e }
@@ -506,14 +526,14 @@ func Avg[V any](field *V) Expr[float64] { return function[float64]("AVG", false,
 func Min[V any](field *V) Expr[V] {
 	column := Col(field)
 
-	return function[V]("MIN", false, column).ofDay(column.day)
+	return function[V]("MIN", false, column).of(column.column)
 }
 
 // Max returns a column's largest value.
 func Max[V any](field *V) Expr[V] {
 	column := Col(field)
 
-	return function[V]("MAX", false, column).ofDay(column.day)
+	return function[V]("MAX", false, column).of(column.column)
 }
 
 // Nullable reads e as an sql.Null[V], for an expression that can be NULL where
@@ -526,7 +546,7 @@ func Nullable[V any](e Expr[V]) Expr[sql.Null[V]] {
 		refs:     e.refs,
 		err:      e.err,
 		nullable: true,
-		day:      e.day,
+		column:   e.column,
 	}
 }
 
@@ -554,13 +574,13 @@ func Coalesce[V any](
 ) Expr[V] {
 	column := Col(field)
 
-	if column.day {
+	if column.isDay() {
 		day := Expr[V]{node: qb.Param{Value: markDay(fallback)}}
 
-		return Func[V]("COALESCE", column, day).ofDay(true)
+		return Func[V]("COALESCE", column, day).of(column.column)
 	}
 
-	return Func[V]("COALESCE", column, fallback)
+	return Func[V]("COALESCE", column, fallback).of(column.column)
 }
 
 // Lower lowercases a text column. The field is text of any Go type, such as a
@@ -645,7 +665,7 @@ func Lag[V any](
 ) Expr[sql.Null[V]] {
 	column := Col(field)
 
-	return function[sql.Null[V]]("LAG", false, column).ofDay(column.day)
+	return function[sql.Null[V]]("LAG", false, column).of(column.column)
 }
 
 // Lead returns field from the next row of a window.
@@ -654,7 +674,7 @@ func Lead[V any](
 ) Expr[sql.Null[V]] {
 	column := Col(field)
 
-	return function[sql.Null[V]]("LEAD", false, column).ofDay(column.day)
+	return function[sql.Null[V]]("LEAD", false, column).of(column.column)
 }
 
 // Window is an OVER clause, from PartitionBy or OrderedBy.

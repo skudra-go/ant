@@ -268,6 +268,13 @@ type Syntax struct {
 	// an enum in a column type of its own, as MySQL's ENUM, or as a string with
 	// a check, so a value assigns to the column as it is.
 	NoEnumTypes bool
+	// ValueType names the type to cast a bound value to where no column or
+	// expression beside it gives it one, as in a CASE whose results are all bound
+	// values. It returns "" for a value that needs no cast. Nil casts none.
+	// returned says the statement returns the value, so no column takes it or is
+	// compared with it: a cast that depends on the session, as of a time, is only
+	// right there.
+	ValueType func(v any, returned bool) string
 	// BackslashEscapes says a backslash inside a quoted string escapes the next
 	// character, in both '...' and "...", as MySQL and MariaDB read strings
 	// under the default sql_mode. Under NO_BACKSLASH_ESCAPES a backslash is an

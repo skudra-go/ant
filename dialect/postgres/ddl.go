@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/skudra-go/ant/internal/valuer"
+	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -99,6 +100,59 @@ func (parts) ColumnType(d *schema.Dialect, t reflect.Type, f schema.Facets) (str
 	}
 
 	return "", false
+}
+
+// valueType returns the column type of a number or a bool, or "" for any other
+// value. PostgreSQL takes a parameter it has no type for as text, which pgx
+// refuses to write those as. A time gets one only if the statement returns it: a
+// timestamptz that meets a timestamp or a date is converted by the time zone of
+// the session, which gives another time and no error (#768).
+func valueType(v any, returned bool) string {
+	if secret, ok := v.(qb.Secret); ok {
+		v = secret.V
+	}
+
+	if day, ok := v.(valuer.Day); ok {
+		v = day.V
+	}
+
+	t := reflect.TypeOf(v)
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	// A Valuer, such as sql.Null, binds the value it returns.
+	if t != nil && t.Implements(valuerType) {
+		if at := reflect.ValueOf(v); at.Kind() == reflect.Pointer && at.IsNil() {
+			return ""
+		}
+
+		value, err := driver.DefaultParameterConverter.ConvertValue(v)
+		if err != nil {
+			return ""
+		}
+
+		t = reflect.TypeOf(value)
+	}
+
+	if t == nil {
+		return ""
+	}
+
+	switch t.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+	default:
+		if t != reflect.TypeFor[time.Time]() || !returned {
+			return ""
+		}
+	}
+
+	name, _ := parts{}.ColumnType(nil, t, schema.Facets{})
+
+	return name
 }
 
 // arrayElement returns the element type of a slice that is a PostgreSQL array:
