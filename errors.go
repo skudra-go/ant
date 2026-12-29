@@ -49,7 +49,7 @@ var (
 	// value when nothing fills it: a uuid.UUID or string key with no
 	// GenerateKey and no default. An integer key is never refused there. It also
 	// reports a Table.Update of an entity whose generated key was never set.
-	ErrZeroKey = errors.New("ant: the key is zero and nothing generates it")
+	ErrZeroKey = errors.New("ant: the key is zero")
 	// ErrNoForeignKey reports a relation whose foreign key cannot be found by
 	// convention. Name it in Configure.
 	ErrNoForeignKey = errs.ErrNoForeignKey
@@ -99,6 +99,11 @@ var (
 			"goroutine its own ant.Session, share only contexts with tracking off, " +
 			"and query from hooks with the context.Context they are given",
 	)
+	// ErrAddedTwice reports a new entity that SaveChanges would insert twice: once
+	// for an Add, and once as a new element of a tracked entity's slice, which
+	// moved in memory since the Add. Nothing was saved. Leave out the Add, as
+	// SaveChanges inserts the new elements of a tracked entity's slices itself.
+	ErrAddedTwice = errors.New("ant: entity was added twice")
 	// ErrKeyChanged reports a tracked entity whose primary key was modified. A
 	// key identifies the row, so use a new entity instead.
 	ErrKeyChanged = errors.New("ant: primary key of a tracked entity was changed")

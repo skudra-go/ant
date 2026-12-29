@@ -36,8 +36,10 @@ const (
 
 // Add schedules a new entity for insertion by the next SaveChanges.
 // For a new graph, call Add only on the root. SaveChanges finds new children
-// in a tracked parent's writable relation slices. Adding an element separately
-// can insert it twice if an append moves the slice before SaveChanges.
+// in a tracked parent's writable relation slices, so an element needs no Add of
+// its own. If one has it and an append then moves the slice, SaveChanges returns
+// ErrAddedTwice rather than insert the element twice. An element edited after
+// it moved no longer looks like the added one, and is inserted next to it.
 func Add[T any](ctx context.Context, h Handle, entity *T) error {
 	return mark(ctx, h, entity, track.Added)
 }

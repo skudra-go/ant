@@ -1406,13 +1406,21 @@ func (r *renderer) selectStmt(s *qb.Select) {
 	}
 
 	r.grouped = grouped
-	list(r, s.Columns, func(c qb.Selected) {
+
+	// Not with list, as a function that holds s is one more allocation for each
+	// query.
+	for i, c := range s.Columns {
+		if i > 0 {
+			r.write(", ")
+		}
+
 		// A set operation may give the column the type of another SELECT's.
 		_, isCase := c.Value.(qb.Case)
 		r.returned = isCase && s == r.top && len(s.Sets) == 0
 
 		r.selected(c)
-	})
+	}
+
 	r.grouped = nil
 
 	if s.From.Table != nil || s.From.Sub != nil || s.From.Name != "" || s.From.Raw != nil ||

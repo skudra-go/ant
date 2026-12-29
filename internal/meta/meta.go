@@ -599,6 +599,15 @@ func (r *Relation) Related(entity unsafe.Pointer) []unsafe.Pointer {
 	return out
 }
 
+// Spare reports whether p lies in the memory of the slice that entity's relation
+// r holds, past the slice's end.
+func (r *Relation) Spare(entity, p unsafe.Pointer) bool {
+	v := reflect.NewAt(r.Type, r.Slot(entity)).Elem()
+	size, at, start := r.Target.Size(), uintptr(p), v.Pointer()
+
+	return at >= start+uintptr(v.Len())*size && at < start+uintptr(v.Cap())*size
+}
+
 // Relation is a field that refers to another model and is not a column.
 type Relation struct {
 	Name   string

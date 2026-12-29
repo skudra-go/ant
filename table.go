@@ -37,7 +37,17 @@ func (t *Table[T]) bind(s *state) error {
 	return configure[T]().Err()
 }
 
-func (t *Table[T]) query() *Query[T] { return newQuery[T](t.state) }
+// query starts a query of the table. It is small enough to be inlined, which keeps
+// the query that every other one starts from off the heap: TestAllocationBudgets
+// fails if it grows.
+func (t *Table[T]) query() *Query[T] {
+	return &Query[T]{state: t.state, sources: []source{t.source()}}
+}
+
+// source is not inlined, as query would then cost too much to be.
+//
+//go:noinline
+func (t *Table[T]) source() source { return sourceOf[T](t.state) }
 
 // WithDeleted starts a query that includes soft-deleted rows.
 func (t *Table[T]) WithDeleted() *Query[T] { return t.query().WithDeleted() }

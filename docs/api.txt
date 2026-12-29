@@ -695,6 +695,7 @@ ant: type UnixTime
 ant: type ValidationError
 ant: type Validator
 ant: type Window
+ant: var ErrAddedTwice
 ant: var ErrBadSchema
 ant: var ErrConcurrency
 ant: var ErrConcurrentUse

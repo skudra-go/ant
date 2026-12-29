@@ -2,11 +2,11 @@
 id: 314
 title: "A relation's condition is built once its models are configured"
 area: relations
-status: active
+status: amended
 tags: [Has, HasOne, HasNone, CountRelated, Where, Configure, scope, qb.Deferred, ErrBadSchema]
 issues: [778]
 related: [65, 225, 243]
-changed_by: []
+changed_by: [326]
 code: [qb/qb.go, query_cond.go, query_expr.go, model_schema.go, dialect/render.go]
 tests: [qb/deferred_test.go, tests/conformance/relations/relation_condition_test.go, tests/concurrency/configure_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [qb/deferred_test.go, tests/conformance/relations/relation_condition_test
 # 314. A relation's condition is built once its models are configured
 
 **In short:** `Has`, `HasOne`, `HasNone` and the aggregates of related rows leave their subquery for later while a model they read is not configured, so a relation's `Where` can use them on any model. A condition that leads back to its own relation is `ErrBadSchema` when the context opens.
+
+> **Amended.** Decision 326 defers a subquery written with `ant.From` as well, and ends a `Configure` that waits for itself with `ErrBadSchema`.
 
 ## Decision
 

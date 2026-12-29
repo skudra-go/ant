@@ -742,7 +742,8 @@ func TestLockLease(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	waiting, cancel := context.WithTimeout(ctx, 2*time.Second)
+	// Half of what a lease lasts, as a loaded machine may take seconds for this.
+	waiting, cancel := context.WithTimeout(ctx, lease/2)
 	defer cancel()
 
 	release, err = d.Runner.Lock(waiting, d, conn, "x")

@@ -42,6 +42,7 @@ type computedColumn struct {
 	inherited bool // the source's, not an explicit With
 }
 
+// newQuery starts a query of T for a context, or for none (see sourceOf).
 func newQuery[T any](s *state) *Query[T] {
 	return &Query[T]{state: s, sources: []source{sourceOf[T](s)}}
 }

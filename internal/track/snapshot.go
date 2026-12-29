@@ -195,9 +195,10 @@ func deepCopy(v reflect.Value) reflect.Value {
 }
 
 // rescan returns a copy of v, a struct that meta.Opaque reports, made by scanning
-// what v stores, or by copying the numbers if it hides nothing else. It returns false if v does not scan that, or if the copy could
-// look changed while nothing changed it: when it holds something else than v,
-// and Value does not give the same for both, as one that encrypts does not.
+// what v stores, or by copying the numbers if it hides nothing else. It returns
+// false if v does not scan that, or if the copy could look changed while nothing
+// changed it: when it holds something else than v, and Value does not give the
+// same for both, as one that encrypts does not.
 func rescan(v reflect.Value) (reflect.Value, bool) {
 	if ints := meta.BigInts(v.Type()); ints != nil {
 		out := reflect.New(v.Type())

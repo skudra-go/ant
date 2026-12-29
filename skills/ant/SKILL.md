@@ -548,8 +548,8 @@ err = session.SaveChanges(ctx)
 - `ant.Add(ctx, session, entity)` queues an insert and `ant.Remove(ctx, session, entity)` a
   delete, for the next `SaveChanges`. For a new graph, call `Add` only on the root.
   For a tracked parent, just append the new child to its writable relation slice.
-  Calling `Add` on `&user.Posts[i]` as well can insert the post twice if an
-  `append` moves the slice. `Remove` on the same unsaved child cancels its
+  Calling `Add` on `&user.Posts[i]` as well isn't needed, and `SaveChanges` returns
+  `ant.ErrAddedTwice` if an `append` moved the slice in between. `Remove` on the same unsaved child cancels its
   explicit `Add`. Take it out of `user.Posts` too, or `SaveChanges` will still
   insert it through the parent.
 - **On a loaded relation, the slice is the truth.** Removing a post from
@@ -567,8 +567,8 @@ err = session.SaveChanges(ctx)
   (`WHERE deleted_at IS NULL`). A target-side `Eq` in a relation `Where` assigns its
   value when the relation gains a row; other scope conditions only filter reads.
   An unmoved loaded relation does not reapply the scope over explicit edits. A relation
-  `Where` may use `ant.Has` or `ant.CountRelated` on any model, its own too; one that
-  leads back to the same relation is `ErrBadSchema` at `Open`.
+  `Where` may use `ant.Has`, `ant.CountRelated` or a subquery (`ant.From`) on any
+  model, its own too; one that leads back to the same relation is `ErrBadSchema` at `Open`.
 - `NoTracking()` on a query skips tracking for read-only work and is faster. `Each`,
   `Column`, `Omit`, `Raw`, `Select` and `Project` results are never tracked, so
   changing them saves nothing. `With` rows are tracked; their computed fields are

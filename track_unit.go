@@ -599,13 +599,19 @@ func (u *unit) claims() (map[rowID]claim, error) {
 // entry would compare its old memory, which nothing changes, with its snapshot.
 func (u *unit) adopt() error {
 	held := map[unsafe.Pointer]bool{}
+	added := u.addedAlone()
+	u.forgetCleared(added)
 
 	type orphan struct {
 		row    rowID
+		link   meta.Link
 		entity unsafe.Pointer
 	}
 
-	var untracked []orphan
+	var (
+		untracked []orphan
+		fresh     []newChild
+	)
 
 	for _, n := range u.order {
 		if n.entry == nil || !u.current(n) {
@@ -629,30 +635,43 @@ func (u *unit) adopt() error {
 					continue
 				}
 
+				if awaitsKey(link.Target, entity) {
+					if len(added[link.Target]) > 0 {
+						fresh = append(fresh, newChild{n, r, link, entity})
+					}
+
+					continue
+				}
+
 				if key, ok := link.Target.KeyOf(entity); ok {
-					untracked = append(untracked, orphan{rowID{link.Target, key}, entity})
+					untracked = append(untracked, orphan{rowID{link.Target, key}, link, entity})
 				}
 			}
 		}
+	}
+
+	if err := u.addedTwice(added, held, fresh); err != nil {
+		return err
 	}
 
 	if len(untracked) == 0 {
 		return nil
 	}
 
-	// The elements left behind, by row. A row left behind twice is not
-	// guessed at.
-	left := map[rowID]*track.Entry{}
+	// The elements left behind, by row, and the entities given to Add that no
+	// relation holds, which may be elements left behind too. A row left behind
+	// twice is not guessed at.
+	left, given := map[rowID]*track.Entry{}, map[rowID]*track.Entry{}
 
 	for _, n := range u.order {
 		e := n.entry
-		if e == nil || !e.Element() || held[e.Entity] || !u.current(n) || n.remove {
+		if e == nil || !e.Element() && !n.insert || held[e.Entity] || !u.current(n) || n.remove {
 			continue
 		}
 
 		// Memory cleared or reused since says nothing of the entry's row: a
 		// cleared element has the zero key, as a new one does.
-		if !e.Holds(e.Entity) {
+		if !e.Holds(e.Entity) || awaitsKey(n.model, e.Entity) {
 			continue
 		}
 
@@ -661,22 +680,194 @@ func (u *unit) adopt() error {
 			continue
 		}
 
+		rows := left
+
+		if n.insert {
+			rows = given
+		}
+
 		row := rowID{e.Model, key}
-		if _, twice := left[row]; twice {
-			left[row] = nil
+		if _, twice := rows[row]; twice {
+			rows[row] = nil
 		} else {
-			left[row] = e
+			rows[row] = e
 		}
 	}
 
 	for _, o := range untracked {
-		if e := left[o.row]; e != nil && u.nodes[o.entity] == nil {
+		if u.nodes[o.entity] != nil {
+			continue
+		}
+
+		if e := left[o.row]; e != nil {
 			u.relocate(e, o.entity)
 			delete(left, o.row)
+
+			continue
+		}
+
+		// Two new entities with one key and other values are two rows by mistake,
+		// which the database refuses.
+		if e := given[o.row]; e != nil && copies(o.link, e.Entity, o.entity) {
+			u.relocate(e, o.entity)
+			delete(given, o.row)
 		}
 	}
 
 	return nil
+}
+
+// newChild is a new element of a tracked parent's slice, which the save inserts
+// though nothing added it.
+type newChild struct {
+	parent *node
+	r      *meta.Relation
+	link   meta.Link
+	entity unsafe.Pointer
+}
+
+// awaitsKey reports whether entity still has to be given its key, by the database
+// or a generator, so nothing tells yet which row it is.
+func awaitsKey(model *meta.Model, entity unsafe.Pointer) bool {
+	key := model.Key()
+
+	return key != nil && (key.Generated || key.Generator != nil) && key.Value(entity).IsZero()
+}
+
+// addedAlone returns the entities given to Add that have no key yet, by model.
+func (u *unit) addedAlone() map[*meta.Model][]*node {
+	var out map[*meta.Model][]*node
+
+	for _, n := range u.order {
+		if !n.insert || n.entry == nil || !u.current(n) || !awaitsKey(n.model, n.entity) {
+			continue
+		}
+
+		if out == nil {
+			out = map[*meta.Model][]*node{}
+		}
+
+		out[n.model] = append(out[n.model], n)
+	}
+
+	return out
+}
+
+// forgetCleared leaves out of the save each added entity that slices.Delete, or
+// a function like it, cleared: memory with no value in it, past the end of a
+// tracked parent's slice. Its row went with the element, or moved to another
+// one. The entry stays, for an append that uses the memory again.
+func (u *unit) forgetCleared(added map[*meta.Model][]*node) {
+	cleared := map[reflect.Type][]*node{}
+
+	for model, nodes := range added {
+		for _, n := range nodes {
+			if reflect.NewAt(model.Type, n.entity).Elem().IsZero() {
+				cleared[model.Type] = append(cleared[model.Type], n)
+			}
+		}
+	}
+
+	if len(cleared) == 0 {
+		return
+	}
+
+	for _, parent := range slices.Clone(u.order) {
+		if parent.entry == nil {
+			continue
+		}
+
+		for _, r := range parent.model.Relations {
+			if r.Kind != meta.Many {
+				continue
+			}
+
+			for _, n := range cleared[r.Target] {
+				if u.current(n) && r.Spare(parent.entity, n.entity) {
+					u.drop(n.entry)
+				}
+			}
+		}
+	}
+}
+
+// addedTwice refuses a save that would insert a new element of a tracked parent's
+// slice once for the slice and once for an Add of it, as it does when the slice
+// moved in between: Add tracks an address, and the element is a copy at another
+// one by then, with no key that says the two are one row (#729). An added entity
+// that no relation holds, with the values of a new element, is taken for one.
+func (u *unit) addedTwice(
+	added map[*meta.Model][]*node,
+	held map[unsafe.Pointer]bool,
+	fresh []newChild,
+) error {
+	// By the key to the parent, which a copy may lack and digest leaves out.
+	alone := map[*meta.Field]map[string][]*node{}
+
+	for _, c := range fresh {
+		model, foreign := c.link.Target, c.link.Foreign
+
+		byText := alone[foreign]
+		if byText == nil {
+			byText = map[string][]*node{}
+			alone[foreign] = byText
+
+			for _, n := range added[model] {
+				if !held[n.entity] && u.current(n) {
+					at := digest(model, foreign, n.entity)
+					byText[at] = append(byText[at], n)
+				}
+			}
+		}
+
+		if len(byText) == 0 {
+			continue
+		}
+
+		for _, n := range byText[digest(model, foreign, c.entity)] {
+			if copies(c.link, n.entity, c.entity) {
+				return fmt.Errorf(
+					"%w: a new %s was given to ant.Add, and %s.%s holds a copy of it, as appending to a slice can move its elements, so both would be inserted: leave out the Add, since SaveChanges inserts the new elements of a tracked %[3]s",
+					ErrAddedTwice,
+					model.Type.Name(),
+					c.parent.model.Type.Name(),
+					c.r.Name,
+				)
+			}
+		}
+	}
+
+	return nil
+}
+
+// copies reports whether the element has the values of an added entity: every
+// column but the key to the parent, which either may not have been given.
+func copies(link meta.Link, added, element unsafe.Pointer) bool {
+	for _, f := range link.Target.Writable() {
+		if track.Same(f, added, element) {
+			continue
+		}
+
+		if f != link.Foreign || !f.Value(added).IsZero() && !f.Value(element).IsZero() {
+			return false
+		}
+	}
+
+	return true
+}
+
+// digest returns text that is the same for two entities with the same values, to
+// find a copy among many without comparing each pair. It leaves out skip.
+func digest(model *meta.Model, skip *meta.Field, entity unsafe.Pointer) string {
+	var out []byte
+
+	for _, f := range model.Writable() {
+		if v := f.Value(entity); f != skip && v.Kind() == reflect.String {
+			out = strconv.AppendQuote(out, v.String())
+		}
+	}
+
+	return string(out)
 }
 
 // reconcile matches a parent's loaded relations against what they hold now.
@@ -2265,7 +2456,7 @@ func zeroKey(model *meta.Model, entity unsafe.Pointer) error {
 	}
 
 	return fmt.Errorf(
-		"%w: %s.%s is the zero %s: set it before the insert, generate it with %s in Configure, "+
+		"%w and nothing generates it: %s.%s is the zero %s: set it before the insert, generate it with %s in Configure, "+
 			"or give the column a default, such as ant:\"default=gen_random_uuid()\" on PostgreSQL",
 		ErrZeroKey,
 		model.Type.Name(),

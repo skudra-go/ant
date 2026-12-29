@@ -301,6 +301,7 @@ type boxed struct {
 
 func TestOpaqueValuesInsideOthers(t *testing.T) {
 	m := meta.Of[boxed]()
+
 	b := &boxed{
 		ID:    1,
 		Words: textOnly{words: []string{"a", "b"}},
