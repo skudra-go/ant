@@ -2,6 +2,7 @@ package relations
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -732,5 +733,116 @@ func TestMistakeInARelationConditionShowsAtOpen(t *testing.T) {
 		_, err := ant.Wrap[LedgerDB](target.Dialect, target.DB)
 		require.ErrorIs(t, err, ant.ErrNotImplemented)
 		require.ErrorContains(t, err, "Ledger.Settled")
+	})
+}
+
+// Drawer has a relation whose condition is a subquery over its own model. No other
+// test may use Drawer, Spool and Thread, which a context would then have configured.
+type Drawer struct {
+	ID       int64
+	ParentID *int64
+	Children []Drawer
+	Nested   []Drawer
+}
+
+var (
+	Drawers = ant.Fields[Drawer]()
+	drawers ant.Table[Drawer]
+)
+
+func (Drawer) Configure(b *ant.ModelBuilder[Drawer]) {
+	b.HasMany(&Drawers.Children).ForeignKey(&Drawers.ParentID)
+
+	b.HasMany(&Drawers.Nested).
+		ForeignKey(&Drawers.ParentID).
+		Where(ant.InSub(
+			&Drawers.ID,
+			ant.SubOf(drawers.Where(ant.IsNotNull(&Drawers.ParentID)), &Drawers.ID),
+		))
+}
+
+type DrawerDB struct {
+	ant.Context
+	Drawers ant.Table[Drawer]
+}
+
+// Spool and Thread have a relation each whose condition is a subquery over the
+// other.
+type Spool struct {
+	ID       int64
+	ThreadID *int64
+	Threads  []Thread
+}
+
+type Thread struct {
+	ID      int64
+	SpoolID *int64
+	Spools  []Spool
+}
+
+var (
+	Spools  = ant.Fields[Spool]()
+	Threads = ant.Fields[Thread]()
+	spools  ant.Table[Spool]
+	threads ant.Table[Thread]
+)
+
+func (Spool) Configure(b *ant.ModelBuilder[Spool]) {
+	b.HasMany(&Spools.Threads).
+		ForeignKey(&Threads.SpoolID).
+		Where(ant.Exists(threads.Where(ant.IsNull(&Threads.SpoolID))))
+}
+
+func (Thread) Configure(b *ant.ModelBuilder[Thread]) {
+	b.HasMany(&Threads.Spools).
+		ForeignKey(&Spools.ThreadID).
+		Where(ant.Exists(spools.Where(ant.IsNull(&Spools.ThreadID))))
+}
+
+type SpoolDB struct {
+	ant.Context
+	Spools ant.Table[Spool]
+}
+
+// opens fails the test if open does not return: a model that waits for its own
+// Configure waits without end.
+func opens(t *testing.T, open func() error) {
+	t.Helper()
+
+	done := make(chan error, 1)
+
+	go func() { done <- open() }()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the context does not open: a model waits for its own Configure")
+	}
+}
+
+// A relation's condition may be a subquery over the same model, whose Configure
+// is still running then (#812).
+func TestRelationConditionIsASubqueryOverItsOwnModel(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+
+		opens(t, func() error {
+			_, err := ant.Wrap[DrawerDB](target.Dialect, target.DB)
+
+			return err
+		})
+	})
+}
+
+func TestRelationConditionsAreSubqueriesOverEachOthersModels(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		target.Connect(t)
+
+		opens(t, func() error {
+			_, err := ant.Wrap[SpoolDB](target.Dialect, target.DB)
+
+			return err
+		})
 	})
 }
