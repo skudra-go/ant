@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"reflect"
 	"runtime"
 	"slices"
@@ -261,8 +262,70 @@ func keyReader(t reflect.Type) func(unsafe.Pointer) (any, bool) {
 	return nil
 }
 
-// Indirect reports whether a value of t can share memory with its copy.
-func Indirect(t reflect.Type) bool {
+// sharing says what a copy of a value of a type shares with it.
+type sharing struct {
+	// indirect is whether it shares any memory.
+	indirect bool
+	// opaque is whether some of that is behind unexported fields, of a type that
+	// can be read and written through driver.Valuer and sql.Scanner.
+	opaque bool
+	// ints are the offsets of the *big.Int fields of such a type, if they are all
+	// that it hides, as in a decimal.
+	ints []uintptr
+}
+
+var sharings sync.Map // reflect.Type to sharing
+
+// sharingOf returns the sharing of t, which is worked out once for each type.
+func sharingOf(t reflect.Type) sharing {
+	if s, ok := sharings.Load(t); ok {
+		return s.(sharing)
+	}
+
+	s := sharing{opaque: scansWhatItStores(t) && hidesState(t, nil)}
+	s.indirect = s.opaque || indirect(t)
+
+	if s.opaque {
+		s.ints = bigInts(t)
+	}
+
+	sharings.Store(t, s)
+
+	return s
+}
+
+// bigInts returns the offsets of the *big.Int fields of the struct t, or nil if
+// another of its fields refers to memory as well.
+func bigInts(t reflect.Type) []uintptr {
+	var out []uintptr
+
+	for sf := range t.Fields() {
+		switch {
+		case sf.Type == bigIntType:
+			out = append(out, sf.Offset)
+		case refers(sf.Type):
+			return nil
+		}
+	}
+
+	return out
+}
+
+// Indirect reports whether a value of t can share memory with its copy, as far
+// as a snapshot can do something about it.
+func Indirect(t reflect.Type) bool { return sharingOf(t).indirect }
+
+// Opaque reports whether t is a struct that keeps maps, slices or pointers in
+// unexported fields, which reflect cannot copy, and gives its whole value through
+// driver.Valuer and sql.Scanner, which can (#730).
+func Opaque(t reflect.Type) bool { return t.Kind() == reflect.Struct && sharingOf(t).opaque }
+
+// BigInts returns the offsets of the *big.Int fields of a type that Opaque
+// reports, if those are all that it refers to, so that copying them copies it. It
+// spares a decimal, of which a row can have many, from being written and parsed.
+func BigInts(t reflect.Type) []uintptr { return sharingOf(t).ints }
+
+func indirect(t reflect.Type) bool {
 	if t == timeType {
 		return false
 	}
@@ -278,6 +341,70 @@ func Indirect(t reflect.Type) bool {
 		}
 	case reflect.Array:
 		return Indirect(t.Elem())
+	}
+
+	return false
+}
+
+// scansWhatItStores reports whether t is a struct that is both a driver.Valuer
+// and an sql.Scanner.
+func scansWhatItStores(t reflect.Type) bool {
+	if t == timeType || t.Kind() != reflect.Struct {
+		return false
+	}
+
+	// The methods of a type are those of its pointer too.
+	p := reflect.PointerTo(t)
+
+	return p.Implements(scannerType) && p.Implements(valuerType)
+}
+
+// hidesState reports whether a value of t refers to memory through an unexported
+// field of its own, or of what it holds. A type inside it that scans what it
+// stores is left out, since it is copied that way by itself. seen are the types
+// being looked into, as a type can hold itself through a pointer.
+func hidesState(t reflect.Type, seen []reflect.Type) bool {
+	if t == timeType || slices.Contains(seen, t) {
+		return false
+	}
+
+	if len(seen) > 0 && scansWhatItStores(t) {
+		return false
+	}
+
+	seen = append(slices.Clip(seen), t)
+
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return hidesState(t.Elem(), seen)
+	case reflect.Struct:
+		for sf := range t.Fields() {
+			if sf.IsExported() && hidesState(sf.Type, seen) || !sf.IsExported() && refers(sf.Type) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// refers reports whether a value of t refers to memory, in any field.
+func refers(t reflect.Type) bool {
+	if t == timeType {
+		return false
+	}
+
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+		return true
+	case reflect.Struct:
+		for sf := range t.Fields() {
+			if refers(sf.Type) {
+				return true
+			}
+		}
+	case reflect.Array:
+		return refers(t.Elem())
 	}
 
 	return false
@@ -2281,6 +2408,7 @@ var (
 	unixMilliType = reflect.TypeFor[UnixMilli]()
 	scannerType   = reflect.TypeFor[sql.Scanner]()
 	valuerType    = reflect.TypeFor[driver.Valuer]()
+	bigIntType    = reflect.TypeFor[*big.Int]()
 	jsonReader    = reflect.TypeFor[json.Unmarshaler]()
 )
 

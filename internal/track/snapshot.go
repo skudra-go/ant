@@ -2,7 +2,10 @@ package track
 
 import (
 	"bytes"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
+	"math/big"
 	"reflect"
 	"strconv"
 	"sync"
@@ -105,8 +108,9 @@ func (b *block) next(m *meta.Model, left int) (*Entry, unsafe.Pointer) {
 	return e, snapshot
 }
 
-// deepCopy copies v and whatever it refers to. Unexported struct fields are
-// shared, because reflect cannot set them.
+// deepCopy copies v and whatever it refers to. reflect cannot set unexported
+// struct fields, so a type that keeps such state there is copied through its own
+// Value and Scan (meta.Opaque), and shared if it has none.
 func deepCopy(v reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -157,6 +161,12 @@ func deepCopy(v reflect.Value) reflect.Value {
 			return v
 		}
 
+		if meta.Opaque(v.Type()) {
+			if copied, ok := rescan(v); ok {
+				return copied
+			}
+		}
+
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
 
@@ -167,12 +177,124 @@ func deepCopy(v reflect.Value) reflect.Value {
 		}
 
 		return out
+	case reflect.Array:
+		if !meta.Indirect(v.Type()) {
+			return v
+		}
+
+		out := reflect.New(v.Type()).Elem()
+
+		for i := range v.Len() {
+			out.Index(i).Set(deepCopy(v.Index(i)))
+		}
+
+		return out
 	}
 
 	return v
 }
 
-var timeType = reflect.TypeFor[time.Time]()
+// rescan returns a copy of v, a struct that meta.Opaque reports, made by scanning
+// what v stores, or by copying the numbers if it hides nothing else. It returns false if v does not scan that, or if the copy could
+// look changed while nothing changed it: when it holds something else than v,
+// and Value does not give the same for both, as one that encrypts does not.
+func rescan(v reflect.Value) (reflect.Value, bool) {
+	if ints := meta.BigInts(v.Type()); ints != nil {
+		out := reflect.New(v.Type())
+		out.Elem().Set(v)
+
+		for _, offset := range ints {
+			if n := (**big.Int)(unsafe.Add(out.UnsafePointer(), offset)); *n != nil {
+				*n = new(big.Int).Set(*n)
+			}
+		}
+
+		return out.Elem(), true
+	}
+
+	stored, ok := storedValue(v)
+	if !ok {
+		return reflect.Value{}, false
+	}
+
+	out, ok := scanned(v.Type(), stored)
+	if !ok {
+		return reflect.Value{}, false
+	}
+
+	return out, sameFields(v, out) || sameStored(v, out)
+}
+
+// scanned returns a new t that scanned a value a driver.Valuer gave. Bytes are
+// scanned from a copy, as t may keep them. Text is given as it is and then as
+// the other of string and bytes, since a type may only expect what its driver
+// reads.
+func scanned(t reflect.Type, stored driver.Value) (reflect.Value, bool) {
+	sources := []any{stored}
+
+	switch v := stored.(type) {
+	case []byte:
+		sources = []any{bytes.Clone(v)}
+
+		if v != nil {
+			sources = append(sources, string(v))
+		}
+	case string:
+		sources = append(sources, []byte(v))
+	}
+
+	for _, source := range sources {
+		out := reflect.New(t)
+		if out.Interface().(sql.Scanner).Scan(source) == nil {
+			return out.Elem(), true
+		}
+	}
+
+	return reflect.Value{}, false
+}
+
+// storedValue returns what v stores as a driver.Valuer, and false if it is none
+// that can be called, or fails.
+func storedValue(v reflect.Value) (driver.Value, bool) {
+	at := v
+
+	switch {
+	case v.CanAddr():
+		// Through its address also when an unexported field holds it.
+		at = reflect.NewAt(v.Type(), v.Addr().UnsafePointer())
+	case v.CanInterface():
+		at = reflect.New(v.Type())
+		at.Elem().Set(v)
+	default:
+		return nil, false
+	}
+
+	source, ok := at.Interface().(driver.Valuer)
+	if !ok {
+		return nil, false
+	}
+
+	stored, err := source.Value()
+
+	return stored, err == nil
+}
+
+// sameStored reports whether a and b store the same value.
+func sameStored(a, b reflect.Value) bool {
+	x, ok := storedValue(a)
+	if !ok {
+		return false
+	}
+
+	y, ok := storedValue(b)
+
+	return ok && sameValue(reflect.ValueOf(x), reflect.ValueOf(y))
+}
+
+var (
+	timeType   = reflect.TypeFor[time.Time]()
+	bigIntType = reflect.TypeFor[*big.Int]()
+)
 
 type comparer func(a, b unsafe.Pointer) bool
 
@@ -282,6 +404,10 @@ func sameValue(a, b reflect.Value) bool {
 			return a.IsNil() == b.IsNil()
 		}
 
+		if a.Type() == bigIntType {
+			return (*big.Int)(a.UnsafePointer()).Cmp((*big.Int)(b.UnsafePointer())) == 0
+		}
+
 		return sameValue(a.Elem(), b.Elem())
 	case reflect.Interface:
 		if a.IsNil() || b.IsNil() {
@@ -322,13 +448,10 @@ func sameValue(a, b reflect.Value) bool {
 
 		return true
 	case reflect.Struct:
-		for i := range a.NumField() {
-			if !sameValue(a.Field(i), b.Field(i)) {
-				return false
-			}
-		}
-
-		return true
+		// The fields come first: they are quicker to compare than what the value
+		// stores, which can also differ between two calls. But an empty map that
+		// was scanned from nothing may be nil, and is no change.
+		return sameFields(a, b) || meta.Opaque(a.Type()) && sameStored(a, b)
 	case reflect.Func, reflect.Chan, reflect.UnsafePointer:
 		return a.Pointer() == b.Pointer()
 	case reflect.Bool:
@@ -345,6 +468,16 @@ func sameValue(a, b reflect.Value) bool {
 	}
 
 	return false
+}
+
+func sameFields(a, b reflect.Value) bool {
+	for i := range a.NumField() {
+		if !sameValue(a.Field(i), b.Field(i)) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // numberType is what JSON reads a number into an interface as (decision 109).
