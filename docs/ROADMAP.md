@@ -138,6 +138,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Primitive collections stored as JSON: `ant.JSON[[]string]`
 - [x] Encrypted fields with key rotation: `secure.Value[T]`
   - A field type rather than `.Encrypt`, so a value cannot be read as plain text by mistake. See [encrypted fields](https://antorm.dev/recipes/encrypted-fields).
+- [x] Lookups by an encrypted field, with a unique index on it: `secure.Exact[T]` ([decision 338](decisions/338-an-encrypted-column-is-looked-up-by-equal-ciphertext.md))
 - [x] Default values in the database: `ant:"default"`
 - [x] Computed columns, stored or virtual: `ant:"readonly"`
 - [x] Generated values on insert: `ant:"default"`, `ant:"readonly"`

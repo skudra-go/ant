@@ -13,8 +13,8 @@
 // Rotation: add a new key, and make it active. Rows still read with the old key,
 // and each write uses the new one. NeedsRotation says which values still need it.
 //
-// A value encrypts differently every time, so it cannot be compared or indexed in
-// SQL. To look rows up, store a keyed hash beside it, as the guide describes.
+// A Value encrypts differently every time, so it cannot be compared or indexed in
+// SQL. An Exact can, for a column that rows are looked up by.
 package secure
 
 import (
@@ -48,12 +48,14 @@ var keyring atomic.Pointer[ring]
 type ring struct {
 	active string
 	aeads  map[string]cipher.AEAD
+	exact  map[string]*exactKey
 }
 
 // SetKeys sets the keys, each 32 bytes, and which one new writes use. Names are
 // stored with each value, so they must stay stable, and may not contain a colon.
 func SetKeys(active string, keys map[string][]byte) error {
 	aeads := make(map[string]cipher.AEAD, len(keys))
+	exact := make(map[string]*exactKey, len(keys))
 
 	for name, key := range keys {
 		if strings.Contains(name, ":") {
@@ -72,13 +74,17 @@ func SetKeys(active string, keys map[string][]byte) error {
 		if aeads[name], err = cipher.NewGCM(block); err != nil {
 			return err
 		}
+
+		if exact[name], err = newExactKey(key); err != nil {
+			return err
+		}
 	}
 
 	if aeads[active] == nil {
 		return fmt.Errorf("ant: active key %q is not among the keys", active)
 	}
 
-	keyring.Store(&ring{active, aeads})
+	keyring.Store(&ring{active, aeads, exact})
 
 	return nil
 }
@@ -147,12 +153,7 @@ func (s Value[V]) Value() (driver.Value, error) {
 		return nil, ErrNoKeys
 	}
 
-	// JSON would seal U+FFFD in place of text that is not valid UTF-8.
-	if err := jsontext.Valid(s.V); err != nil {
-		return nil, err
-	}
-
-	plain, err := json.Marshal(s.V)
+	plain, err := plainOf(s.V)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +170,17 @@ func (s Value[V]) Value() (driver.Value, error) {
 	return keys.active + ":" + base64.RawStdEncoding.EncodeToString(sealed), nil
 }
 
-// Scan implements sql.Scanner.
+// plainOf returns the JSON of v, which is what is sealed.
+func plainOf(v any) ([]byte, error) {
+	// JSON would seal U+FFFD in place of text that is not valid UTF-8.
+	if err := jsontext.Valid(v); err != nil {
+		return nil, err
+	}
+
+	return json.Marshal(v)
+}
+
+// Scan implements sql.Scanner. It reads what an Exact stored too.
 func (s *Value[V]) Scan(src any) error {
 	var zero V
 
@@ -210,6 +221,10 @@ func open(text string) ([]byte, error) {
 	aead := keys.aeads[name]
 	if aead == nil {
 		return nil, fmt.Errorf("%w: %s", ErrUnknownKey, name)
+	}
+
+	if exact, ok := strings.CutPrefix(body, string(exactMark)); ok {
+		aead, body = keys.exact[name].aead, exact
 	}
 
 	sealed, err := base64.RawStdEncoding.DecodeString(body)

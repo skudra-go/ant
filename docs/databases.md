@@ -122,7 +122,8 @@ Names, comments and strings are left alone as each database writes them: a name 
 - A `uint64` above `math.MaxInt64` is refused by the SQLite and SQL Server drivers, through `database/sql`: `uint64 values with high bit set are not supported`. pgx and the MySQL driver take one, into PostgreSQL's `numeric(20,0)`, which ant makes for a `uint64`, and MySQL's `BIGINT UNSIGNED`. A `uint` above it is refused there too, not stored as a negative number. A key the database generates stays a signed `bigint` on every database, as an identity must be an integer there, so it holds no `uint64` above `math.MaxInt64`, and a foreign key takes the type of the key it refers to.
 - SQL Server compares `varbinary` values without their trailing zero bytes, so `Eq` with an empty `[]byte` also matches one zero byte.
 - On SQL Server a `json.RawMessage` binds as text, for the `nvarchar(max)` column ant gives it. In a `varbinary` column use a `[]byte`.
-- `ant.JSON` and `secure.Value` refuse text that is not valid UTF-8, as a text column does: `encoding/json` would store U+FFFD in its place.
+- A `secure.Exact`, which rows are looked up by, is a `varchar(512)` on MySQL and MariaDB and an `nvarchar(512)` on SQL Server, as an index there needs a length, and `text` on PostgreSQL and SQLite. A value of up to about 340 bytes fits.
+- `ant.JSON`, `secure.Value` and `secure.Exact` refuse text that is not valid UTF-8, as a text column does: `encoding/json` would store U+FFFD in its place.
 - pgx writes a pointer to a nil `json.RawMessage` as the JSON `null`, not as `NULL`.
 - pgx writes a 16-byte `net.IP` that holds an IPv4 address, as `net.ParseIP` returns, to an `inet` as `::ffff:10.0.0.1`, which `<<` against an IPv4 network does not match. Call `To4` on it, or use `netip.Addr`.
 

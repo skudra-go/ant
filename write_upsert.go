@@ -413,7 +413,8 @@ func storedColumns(model *meta.Model) []qb.Selected {
 
 // Upsert inserts e, or follows conflict if a unique constraint already holds the
 // row. With an update, e receives the stored row, including its key. With
-// DoNothing, it stays as it was and Upsert reports false. It offers e as a new
+// DoNothing, it stays as it was and Upsert reports false. If the upsert fails or
+// its transaction is rolled back, e has its own values again. It offers e as a new
 // row, so it checks the Validate rules and runs Validate, BeforeInsert, and
 // AfterInsert whichever way the database goes, as GORM runs its create hooks.
 // It ignores relations, as InsertMany does, and does not invoke SaveInterceptor
@@ -611,7 +612,12 @@ func (n *node) replaced(before unsafe.Pointer) []prior {
 			continue
 		}
 
-		if was := f.Value(before); !reflect.DeepEqual(was.Interface(), f.Value(n.entity).Interface()) {
+		if was := f.Value(
+			before,
+		); !reflect.DeepEqual(
+			was.Interface(),
+			f.Value(n.entity).Interface(),
+		) {
 			out = append(out, prior{f, copyOf(f, before)})
 		}
 	}

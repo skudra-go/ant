@@ -1207,17 +1207,28 @@ schema: type Types
 schema: type View
 schema: var ErrNewerFormat
 schema: var ErrUnsupported
+secure: func (Exact[V]) ColumnType(dialect string) string
+secure: func (Exact[V]) Format(s fmt.State, verb rune)
+secure: func (Exact[V]) GoString() string
+secure: func (Exact[V]) MarshalJSON() ([]byte, error)
+secure: func (Exact[V]) String() string
 secure: func (Value[V]) ColumnType(dialect string) string
 secure: func (Value[V]) Format(s fmt.State, verb rune)
 secure: func (Value[V]) GoString() string
 secure: func (Value[V]) MarshalJSON() ([]byte, error)
 secure: func (Value[V]) String() string
+secure: func (s *Exact[V]) Scan(src any) error
+secure: func (s *Exact[V]) UnmarshalJSON(data []byte) error
 secure: func (s *Value[V]) Scan(src any) error
 secure: func (s *Value[V]) UnmarshalJSON(data []byte) error
+secure: func (s Exact[V]) Value() (driver.Value, error)
 secure: func (s Value[V]) Value() (driver.Value, error)
+secure: func EachKey[V any](v V) []Exact[V]
 secure: func NeedsRotation(stored string) bool
+secure: func NewExact[V any](v V) Exact[V]
 secure: func New[V any](v V) Value[V]
 secure: func SetKeys(active string, keys map[string][]byte) error
+secure: type Exact
 secure: type Value
 secure: var ErrNoKeys
 secure: var ErrUnknownKey

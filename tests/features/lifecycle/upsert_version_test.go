@@ -136,14 +136,22 @@ func TestUpsertKeepsVersions(t *testing.T) {
 
 				doc := &Article{Slug: "back", Title: "mine", Views: 1}
 
-				require.ErrorIs(t, session.Tx(ctx, func(tx *ArticlesDB) error {
-					wrote, err := tx.Articles.Upsert(ctx, doc, onSlug.DoUpdate(ant.F(&Articles.Title)))
-					require.NoError(t, err)
-					require.True(t, wrote)
-					require.Equal(t, 7, doc.Views)
+				require.ErrorIs(
+					t,
+					session.Tx(ctx, func(tx *ArticlesDB) error {
+						wrote, err := tx.Articles.Upsert(
+							ctx,
+							doc,
+							onSlug.DoUpdate(ant.F(&Articles.Title)),
+						)
+						require.NoError(t, err)
+						require.True(t, wrote)
+						require.Equal(t, 7, doc.Views)
 
-					return stop
-				}), stop)
+						return stop
+					}),
+					stop,
+				)
 
 				require.Equal(t, &Article{Slug: "back", Title: "mine", Views: 1}, doc)
 			}

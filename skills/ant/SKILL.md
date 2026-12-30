@@ -213,6 +213,11 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
   a live row and the deletion time otherwise, as a `*time.Time` is. `ant.JSON[T]`
   stores a value as JSON. A number read into an interface (`map[string]any`)
   is a `json.Number`, not a `float64`.
+- Encrypted columns: `secure.Value[T]`, or `secure.Exact[T]` for one that rows are
+  looked up by. `ant.Eq(&Users.Email, secure.NewExact(email))` and a unique index work
+  on an `Exact` and never on a `Value`. Lower the case of an email before both. Call
+  `secure.SetKeys` at startup; after a rotation, look up with
+  `ant.In(&Users.Email, secure.EachKey(email)...)`.
 - ant's own structs have camelCase JSON keys: `ant.Base` is `id`, `createdAt`,
   `updatedAt`, `ant.Page` is `items`, `total`, `number`, `size`, and
   `ant.CursorPage` is `items`, `next`, so a handler can return them as they are.
@@ -809,3 +814,5 @@ without a database.
   `go install github.com/skudra-go/ant/tools/antvet/cmd/antvet@latest`. A
   project whose `.golangci.yml` enables `antvet` runs it with its `custom-gcl`
   (`./custom-gcl run ./...`) instead.
+- After upgrading ant, `go fix ./...` and then
+  `go fix -fixtool="$(go tool -n antvet)" ./...` replace the names ant has renamed.

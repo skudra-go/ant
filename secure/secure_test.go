@@ -332,4 +332,17 @@ func TestColumnType(t *testing.T) {
 			t.Errorf("%s: %s", dialect, got)
 		}
 	}
+
+	// An index needs a type with a length on the last three.
+	for dialect, want := range map[string]string{
+		"postgres":  "text",
+		"sqlite":    "text",
+		"mysql":     "varchar(512)",
+		"mariadb":   "varchar(512)",
+		"sqlserver": "nvarchar(512)",
+	} {
+		if got := (Exact[int]{}).ColumnType(dialect); got != want {
+			t.Errorf("Exact on %s: %s", dialect, got)
+		}
+	}
 }

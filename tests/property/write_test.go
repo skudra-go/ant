@@ -182,7 +182,11 @@ func (w *writer) call(ctx context.Context, db *WriteDB, write func() error, give
 		return fmt.Errorf("a statement that failed gives %w", errors.Join(err, errMissing))
 	}
 
-	if err := expect("structs after a broken statement", rows(given, (*Ware).row), before); err != nil {
+	if err := expect(
+		"structs after a broken statement",
+		rows(given, (*Ware).row),
+		before,
+	); err != nil {
 		return err
 	}
 
@@ -420,18 +424,23 @@ func (w *writer) insertMany(ctx context.Context, db *WriteDB) error {
 	before := rows(list, (*Ware).row)
 	taken := slices.ContainsFunc(list, func(e *Ware) bool { return w.stock[e.SKU] != nil })
 
-	err := w.call(ctx, db, func() error {
-		if one {
-			return db.Wares.Insert(ctx, list...)
-		}
+	err := w.call(
+		ctx,
+		db,
+		func() error {
+			if one {
+				return db.Wares.Insert(ctx, list...)
+			}
 
-		n, err := db.Wares.InsertMany(ctx, list, ant.BatchSize(size))
-		if err != nil {
-			return err
-		}
+			n, err := db.Wares.InsertMany(ctx, list, ant.BatchSize(size))
+			if err != nil {
+				return err
+			}
 
-		return expect("count", n, int64(len(list)))
-	}, list...)
+			return expect("count", n, int64(len(list)))
+		},
+		list...,
+	)
 
 	if taken {
 		if !ant.IsUniqueViolation(err) {
@@ -482,16 +491,21 @@ func (w *writer) insertManyMeeting(ctx context.Context, db *WriteDB) error {
 	size := w.r.IntN(5) + 1
 	w.say("insert many, %d at a time, %s:\n%s", size, m.text, rows(list, (*Ware).row))
 
-	if err := w.call(ctx, db, func() error {
-		_, err := db.Wares.InsertMany(
-			ctx,
-			list,
-			ant.BatchSize(size),
-			ant.WithConflict(m.conflict),
-		)
+	if err := w.call(
+		ctx,
+		db,
+		func() error {
+			_, err := db.Wares.InsertMany(
+				ctx,
+				list,
+				ant.BatchSize(size),
+				ant.WithConflict(m.conflict),
+			)
 
-		return err
-	}, list...); err != nil {
+			return err
+		},
+		list...,
+	); err != nil {
 		return err
 	}
 
@@ -514,11 +528,16 @@ func (w *writer) upsert(ctx context.Context, db *WriteDB) error {
 
 	var wrote bool
 
-	if err := w.call(ctx, db, func() (err error) {
-		wrote, err = db.Wares.Upsert(ctx, e, m.conflict)
+	if err := w.call(
+		ctx,
+		db,
+		func() (err error) {
+			wrote, err = db.Wares.Upsert(ctx, e, m.conflict)
 
-		return err
-	}, e); err != nil {
+			return err
+		},
+		e,
+	); err != nil {
 		return err
 	}
 
@@ -581,11 +600,16 @@ func (w *writer) updateMany(ctx context.Context, db *WriteDB) error {
 
 	var n int64
 
-	if err := w.call(ctx, db, func() (err error) {
-		n, err = db.Wares.UpdateMany(ctx, list, fields...)
+	if err := w.call(
+		ctx,
+		db,
+		func() (err error) {
+			n, err = db.Wares.UpdateMany(ctx, list, fields...)
 
-		return err
-	}, list...); err != nil {
+			return err
+		},
+		list...,
+	); err != nil {
 		return err
 	}
 
@@ -971,11 +995,16 @@ func (w *writer) firstOrCreate(ctx context.Context, db *WriteDB) error {
 		created bool
 	)
 
-	err := w.call(ctx, db, func() (err error) {
-		got, created, err = db.Wares.FirstOrCreate(ctx, e, ant.Eq(&Wares.SKU, e.SKU))
+	err := w.call(
+		ctx,
+		db,
+		func() (err error) {
+			got, created, err = db.Wares.FirstOrCreate(ctx, e, ant.Eq(&Wares.SKU, e.SKU))
 
-		return err
-	}, e)
+			return err
+		},
+		e,
+	)
 
 	stored := w.stock[e.SKU]
 
