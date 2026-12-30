@@ -21,8 +21,16 @@ import (
 )
 
 type user struct {
-	ID   int64
-	Name string
+	ID    int64
+	Name  string
+	Posts []post
+}
+
+type post struct {
+	ID     int64
+	UserID int64
+	Title  string
+	User   *user
 }
 
 func (user) Configure(b *ant.ModelBuilder[user]) {
@@ -31,11 +39,15 @@ func (user) Configure(b *ant.ModelBuilder[user]) {
 
 func (*user) BeforeInsert(context.Context) error { return nil }
 
-var users = ant.Fields[user]()
+var (
+	users = ant.Fields[user]()
+	posts = ant.Fields[post]()
+)
 
 type appDB struct {
 	ant.Context
 	Users ant.Table[user]
+	Posts ant.Table[post]
 }
 
 func run(ctx context.Context, d dialect.Dialect) error {
@@ -58,8 +70,16 @@ func run(ctx context.Context, d dialect.Dialect) error {
 		return err
 	}
 
-	found, err := db.Users.Where(ant.Eq(&users.Name, "Ann")).All(ctx)
+	found, err := db.Users.Where(ant.Eq(&users.Name, "Ann")).Include(&users.Posts).All(ctx)
 	if err != nil {
+		return err
+	}
+
+	if _, err := db.Posts.IncludeJoined(&posts.User).Page(ctx, 1, 20); err != nil {
+		return err
+	}
+
+	if _, err := db.Users.Find(ctx, found[0].ID); err != nil {
 		return err
 	}
 

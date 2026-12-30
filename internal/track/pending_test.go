@@ -101,8 +101,14 @@ func give(parents []mother, each func(i int) int, trackers ...*Tracker) {
 		}
 	}
 
+	lists := make([]Slice, len(loaded))
+
+	for i, l := range loaded {
+		lists[i] = SliceAt(unsafe.Pointer(unsafe.SliceData(l)), len(l))
+	}
+
 	for _, t := range trackers {
-		if t.LoadRelated(r, target, addresses(parents), SlicesOf(loaded)) {
+		if t.LoadRelated(r, target, addresses(parents), lists) {
 			continue
 		}
 

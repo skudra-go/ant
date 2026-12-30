@@ -2073,9 +2073,12 @@ type Ref struct {
 // Resolve identifies a probe field by address and type. The type is needed
 // because a struct and its first field share an address.
 func Resolve[V any](ptr *V) (Ref, bool) {
-	addr := uintptr(unsafe.Pointer(ptr))
-	t := reflect.TypeFor[V]()
+	return ResolveAt(uintptr(unsafe.Pointer(ptr)), reflect.TypeFor[V]())
+}
 
+// ResolveAt is Resolve for the address of a field of type t. It is compiled once,
+// where Resolve is for each type a condition or a relation is given.
+func ResolveAt(addr uintptr, t reflect.Type) (Ref, bool) {
 	list := loadProbes()
 
 	// Probes are sorted by base and do not overlap, so at most one holds addr.

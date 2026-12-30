@@ -48,7 +48,7 @@ type batch struct {
 type run struct {
 	base unsafe.Pointer
 	n    int
-	_    int // a slice's capacity
+	room int // a slice's capacity
 }
 
 // PostponeMin is the fewest rows worth a batch. Only tests change it, before they
@@ -177,10 +177,14 @@ func (t *Tracker) LoadRelated(
 // Slice is a slice as LoadRelated takes it, of whatever type.
 type Slice = run
 
-// SlicesOf returns slices for LoadRelated, sharing its memory.
-func SlicesOf[T any](slices [][]T) []Slice {
-	return unsafe.Slice((*Slice)(unsafe.Pointer(unsafe.SliceData(slices))), len(slices))
-}
+// SliceAt returns the slice of the n values at base, with no room for more.
+func SliceAt(base unsafe.Pointer, n int) Slice { return Slice{base: base, n: n, room: n} }
+
+// Len returns how many values s has.
+func (s *run) Len() int { return s.n }
+
+// Base returns the address of the first value of s, or nil if s is a nil slice.
+func (s *run) Base() unsafe.Pointer { return s.base }
 
 // batchOf returns the batch whose rows are exactly parents, or nil.
 func (t *Tracker) batchOf(parents []unsafe.Pointer) *batch {

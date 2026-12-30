@@ -183,9 +183,17 @@ func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) erro
 		return err
 	}
 
-	t = t.in(ctx)
+	return t.in(ctx).state.insert(ctx, model, addresses(entities), related)
+}
 
-	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+// insert writes entities of model, given by their addresses.
+func (s *state) insert(
+	ctx context.Context,
+	model *meta.Model,
+	entities []unsafe.Pointer,
+	related bool,
+) error {
+	ctx, release, err := s.claim(ctx, s.touchesTracker())
 	if err != nil {
 		return err
 	}
@@ -195,7 +203,7 @@ func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) erro
 	// Again, with each changed row alone, if their one UPDATE missed a row or a
 	// trigger refused it.
 	for again := false; ; again = true {
-		u := newUnit(t.state)
+		u := newUnit(s)
 		u.alone, u.resumed = again, again
 
 		for _, e := range entities {
@@ -203,7 +211,7 @@ func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) erro
 				return ErrNilEntity
 			}
 
-			if err := u.insert(model, unsafe.Pointer(e), related); err != nil {
+			if err := u.insert(model, e, related); err != nil {
 				return err
 			}
 		}
@@ -459,7 +467,7 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 	// Scanner that fills the map, slice, or pointee e holds leaves before as it
 	// was.
 	var read T
-	if err := readInto(rows, &read); err != nil {
+	if err := readInto(rows, model.Type, unsafe.Pointer(&read)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return notFoundRow(model, unsafe.Pointer(e))
 		}

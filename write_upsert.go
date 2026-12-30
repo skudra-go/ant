@@ -521,7 +521,7 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 			rows, err := t.upsertRows(ctx, to, model, stmt, unsafe.Pointer(e), checked)
 			if err == nil {
-				err = readInto(rows, e)
+				err = readInto(rows, model.Type, unsafe.Pointer(e))
 			}
 
 			if err != nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
@@ -96,7 +97,7 @@ func readFieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 
 	switch {
 	case !ok:
-		return nil, nil, notProbe[V]()
+		return nil, nil, notProbe(reflect.TypeFor[V]())
 	case ref.Err != nil:
 		return nil, nil, fmt.Errorf("%w: %s.%w", ErrJSONPath, ref.Model.Type.Name(), ref.Err)
 	case ref.Field == nil:
@@ -134,11 +135,16 @@ func readFieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 
 // relation resolves a probe relation field.
 func relation[V any](field *V) (*meta.Relation, error) {
-	ref, ok := meta.Resolve(field)
+	return relationAt(uintptr(unsafe.Pointer(field)), reflect.TypeFor[V]())
+}
+
+// relationAt is relation for the address of a field of type t.
+func relationAt(addr uintptr, t reflect.Type) (*meta.Relation, error) {
+	ref, ok := meta.ResolveAt(addr, t)
 
 	switch {
 	case !ok:
-		return nil, notProbe[V]()
+		return nil, notProbe(t)
 	case ref.Relation == nil && ref.Field == nil:
 		return nil, ErrNotRelation
 	case ref.Relation == nil:
@@ -177,10 +183,10 @@ type notProbeError struct {
 	models  []string // the models of the query it reached, or nil
 }
 
-func notProbe[V any]() error {
+func notProbe(t reflect.Type) error {
 	return &notProbeError{
 		call:    calledName(),
-		pointer: reflect.TypeFor[*V]().String(),
+		pointer: reflect.PointerTo(t).String(),
 	}
 }
 

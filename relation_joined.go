@@ -63,7 +63,7 @@ func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T] {
 // addJoined puts the joined includes into a statement. A row lock stays on the
 // query's own table: the includes are left joins, and PostgreSQL refuses to
 // lock the side of one that can be NULL.
-func (q *Query[T]) addJoined(stmt *qb.Select) {
+func (q *untyped) addJoined(stmt *qb.Select) {
 	if stmt.Lock != nil && len(q.inJoin) > 0 {
 		lock := *stmt.Lock
 
@@ -225,7 +225,10 @@ func (p pickedRow) is(left qb.Expr, f *meta.Field, filters func(source) []qb.Con
 func everyFilter(s source) []qb.Cond { return modelFilters(s, nil) }
 
 // collectJoined reads rows that hold the root's columns, then each joined model's.
-func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T, err error) {
+func (q *untyped) collectJoined(
+	ctx context.Context,
+	rows exec.Rows,
+) (out []unsafe.Pointer, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
 	model := q.model()
@@ -246,23 +249,23 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 	joined := make([]*outerReader, len(q.inJoin))
 	values := make([]unsafe.Pointer, len(q.inJoin))
 	tracked := q.tracked()
-	out = []*T{}
+	out = []unsafe.Pointer{}
 
 	for i, j := range q.inJoin {
 		joined[i] = newOuterReader(j.source.model.Stored())
 	}
 
 	for rows.Next() {
-		entity := new(T)
+		entity := q.sources[0].alloc(1)
 		column := 0
 
 		for _, f := range root {
-			dest[column] = f.Dest(unsafe.Pointer(entity))
+			dest[column] = f.Dest(entity)
 			column++
 		}
 
 		for i, j := range q.inJoin {
-			values[i] = j.source.alloc()
+			values[i] = j.source.alloc(1)
 			joined[i].into(dest[column:], values[i])
 			column += len(joined[i].fields)
 		}
@@ -272,7 +275,7 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 		}
 
 		for _, f := range root {
-			f.InUTC(unsafe.Pointer(entity))
+			f.InUTC(entity)
 		}
 
 		for i, j := range q.inJoin {
@@ -285,7 +288,7 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 				value = q.state.tracker.Load(j.source.model, value)
 			}
 
-			*(*unsafe.Pointer)(j.relation.Slot(unsafe.Pointer(entity))) = value
+			*(*unsafe.Pointer)(j.relation.Slot(entity)) = value
 		}
 
 		out = append(out, entity)
@@ -307,16 +310,15 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 // rememberJoined records loaded parents on tracked entities, as IncludeOne does.
 // The root instance can be an earlier one, so that one gets the relation too,
 // and the row, if the query locked it.
-func (q *Query[T]) rememberJoined(ctx context.Context, items []*T) error {
+func (q *untyped) rememberJoined(ctx context.Context, items []unsafe.Pointer) error {
 	model := q.model()
 
-	for i, item := range items {
-		loaded := unsafe.Pointer(item)
+	for i, loaded := range items {
 		instance := q.state.tracker.Load(model, loaded)
-		items[i] = (*T)(instance)
-		q.keepComputed((*T)(instance), item)
+		items[i] = instance
+		q.keepComputed(instance, loaded)
 
-		if err := q.refreshLocked(ctx, (*T)(instance), item); err != nil {
+		if err := q.refreshLocked(ctx, instance, loaded); err != nil {
 			return err
 		}
 
@@ -342,11 +344,11 @@ func (q *Query[T]) rememberJoined(ctx context.Context, items []*T) error {
 }
 
 // resolveIdentity makes one instance of each row, keeping the first.
-func resolveIdentity[T any](model *meta.Model, items []*T) []*T {
-	seen := make(map[any]*T, len(items))
+func resolveIdentity(model *meta.Model, items []unsafe.Pointer) []unsafe.Pointer {
+	seen := make(map[any]unsafe.Pointer, len(items))
 
 	for i, item := range items {
-		key, ok := model.KeyOf(unsafe.Pointer(item))
+		key, ok := model.KeyOf(item)
 		if !ok {
 			continue
 		}

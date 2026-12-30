@@ -107,7 +107,7 @@ func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
 // totalAt returns how many rows the query has, if a page of it says so: asked for
 // up to asked rows, starting skip rows in, it got found. A row lock can leave rows
 // out, so a page of a locked query does not say.
-func (q *Query[T]) totalAt(skip, asked, found int) (int64, bool) {
+func (q *untyped) totalAt(skip, asked, found int) (int64, bool) {
 	switch {
 	case q.lock != nil, found == 0 && skip > 0:
 		return 0, false
@@ -303,7 +303,7 @@ type sortColumn struct {
 
 // keyset returns the query's ordering as columns, ending in the primary key so
 // that every row has one place.
-func (q *Query[T]) keyset() ([]sortColumn, error) {
+func (q *untyped) keyset() ([]sortColumn, error) {
 	model := q.model()
 
 	var out []sortColumn

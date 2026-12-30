@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +22,12 @@ import (
 // Query is a query for rows of T. Queries are immutable: every builder method
 // returns a new query, so one can safely be the base of several others.
 // Terminal methods run it.
-type Query[T any] struct {
+type Query[T any] struct{ untyped }
+
+// untyped is all of a Query, none of which depends on its model's type. The compiler
+// makes the code of a generic type again for each model, so a method that doesn't need T
+// has this receiver and is compiled once (#668).
+type untyped struct {
 	builder
 	noTracking bool
 	resolved   bool          // one instance per row, even with no tracking
@@ -50,19 +56,33 @@ func newQuery[T any](s *state) *Query[T] {
 // next returns a copy of q for a builder method to add to. See builder.cloned
 // for what the two share.
 func (q *Query[T]) next() *Query[T] {
-	c := *q
-	c.builder = q.builder.cloned()
-	c.selected = slices.Clip(q.selected)
-	c.omitted = slices.Clone(q.omitted)
-	c.computed = slices.Clip(q.computed)
-	c.includes = slices.Clip(q.includes)
-	c.inJoin = slices.Clip(q.inJoin)
+	n := new(Query[T])
+	q.copyTo(&n.untyped)
 
-	return &c
+	return n
+}
+
+// clone is next for code that is compiled once for every model.
+func (q *untyped) clone() *untyped {
+	n := new(untyped)
+	q.copyTo(n)
+
+	return n
+}
+
+// copyTo makes n a copy of q that can be added to.
+func (q *untyped) copyTo(n *untyped) {
+	*n = *q
+	n.builder = q.builder.cloned()
+	n.selected = slices.Clip(q.selected)
+	n.omitted = slices.Clone(q.omitted)
+	n.computed = slices.Clip(q.computed)
+	n.includes = slices.Clip(q.includes)
+	n.inJoin = slices.Clip(q.inJoin)
 }
 
 // model returns T's metadata, configured.
-func (q *Query[T]) model() *meta.Model {
+func (q *untyped) model() *meta.Model {
 	model := q.sources[0].model
 	if !model.Configured() {
 		configureModel(model)
@@ -225,7 +245,7 @@ func (q *Query[T]) SkipLocked() *Query[T] {
 	return q.locked(lock)
 }
 
-func (q *Query[T]) currentLock() qb.Lock {
+func (q *untyped) currentLock() qb.Lock {
 	if q.lock != nil {
 		return *q.lock
 	}
@@ -382,7 +402,7 @@ func (q *Query[T]) Omit[V any](field *V) *Query[T] {
 
 // dropInherited removes the computed columns of q's source that match. q is the
 // caller's own copy, and the list is copied, since q shares it with others.
-func (q *Query[T]) dropInherited(match func(computedColumn) bool) {
+func (q *untyped) dropInherited(match func(computedColumn) bool) {
 	if len(q.computed) == 0 {
 		return
 	}
@@ -428,7 +448,7 @@ func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 
 // computedIndex returns the position in q.computed of the field stored under
 // column, or -1.
-func (q *Query[T]) computedIndex(column string) int {
+func (q *untyped) computedIndex(column string) int {
 	return slices.IndexFunc(q.computed, func(c computedColumn) bool { return c.Alias == column })
 }
 
@@ -436,14 +456,14 @@ func (q *Query[T]) computedIndex(column string) int {
 // cannot be tracked, because its missing fields would look like real values, and
 // a derived row may not match any stored row. With only adds computed fields to
 // a whole row, and the tracker never compares them.
-func (q *Query[T]) tracked() bool {
+func (q *untyped) tracked() bool {
 	return !q.noTracking && q.state.settings.tracking && q.from == nil &&
 		q.selected == nil && len(q.omitted) == 0
 }
 
 // keepComputed copies the values With computed from a row the query read into
 // the instance the tracker already held for it, which the caller gets instead.
-func (q *Query[T]) keepComputed(instance, row *T) {
+func (q *untyped) keepComputed(instance, row unsafe.Pointer) {
 	if instance == row {
 		return
 	}
@@ -452,7 +472,7 @@ func (q *Query[T]) keepComputed(instance, row *T) {
 
 	for _, c := range q.computed {
 		f := model.Column(c.Alias)
-		f.Value(unsafe.Pointer(instance)).Set(f.Value(unsafe.Pointer(row)))
+		f.Value(instance).Set(f.Value(row))
 	}
 }
 
@@ -460,7 +480,7 @@ func (q *Query[T]) keepComputed(instance, row *T) {
 // them, less those Omit left out or With computes, and always the ones its
 // includes match rows by. The list may be the model's own, so a caller must not
 // change it.
-func (q *Query[T]) columns() []*meta.Field {
+func (q *untyped) columns() []*meta.Field {
 	fields := q.selected
 	if fields == nil {
 		fields = q.model().Stored()
@@ -494,7 +514,7 @@ func (q *Query[T]) columns() []*meta.Field {
 // need makes q read fields that Column or Omit may have left out, for a caller
 // that works from their values, as paging does from the key. q is the caller's
 // own copy.
-func (q *Query[T]) need(fields ...*meta.Field) {
+func (q *untyped) need(fields ...*meta.Field) {
 	for _, field := range fields {
 		if q.selected != nil && !slices.Contains(q.selected, field) {
 			q.selected = append(q.selected, field)
@@ -507,7 +527,7 @@ func (q *Query[T]) need(fields ...*meta.Field) {
 // selection returns the select list. For a query that chose and left out no
 // column, which most are, it is the model's own list, made once: appending to
 // it copies it, and no caller changes it in place.
-func (q *Query[T]) selection() []qb.Selected {
+func (q *untyped) selection() []qb.Selected {
 	q.configure()
 
 	root := q.sources[0]
@@ -534,7 +554,7 @@ func (q *Query[T]) selection() []qb.Selected {
 // ready is the builder's ready, which names a field of a model outside the
 // query from its conditions and orderings. A Query also holds the columns it
 // chose and the relations it includes, so one of those is named too.
-func (q *Query[T]) ready() error {
+func (q *untyped) ready() error {
 	err := q.faults()
 
 	ref := q.outside()
@@ -553,7 +573,7 @@ func (q *Query[T]) ready() error {
 // chosen returns a field of m among the columns the query chose or left out,
 // or a relation of m among those it includes, and the method that added it, or
 // the zero usage.
-func (q *Query[T]) chosen(m *meta.Model) usage {
+func (q *untyped) chosen(m *meta.Model) usage {
 	for i, fields := range [][]*meta.Field{q.selected, q.omitted} {
 		for _, f := range fields {
 			if m.Has(f) {
@@ -598,13 +618,13 @@ func (q *Query[T]) chosen(m *meta.Model) usage {
 }
 
 // maps reports whether a model the query reads from maps a field to column.
-func (q *Query[T]) maps(column string) bool {
+func (q *untyped) maps(column string) bool {
 	return slices.ContainsFunc(q.sources, func(s source) bool {
 		return s.model != nil && s.model.Column(column) != nil
 	})
 }
 
-func (q *Query[T]) readyToRead() error {
+func (q *untyped) readyToRead() error {
 	if err := q.ready(); err != nil {
 		return err
 	}
@@ -617,7 +637,7 @@ func (q *Query[T]) readyToRead() error {
 }
 
 // fetch runs stmt and returns entities with their includes loaded.
-func (q *Query[T]) fetch(ctx context.Context, stmt *qb.Select) ([]*T, error) {
+func (q *untyped) fetch(ctx context.Context, stmt *qb.Select) ([]unsafe.Pointer, error) {
 	return q.fetchWith(ctx, stmt.Limit, func(ctx context.Context) (exec.Rows, error) {
 		q.addJoined(stmt)
 
@@ -627,12 +647,12 @@ func (q *Query[T]) fetch(ctx context.Context, stmt *qb.Select) ([]*T, error) {
 
 // fetchSQL is fetch for a statement already rendered, as the cache of shapes
 // gives one.
-func (q *Query[T]) fetchSQL(
+func (q *untyped) fetchSQL(
 	ctx context.Context,
 	limit *int,
 	text string,
 	args []any,
-) ([]*T, error) {
+) ([]unsafe.Pointer, error) {
 	return q.fetchWith(ctx, limit, func(ctx context.Context) (exec.Rows, error) {
 		return q.state.querySQL(q.state.withTable(ctx, q.model().Table), text, args)
 	})
@@ -641,12 +661,12 @@ func (q *Query[T]) fetchSQL(
 // read returns the rows of q's read with the given row count, from the cache of
 // shapes where it takes q, and the usual way otherwise. key adds a condition
 // on the primary key, as Find does.
-func (q *Query[T]) read(
+func (q *untyped) read(
 	ctx context.Context,
 	limit *int,
 	key *meta.Field,
 	value any,
-) ([]*T, error) {
+) ([]unsafe.Pointer, error) {
 	if key != nil {
 		value = keyValue(key, value)
 	}
@@ -658,7 +678,7 @@ func (q *Query[T]) read(
 	n := q
 
 	if key != nil {
-		n = q.next()
+		n = q.clone()
 		n.where = append(n.where, keyEquals(q.model(), key, value)...)
 	}
 
@@ -668,14 +688,19 @@ func (q *Query[T]) read(
 	return n.fetch(ctx, stmt)
 }
 
+// entityAt returns the entity at p, a *T, as an interface to look for its hooks.
+func entityAt(model *meta.Model, p unsafe.Pointer) any {
+	return reflect.NewAt(model.Type, p).Interface()
+}
+
 // fetchWith claims the tracker, runs the query that query makes, and returns
 // its entities with their includes loaded. limit is the statement's row count,
 // or nil.
-func (q *Query[T]) fetchWith(
+func (q *untyped) fetchWith(
 	ctx context.Context,
 	limit *int,
 	query func(context.Context) (exec.Rows, error),
-) ([]*T, error) {
+) ([]unsafe.Pointer, error) {
 	ctx, release, err := q.state.claim(ctx, q.tracked())
 	if err != nil {
 		return nil, err
@@ -694,7 +719,7 @@ func (q *Query[T]) fetchWith(
 		}
 	}
 
-	var items []*T
+	var items []unsafe.Pointer
 
 	if len(q.inJoin) > 0 {
 		items, err = q.collectJoined(ctx, rows)
@@ -705,7 +730,7 @@ func (q *Query[T]) fetchWith(
 			most = *limit
 		}
 
-		items, err = collectEntities[T](rows, most)
+		items, err = q.sources[0].collect(rows, most)
 	}
 
 	if err != nil {
@@ -716,31 +741,29 @@ func (q *Query[T]) fetchWith(
 		items = resolveIdentity(q.model(), items)
 	}
 
-	if _, hooked := any(new(T)).(AfterLoader); hooked {
+	model := q.model()
+
+	if _, hooked := entityAt(model, nil).(AfterLoader); hooked {
 		// In a transaction, what the hook runs with its ctx runs there (#144).
 		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
-			if err := any(item).(AfterLoader).AfterLoad(ctx); err != nil {
+			if err := entityAt(model, item).(AfterLoader).AfterLoad(ctx); err != nil {
 				return nil, err
 			}
 		}
 	}
 
 	if q.tracked() && !q.inSlice {
-		var read []*T
+		var read []unsafe.Pointer
 
 		// A joined query swaps in the tracked instances as it reads.
 		if (q.lock != nil || len(q.computed) > 0) && len(q.inJoin) == 0 {
 			read = slices.Clone(items)
 		}
 
-		// A []*T is a []unsafe.Pointer to the tracker, which swaps in the
-		// instances it already holds.
-		q.state.tracker.LoadAll(
-			q.model(),
-			unsafe.Slice((*unsafe.Pointer)(unsafe.Pointer(unsafe.SliceData(items))), len(items)),
-		)
+		// The tracker swaps in the instances it already holds.
+		q.state.tracker.LoadAll(model, items)
 
 		for i, row := range read {
 			q.keepComputed(items[i], row)
@@ -755,11 +778,11 @@ func (q *Query[T]) fetchWith(
 		return nil, err
 	}
 
-	if _, hooked := any(new(T)).(AfterIncluder); hooked && ctx.Value(skipHooks{}) == nil {
+	if _, hooked := entityAt(model, nil).(AfterIncluder); hooked && ctx.Value(skipHooks{}) == nil {
 		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
-			if err := any(item).(AfterIncluder).AfterInclude(ctx); err != nil {
+			if err := entityAt(model, item).(AfterIncluder).AfterInclude(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -775,21 +798,21 @@ func (q *Query[T]) fetchWith(
 // way. An instance with unsaved changes, edits or a removal, keeps them while
 // its row is still as it was loaded, and is a ConcurrencyError once the row
 // moved, since those changes were made to values the row no longer holds.
-func (q *Query[T]) refreshLocked(ctx context.Context, instance, row *T) error {
+func (q *untyped) refreshLocked(ctx context.Context, instance, row unsafe.Pointer) error {
 	if q.lock == nil || instance == row {
 		return nil
 	}
 
 	// An entity added, or marked modified, holds what the application gave it
 	// to write rather than values it loaded, so it is left as it is.
-	entry := q.state.tracker.Get(unsafe.Pointer(instance))
+	entry := q.state.tracker.Get(instance)
 	if entry == nil || !entry.HasOriginal() || entry.State == track.Added ||
 		entry.State == track.Modified {
 		return nil
 	}
 
 	columns := q.columns()
-	if entry.Matches(unsafe.Pointer(row), columns) {
+	if entry.Matches(row, columns) {
 		return nil
 	}
 
@@ -799,30 +822,25 @@ func (q *Query[T]) refreshLocked(ctx context.Context, instance, row *T) error {
 		return concurrencyError(q.model(), key)
 	}
 
-	before := *instance
+	before := q.sources[0].alloc(1)
+	q.sources[0].copy(before, instance)
 
 	for _, f := range columns {
-		f.Value(unsafe.Pointer(instance)).Set(f.Value(unsafe.Pointer(row)))
+		f.Value(instance).Set(f.Value(row))
 	}
 
-	q.state.record(ctx, q.state.tracker.Reloaded(entry, unsafe.Pointer(&before)))
+	q.state.record(ctx, q.state.tracker.Reloaded(entry, before))
 
 	return nil
 }
 
-func (q *Query[T]) load(ctx context.Context, items []*T) error {
-	if len(q.includes) == 0 || len(items) == 0 {
+func (q *untyped) load(ctx context.Context, items []unsafe.Pointer) error {
+	if len(items) == 0 {
 		return nil
 	}
 
-	parents := make([]unsafe.Pointer, len(items))
-
-	for i, item := range items {
-		parents[i] = unsafe.Pointer(item)
-	}
-
 	for _, inc := range q.includes {
-		if err := inc.load(ctx, parents, q.state != nil && q.tracked()); err != nil {
+		if err := inc.load(ctx, items, q.state != nil && q.tracked()); err != nil {
 			return err
 		}
 	}
@@ -836,7 +854,7 @@ func (q *Query[T]) All(ctx context.Context) ([]*T, error) {
 		return nil, err
 	}
 
-	return q.read(ctx, q.limit, nil, nil)
+	return typed[T](q.read(ctx, q.limit, nil, nil))
 }
 
 // Check runs T's field rules against every matching row and returns the
@@ -902,7 +920,7 @@ func (q *Query[T]) First(ctx context.Context) (*T, error) {
 
 // first is First, with a condition on the primary key if key is set.
 func (q *Query[T]) first(ctx context.Context, key *meta.Field, keyValue any) (*T, error) {
-	found, err := q.read(ctx, atMost(q.limit, 1), key, keyValue)
+	found, err := typed[T](q.read(ctx, atMost(q.limit, 1), key, keyValue))
 
 	switch {
 	case err != nil:
@@ -925,7 +943,7 @@ func (q *Query[T]) Single(ctx context.Context) (*T, error) {
 		return nil, err
 	}
 
-	found, err := q.read(ctx, atMost(q.limit, 2), nil, nil)
+	found, err := typed[T](q.read(ctx, atMost(q.limit, 2), nil, nil))
 
 	switch {
 	case err != nil:
@@ -1136,7 +1154,7 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 // key. So does a query on a derived source, such as From, a set operation, or
 // Recursive, because UPDATE and DELETE name only the table, and the rows the
 // source picks would otherwise be lost.
-func (q *Query[T]) bulkTarget() ([]qb.Cond, error) {
+func (q *untyped) bulkTarget() ([]qb.Cond, error) {
 	if q.limit == nil && q.offset == nil && q.from == nil && len(q.with) == 0 {
 		return q.conditions(), nil
 	}
@@ -1178,7 +1196,7 @@ func (q *Query[T]) bulkTarget() ([]qb.Cond, error) {
 
 // keyColumns returns the columns of the model's primary key if q's rows carry
 // all of them, or nil.
-func (q *Query[T]) keyColumns() []string {
+func (q *untyped) keyColumns() []string {
 	keys := q.model().Keys
 	columns := q.columns()
 	out := make([]string, 0, len(keys))
@@ -1203,7 +1221,7 @@ func (q *Query[T]) keyColumns() []string {
 // can find the rows they came from. A set operation matches columns by
 // position, so its sides must agree on it. A computed column under the key's
 // name would make it ambiguous.
-func (q *Query[T]) keyIndex() int {
+func (q *untyped) keyIndex() int {
 	key := q.model().Key()
 
 	switch {
@@ -1217,8 +1235,8 @@ func (q *Query[T]) keyIndex() int {
 }
 
 // update returns the statement for Update.
-func (q *Query[T]) update(ctx context.Context, a []Assignment) (*qb.Update, *Query[T], error) {
-	n := q.next()
+func (q *untyped) update(ctx context.Context, a []Assignment) (*qb.Update, *untyped, error) {
+	n := q.clone()
 
 	if len(a) == 0 {
 		n.fail(fmt.Errorf("%w: pass what to set, as ant.Set(&...Name, value)", ErrNoAssignment))
@@ -1316,7 +1334,7 @@ func (q *Query[T]) UpdateReturning(ctx context.Context, a ...Assignment) ([]*T, 
 
 	stmt.Returning = n.returning()
 
-	return n.readRows(ctx, stmt)
+	return typed[T](n.readRows(ctx, stmt))
 }
 
 // stamps adds what every UPDATE of model's rows writes: UpdatedAt, unless set
@@ -1354,7 +1372,7 @@ func stamps(model *meta.Model, set []qb.Assignment, now time.Time) []qb.Assignme
 }
 
 // delete returns the statement for Delete: an UPDATE for a soft-deleted model.
-func (q *Query[T]) delete(force bool) (qb.Statement, error) {
+func (q *untyped) delete(force bool) (qb.Statement, error) {
 	if err := q.writable(); err != nil {
 		return nil, err
 	}
@@ -1412,7 +1430,7 @@ func (q *Query[T]) ForceDelete(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-func (q *Query[T]) deleteRows(ctx context.Context, force bool) (int64, error) {
+func (q *untyped) deleteRows(ctx context.Context, force bool) (int64, error) {
 	stmt, err := q.delete(force)
 	if err != nil {
 		return 0, err
@@ -1423,7 +1441,7 @@ func (q *Query[T]) deleteRows(ctx context.Context, force bool) (int64, error) {
 
 // swept tells the tracker that n of the model's rows were deleted, so that Find
 // does not answer with a tracked instance of one of them.
-func (q *Query[T]) swept(n int64) {
+func (q *untyped) swept(n int64) {
 	if n > 0 && q.state != nil {
 		q.state.tracker.Swept(q.model())
 	}
@@ -1476,13 +1494,13 @@ func (q *Query[T]) DeleteReturning(ctx context.Context) ([]*T, error) {
 		s.Returning = q.returning()
 	}
 
-	gone, err := q.readRows(ctx, stmt)
+	gone, err := typed[T](q.readRows(ctx, stmt))
 	q.swept(int64(len(gone)))
 
 	return gone, err
 }
 
-func (q *Query[T]) returning() []qb.Selected {
+func (q *untyped) returning() []qb.Selected {
 	fields := q.model().Stored()
 
 	out := make([]qb.Selected, len(fields))
@@ -1494,17 +1512,17 @@ func (q *Query[T]) returning() []qb.Selected {
 	return out
 }
 
-func (q *Query[T]) readRows(ctx context.Context, stmt qb.Statement) ([]*T, error) {
+func (q *untyped) readRows(ctx context.Context, stmt qb.Statement) ([]unsafe.Pointer, error) {
 	if !q.state.rollsBackCanceled(ctx) && !q.state.wholly(ctx) {
 		rows, err := q.state.query(ctx, stmt)
 		if err != nil {
 			return nil, err
 		}
 
-		return collectEntities[T](rows, 0)
+		return q.sources[0].collect(rows, 0)
 	}
 
-	var out []*T
+	var out []unsafe.Pointer
 
 	err := q.state.transact(ctx, true, func(to exec.Executor) error {
 		rows, err := q.state.queryOn(ctx, to, stmt)
@@ -1512,7 +1530,7 @@ func (q *Query[T]) readRows(ctx context.Context, stmt qb.Statement) ([]*T, error
 			return err
 		}
 
-		out, err = collectEntities[T](rows, 0)
+		out, err = q.sources[0].collect(rows, 0)
 
 		return err
 	})
@@ -1614,7 +1632,7 @@ func (q *Query[T]) FromCTE(name string, sub *Query[T]) *Query[T] {
 }
 
 // problems returns what stops q being used as a subquery.
-func (q *Query[T]) problems() error {
+func (q *untyped) problems() error {
 	if q.err != nil {
 		return q.err
 	}
@@ -1735,7 +1753,7 @@ func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) boo
 // table, and an ordering with no paging, which cannot change which rows a set
 // holds, is left out. So does one with a WITH clause, which SQLite and MariaDB take
 // before the whole set alone, where the other side could read its names.
-func (q *Query[T]) member(columns []qb.Selected) *qb.Select {
+func (q *untyped) member(columns []qb.Selected) *qb.Select {
 	stmt := q.statement(columns)
 
 	if stmt.Limit == nil && stmt.Offset == nil {
@@ -1881,7 +1899,7 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 
 // sourceComputed returns a computed field that q reads as a column of its source
 // rather than from its own With, or nil.
-func (q *Query[T]) sourceComputed() *meta.Field {
+func (q *untyped) sourceComputed() *meta.Field {
 	for _, c := range q.computed {
 		if c.inherited {
 			return c.field

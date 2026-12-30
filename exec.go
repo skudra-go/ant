@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/exec"
@@ -330,7 +331,7 @@ func collectKeys(rows exec.Rows, fields ...*meta.Field) (out [][]any, err error)
 func collect[T any](rows exec.Rows) (out []T, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	into, err := scan.For[T](rows)
+	into, err := scan.For(rows, reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +346,7 @@ func collect[T any](rows exec.Rows) (out []T, err error) {
 	for rows.Next() {
 		v = zero
 
-		if err := into(&v); err != nil {
+		if err := into(unsafe.Pointer(&v)); err != nil {
 			return nil, err
 		}
 
@@ -359,14 +360,14 @@ func collect[T any](rows exec.Rows) (out []T, err error) {
 // any entity in it, so it is kept small enough for that to cost little.
 const entityBlock = 1024
 
-// collectEntities reads all rows and closes them. Entities are allocated in
+// collect reads all rows as entities of s and closes them. They are allocated in
 // blocks, which saves most of the per-row allocations. limit is the most rows
 // the statement can return, or 0 if it has no limit: the first block is no
 // larger, so that reading one row by its key does not allocate eight.
-func collectEntities[T any](rows exec.Rows, limit int) (out []*T, err error) {
+func (s source) collect(rows exec.Rows, limit int) (out []unsafe.Pointer, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	into, err := scan.For[T](rows)
+	into, err := scan.For(rows, s.model.Type)
 	if err != nil {
 		return nil, err
 	}
@@ -376,17 +377,16 @@ func collectEntities[T any](rows exec.Rows, limit int) (out []*T, err error) {
 		first = limit
 	}
 
-	out = make([]*T, 0, first)
+	out = make([]unsafe.Pointer, 0, first)
 
-	var block []T
+	var next entities
 
 	for rows.Next() {
-		if len(block) == 0 {
-			block = make([]T, min(max(len(out), first), entityBlock))
+		if next.left == 0 {
+			next = s.entities(min(max(len(out), first), entityBlock))
 		}
 
-		v := &block[0]
-		block = block[1:]
+		v := next.take(1)
 
 		if err := into(v); err != nil {
 			return nil, err
@@ -398,21 +398,60 @@ func collectEntities[T any](rows exec.Rows, limit int) (out []*T, err error) {
 	return out, rows.Err()
 }
 
+// entities is a block of entities of one model, side by side in memory, not all
+// taken yet.
+type entities struct {
+	at   unsafe.Pointer // of the first one left, or nil
+	left int
+	size uintptr // of one
+}
+
+// entities allocates a block of n of s's entities.
+func (s source) entities(n int) entities {
+	return entities{at: s.alloc(n), left: n, size: s.model.Type.Size()}
+}
+
+// take returns the address of the next n entities. There are at least that many.
+func (e *entities) take(n int) unsafe.Pointer {
+	taken := e.at
+	e.left -= n
+
+	// An address past the end would be in whatever the block is followed by.
+	if e.at = nil; e.left > 0 {
+		e.at = unsafe.Add(taken, uintptr(n)*e.size)
+	}
+
+	return taken
+}
+
+// typed returns items, which are all *T, as what they are. It shares their memory.
+func typed[T any](items []unsafe.Pointer, err error) ([]*T, error) {
+	return unsafe.Slice((**T)(unsafe.Pointer(unsafe.SliceData(items))), len(items)), err
+}
+
+// addresses is typed the other way around: it returns the addresses of entities.
+func addresses[T any](entities []*T) []unsafe.Pointer {
+	first := unsafe.Pointer(unsafe.SliceData(entities))
+
+	return unsafe.Slice((*unsafe.Pointer)(first), len(entities))
+}
+
 // first reads one row and closes the rows, or returns ErrNotFound.
 func first[T any](rows exec.Rows) (*T, error) {
 	v := new(T)
-	if err := readInto(rows, v); err != nil {
+	if err := readInto(rows, reflect.TypeFor[T](), unsafe.Pointer(v)); err != nil {
 		return nil, err
 	}
 
 	return v, nil
 }
 
-// readInto scans one row into v and closes the rows, or returns ErrNotFound.
-func readInto[T any](rows exec.Rows, v *T) (err error) {
+// readInto scans one row into the t at v and closes the rows, or returns
+// ErrNotFound.
+func readInto(rows exec.Rows, t reflect.Type, v unsafe.Pointer) (err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	into, err := scan.For[T](rows)
+	into, err := scan.For(rows, t)
 	if err != nil {
 		return err
 	}
@@ -506,7 +545,7 @@ func stream[T any](rows exec.Rows, yield func(T, error) bool) {
 
 	var zero T
 
-	into, err := scan.For[T](rows)
+	into, err := scan.For(rows, reflect.TypeFor[T]())
 	if err != nil {
 		yield(zero, err)
 
@@ -521,7 +560,7 @@ func stream[T any](rows exec.Rows, yield func(T, error) bool) {
 	for rows.Next() {
 		v = zero
 
-		if err := into(&v); err != nil {
+		if err := into(unsafe.Pointer(&v)); err != nil {
 			yield(zero, err)
 
 			return

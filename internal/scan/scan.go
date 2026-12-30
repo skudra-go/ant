@@ -19,24 +19,29 @@ type Row interface {
 	Columns() ([]string, error)
 }
 
-// For returns a function that scans the current row into a *T. A value type
+// For returns a function that scans the current row into a t at an address. It
+// takes t as a value, not as a type parameter, so that the code to read a row is
+// compiled once and not again for each model (#668). A value type
 // such as int takes the single result column. A struct takes columns by name:
 // columns with no field are ignored, and fields with no column are left alone.
 // Two columns for one field are an error: SELECT * over a join returns an id
 // from each table, and taking the last would give the row the other's id.
 // A time is held in UTC, whatever zone the driver decoded it in, and a type
 // database/sql cannot fill by itself is read as meta.ReaderFor says.
-func For[T any](rows Row) (func(*T) error, error) { return reader[T](rows, nil) }
+func For(rows Row, t reflect.Type) (func(unsafe.Pointer) error, error) {
+	return reader(rows, t, nil)
+}
 
 // Projected is For for a projection's result: a NULL into a field that zero
 // says to read as its zero value leaves that field zero, where database/sql
 // would refuse it. An aggregate over no rows, or a column of an outer join's
 // side with no row, gives one in ordinary use.
-func Projected[T any](
+func Projected(
 	rows Row,
+	t reflect.Type,
 	zero func(*meta.Field) bool,
-) (func(*T) error, error) {
-	return reader[T](rows, zero)
+) (func(unsafe.Pointer) error, error) {
+	return reader(rows, t, zero)
 }
 
 // valueError is the error of scanning a row into t, which takes one column. For a
@@ -70,8 +75,12 @@ func arrayReader(rows Row, needed bool) Row {
 	return rows
 }
 
-func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, error) {
-	if t := reflect.TypeFor[T](); meta.IsValue(t) {
+func reader(
+	source Row,
+	t reflect.Type,
+	zero func(*meta.Field) bool,
+) (func(unsafe.Pointer) error, error) {
+	if meta.IsValue(t) {
 		rows := arrayReader(source, t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer)
 		utc := meta.InUTC(t)
 		read := meta.ReaderFor(t)
@@ -84,8 +93,8 @@ func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, err
 
 		switch {
 		case utc == nil && read == nil:
-			return func(dst *T) error {
-				arg[0] = dst
+			return func(dst unsafe.Pointer) error {
+				arg[0] = reflect.NewAt(t, dst).Interface()
 
 				if err := rows.Scan(arg...); err != nil {
 					return valueError(rows, t, err)
@@ -94,29 +103,29 @@ func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, err
 				return nil
 			}, nil
 		case read != nil:
-			return func(dst *T) error {
-				arg[0] = read(unsafe.Pointer(dst))
+			return func(dst unsafe.Pointer) error {
+				arg[0] = read(dst)
 
 				if err := rows.Scan(arg...); err != nil {
 					return valueError(rows, t, err)
 				}
 
 				if utc != nil {
-					utc(unsafe.Pointer(dst))
+					utc(dst)
 				}
 
 				return nil
 			}, nil
 		}
 
-		return func(dst *T) error {
-			arg[0] = dst
+		return func(dst unsafe.Pointer) error {
+			arg[0] = reflect.NewAt(t, dst).Interface()
 
 			if err := rows.Scan(arg...); err != nil {
 				return valueError(rows, t, err)
 			}
 
-			utc(unsafe.Pointer(dst))
+			utc(dst)
 
 			return nil
 		}, nil
@@ -127,7 +136,7 @@ func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, err
 		return nil, err
 	}
 
-	model := meta.Of[T]()
+	model := meta.OfType(t)
 
 	// The fields holding a time are found once, so a row moves only those to
 	// UTC, and every other column costs what it did before. They share one
@@ -183,18 +192,18 @@ func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, err
 		}
 	}
 
-	return func(dst *T) error {
+	return func(dst unsafe.Pointer) error {
 		for i, f := range fields {
 			switch {
 			case f == nil:
 				dest[i] = new(any)
 			case zeroed != nil && zeroed[i] != nil:
 				z := zeroed[i]
-				z.entity = unsafe.Pointer(dst)
+				z.entity = dst
 				z.dst = f.Dest(z.entity)
 				dest[i] = z
 			default:
-				dest[i] = f.Dest(unsafe.Pointer(dst))
+				dest[i] = f.Dest(dst)
 			}
 		}
 
@@ -205,7 +214,7 @@ func reader[T any](source Row, zero func(*meta.Field) bool) (func(*T) error, err
 		}
 
 		for _, f := range times {
-			f.InUTC(unsafe.Pointer(dst))
+			f.InUTC(dst)
 		}
 
 		return nil

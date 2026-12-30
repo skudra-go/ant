@@ -364,7 +364,7 @@ func withSlots(c qb.Cond, next *int) qb.Cond {
 // shapeOf returns q's shape, read with the given row count, and with a key
 // condition after its own if key is set, and adds its values to values. It
 // returns false if the cache does not take q.
-func (q *Query[T]) shapeOf(
+func (q *untyped) shapeOf(
 	key *meta.Field,
 	keyValue any,
 	limit *int,
@@ -448,8 +448,8 @@ func (q *Query[T]) shapeOf(
 
 // learnSelect returns the plan of q's shape, from its statement with markers in
 // place of its values.
-func (q *Query[T]) learnSelect(key *meta.Field, limit *int) *plan {
-	n := q.next()
+func (q *untyped) learnSelect(key *meta.Field, limit *int) *plan {
+	n := q.clone()
 
 	if key != nil {
 		n.where = append(n.where, keyEquals(n.model(), key, nil)...)
@@ -487,7 +487,7 @@ func (q *Query[T]) learnSelect(key *meta.Field, limit *int) *plan {
 // cachedSQL returns the SQL and values of q's read with the given row count,
 // and a key condition if key is set, from the plan of its shape, or false if
 // the cache does not take q.
-func (q *Query[T]) cachedSQL(key *meta.Field, keyValue any, limit *int) (string, []any, bool) {
+func (q *untyped) cachedSQL(key *meta.Field, keyValue any, limit *int) (string, []any, bool) {
 	var values boundValues
 
 	shape, ok := q.shapeOf(key, keyValue, limit, &values)

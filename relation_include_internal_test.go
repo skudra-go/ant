@@ -148,7 +148,7 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		r := &meta.Relation{Name: "Children", Owner: parentModel}
 		link := meta.Link{Target: childModel, Local: parentID, Foreign: childParentID}
 
-		_, _, err := fetchChildren(t.Context(), r, link, sub, groups)
+		_, _, err := fetchChildren(t.Context(), r, link, &sub.untyped, groups)
 		require.NoError(t, err)
 		require.LessOrEqual(t, rec.maxArgs, limit)
 		require.Len(t, rec.queries, 2)
@@ -189,7 +189,7 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 			r := &meta.Relation{Name: "Children", Owner: parentModel, Pivot: pivot}
 			link := meta.Link{Target: childModel, Local: parentID, Foreign: childID}
 
-			_, _, err := fetchChildren(t.Context(), r, link, sub, orderedGroups)
+			_, _, err := fetchChildren(t.Context(), r, link, &sub.untyped, orderedGroups)
 			require.NoError(t, err)
 			require.LessOrEqual(t, rec.maxArgs, limit)
 			require.Len(t, rec.queries, 3, "loadPivot + 2 batched fetchOrdered queries")
@@ -220,7 +220,7 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		r := &meta.Relation{Name: "Children", Owner: parentModel, Pivot: pivot}
 		link := meta.Link{Target: childModel, Local: parentID, Foreign: childID}
 
-		_, err := loadPivot(t.Context(), sub, r, link, groups)
+		_, err := loadPivot(t.Context(), &sub.untyped, r, link, groups)
 		require.NoError(t, err)
 		require.LessOrEqual(t, rec.maxArgs, limit)
 		require.Len(t, rec.queries, 2)
@@ -238,7 +238,7 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 			textKeys[i] = fmt.Sprintf("K%d", i)
 		}
 
-		_, err := looseKeys(t.Context(), sub, childCode, textKeys, false)
+		_, err := looseKeys(t.Context(), &sub.untyped, childCode, textKeys, false)
 		require.NoError(t, err)
 		require.LessOrEqual(t, rec.maxArgs, limit)
 		require.Len(t, rec.queries, 2)
@@ -309,13 +309,13 @@ func TestOrderedRelatedSkipsPartialReads(t *testing.T) {
 		keys[i] = int64(i + 1)
 	}
 
-	_, fits, err := fetchRelated(t.Context(), q, field, keys[:limit], false, true)
+	_, fits, err := fetchRelated(t.Context(), &q.untyped, field, keys[:limit], false, true)
 	require.NoError(t, err)
 	require.False(t, fits)
 	require.Equal(t, []int{limit + 1}, d.args)
 
 	d.args = nil
-	_, fits, err = fetchRelated(t.Context(), q, field, keys, false, true)
+	_, fits, err = fetchRelated(t.Context(), &q.untyped, field, keys, false, true)
 	require.NoError(t, err)
 	require.False(t, fits)
 	require.Empty(t, d.args)

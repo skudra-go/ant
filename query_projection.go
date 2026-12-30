@@ -80,7 +80,7 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 	}
 
 	p.reader = func(rows exec.Rows) (func() (R, error), error) {
-		into, err := scan.Projected[R](rows, zeroOnNull)
+		into, err := scan.Projected(rows, reflect.TypeFor[R](), zeroOnNull)
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +88,7 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 		return func() (R, error) {
 			var v R
 
-			return v, into(&v)
+			return v, into(unsafe.Pointer(&v))
 		}, nil
 	}
 
@@ -295,7 +295,7 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 	column := 0
 
 	for i, s := range r.sources {
-		r.values[i] = s.alloc()
+		r.values[i] = s.alloc(1)
 
 		if outer := r.outer[i]; outer != nil {
 			outer.into(r.dest[column:], r.values[i])

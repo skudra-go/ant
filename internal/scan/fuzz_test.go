@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/skudra-go/ant/internal/scan"
 )
@@ -105,14 +106,14 @@ func FuzzScan(f *testing.F) {
 			nil, n, x, text, []byte(text), n%2 == 0, time.Unix(n%(1<<33), n&0xffff),
 		} {
 			for i, column := range columns {
-				read, err := scan.For[everyField](row{column, value})
+				read, err := scan.For(row{column, value}, reflect.TypeFor[everyField]())
 				if err != nil {
 					t.Fatal(err)
 				}
 
 				var into everyField
 
-				if read(&into) != nil {
+				if read(unsafe.Pointer(&into)) != nil {
 					continue
 				}
 
