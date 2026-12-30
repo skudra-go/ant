@@ -99,6 +99,7 @@ const (
 	link        op = "link"        // owner A to label B
 	unlink      op = "unlink"      // owner A from its label B
 	save        op = "save"
+	broken      op = "broken" // a save whose statement A fails, and then a save
 	load        op = "load"   // a new session, which reads everything
 	reread      op = "reread" // the owners again, in the same session
 	commit      op = "commit" // Body in a transaction, or a savepoint inside one
@@ -179,6 +180,7 @@ func randomSteps(r *rand.Rand, n, depth int) []step {
 		{link, 6},
 		{unlink, 4},
 		{save, 10},
+		{broken, 4},
 		{reread, 2},
 		{commit, 2},
 		{rollback, 4},
@@ -342,21 +344,26 @@ func (w world) String() string {
 	return strings.Join(out, "\n")
 }
 
-// counter counts the statements sent while it is on.
+// counter counts the statements sent while it is on, and breaks one.
 type counter struct {
+	breaker
+
 	on   bool
 	sent []string
 }
 
 func (c *counter) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	ctx, err := c.breaker.Before(ctx, s)
+	if err != nil {
+		return ctx, err
+	}
+
 	if c.on {
 		c.sent = append(c.sent, s.SQL)
 	}
 
 	return ctx, nil
 }
-
-func (*counter) After(context.Context, *ant.Statement, ant.Outcome) {}
 
 // walker runs steps, and keeps beside them what they should come to: stored is
 // what the database holds now, as the current transaction sees it, and wanted
@@ -419,6 +426,8 @@ func (w *walker) step(s step) error {
 	switch s.Op {
 	case save:
 		return w.save()
+	case broken:
+		return w.broken(s.A)
 	case load:
 		return w.load()
 	case reread:
@@ -579,6 +588,40 @@ func (w *walker) note(s step, o *Owner, i int) {
 		to.Notes = append(to.Notes, moved)
 		w.wanted.notes[moved.Code] = noteRow{to.Code, moved.Text}
 	}
+}
+
+// broken makes a save fail at one of its statements. The save must say so and store
+// nothing, and forget nothing, so that the next one writes it all.
+func (w *walker) broken(at int) error {
+	w.count.breaker = breaker{left: at%8 + 1}
+	err := w.db.SaveChanges(w.ctx)
+	broke := w.count.broke
+	w.count.breaker = breaker{}
+
+	switch {
+	case broke == "" && err != nil:
+		return err
+	case broke == "": // had fewer statements
+		w.stored = w.wanted.clone()
+
+		return w.save()
+	case !errors.Is(err, errBroken):
+		return fmt.Errorf(
+			"a save with a failure of %q gives %w",
+			broke,
+			errors.Join(err, errMissing),
+		)
+	}
+
+	if err := w.compare(); err != nil {
+		return fmt.Errorf("after a failure of %q: %w", broke, err)
+	}
+
+	if err := w.save(); err != nil {
+		return fmt.Errorf("after a failure of %q: %w", broke, err)
+	}
+
+	return nil
 }
 
 // save saves, and then once more, which must send nothing.

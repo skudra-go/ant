@@ -5,7 +5,7 @@ area: migrations
 status: active
 tags: [drift, view, materialized-view, db-show, migrations]
 issues: [232]
-related: [116, 173]
+related: [116, 173, 340]
 changed_by: []
 code: [migrate/operate.go, migrate/cli.go, model_schema.go, schema/schema.go, schema/dialect.go, dialect/postgres/inspect.go, dialect/postgres/session.go, internal/liveschema/liveschema.go]
 tests: [tests/features/migrations/drift_test.go, tests/features/migrations/relations_test.go, tests/features/migrations/script_test.go]
@@ -31,4 +31,4 @@ Rejected:
 - Comparing views with the snapshot: renaming a view model's field writes no snapshot, so the snapshot would keep the old column and the check would miss it.
 - Keeping views in the snapshot: it would change the snapshot file of every project with a view model, for data that migrations never use.
 - Reading every view in `Inspect`: a view in a schema that no table uses would not be inspected, and widening the schemas would report that schema's tables as drift.
-- A key on an existing unique constraint, the third gap in #232, is left to the owner: it needs a builder API.
+- A key on an existing unique constraint, the third gap in #232, needs no builder API: [decision 340](340-a-unique-column-can-be-the-key.md).

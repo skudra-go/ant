@@ -399,6 +399,7 @@ func (e *engine) drift(
 	}
 
 	schema.Reconcile(e.d, pruned, expected)
+	keyOnUnique(pruned, expected)
 
 	plan, err := schema.Diff(pruned, expected)
 	if err != nil {
@@ -474,6 +475,83 @@ func (e *engine) drift(
 	}
 
 	return fmt.Errorf("%w from %s: %s", ErrDrift, source, driftNote(tables+len(views)))
+}
+
+// keyOnUnique makes a unique constraint, or a unique index on whole columns, of a live
+// table that has no primary key that key, if the models have their key on its columns and
+// none of them can be NULL. Such columns name a row as a primary key does, and a schema
+// that ant did not make may have no other (decision 340).
+func keyOnUnique(live, expected *schema.Schema) {
+	for _, want := range expected.Tables {
+		have := live.Table(want.Ref())
+
+		if want.PrimaryKey == nil || have == nil || have.PrimaryKey != nil {
+			continue
+		}
+
+		columns := want.PrimaryKey.Columns
+
+		// The order of a key's columns says nothing about which rows it names.
+		names := func(list []string) bool {
+			return slices.Equal(
+				slices.Sorted(slices.Values(list)),
+				slices.Sorted(slices.Values(columns)),
+			)
+		}
+
+		if slices.ContainsFunc(columns, func(name string) bool {
+			c := have.Column(name)
+
+			return c == nil || c.Nullable
+		}) {
+			continue
+		}
+
+		constraint := slices.IndexFunc(
+			have.Uniques,
+			func(k *schema.Key) bool { return names(k.Columns) },
+		)
+
+		index := slices.IndexFunc(have.Indexes, func(i *schema.Index) bool {
+			return i.Unique && !i.Invalid && i.Where == "" && names(plainColumns(i))
+		})
+
+		switch {
+		case constraint >= 0:
+			if !slices.ContainsFunc(
+				want.Uniques,
+				func(k *schema.Key) bool { return names(k.Columns) },
+			) {
+				have.Uniques = slices.Delete(have.Uniques, constraint, constraint+1)
+			}
+		case index >= 0:
+			if !slices.ContainsFunc(want.Indexes, func(i *schema.Index) bool {
+				return i.Name == have.Indexes[index].Name
+			}) {
+				have.Indexes = slices.Delete(have.Indexes, index, index+1)
+			}
+		default:
+			continue
+		}
+
+		key := *want.PrimaryKey
+		have.PrimaryKey = &key
+	}
+}
+
+// plainColumns returns the columns of an index, or nil if a part of it is an expression.
+func plainColumns(i *schema.Index) []string {
+	out := make([]string, 0, len(i.Parts))
+
+	for _, part := range i.Parts {
+		if part.Column == "" {
+			return nil
+		}
+
+		out = append(out, part.Column)
+	}
+
+	return out
 }
 
 // viewChanges names each view of target that the database lacks, and each
