@@ -95,6 +95,7 @@ func TestConformanceWritesReadTheRowsAsTheyWere(t *testing.T) {
 				ant.SetExpr(&Shelves.Before, ant.Col(&Shelves.Books)),
 			)
 			require.NoError(t, err)
+
 			require.Equal(
 				t,
 				map[string][2]int{"a": {101, 1}, "b": {102, 2}, "c": {103, 3}},
