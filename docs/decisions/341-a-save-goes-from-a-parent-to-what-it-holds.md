@@ -36,6 +36,8 @@ A row removed after it moved to another parent is deleted, also when that parent
 
 **A has-one replaced by a struct with the same key.** `user.Profile = &Profile{ID: id, Bio: "new"}` saved nothing and returned no error. As for an element of a slice, the entry of the row goes to the new struct, whose values are saved. That includes the zero ones. A struct with another key, or none, still replaces the row (decision 149).
 
+**What a removed parent holds is not written again.** A tracked child can still point at a parent that an earlier save deleted, and the walk reaches the parent through that pointer. The parent then looked new, so its own children were saved with a key that is gone, and every later save of the session failed on the foreign key. The child's entry remembers that the parent it points at was deleted, until the pointer changes. A rollback takes that back with the rest.
+
 **An element of a slice that wasn't loaded** is matched by its key as well once a save wrote it. Taking it out of the slice says nothing about the row, as before, but no longer makes later saves fail with `ErrKeyChanged`.
 
 ## Rejected
