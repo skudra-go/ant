@@ -34,3 +34,8 @@ func uses(ctx context.Context, db *AppDB, repo Repo) {
 
 	Own{}.Unfiltered()
 }
+
+// allUsers is an old name as well.
+//
+// Deprecated: Use db.Users.AllRows.
+func allUsers(db *AppDB) *ant.Query[User] { return db.Users.Unfiltered() }

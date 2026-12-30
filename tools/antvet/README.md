@@ -30,7 +30,7 @@ To see reports with your other linters', build [antvet into golangci-lint](#gola
 
 When a field pointer comes from an ordinary variable and exactly one probe of its model is in sight, in the same package or in a package the file already imports, the report carries a fix that swaps the variable for the probe: `&u.Age` becomes `&Users.Age`. antvet adds no import, and offers no fix when no probe or several are in sight. `go vet` prints the fix, `golangci-lint run --fix` applies it, and editors that run golangci-lint offer it as a quick fix. A variable the fix leaves unused is yours to delete.
 
-antvet also reports names that ant has renamed, such as `Unfiltered`, now `AllRows`. After an upgrade, one command rewrites them all:
+antvet also reports names that ant has renamed, such as `Unfiltered`, now `AllRows`. It leaves out a function that is marked `Deprecated:` itself. After an upgrade, one command rewrites them all:
 
 ```sh
 go fix -fixtool=$(which antvet) ./...

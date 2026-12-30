@@ -3,6 +3,7 @@ package analyzer
 import (
 	"go/ast"
 	"go/types"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/ast/inspector"
@@ -17,50 +18,77 @@ var renames = map[string]string{
 	"Table.Unfiltered": "AllRows",
 }
 
-// checkRenames reports uses of ant's old names, with the new one as a fix.
+// checkRenames reports uses of ant's old names, with the new one as a fix. As
+// staticcheck does, it leaves alone a function that is deprecated itself.
 func checkRenames(pass *analysis.Pass, in *inspector.Inspector) {
-	in.Preorder([]ast.Node{(*ast.Ident)(nil)}, func(n ast.Node) {
-		id := n.(*ast.Ident)
+	nodes := []ast.Node{(*ast.FuncDecl)(nil), (*ast.Ident)(nil)}
 
-		f, ok := pass.TypesInfo.Uses[id].(*types.Func)
-		if !ok || f.Pkg() == nil || f.Pkg().Path() != antPath {
-			return
+	in.Nodes(nodes, func(n ast.Node, push bool) bool {
+		if !push {
+			return true
 		}
 
-		old := f.Name()
-
-		if recv := f.Signature().Recv(); recv != nil {
-			t := recv.Type()
-
-			if p, ok := t.(*types.Pointer); ok {
-				t = p.Elem()
-			}
-
-			named, ok := t.(*types.Named)
-			if !ok {
-				return
-			}
-
-			old = named.Obj().Name() + "." + old
+		if d, ok := n.(*ast.FuncDecl); ok {
+			return !deprecated(d.Doc)
 		}
 
-		now, ok := renames[old]
+		checkRename(pass, n.(*ast.Ident))
+
+		return true
+	})
+}
+
+// deprecated reports whether doc has a paragraph that says so, in the form that Go's
+// tools read.
+func deprecated(doc *ast.CommentGroup) bool {
+	for paragraph := range strings.SplitSeq(doc.Text(), "\n\n") {
+		if strings.HasPrefix(paragraph, "Deprecated: ") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func checkRename(pass *analysis.Pass, id *ast.Ident) {
+	f, ok := pass.TypesInfo.Uses[id].(*types.Func)
+	if !ok || f.Pkg() == nil || f.Pkg().Path() != antPath {
+		return
+	}
+
+	old := f.Name()
+
+	if recv := f.Signature().Recv(); recv != nil {
+		t := recv.Type()
+
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem()
+		}
+
+		named, ok := t.(*types.Named)
 		if !ok {
 			return
 		}
 
-		pass.Report(analysis.Diagnostic{
-			Pos:     id.Pos(),
-			End:     id.End(),
-			Message: old + " is the old name of " + now,
-			SuggestedFixes: []analysis.SuggestedFix{
-				{
-					Message: "use " + now,
-					TextEdits: []analysis.TextEdit{
-						{Pos: id.Pos(), End: id.End(), NewText: []byte(now)},
-					},
+		old = named.Obj().Name() + "." + old
+	}
+
+	now, ok := renames[old]
+	if !ok {
+		return
+	}
+
+	pass.Report(analysis.Diagnostic{
+		Pos:     id.Pos(),
+		End:     id.End(),
+		Message: old + " is the old name of " + now,
+		SuggestedFixes: []analysis.SuggestedFix{
+			{
+				Message: "use " + now,
+				TextEdits: []analysis.TextEdit{
+					{Pos: id.Pos(), End: id.End(), NewText: []byte(now)},
 				},
 			},
-		})
+		},
 	})
 }
