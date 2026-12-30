@@ -390,6 +390,12 @@ reads into a plain field as its zero value, as `MaxOf` returns one. Wrap the
 expression in `ant.Nullable` and use an `sql.Null[V]` field to tell "no row"
 from a stored zero: `ant.IntoExpr(&R.Newest, ant.Nullable(ant.Max(&Posts.ID)))`.
 
+Expressions compute with columns: `ant.Col(&Items.Price).TimesExpr(ant.Col(&Items.Quantity))`,
+with `PlusExpr`, `MinusExpr` and `DivExpr`, and `Plus(v)`, `Minus(v)`, `Times(v)` and
+`Div(v)` for a value. `ant.SumExpr`, `AvgExpr`, `MinExpr` and `MaxExpr` aggregate one, as
+`ant.Sum(&Items.Price)` does a column. They go in `ant.IntoExpr`, `ant.SetExpr`,
+`Order(e.Desc())`, and conditions such as `e.Gt(10)`.
+
 Raw SQL scans into models, any struct or a single value. Use `?` placeholders on
 every database, and pass values as arguments, never in the text:
 

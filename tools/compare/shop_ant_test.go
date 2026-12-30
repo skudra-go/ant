@@ -167,7 +167,7 @@ func (s *antShop) edit(ctx context.Context, id, quantity int64) error {
 }
 
 func (s *antShop) best(ctx context.Context) ([]Best, error) {
-	revenue := ant.SQL[int64]("SUM(items.quantity * items.price)")
+	revenue := ant.SumExpr(ant.Col(&items.Quantity).TimesExpr(ant.Col(&items.Price)))
 
 	return ant.Project[Best](
 		ant.Then(

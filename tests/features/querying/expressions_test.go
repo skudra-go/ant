@@ -35,6 +35,38 @@ func TestExpressions(t *testing.T) {
 			require.Equal(t, "minor", text(t, kind))
 		})
 
+		t.Run("arithmetic between columns", func(t *testing.T) {
+			type total struct{ N int64 }
+
+			Totals := ant.Fields[total]()
+
+			// What each user's age is worth times their ID, added up.
+			worth := ant.Col(&Users.ID).TimesExpr(ant.Col(&Users.Age))
+
+			got, err := ant.Project[total](
+				db.Users.Query(),
+				ant.IntoExpr(&Totals.N, ant.SumExpr(worth)),
+			).First(ctx)
+			require.NoError(t, err)
+
+			users, err := db.Users.All(ctx)
+			require.NoError(t, err)
+
+			want, most := int64(0), int64(0)
+
+			for _, u := range users {
+				want += u.ID * int64(u.Age)
+				most = max(most, u.ID*int64(u.Age))
+			}
+
+			require.Equal(t, want, got.N)
+
+			// It works wherever an expression does.
+			first, err := db.Users.Where(worth.Gt(0)).Order(worth.Desc()).First(ctx)
+			require.NoError(t, err)
+			require.Equal(t, most, first.ID*int64(first.Age))
+		})
+
 		t.Run("Lower, Upper, Coalesce", func(t *testing.T) {
 			require.Equal(t, "bob", text(t, ant.Lower(&Users.Name)))
 			require.Equal(t, "BOB", text(t, ant.Upper(&Users.Name)))

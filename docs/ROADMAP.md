@@ -255,6 +255,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Common table expressions: `q.FromCTE(name, sub)`
 - [x] Recursive common table expressions: `q.Recursive(&Folders.Children)`, `q.RecursiveOne(&Folders.Parent)`
 - [x] Window functions: `ant.RowNumber().Over(w)`, `Rank`, `DenseRank`, `Lag`, `Lead`, `ant.PartitionBy`, `ant.OrderedBy`
+- [x] Arithmetic between columns, and aggregates of it: `ant.SumExpr(ant.Col(&Items.Price).TimesExpr(ant.Col(&Items.Quantity)))`
 - [x] `CASE` expressions: `ant.Case[V]().When(c, v).Else(v)`
 - [x] `VALUES` lists: `ant.Values`
 - [x] Multi-column `IN`: `ant.InTuples`
@@ -384,6 +385,7 @@ The work keeps to these. A change that breaks one needs a decision.
 ## Transactions and connections
 
 - [x] Open a context: `ant.Open[AppDB](ctx, dialect, dsn)`
+- [x] Reach any application's context from a library: `ant.ContextOf(handle)`
 - [x] Wrap an existing pool: `ant.Wrap[AppDB](dialect, sqlDB)`
 - [x] Close: `db.Close()`
 - [x] `context.Context` on every terminal call

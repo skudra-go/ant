@@ -169,6 +169,23 @@ type Handle interface {
 	context() *Context
 }
 
+// ContextOf returns the Context a handle embeds, or nil for a nil handle. It is for
+// a library that works with any application's context, which can't name the
+// embedded field:
+//
+//	func Locked[T any, DB interface { *T; ant.Handle }](ctx context.Context, db DB, f func(tx *T) error) error {
+//		return ant.ContextOf(db).Tx(ctx, f)
+//	}
+//
+// An application has it as &db.Context, and calls its methods on db itself.
+func ContextOf(h Handle) *Context {
+	if h == nil {
+		return nil
+	}
+
+	return h.context()
+}
+
 type tableBinder interface {
 	bind(*state) error
 }

@@ -228,15 +228,18 @@ func (e Expr[V]) IsNotNull() Cond {
 	return Cond{node: qb.IsNull{Left: e.node, Negate: true}, refs: e.refs, err: e.err}
 }
 
-func (e Expr[V]) binary(op string, v V) Expr[V] {
-	held := heldType(reflect.TypeFor[V]())
+// holdsInteger reports whether a V is an integer, or a pointer to or sql.Null of one.
+func holdsInteger[V any]() bool {
+	return isInteger(heldType(reflect.TypeFor[V]()))
+}
 
+func (e Expr[V]) binary(op string, v V) Expr[V] {
 	return Expr[V]{
 		node: qb.Binary{
 			Left:    e.node,
 			Op:      op,
 			Right:   hidden(v, readsSensitive(e.node, e.refs)),
-			Integer: reflect.Int <= held.Kind() && held.Kind() <= reflect.Uint64,
+			Integer: holdsInteger[V](),
 		},
 		refs:     e.refs,
 		err:      e.err,
@@ -257,6 +260,40 @@ func (e Expr[V]) Times(v V) Expr[V] { return e.binary("*", v) }
 // does, on every database: MySQL and MariaDB write it DIV, and PostgreSQL div(),
 // since the sum of a bigint there is a numeric, which / divides exactly.
 func (e Expr[V]) Div(v V) Expr[V] { return e.binary("/", v) }
+
+// binaryExpr is binary with another expression in place of a value.
+func (e Expr[V]) binaryExpr[N any](op string, other Expr[N]) Expr[V] {
+	return Expr[V]{
+		node: qb.Binary{
+			Left:    e.node,
+			Op:      op,
+			Right:   other.node,
+			Integer: holdsInteger[V]() && holdsInteger[N](),
+		},
+		refs:     slices.Concat(e.refs, other.refs),
+		err:      errors.Join(e.err, other.err),
+		nullable: e.nullable || other.nullable,
+	}
+}
+
+// PlusExpr adds another expression.
+func (e Expr[V]) PlusExpr(other Expr[V]) Expr[V] { return e.binaryExpr("+", other) }
+
+// MinusExpr subtracts another expression.
+func (e Expr[V]) MinusExpr(other Expr[V]) Expr[V] { return e.binaryExpr("-", other) }
+
+// TimesExpr multiplies by another expression, such as another column:
+//
+//	revenue := ant.SumExpr(ant.Col(&Items.Price).TimesExpr(ant.Col(&Items.Quantity)))
+//
+// The other can be of another type, as a decimal price times a whole quantity is,
+// and the result has the type of the first.
+func (e Expr[V]) TimesExpr[N any](other Expr[N]) Expr[V] { return e.binaryExpr("*", other) }
+
+// DivExpr divides by another expression, which can be of another type, as with
+// TimesExpr. Two integers divide as with Div. A zero divides into an error on
+// PostgreSQL and SQL Server, and into NULL on the others.
+func (e Expr[V]) DivExpr[N any](other Expr[N]) Expr[V] { return e.binaryExpr("/", other) }
 
 // Over makes an aggregate or ranking function a window function.
 func (e Expr[V]) Over(w Window) Expr[V] {
@@ -520,6 +557,18 @@ func Sum[V any](field *V) Expr[V] { return function[V]("SUM", false, Col(field))
 
 // Avg averages a column of any type the database averages, as a float64.
 func Avg[V any](field *V) Expr[float64] { return function[float64]("AVG", false, Col(field)) }
+
+// SumExpr is Sum of an expression, such as a price times a quantity.
+func SumExpr[V any](e Expr[V]) Expr[V] { return function[V]("SUM", false, e) }
+
+// AvgExpr is Avg of an expression.
+func AvgExpr[V any](e Expr[V]) Expr[float64] { return function[float64]("AVG", false, e) }
+
+// MinExpr is Min of an expression.
+func MinExpr[V any](e Expr[V]) Expr[V] { return function[V]("MIN", false, e).of(e.column) }
+
+// MaxExpr is Max of an expression.
+func MaxExpr[V any](e Expr[V]) Expr[V] { return function[V]("MAX", false, e).of(e.column) }
 
 // Min returns a column's smallest value. The column is of any type the
 // database orders, as with OrderBy, and Max is the same.

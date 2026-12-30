@@ -143,6 +143,7 @@ ant: func (e *ValidationError) Unwrap() error
 ant: func (e Expr[V]) Asc() Sort
 ant: func (e Expr[V]) Desc() Sort
 ant: func (e Expr[V]) Div(v V) Expr[V]
+ant: func (e Expr[V]) DivExpr[N any](other Expr[N]) Expr[V]
 ant: func (e Expr[V]) Eq(v V) Cond
 ant: func (e Expr[V]) EqExpr(other Expr[V]) Cond
 ant: func (e Expr[V]) Filter(conds ...Cond) Expr[V]
@@ -155,10 +156,13 @@ ant: func (e Expr[V]) Lt(v V) Cond
 ant: func (e Expr[V]) LtExpr(other Expr[V]) Cond
 ant: func (e Expr[V]) Lte(v V) Cond
 ant: func (e Expr[V]) Minus(v V) Expr[V]
+ant: func (e Expr[V]) MinusExpr(other Expr[V]) Expr[V]
 ant: func (e Expr[V]) Ne(v V) Cond
 ant: func (e Expr[V]) Over(w Window) Expr[V]
 ant: func (e Expr[V]) Plus(v V) Expr[V]
+ant: func (e Expr[V]) PlusExpr(other Expr[V]) Expr[V]
 ant: func (e Expr[V]) Times(v V) Expr[V]
+ant: func (e Expr[V]) TimesExpr[N any](other Expr[N]) Expr[V]
 ant: func (f *FieldConvention) SetLength(n int)
 ant: func (f *FieldConvention) SetSensitive()
 ant: func (f *FieldConvention) SetType(sql string)
@@ -442,6 +446,7 @@ ant: func And(conds ...Cond) Cond
 ant: func AnyOf[V comparable](v V, fields ...*V) Cond
 ant: func Attach[T any](ctx context.Context, h Handle, entity *T) error
 ant: func Attempts(n int) TxOption
+ant: func AvgExpr[V any](e Expr[V]) Expr[float64]
 ant: func AvgOf[T, V any](ctx context.Context, q *Query[T], field *V) (float64, error)
 ant: func AvgRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[float64]]
 ant: func Avg[V any](field *V) Expr[float64]
@@ -456,6 +461,7 @@ ant: func Collate[V any](field *V, collation string) Expr[V]
 ant: func ConstraintColumns(err error) []string
 ant: func ConstraintName(err error) string
 ant: func Contains[V any, S ~string](field *V, text S) Cond
+ant: func ContextOf(h Handle) *Context
 ant: func Count() Expr[int64]
 ant: func CountDistinct[V any](field *V) Expr[int64]
 ant: func CountNonNull[V any](field *V) Expr[int64]
@@ -529,11 +535,13 @@ ant: func Lower[V any](field *V) Expr[V]
 ant: func Lt[V any](field *V, v V) Cond
 ant: func Lte[V any](field *V, v V) Cond
 ant: func MarkModified[T any](ctx context.Context, h Handle, entity *T) error
+ant: func MaxExpr[V any](e Expr[V]) Expr[V]
 ant: func MaxOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error)
 ant: func MaxRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[V]]
 ant: func Max[V any](field *V) Expr[V]
 ant: func Merge[T, S any](t *Table[T], source *Query[S], on ...Cond) *Merger[T]
 ant: func MigrationsOf(d dialect.Dialect, options ...Option) (*schema.Dialect, error)
+ant: func MinExpr[V any](e Expr[V]) Expr[V]
 ant: func MinOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error)
 ant: func MinRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[V]]
 ant: func Min[V any](field *V) Expr[V]
@@ -578,6 +586,7 @@ ant: func StartAt(n int64) SequenceOption
 ant: func StartsWith[V any, S ~string](field *V, text S) Cond
 ant: func SubExpr[V any](q Selectable, value Expr[V]) Sub[V]
 ant: func SubOf[V any](q Selectable, field *V) Sub[V]
+ant: func SumExpr[V any](e Expr[V]) Expr[V]
 ant: func SumOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error)
 ant: func SumRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[V]
 ant: func Sum[V any](field *V) Expr[V]
