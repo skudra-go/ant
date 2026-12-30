@@ -741,16 +741,18 @@ func TestLinksUndoKeepsANewerSave(t *testing.T) {
 
 	links := func(members map[any]*Entry, parent any) (
 		map[*meta.Relation]map[any]*Entry,
-		map[*meta.Relation]any,
+		Parents,
 	) {
-		parents := map[*meta.Relation]any{}
+		var parents Parents
 
 		if parent != nil {
-			parents[&r] = parent
+			parents = parents.With(&r, parent)
 		}
 
 		return map[*meta.Relation]map[any]*Entry{&r: members}, parents
 	}
+
+	parent := func() any { return parentOf(owner, &r) }
 
 	t.Run("on time", func(t *testing.T) {
 		owner.SetLinks(links(map[any]*Entry{1: a}, 10))
@@ -760,7 +762,7 @@ func TestLinksUndoKeepsANewerSave(t *testing.T) {
 
 		undo.Undo()
 
-		if !reflect.DeepEqual(owner.Members[&r], map[any]*Entry{1: a}) || owner.Parents[&r] != 10 {
+		if !reflect.DeepEqual(owner.Members[&r], map[any]*Entry{1: a}) || parent() != 10 {
 			t.Errorf("got %v and %v", owner.Members[&r], owner.Parents)
 		}
 	})
@@ -779,8 +781,8 @@ func TestLinksUndoKeepsANewerSave(t *testing.T) {
 			t.Errorf("members %v, want %v", owner.Members[&r], want)
 		}
 
-		if owner.Parents[&r] != 10 {
-			t.Errorf("parent %v, want 10", owner.Parents[&r])
+		if parent() != 10 {
+			t.Errorf("parent %v, want 10", parent())
 		}
 	})
 
@@ -796,8 +798,8 @@ func TestLinksUndoKeepsANewerSave(t *testing.T) {
 			t.Errorf("members %v, want %v", owner.Members[&r], want)
 		}
 
-		if owner.Parents[&r] != 30 {
-			t.Errorf("parent %v, want the newer save's 30", owner.Parents[&r])
+		if parent() != 30 {
+			t.Errorf("parent %v, want the newer save's 30", parent())
 		}
 	})
 }
@@ -1108,14 +1110,14 @@ func TestLinksSettleInAnyOrder(t *testing.T) {
 			for _, order := range orders(n) {
 				e := New().Track(m, unsafe.Pointer(fresh()), Unchanged)
 				e.Members = map[*meta.Relation]map[any]*Entry{&r: members(sets[0])}
-				e.Parents = map[*meta.Relation]any{&r: 0}
+				e.Parents = Parents{{&r, 0}}
 
 				changes := make([]Change, n)
 
 				for i := range changes {
 					changes[i] = e.SetLinks(
 						map[*meta.Relation]map[any]*Entry{&r: members(sets[i+1])},
-						map[*meta.Relation]any{&r: i + 1},
+						Parents{{&r, i + 1}},
 					)
 				}
 
@@ -1144,13 +1146,13 @@ func TestLinksSettleInAnyOrder(t *testing.T) {
 					}
 				}
 
-				if got := e.Members[&r]; !maps.Equal(got, want) || e.Parents[&r] != parent {
+				if got := e.Members[&r]; !maps.Equal(got, want) || parentOf(e, &r) != parent {
 					t.Errorf(
 						"ends %v in order %v: members %v and parent %v, want %v and %v",
 						ends,
 						order,
 						keysOf(got),
-						e.Parents[&r],
+						parentOf(e, &r),
 						keysOf(want),
 						parent,
 					)
@@ -1794,7 +1796,7 @@ func TestHistoriesAreMadeOnTheFirstWrite(t *testing.T) {
 		t.Fatal("a loaded entry holds histories")
 	}
 
-	c := e.SetLinks(map[*meta.Relation]map[any]*Entry{}, map[*meta.Relation]any{})
+	c := e.SetLinks(map[*meta.Relation]map[any]*Entry{}, nil)
 
 	if !e.Unsettled() {
 		t.Error("an open write to the relations is not unsettled")
@@ -1809,4 +1811,10 @@ func TestHistoriesAreMadeOnTheFirstWrite(t *testing.T) {
 	if e.Unsettled() {
 		t.Error("a kept write is still unsettled")
 	}
+}
+
+func parentOf(e *Entry, r *meta.Relation) any {
+	key, _ := e.Parents.Of(r)
+
+	return key
 }

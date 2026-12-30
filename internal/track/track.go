@@ -60,7 +60,7 @@ type Entry struct {
 	// Members holds the entries of a loaded one-to-many relation by key, and
 	// Parents the key of a loaded many-to-one relation, to detect changes.
 	Members map[*meta.Relation]map[any]*Entry
-	Parents map[*meta.Relation]any
+	Parents Parents
 }
 
 // histories holds the writes to an entry's stored values, in columns, and to
@@ -279,15 +279,7 @@ func (e *Entry) SetMembers(r *meta.Relation, members map[any]*Entry) {
 }
 
 // SetParent records the key a loaded many-to-one relation holds.
-func (e *Entry) SetParent(r *meta.Relation, key any) {
-	next := maps.Clone(e.Parents)
-	if next == nil {
-		next = map[*meta.Relation]any{}
-	}
-
-	next[r] = key
-	e.Parents = next
-}
+func (e *Entry) SetParent(r *meta.Relation, key any) { e.Parents = e.Parents.With(r, key) }
 
 // SetLinks records what the loaded relations hold once a save wrote them, and
 // returns the change.
@@ -302,7 +294,7 @@ func (e *Entry) SetParent(r *meta.Relation, key any) {
 // stays, so that removing it later deletes its row.
 func (e *Entry) SetLinks(
 	members map[*meta.Relation]map[any]*Entry,
-	parents map[*meta.Relation]any,
+	parents Parents,
 ) Change {
 	oldMembers, oldParents := e.Members, e.Parents
 	e.Members, e.Parents = members, parents
@@ -311,7 +303,7 @@ func (e *Entry) SetLinks(
 		func() { e.Members, e.Parents = oldMembers, oldParents },
 		func() {
 			e.Members = revertMembers(e.Members, members, oldMembers)
-			e.Parents = revert(e.Parents, parents, oldParents)
+			e.Parents = e.Parents.reverted(parents, oldParents)
 		},
 	)
 }

@@ -957,7 +957,7 @@ func (u *unit) reconcile(n *node, claimed map[rowID]claim) error {
 	// table does not own its row. The model's relations, in their order, keep
 	// the order of the statements the same from one save to the next.
 	for _, r := range n.model.Relations {
-		key := n.entry.Parents[r]
+		key, _ := n.entry.Parents.Of(r)
 		if key == nil || r.Pick != nil || r.ThroughKey != nil || r.Pivot != nil {
 			continue
 		}
@@ -1126,7 +1126,7 @@ func (u *unit) walk(n *node) error {
 		// now, unlinks; one that was empty then leaves the key to the
 		// application, which may have set it directly.
 		if n.entry != nil && r.Kind == meta.One {
-			if parent, loaded := n.entry.Parents[r]; loaded && parent != nil && link.BelongsTo &&
+			if parent, loaded := n.entry.Parents.Of(r); loaded && parent != nil && link.BelongsTo &&
 				r.Empty(n.entity) && nullable(link.Local) {
 				u.unlink(n, link.Local)
 			}
@@ -1154,7 +1154,7 @@ func (u *unit) tracksRelation(n *node, r *meta.Relation) bool {
 	}
 
 	_, members := n.entry.Members[r]
-	_, parent := n.entry.Parents[r]
+	_, parent := n.entry.Parents.Of(r)
 
 	return members || parent
 }
@@ -1359,7 +1359,7 @@ func (u *unit) unmoved(n *node, r *meta.Relation, link meta.Link, entity unsafe.
 		return member
 	}
 
-	parent, loaded := n.entry.Parents[r]
+	parent, loaded := n.entry.Parents.Of(r)
 
 	return loaded && parent == key
 }
@@ -3913,7 +3913,7 @@ func (u *unit) remember(n *node) track.Change {
 	// Made when the first relation is remembered: most entities hold none.
 	var (
 		members map[*meta.Relation]map[any]*track.Entry
-		parents map[*meta.Relation]any
+		parents track.Parents
 	)
 
 	for _, r := range n.model.Relations {
@@ -3927,7 +3927,7 @@ func (u *unit) remember(n *node) track.Change {
 		}
 
 		if r.Kind == meta.One {
-			_, known := oldParents[r]
+			_, known := oldParents.Of(r)
 			if !known && (!n.walked || r.Empty(n.entity)) {
 				continue
 			}
@@ -3938,11 +3938,7 @@ func (u *unit) remember(n *node) track.Change {
 				key, _ = link.Target.KeyOf(entity)
 			}
 
-			if parents == nil {
-				parents = make(map[*meta.Relation]any, len(oldParents))
-			}
-
-			parents[r] = key
+			parents = parents.With(r, key)
 
 			continue
 		}
@@ -3978,10 +3974,6 @@ func (u *unit) remember(n *node) track.Change {
 
 	if members == nil {
 		members = map[*meta.Relation]map[any]*track.Entry{}
-	}
-
-	if parents == nil {
-		parents = map[*meta.Relation]any{}
 	}
 
 	return entry.SetLinks(members, parents)
