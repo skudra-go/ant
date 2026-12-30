@@ -729,6 +729,36 @@ func (s *state) transact(ctx context.Context, several bool, write func(exec.Exec
 	)
 }
 
+// alone is the executor of a write that is one statement and has no transaction
+// around it, so it can't become several.
+type alone struct{ exec.Executor }
+
+// errSplit says that a write that ran alone needs more than one statement. Nothing
+// was sent.
+var errSplit = errors.New("ant: the write needs several statements")
+
+// transactOne is transact for a write of several rows. If they go in one statement,
+// which writes all of them or none by itself, it opens no transaction, which spares
+// two round trips. In an open transaction it takes a savepoint all the same, since
+// the caller may handle the error and go on.
+//
+// MySQL and MariaDB finish a statement whose context has ended, so there only a
+// transaction undoes it (#686).
+func (s *state) transactOne(
+	ctx context.Context,
+	one bool,
+	write func(exec.Executor) error,
+) error {
+	if one && s.txOf(ctx) == nil && !dialect.SyntaxOf(s.dialect).FinishesCanceled {
+		err := s.transact(ctx, false, func(to exec.Executor) error { return write(alone{to}) })
+		if !errors.Is(err, errSplit) {
+			return err
+		}
+	}
+
+	return s.transact(ctx, true, write)
+}
+
 // transactHooked is transact for a write whose hooks run, if hooked: write gets
 // ctx bound to the transaction it runs in, so that what a hook runs with it,
 // through any context on the pool, sees the write and waits on none of its

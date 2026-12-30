@@ -1033,8 +1033,10 @@ func BatchSize(n int) InsertOption { return func(o *insertOptions) { o.batch = n
 // WithConflict applies a Conflict to every row of InsertMany or InsertFrom.
 func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.conflict = c } }
 
-// InsertMany writes many rows quickly, in multi-row statements inside one
-// transaction, and returns how many were inserted. Unlike Insert, it ignores
+// InsertMany writes many rows quickly, in multi-row statements, and returns how
+// many were inserted. It writes all of them or none: several statements run in one
+// transaction, and a single one after which nothing can fail runs by itself, which
+// spares two round trips. Unlike Insert, it ignores
 // relations, runs no hooks but Validate and does not track the rows, so a column
 // a BeforeInsert hook would set, such as a tenant, must be set on each row. Every
 // row is checked against the model's rules, and by its Validate method, before
@@ -1203,7 +1205,7 @@ func (t *Table[T]) InsertMany(
 		groups = defaultGroups(model, groups)
 	}
 
-	err = t.state.transact(ctx, true, func(to exec.Executor) error {
+	err = t.state.transactOne(ctx, t.oneStatement(model, groups, o), func(to exec.Executor) error {
 		// Asked once, by the first group that has enough rows.
 		step, asked := int64(0), false
 
@@ -1363,6 +1365,38 @@ type bulkInsertUndo struct {
 	field  *meta.Field
 	old    reflect.Value
 	filled reflect.Value
+}
+
+// oneStatement reports whether InsertMany writes groups in one INSERT, after which
+// nothing can fail. If the database fills something in, ant reads it back and
+// checks it: a trigger that drops one row of many leaves a key too few, and the
+// others must not stay then.
+func (t *Table[T]) oneStatement(model *meta.Model, groups [][]*T, o insertOptions) bool {
+	if len(groups) != 1 {
+		return false
+	}
+
+	group := groups[0]
+	key := model.Key()
+	generated := key != nil && key.Generated && key.Value(unsafe.Pointer(group[0])).IsZero()
+
+	if o.conflict == nil && (generated || len(databaseFills(model, unsafe.Pointer(group[0]))) > 0) {
+		return false
+	}
+
+	columns := insertColumns(model, generated)
+
+	if !dialect.Supports(t.state.dialect, dialect.DefaultKeyword) {
+		columns = withoutZeroDefaults(columns, unsafe.Pointer(group[0]))
+	}
+
+	if len(columns) == 0 {
+		return len(group) == 1 // DEFAULT VALUES is one row
+	}
+
+	most := dialect.SyntaxOf(t.state.dialect).ParameterLimit() / len(columns)
+
+	return len(group) <= min(o.batch, most)
 }
 
 // keyStepRows is the fewest rows worth asking for a keyStep, which takes about as
@@ -2115,8 +2149,8 @@ func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, boo
 	return nil, false, err
 }
 
-// UpdateMany writes the named columns of each entity to its own row, in one
-// transaction, and returns how many rows changed, which on MySQL and MariaDB
+// UpdateMany writes the named columns of each entity to its own row, all or none,
+// and returns how many rows changed, which on MySQL and MariaDB
 // leaves out a row that already held the values, as Update does. On PostgreSQL and
 // SQLite up to 200 rows share a statement. Use it for values that differ per row. Tracked entities keep their snapshots, so prefer SaveChanges for them.
 // As a bulk Update does, it moves the version on, sets UpdatedAt unless a field
@@ -2264,7 +2298,13 @@ func (t *Table[T]) UpdateMany(
 		return nil
 	}
 
-	err = t.state.transact(ctx, len(entities) > 1, write)
+	if len(entities) > 1 {
+		one := distinctRows(field, entities, together) == len(entities)
+		err = t.state.transactOne(ctx, one, write)
+	} else {
+		err = t.state.transact(ctx, false, write)
+	}
+
 	if shared && refusedForItsTrigger(err) {
 		if t.state.wholly(ctx) {
 			return 0, refusedInWhole(model, err)

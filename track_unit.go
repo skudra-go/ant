@@ -3850,7 +3850,8 @@ func refusedInWhole(model *meta.Model, err error) error {
 // runShared runs the statement that build makes of rows, and returns how many rows
 // it wrote. Each row binds bound values. The caller sized rows by those alone, as it
 // cannot tell what the model's filters bind, so if the statement has more parameters
-// than the database takes, runShared splits it (#698, #739).
+// than the database takes, runShared splits it (#698, #739). To a write that opened
+// no transaction for its one statement, it returns errSplit instead.
 func runShared[R any](
 	ctx context.Context,
 	s *state,
@@ -3869,6 +3870,10 @@ func runShared[R any](
 	over := len(args) - dialect.SyntaxOf(s.dialect).ParameterLimit()
 	if over <= 0 || len(rows) == 1 {
 		return s.execOn(ctx, to, stmt, text, args)
+	}
+
+	if _, ok := to.(alone); ok {
+		return 0, errSplit
 	}
 
 	// Leaving out as many rows as bind what is over makes room.
