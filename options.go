@@ -28,6 +28,8 @@ type settings struct {
 	// beginLocks says a writable transaction holds the database's write lock
 	// from its start, which Open reads from the DSN (dialect.BeginLocker).
 	beginLocks bool
+	// txSettings are WithTxSetting's, in the order given.
+	txSettings []txSetting
 	// migrations replaces the dialect's own migration support.
 	migrations *schema.Dialect
 	// lateErrors and swapsGUIDs are the dialect's, from its Syntax.

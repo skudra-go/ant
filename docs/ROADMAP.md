@@ -444,6 +444,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [ ] Identity resolution interceptors
   - Skipped: EF Core uses this to resolve conflicts when a second instance of an entity is attached. ant returns an error there, and `ant.Detach` handles it, so there is no decision to intercept.
 - [x] Row-level policies through global filters
+- [x] PostgreSQL's row-level security, with the tenant from the context (`WithTxSetting`)
 - [x] Context events: `ant.WithEvents`
 - [x] Multi-tenancy by filter, with an example in `tests/features/lifecycle`
 - [x] Plugin API: an `ant.Option` can install interceptors

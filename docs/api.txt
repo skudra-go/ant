@@ -623,6 +623,7 @@ ant: func WithRollbackOnCancel() Option
 ant: func WithStickyWrites(d time.Duration) Option
 ant: func WithStrict() Option
 ant: func WithTracking(on bool) Option
+ant: func WithTxSetting(name string, value func(ctx context.Context) (string, error)) Option
 ant: func WithoutAutoTx() Option
 ant: func WithoutHooks(ctx context.Context) context.Context
 ant: func WithoutValidation(ctx context.Context) context.Context

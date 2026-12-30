@@ -593,6 +593,11 @@ err = session.SaveChanges(ctx)
   as the one a client sent back, is the one checked. Global filters hold for its
   updates and deletes too, so a key for a row the filter hides, such as another
   tenant's, also gives `ErrConcurrency`, and an upsert's update skips that row.
+- A filter does not reach raw SQL. For PostgreSQL's row-level security, open with
+  `ant.WithTxSetting("app.tenant_id", func(ctx context.Context) (string, error) {...})`:
+  each transaction gets the setting, which a policy reads with `current_setting`. A
+  statement outside a `Tx` then takes a transaction of its own, so use `Tx` for several.
+  The application must not connect as a superuser, whom policies do not hold back.
 - Hooks are methods on the model: `BeforeInsert(ctx context.Context) error`,
   `AfterLoad`, `BeforeUpdate`, `BeforeDelete` and the rest. `Open` refuses a model
   with one of another signature, and only `Validate() error` is quietly never

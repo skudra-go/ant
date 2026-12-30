@@ -279,6 +279,10 @@ type Syntax struct {
 	// an enum in a column type of its own, as MySQL's ENUM, or as a string with
 	// a check, so a value assigns to the column as it is.
 	NoEnumTypes bool
+	// TxSetting sets a database setting for the rest of the transaction, with a ?
+	// for its name and for its value, as an expression a SELECT can hold. Without
+	// it, ant.WithTxSetting is not supported.
+	TxSetting string
 	// ValueType names the type to cast a bound value to where no column or
 	// expression beside it gives it one, as in a CASE whose results are all bound
 	// values. It returns "" for a value that needs no cast. Nil casts none.

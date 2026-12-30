@@ -432,11 +432,14 @@ func (s *state) child(t *txState) *state {
 		c.streams = newStreams(s.dialect)
 	}
 
-	c.exec = exec.Wrap(
-		c.streams.guard(txExec{t, dialect.SyntaxOf(s.dialect).RetryEndsTx}),
-		s.settings.running(false),
-	)
+	var to exec.Executor = txExec{t, dialect.SyntaxOf(s.dialect).RetryEndsTx}
 
+	// One that ant begins has its settings already.
+	if set := s.settings.setTx(); set != nil && t.external {
+		to = exec.SettingTx(to, set)
+	}
+
+	c.exec = exec.Wrap(c.streams.guard(to), s.settings.running(false))
 	c.tx = t
 
 	return &c
@@ -526,6 +529,12 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 	)
 	if err != nil {
 		return nil, err
+	}
+
+	if set := s.settings.setTx(); set != nil {
+		if err := set(ctx, exec.Tx(tx)); err != nil {
+			return nil, err
+		}
 	}
 
 	begun = true
@@ -1567,11 +1576,7 @@ func UseConn[DB any](db *DB, conn *sql.Conn) (*DB, error) {
 	s.conn = conn
 	s.streams = newStreams(s.dialect)
 
-	s.exec = exec.Wrap(
-		s.streams.guard(exec.Conn(conn)),
-		s.settings.running(false),
-	)
-
+	s.exec = exec.Wrap(s.outside(), s.settings.running(false))
 	s.replicas = nil
 
 	return bindState[DB](&s)

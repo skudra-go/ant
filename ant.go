@@ -224,7 +224,7 @@ func Open[DB any](
 		options = append(slices.Clip(options), func(s *settings) { s.beginLocks = true })
 	}
 
-	db, err := wrap[DB](pool, exec.DB(pool), d, options)
+	db, err := wrap[DB](pool, d, options)
 	if err != nil {
 		return nil, joinCleanup(err, pool.Close())
 	}
@@ -239,12 +239,11 @@ func Wrap[DB any](d dialect.Dialect, pool *sql.DB, options ...Option) (*DB, erro
 		return nil, err
 	}
 
-	return wrap[DB](pool, exec.DB(pool), d, options)
+	return wrap[DB](pool, d, options)
 }
 
 func wrap[DB any](
 	pool *sql.DB,
-	to exec.Executor,
 	d dialect.Dialect,
 	options []Option,
 ) (*DB, error) {
@@ -266,10 +265,13 @@ func wrap[DB any](
 	syntax := dialect.SyntaxOf(d)
 	s.settings.lateErrors, s.settings.swapsGUIDs = syntax.LateErrors, syntax.SwapsGUIDs
 
+	if err := s.settings.checkTxSettings(); err != nil {
+		return nil, err
+	}
+
 	s.settings.events.attach(s.tracker)
 
-	// A ctx bound to a transaction on the pool runs the statements there (#146).
-	s.exec = exec.Wrap(routed{pool, to}, s.settings.running(false))
+	s.exec = exec.Wrap(s.outside(), s.settings.running(false))
 	s.pastSQL = exec.ReaderOf(pool) != nil
 
 	for _, replica := range s.settings.replicas {
@@ -277,7 +279,7 @@ func wrap[DB any](
 
 		s.replicas = append(
 			s.replicas,
-			exec.Wrap(exec.DB(replica), s.settings.running(true)),
+			exec.Wrap(s.settings.onPool(replica), s.settings.running(true)),
 		)
 	}
 
@@ -347,22 +349,14 @@ func Session[DB any](db *DB, options ...Option) *DB {
 		option(&s.settings)
 	}
 
-	// The executors came wrapped with db's interceptors and error detail, so
-	// they are wrapped again with the session's, or its options would reach
-	// only the statements of transactions it opens (#210).
-	s.exec = rewrap(parent.exec, &s.settings, false)
-	s.replicas = make([]exec.Executor, 0, len(s.settings.replicas))
-
-	for _, replica := range parent.replicas {
-		s.replicas = append(s.replicas, rewrap(replica, &s.settings, true))
-	}
+	s.reopen(parent)
 
 	for _, pool := range s.settings.replicas[len(parent.settings.replicas):] {
 		s.pastSQL = s.pastSQL || exec.ReaderOf(pool) != nil
 
 		s.replicas = append(
 			s.replicas,
-			exec.Wrap(exec.DB(pool), s.settings.running(true)),
+			exec.Wrap(s.settings.onPool(pool), s.settings.running(true)),
 		)
 	}
 
@@ -376,17 +370,47 @@ func Session[DB any](db *DB, options ...Option) *DB {
 	return session
 }
 
+// reopen makes the executors of s, a copy of parent with settings of its own. Those
+// of parent have its interceptors, error detail and transaction settings, so with
+// them the options would reach only the statements of transactions s opens (#210).
+func (s *state) reopen(parent *state) {
+	if s.tx == nil {
+		s.exec = exec.Wrap(s.outside(), s.settings.running(false))
+	} else {
+		s.exec = rewrap(parent.exec, &s.settings)
+	}
+
+	s.replicas = make([]exec.Executor, len(parent.replicas), len(s.settings.replicas))
+
+	for i := range s.replicas {
+		s.replicas[i] = exec.Wrap(
+			s.settings.onPool(s.settings.replicas[i]),
+			s.settings.running(true),
+		)
+	}
+}
+
+// outside returns the executor of statements that are in no transaction of s.
+func (s *state) outside() exec.Executor {
+	if s.conn != nil {
+		return s.streams.guard(s.settings.onConn(s.conn))
+	}
+
+	// A ctx bound to a transaction on the pool runs the statements there (#146).
+	return routed{s.db, s.settings.onPool(s.db)}
+}
+
 // rewrap returns e wrapped with the interceptors and error detail of settings
 // in place of those it had. A savepoint's guard stays outside them, so the
 // statements still stop once the savepoint ends.
-func rewrap(e exec.Executor, settings *settings, replica bool) exec.Executor {
+func rewrap(e exec.Executor, settings *settings) exec.Executor {
 	switch e := e.(type) {
 	case savepointExec:
-		return savepointExec{rewrap(e.Executor, settings, replica), e.sp}
+		return savepointExec{rewrap(e.Executor, settings), e.sp}
 	case *exec.Plain:
-		return exec.Wrap(e.Executor, settings.running(replica))
+		return exec.Wrap(e.Executor, settings.running(false))
 	case *exec.Observed:
-		return exec.Wrap(e.Executor, settings.running(replica))
+		return exec.Wrap(e.Executor, settings.running(false))
 	}
 
 	return e

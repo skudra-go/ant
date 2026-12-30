@@ -14,8 +14,15 @@ import (
 )
 
 func (c *Config) postgresArrays(rows Rows) Rows {
-	if sqlRows, ok := rows.(*sql.Rows); ok && c.Postgres {
-		return (*postgresArrayRows)(sqlRows)
+	if !c.Postgres {
+		return rows
+	}
+
+	switch r := rows.(type) {
+	case *sql.Rows:
+		return (*postgresArrayRows)(r)
+	case *settingRows:
+		r.Rows = c.postgresArrays(r.Rows)
 	}
 
 	return rows
@@ -55,6 +62,8 @@ func PlanArrays(rows Rows, needed bool) Rows {
 	case *statementRows:
 		r.Rows = PlanArrays(r.Rows, needed)
 	case *observedRows:
+		r.Rows = PlanArrays(r.Rows, needed)
+	case *settingRows:
 		r.Rows = PlanArrays(r.Rows, needed)
 	}
 

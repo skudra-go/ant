@@ -69,7 +69,7 @@ A root file is `<prefix>_<topic>.go`, with the prefix of its section. A new pref
 | `relation_` | relations, loading | `relation_include.go`: `Include`, `Load`, `Related`. `relation_joined.go`: `IncludeJoined`. `relation_pivot.go`: many-to-many `Link`, `Unlink`, `SyncLinks`, and the pivot statements `SaveChanges` runs |
 | `write_` | writing | `write_upsert.go`: `Upsert`, `InsertMany`, `InsertFrom`, `FirstOrCreate`, `OnConflict`. `write_merge.go`: `Merge`. `write_assign.go`: `Set`, `Inc`. `write_integer_range.go`: refusing an integer too large for its declared column type |
 | `track_` | change_tracking | `track_unit.go`: `SaveChanges`, the unit of work. `track_entry.go`: `Add`, `Attach`, `Remove`, `Entry`. `track_graph.go`: `TrackGraph` |
-| `tx` | transactions | `tx.go`: `Tx`, `Begin`, savepoints, `Attempts`, `UseTx`, and how a rollback settles the tracker |
+| `tx` | transactions | `tx.go`: `Tx`, `Begin`, savepoints, `Attempts`, `UseTx`, and how a rollback settles the tracker; `tx_settings.go`: `WithTxSetting`, which row-level security needs |
 | `lifecycle_` | lifecycle | `lifecycle_hooks.go`: model hooks and observers. `lifecycle_events.go`: `Events`. `lifecycle_validate.go`: `Validate`, and running the model rules before a write |
 | `tooling_` | developer_tooling | `tooling_intercept.go`: interceptors and logging. `tooling_dev_logger.go`: readable SQL logs. `tooling_diagnostics.go`: `DryRun`, `Watch`. `tooling_sensitive.go`: hiding sensitive values from logs and errors |
 

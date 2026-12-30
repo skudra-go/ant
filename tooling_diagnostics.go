@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 	"unicode"
-
-	"github.com/skudra-go/ant/internal/exec"
 )
 
 // Alert is a warning about how the database is being used.
@@ -88,12 +86,7 @@ func Diagnose[DB any](db *DB, d Diagnostics) *DB {
 	scope := &diagnostics{config: d, scope: newWatch()}
 	s.settings.diagnostics = scope
 	s.settings.interceptors = append(slices.Clip(s.settings.interceptors), scope)
-	s.exec = rewrap(parent.exec, &s.settings, false)
-	s.replicas = make([]exec.Executor, 0, len(parent.replicas))
-
-	for _, replica := range parent.replicas {
-		s.replicas = append(s.replicas, rewrap(replica, &s.settings, true))
-	}
+	s.reopen(parent)
 
 	out, err := bindState[DB](&s)
 	if err != nil {

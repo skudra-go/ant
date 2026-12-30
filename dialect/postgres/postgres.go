@@ -26,6 +26,7 @@ var syntax = dialect.Syntax{
 	NestedComments:          true,
 	UTCTimes:                true,
 	NowWithoutZone:          "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')",
+	TxSetting:               "set_config(?, ?, true)",
 	ValueType:               valueType,
 }
 
