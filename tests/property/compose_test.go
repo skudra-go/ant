@@ -1,6 +1,7 @@
 package property
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,11 +26,17 @@ func compose[T any](r *rand.Rand, src source[T], depth int) made[T] {
 	var out made[T]
 
 	kinds := 7
+
+	if src.recursive != nil {
+		kinds = 9
+	}
+
 	if src.sqlServer {
 		kinds = 6 // it takes WITH before a whole statement alone
 	}
 
 	kind := r.IntN(kinds)
+
 	if depth == 0 {
 		kind = 0
 	}
@@ -100,6 +107,17 @@ func compose[T any](r *rand.Rand, src source[T], depth int) made[T] {
 			text:  "with " + a.text,
 			query: func() *ant.Query[T] { return src.table.Query().FromCTE(name, a.query()) },
 			rows:  a.rows,
+			parts: []made[T]{a},
+		}
+	}
+
+	if kind > 6 {
+		a, up := compose(r, src, depth-1), kind == 8
+
+		out = made[T]{
+			text:  fmt.Sprintf("recursive (up %v) %s", up, a.text),
+			query: func() *ant.Query[T] { return src.recursive(a.query(), up) },
+			rows:  src.reached(a.rows, up),
 			parts: []made[T]{a},
 		}
 	}
@@ -291,6 +309,79 @@ func askComposed[T any](ctx context.Context, r *rand.Rand, src source[T]) check 
 			sorted := src.table.Query().From(m.query()).Order(o.terms...)
 
 			return how.read(m, sorted, want)
+		},
+	}
+}
+
+// changeComposed writes to the rows of a composed query, in a transaction that is undone.
+// A row that the query has twice is written once.
+func (a *asker) changeComposed(ctx context.Context, src source[Book]) check {
+	kind, by := a.r.IntN(3), a.r.Int64N(3)+1
+
+	return composed[Book]{
+		name: []string{"update", "delete", "delete for good"}[kind],
+		m:    compose(a.r, src, 2),
+		answers: func(m made[Book]) (string, string, error) {
+			hit := once(m.rows)
+			after := a.s.clone()
+
+			for _, b := range after.books {
+				if !slices.ContainsFunc(hit, func(h *Book) bool { return h.ID == b.ID }) {
+					continue
+				}
+
+				switch kind {
+				case 0:
+					b.Pages += by
+				case 1:
+					b.DeletedAt.Valid = true
+				case 2:
+					b.ID = 0
+				}
+			}
+
+			after.books = filter(after.books, func(b *Book) bool { return b.ID != 0 })
+
+			var got string
+
+			err := a.db.Tx(ctx, func(tx *QueryDB) error {
+				ctx := ant.InTx(ctx, tx)
+				q := m.query().AllRows()
+
+				var (
+					n   int64
+					err error
+				)
+
+				switch kind {
+				case 0:
+					n, err = q.Update(ctx, ant.Inc(&Books.Pages, by))
+				case 1:
+					n, err = q.Delete(ctx)
+				case 2:
+					n, err = q.ForceDelete(ctx)
+				}
+
+				if err != nil {
+					return err
+				}
+
+				list, err := tx.Books.WithDeleted().OrderBy(&Books.ID).NoTracking().All(ctx)
+				if err != nil {
+					return err
+				}
+
+				got = fmt.Sprintln(n, rows(list, (*Book).row))
+
+				return errUndo
+			})
+			if errors.Is(err, errUndo) {
+				err = nil
+			}
+
+			slices.SortFunc(after.books, func(x, y *Book) int { return cmp.Compare(x.ID, y.ID) })
+
+			return got, fmt.Sprintln(len(hit), rows(after.books, (*Book).row)), err
 		},
 	}
 }

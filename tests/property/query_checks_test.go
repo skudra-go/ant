@@ -170,6 +170,11 @@ type source[T any] struct {
 	order     func() sorting[T]
 	row       func(*T) string
 	sqlServer bool
+
+	// recursive follows the relation of the model to itself, up or down, and reached
+	// does the same to rows.
+	recursive func(q *ant.Query[T], up bool) *ant.Query[T]
+	reached   func(from []*T, up bool) []*T
 }
 
 // window takes the rows from offset on, limit of them at most.
@@ -827,9 +832,37 @@ func (a *asker) ask(ctx context.Context) check {
 		order:     func() sorting[Book] { return order(a.r, a.bookColumns(), a.bookKey()) },
 		row:       (*Book).row,
 		sqlServer: a.sqlServer,
+		recursive: func(q *ant.Query[Book], up bool) *ant.Query[Book] {
+			if up {
+				return q.RecursiveOne(&Books.Whole)
+			}
+
+			return q.Recursive(&Books.Parts)
+		},
+		reached: func(from []*Book, up bool) []*Book {
+			out := once(from)
+
+			for i := 0; i < len(out); i++ {
+				for _, b := range a.s.shown() {
+					next := b.PartOf != nil && *b.PartOf == out[i].ID
+
+					if up {
+						next = out[i].PartOf != nil && *out[i].PartOf == b.ID
+					}
+
+					if next && !slices.Contains(out, b) {
+						out = append(out, b)
+					}
+				}
+			}
+
+			return out
+		},
 	}
 
-	switch a.r.IntN(10) {
+	switch a.r.IntN(11) {
+	case 10:
+		return a.changeComposed(ctx, books)
 	case 0, 1:
 		return ask(ctx, a.r, writers)
 	case 2, 3:
