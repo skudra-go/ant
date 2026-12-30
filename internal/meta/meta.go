@@ -589,14 +589,22 @@ func (r *Relation) Related(entity unsafe.Pointer) []unsafe.Pointer {
 		return nil
 	}
 
-	v := reflect.NewAt(r.Type, r.Slot(entity)).Elem()
+	held := r.header(entity)
+	start, size := unsafe.Pointer(unsafe.SliceData(held)), r.Target.Size()
 
-	out := make([]unsafe.Pointer, v.Len())
+	out := make([]unsafe.Pointer, len(held))
 	for i := range out {
-		out[i] = v.Index(i).Addr().UnsafePointer()
+		out[i] = unsafe.Add(start, uintptr(i)*size)
 	}
 
 	return out
+}
+
+// header returns the slice a has-many relation holds on the model value at entity,
+// for its length and its address: every save asks each tracked entity for them, which
+// reflection makes slow. Its elements are not of the size they seem.
+func (r *Relation) header(entity unsafe.Pointer) []struct{} {
+	return *(*[]struct{})(r.Slot(entity))
 }
 
 // Spare reports whether p lies in the memory of the slice that entity's relation
@@ -1078,13 +1086,11 @@ func (m *Model) backReference(owner reflect.Type) *Field {
 // Empty reports whether this relation holds nothing on the model value at
 // entity.
 func (r *Relation) Empty(entity unsafe.Pointer) bool {
-	v := reflect.NewAt(r.Type, unsafe.Add(entity, r.Offset)).Elem()
-
 	if r.Kind == Many {
-		return v.Len() == 0
+		return len(r.header(entity)) == 0
 	}
 
-	return v.IsNil()
+	return *(*unsafe.Pointer)(r.Slot(entity)) == nil
 }
 
 // Model is the metadata for one struct type.

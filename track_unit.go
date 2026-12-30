@@ -752,7 +752,7 @@ func (u *unit) completeKeys(n *node) error {
 	}
 
 	for _, r := range n.model.Relations {
-		if r.Pivot != nil || r.ThroughKey != nil || r.Pick != nil {
+		if r.Pivot != nil || r.ThroughKey != nil || r.Pick != nil || r.Empty(n.entity) {
 			continue
 		}
 
@@ -761,7 +761,7 @@ func (u *unit) completeKeys(n *node) error {
 			return err
 		}
 
-		if link.BelongsTo || !link.Foreign.Primary || r.Empty(n.entity) {
+		if link.BelongsTo || !link.Foreign.Primary {
 			continue
 		}
 
