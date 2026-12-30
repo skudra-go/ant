@@ -128,8 +128,69 @@ type writer struct {
 	r      *rand.Rand
 	stock  stock
 	copies []*Ware // rows as an earlier read or write left them
+	breaks *breaker
 	name   string
 	log    []string
+}
+
+var errBroken = errors.New("the connection broke")
+
+// breaker fails one statement before it is sent, BEGIN and COMMIT among them. It
+// leaves rollbacks alone, since a transaction with one that failed has ended.
+type breaker struct {
+	left  int // statements until the one that fails, or 0 for none
+	broke string
+}
+
+func (b *breaker) Before(ctx context.Context, s *ant.Statement) (context.Context, error) {
+	if b.left == 0 || strings.HasPrefix(s.SQL, "ROLLBACK") {
+		return ctx, nil
+	}
+
+	if b.left--; b.left == 0 {
+		b.broke = s.SQL
+
+		return ctx, errBroken
+	}
+
+	return ctx, nil
+}
+
+func (b *breaker) After(context.Context, *ant.Statement, ant.Outcome) {}
+
+// call makes one write, sometimes with a statement that fails first. The failure must
+// leave the rows and the structs given to the write as they were, so that the same
+// write made again does what it would have the first time.
+func (w *writer) call(ctx context.Context, db *WriteDB, write func() error, given ...*Ware) error {
+	if w.r.IntN(3) > 0 {
+		return write()
+	}
+
+	before := rows(given, (*Ware).row)
+	*w.breaks = breaker{left: w.r.IntN(5) + 1}
+	err := write()
+	broke := w.breaks.broke
+	*w.breaks = breaker{}
+
+	if broke == "" {
+		return err // had fewer statements
+	}
+
+	w.say("... after a failure of %q", broke)
+
+	if !errors.Is(err, errBroken) {
+		return fmt.Errorf("a statement that failed gives %w", errors.Join(err, errMissing))
+	}
+
+	if err := expect("structs after a broken statement", rows(given, (*Ware).row), before); err != nil {
+		return err
+	}
+
+	if err := w.matches(ctx, db); err != nil {
+		return fmt.Errorf("after a broken statement: %w", err)
+	}
+
+	return write()
 }
 
 func (w *writer) say(format string, args ...any) {
@@ -359,18 +420,18 @@ func (w *writer) insertMany(ctx context.Context, db *WriteDB) error {
 	before := rows(list, (*Ware).row)
 	taken := slices.ContainsFunc(list, func(e *Ware) bool { return w.stock[e.SKU] != nil })
 
-	err := db.Tx(ctx, func(tx *WriteDB) error {
+	err := w.call(ctx, db, func() error {
 		if one {
-			return tx.Wares.Insert(ctx, list...)
+			return db.Wares.Insert(ctx, list...)
 		}
 
-		n, err := tx.Wares.InsertMany(ctx, list, ant.BatchSize(size))
+		n, err := db.Wares.InsertMany(ctx, list, ant.BatchSize(size))
 		if err != nil {
 			return err
 		}
 
 		return expect("count", n, int64(len(list)))
-	})
+	}, list...)
 
 	if taken {
 		if !ant.IsUniqueViolation(err) {
@@ -421,12 +482,16 @@ func (w *writer) insertManyMeeting(ctx context.Context, db *WriteDB) error {
 	size := w.r.IntN(5) + 1
 	w.say("insert many, %d at a time, %s:\n%s", size, m.text, rows(list, (*Ware).row))
 
-	if _, err := db.Wares.InsertMany(
-		ctx,
-		list,
-		ant.BatchSize(size),
-		ant.WithConflict(m.conflict),
-	); err != nil {
+	if err := w.call(ctx, db, func() error {
+		_, err := db.Wares.InsertMany(
+			ctx,
+			list,
+			ant.BatchSize(size),
+			ant.WithConflict(m.conflict),
+		)
+
+		return err
+	}, list...); err != nil {
 		return err
 	}
 
@@ -447,8 +512,13 @@ func (w *writer) upsert(ctx context.Context, db *WriteDB) error {
 
 	given := copyWare(e)
 
-	wrote, err := db.Wares.Upsert(ctx, e, m.conflict)
-	if err != nil {
+	var wrote bool
+
+	if err := w.call(ctx, db, func() (err error) {
+		wrote, err = db.Wares.Upsert(ctx, e, m.conflict)
+
+		return err
+	}, e); err != nil {
 		return err
 	}
 
@@ -509,8 +579,13 @@ func (w *writer) updateMany(ctx context.Context, db *WriteDB) error {
 
 	w.say("update many, few fields %v:\n%s", few, rows(list, (*Ware).row))
 
-	n, err := db.Wares.UpdateMany(ctx, list, fields...)
-	if err != nil {
+	var n int64
+
+	if err := w.call(ctx, db, func() (err error) {
+		n, err = db.Wares.UpdateMany(ctx, list, fields...)
+
+		return err
+	}, list...); err != nil {
 		return err
 	}
 
@@ -575,7 +650,7 @@ func (w *writer) update(ctx context.Context, db *WriteDB) error {
 		}
 	}
 
-	err := db.Wares.Update(ctx, list...)
+	err := w.call(ctx, db, func() error { return db.Wares.Update(ctx, list...) }, list...)
 
 	if !fine {
 		if !errors.Is(err, ant.ErrConcurrency) && !errors.Is(err, ant.ErrNotFound) {
@@ -665,19 +740,24 @@ func (w *writer) insertFrom(ctx context.Context, db *WriteDB) error {
 		source = source.Where(ant.NotIn(&Batches.SKU, slices.Collect(maps.Keys(w.stock))...))
 	}
 
-	n, err := db.Wares.InsertFrom(
-		ctx,
-		ant.Project[Ware](
-			source,
-			ant.Into(&Wares.SKU, &Batches.SKU),
-			ant.Into(&Wares.Count, &Batches.Count),
-			ant.Into(&Wares.Sold, &Batches.Sold),
-			ant.Into(&Wares.Rate, &Batches.Rate),
-			ant.Into(&Wares.Note, &Batches.Note),
-		),
-		options...,
-	)
-	if err != nil {
+	var n int64
+
+	if err := w.call(ctx, db, func() (err error) {
+		n, err = db.Wares.InsertFrom(
+			ctx,
+			ant.Project[Ware](
+				source,
+				ant.Into(&Wares.SKU, &Batches.SKU),
+				ant.Into(&Wares.Count, &Batches.Count),
+				ant.Into(&Wares.Sold, &Batches.Sold),
+				ant.Into(&Wares.Rate, &Batches.Rate),
+				ant.Into(&Wares.Note, &Batches.Note),
+			),
+			options...,
+		)
+
+		return err
+	}); err != nil {
 		return err
 	}
 
@@ -826,13 +906,20 @@ func (w *writer) merge(ctx context.Context, db *WriteDB) error {
 
 	w.say("merge, when %s:\n%s", strings.Join(text, "; when "), rows(list, (*Batch).row))
 
-	n, err := m.WhenNotMatched(
+	m = m.WhenNotMatched(
 		ant.Into(&Wares.SKU, &Batches.SKU),
 		ant.Into(&Wares.Sold, &Batches.Sold),
 		ant.Into(&Wares.Rate, &Batches.Rate),
 		ant.Into(&Wares.Note, &Batches.Note),
-	).Exec(ctx)
-	if err != nil {
+	)
+
+	var n int64
+
+	if err := w.call(ctx, db, func() (err error) {
+		n, err = m.Exec(ctx)
+
+		return err
+	}); err != nil {
 		return err
 	}
 
@@ -879,7 +966,17 @@ func (w *writer) firstOrCreate(ctx context.Context, db *WriteDB) error {
 	e := w.ware(w.sku())
 	w.say("first or create %s", e.row())
 
-	got, created, err := db.Wares.FirstOrCreate(ctx, e, ant.Eq(&Wares.SKU, e.SKU))
+	var (
+		got     *Ware
+		created bool
+	)
+
+	err := w.call(ctx, db, func() (err error) {
+		got, created, err = db.Wares.FirstOrCreate(ctx, e, ant.Eq(&Wares.SKU, e.SKU))
+
+		return err
+	}, e)
+
 	stored := w.stock[e.SKU]
 
 	switch {
@@ -915,28 +1012,29 @@ func (w *writer) bulk(ctx context.Context, db *WriteDB) error {
 
 	var (
 		n    int64
-		err  error
 		want int64
 	)
 
 	q := db.Wares.Where(cond)
 
-	switch kind {
-	case 0:
-		n, err = q.Delete(ctx)
-	case 1:
-		n, err = q.ForceDelete(ctx)
-	case 2:
-		n, err = q.Restore(ctx)
-	case 3:
-		n, err = q.Update(
-			ctx,
-			ant.SetExpr(&Wares.Count, ant.Col(&Wares.Sold)),
-			ant.SetExpr(&Wares.Sold, ant.Col(&Wares.Count)),
-		)
-	}
+	if err := w.call(ctx, db, func() (err error) {
+		switch kind {
+		case 0:
+			n, err = q.Delete(ctx)
+		case 1:
+			n, err = q.ForceDelete(ctx)
+		case 2:
+			n, err = q.Restore(ctx)
+		case 3:
+			n, err = q.Update(
+				ctx,
+				ant.SetExpr(&Wares.Count, ant.Col(&Wares.Sold)),
+				ant.SetExpr(&Wares.Sold, ant.Col(&Wares.Count)),
+			)
+		}
 
-	if err != nil {
+		return err
+	}); err != nil {
 		return err
 	}
 
@@ -963,9 +1061,22 @@ func (w *writer) bulk(ctx context.Context, db *WriteDB) error {
 	return expect("count", n, want)
 }
 
-// compare checks the table against the stock, and takes the IDs that the database
-// picked.
+// compare checks the table against the stock, and sometimes keeps a row for later.
 func (w *writer) compare(ctx context.Context, db *WriteDB) error {
+	if err := w.matches(ctx, db); err != nil {
+		return err
+	}
+
+	if list := w.stock.sorted(); len(list) > 0 && w.r.IntN(2) == 0 {
+		w.keep(list[w.r.IntN(len(list))])
+	}
+
+	return nil
+}
+
+// matches checks the table against the stock, and takes the IDs that the database
+// picked.
+func (w *writer) matches(ctx context.Context, db *WriteDB) error {
 	list, err := db.Wares.WithDeleted().NoTracking().All(ctx)
 	if err != nil {
 		return err
@@ -982,10 +1093,6 @@ func (w *writer) compare(ctx context.Context, db *WriteDB) error {
 	got, want := rows(list, (*Ware).row), rows(w.stock.sorted(), (*Ware).row)
 	if got != want {
 		return fmt.Errorf("the table holds\n%s\nwant\n%s", got, want)
-	}
-
-	if len(list) > 0 && w.r.IntN(2) == 0 {
-		w.keep(list[w.r.IntN(len(list))])
 	}
 
 	return nil
@@ -1040,7 +1147,14 @@ func TestWritesMatchAModel(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 
-		db, err := ant.Open[WriteDB](ctx, target.Dialect, target.DSN)
+		breaks := &breaker{}
+
+		db, err := ant.Open[WriteDB](
+			ctx,
+			target.Dialect,
+			target.DSN,
+			ant.WithInterceptor(breaks),
+		)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1057,9 +1171,10 @@ func TestWritesMatchAModel(t *testing.T) {
 			}
 
 			w := &writer{
-				r:     rand.New(rand.NewPCG(seed, 4)),
-				stock: stock{},
-				name:  target.Dialect.Name(),
+				r:      rand.New(rand.NewPCG(seed, 4)),
+				stock:  stock{},
+				breaks: breaks,
+				name:   target.Dialect.Name(),
 			}
 
 			for range 25 {

@@ -469,6 +469,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// ErrNotFound, told apart from a hook's own ErrNotFound.
 	var checked, missed bool
 
+	// The row read back replaces every value of e, so a failure or a rollback has to
+	// put back those that e had when the row was sent. Nil until then.
+	var sent *T
+
 	// An AfterInsert error has to undo the write, which a transaction covers, and
 	// so has an error of the SELECT that reads the row back (decision 252).
 	err = t.state.transactHooked(
@@ -512,6 +516,7 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 			stmt := insertStatement(model, unsafe.Pointer(e))
 			stmt.Conflict = clause
+			sent = new(*e)
 
 			rows, err := t.upsertRows(ctx, to, model, stmt, unsafe.Pointer(e), checked)
 			if err == nil {
@@ -527,6 +532,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			return n.afterInsert(ctx)
 		},
 		func(ctx context.Context) {
+			if t.state.tx != nil && t.state.tx.sees() {
+				n.restore = n.replaced(unsafe.Pointer(sent))
+			}
+
 			if !t.state.settings.tracking {
 				// As Insert does: without an entry, hand the restore to the
 				// transaction so a rollback takes back the key and stamps.
@@ -561,6 +570,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		},
 	)
 	if err != nil {
+		for _, p := range n.replaced(unsafe.Pointer(sent)) {
+			p.field.Value(n.entity).Set(p.value)
+		}
+
 		for _, f := range slices.Concat(n.generated, n.stamped) {
 			f.Value(n.entity).SetZero()
 		}
@@ -581,6 +594,29 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	}
 
 	return true, nil
+}
+
+// replaced returns the values of before, n's entity as an upsert sent it, that the row
+// read back changed. It leaves out those the database or the unit filled, which go
+// back to zero. Before is nil if it wasn't sent, and nothing was read.
+func (n *node) replaced(before unsafe.Pointer) []prior {
+	if before == nil {
+		return nil
+	}
+
+	var out []prior
+
+	for _, f := range n.model.Stored() {
+		if slices.Contains(n.generated, f) || slices.Contains(n.stamped, f) {
+			continue
+		}
+
+		if was := f.Value(before); !reflect.DeepEqual(was.Interface(), f.Value(n.entity).Interface()) {
+			out = append(out, prior{f, copyOf(f, before)})
+		}
+	}
+
+	return out
 }
 
 // versionCheck limits the conflict's update to the version e carries, if any, and

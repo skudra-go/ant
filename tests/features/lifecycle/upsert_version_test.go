@@ -119,6 +119,36 @@ func TestUpsertKeepsVersions(t *testing.T) {
 			require.EqualValues(t, 1, stored(t, "new").Version)
 		})
 
+		// The stored row was read into the struct before the rollback, and must not
+		// stay there: made again, the upsert would insert its values.
+		t.Run("a rollback gives the entity its values back", func(t *testing.T) {
+			needUpsert(t)
+
+			stop := errors.New("stop")
+
+			for _, session := range []*ArticlesDB{
+				ant.Session(db),
+				ant.Session(db, ant.WithTracking(false)),
+			} {
+				stored := &Article{Slug: "back", Title: "stored", Views: 7}
+				_, err := db.Articles.Upsert(ctx, stored, onSlug)
+				require.NoError(t, err)
+
+				doc := &Article{Slug: "back", Title: "mine", Views: 1}
+
+				require.ErrorIs(t, session.Tx(ctx, func(tx *ArticlesDB) error {
+					wrote, err := tx.Articles.Upsert(ctx, doc, onSlug.DoUpdate(ant.F(&Articles.Title)))
+					require.NoError(t, err)
+					require.True(t, wrote)
+					require.Equal(t, 7, doc.Views)
+
+					return stop
+				}), stop)
+
+				require.Equal(t, &Article{Slug: "back", Title: "mine", Views: 1}, doc)
+			}
+		})
+
 		conflicts := []struct {
 			name     string
 			conflict *ant.Conflict
