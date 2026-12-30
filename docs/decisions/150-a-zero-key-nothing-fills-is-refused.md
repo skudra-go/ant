@@ -6,7 +6,7 @@ status: amended
 tags: [primary-key, uuid, zero-value, GenerateKey, default, ErrZeroKey]
 issues: [297]
 related: [19]
-changed_by: [178]
+changed_by: [178, 345]
 code: [track_unit.go, write_upsert.go, write_merge.go, errors.go]
 tests: [tests/conformance/keys_and_identity/zero_key_test.go, tests/features/keys_and_identity/string_uuid_keys_test.go]
 ---
@@ -15,7 +15,7 @@ tests: [tests/conformance/keys_and_identity/zero_key_test.go, tests/features/key
 
 **In short:** `Insert`, `InsertMany`, `Upsert`, `FirstOrCreate`, `SaveChanges` and `PrepareBulk` refuse an entity whose single-column key is its type's zero value when nothing fills it (no `GenerateKey`, no default, not an integer), with `ErrZeroKey`. The message names the field and the ways to fill it.
 
-> **Amended.** Decision 178 removes the repeated phrase and makes the generator example fit the key's type, using the time-ordered generators from decision 168.
+> **Amended.** Decision 178 removes the repeated phrase and makes the generator example fit the key's type, using the time-ordered generators from decision 168. Decision 345 refuses a zero integer key too when it is also the foreign key to a parent.
 
 ## Decision
 

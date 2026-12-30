@@ -47,8 +47,9 @@ var (
 	ErrKeyType = errors.New("ant: key type does not match the primary key")
 	// ErrZeroKey reports an insert of an entity whose key is its type's zero
 	// value when nothing fills it: a uuid.UUID or string key with no
-	// GenerateKey and no default. An integer key is never refused there. It also
-	// reports a Table.Update of an entity whose generated key was never set.
+	// GenerateKey and no default. An integer key is refused there only if it is
+	// also the foreign key to a parent, as Profile.UserID can be. It also reports a
+	// Table.Update of an entity whose generated key was never set.
 	ErrZeroKey = errors.New("ant: the key is zero")
 	// ErrNoForeignKey reports a relation whose foreign key cannot be found by
 	// convention. Name it in Configure.

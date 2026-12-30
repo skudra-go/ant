@@ -374,7 +374,8 @@ func (b *ModelBuilder[E]) embedded(ref FieldRef) *meta.Field {
 }
 
 // Key sets the primary key. An integer key is database-generated unless
-// NotGenerated says otherwise.
+// NotGenerated says otherwise, or the key is also the foreign key to a parent, which
+// gives it.
 func (b *ModelBuilder[E]) Key[V any](field *V) *KeyBuilder {
 	key := &KeyBuilder{}
 
