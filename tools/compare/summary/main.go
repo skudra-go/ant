@@ -58,6 +58,10 @@ var rows = []string{
 	"Insert",
 	"UpdateOneColumn",
 	"LoadEditSave",
+	"OrderPage",
+	"Checkout",
+	"EditOrder",
+	"BestSellers",
 }
 
 // samples holds the values of each benchmark and unit in one file.
