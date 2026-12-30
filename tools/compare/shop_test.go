@@ -208,7 +208,8 @@ func TestShopsAgree(t *testing.T) {
 	stock := func(t *testing.T) (sum int64) {
 		t.Helper()
 
-		if err := db.QueryRowContext(ctx, "SELECT sum(stock) FROM products").Scan(&sum); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT sum(stock) FROM products").
+			Scan(&sum); err != nil {
 			t.Fatal(err)
 		}
 
@@ -264,7 +265,11 @@ func TestShopsAgree(t *testing.T) {
 		placed = append(placed, state(t, order))
 		edited = append(edited, state(t, target))
 
-		if _, err := db.ExecContext(ctx, "DELETE FROM items WHERE order_id = $1", order); err != nil {
+		if _, err := db.ExecContext(
+			ctx,
+			"DELETE FROM items WHERE order_id = $1",
+			order,
+		); err != nil {
 			t.Fatal(err)
 		}
 	}

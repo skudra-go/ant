@@ -39,7 +39,8 @@ func (s *sqlShop) page(ctx context.Context, number int, describe bool) (int, pag
 	const from = ` FROM orders o JOIN customers c ON c.id = o.customer_id
 		WHERE o.deleted_at IS NULL AND o.status = $1 AND c.tier = $2`
 
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from, "paid", "gold").Scan(&out.total); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*)"+from, "paid", "gold").
+		Scan(&out.total); err != nil {
 		return 0, out, err
 	}
 
@@ -143,8 +144,16 @@ func (p *pageOf) describe(orders []*Order) {
 	}
 }
 
-func (s *sqlShop) products(ctx context.Context, tx *sql.Tx, ids []int64) (map[int64]*Product, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT "+productColumns+" FROM products WHERE id = ANY($1)", ids)
+func (s *sqlShop) products(
+	ctx context.Context,
+	tx *sql.Tx,
+	ids []int64,
+) (map[int64]*Product, error) {
+	rows, err := tx.QueryContext(
+		ctx,
+		"SELECT "+productColumns+" FROM products WHERE id = ANY($1)",
+		ids,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +349,12 @@ func (s *sqlShop) edit(ctx context.Context, id, quantity int64) error {
 		return errStale
 	}
 
-	if _, err := tx.ExecContext(ctx, "UPDATE items SET quantity = $1 WHERE id = $2", first.Quantity, first.ID); err != nil {
+	if _, err := tx.ExecContext(
+		ctx,
+		"UPDATE items SET quantity = $1 WHERE id = $2",
+		first.Quantity,
+		first.ID,
+	); err != nil {
 		return err
 	}
 

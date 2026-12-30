@@ -933,7 +933,11 @@ func (t *txState) fail(ctx context.Context, before *savepointState, cause error)
 	t.returnTo(ctx, before)
 
 	if t.failed == nil {
-		t.failed = fmt.Errorf("%w: a write in it failed, with ant.AllOrNothing: %w", ErrTxDone, cause)
+		t.failed = fmt.Errorf(
+			"%w: a write in it failed, with ant.AllOrNothing: %w",
+			ErrTxDone,
+			cause,
+		)
 	}
 }
 
