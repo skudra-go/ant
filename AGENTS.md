@@ -138,6 +138,7 @@ A fix is complete when it holds along every axis below that applies. Most review
 - **Tests.** A fix starts as a failing test through the public API, in the place [Tests](#tests) names, and at least one test must fail without the change. Never weaken or skip a test to pass; fix a wrong one openly.
 - **Features.** Each gets a short example test under `tests/features/<section>/`.
 - **API.** `docs/api.txt` records the exported API. Rewrite it with `go test ./tests/api -update` only for an intended change, and say so in the pull request.
+- **Renames.** The old name stays with `// Deprecated: use X.`, and a tool rewrites its uses: `//go:fix inline` on an alias, a constant or a function without type parameters, and a line in `tools/antvet/analyzer/renames.go` for anything generic ([decision 339](docs/decisions/339-a-rename-is-rewritten-by-a-tool.md)). `tests/api` checks.
 - **Decisions.** Record a choice between behaviours as a new file in `docs/decisions/`, and run `go test ./tests/docs -update`.
 - **Roadmap.** An item skipped gets its reason under it, as `  - Skipped: ...`; `tests/docs` checks.
 - **Skill.** When the API or its behaviour changes, update `skills/ant/SKILL.md` and type-check it with ant-docs' doccheck (see `CONTRIBUTING.md`).

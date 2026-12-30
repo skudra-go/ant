@@ -51,6 +51,8 @@ func Into[V any](dst *V, src *V) Mapping { return Mapping{} }
 type Query[T any] struct{}
 
 func (q *Query[T]) Where(c ...Cond) *Query[T]                     { return q }
+func (q *Query[T]) AllRows() *Query[T]                            { return q }
+func (q *Query[T]) Unfiltered() *Query[T]                         { return q }
 func (q *Query[T]) Join() *Query[T]                               { return q }
 func (q *Query[T]) JoinUsing[J, V any](field *V) *Join2[T, J]     { return nil }
 func (q *Query[T]) LeftJoin[J any](rel **J) *Join2[T, J]          { return nil }
@@ -87,6 +89,8 @@ func (g *Grouped) Having(c ...Cond) *Grouped { return g }
 type Table[T any] struct{}
 
 func (t *Table[T]) Where(c ...Cond) *Query[T]         { return nil }
+func (t *Table[T]) AllRows() *Query[T]                { return nil }
+func (t *Table[T]) Unfiltered() *Query[T]             { return nil }
 func (t *Table[T]) OrderBy[V any](field *V) *Query[T] { return nil }
 func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 	return nil, nil

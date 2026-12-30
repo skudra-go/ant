@@ -84,6 +84,7 @@ go test ./dialect -run '^$' -fuzz '^FuzzBind$' -fuzztime 2m
 
 - A test that fails without it, in the place [AGENTS.md](AGENTS.md#tests) names: an example under [`tests/features/`](tests/features/) for each new feature, and edge cases and what differs between databases under [`tests/conformance/`](tests/conformance/), in the folder of the same section.
 - If the exported API changes on purpose, rewrite the record with `go test ./tests/api -update` and say so in the pull request.
+- To rename an exported name, keep the old one with a `// Deprecated: use X.` line and let a tool rewrite its uses. Mark an alias, a constant or a function without type parameters `//go:fix inline`. For anything generic, add a line to `tools/antvet/analyzer/renames.go`. `tests/api` fails on a deprecated name with neither.
 - Design decisions go in [`docs/decisions/`](docs/decisions/README.md), a file each, and `go test ./tests/docs -update` rewrites their index.
 - A change to SQL, scanning, types, quoting, paging or transactions has to hold on all five databases. [`docs/databases.md`](docs/databases.md) lists what each one supports.
 - User docs live in [ant-docs](https://github.com/skudra-go/ant-docs). Update them there when behaviour changes.

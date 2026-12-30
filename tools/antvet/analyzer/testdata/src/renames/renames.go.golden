@@ -1,0 +1,36 @@
+package renames
+
+import (
+	"context"
+
+	"github.com/skudra-go/ant"
+)
+
+type User struct{ ID int64 }
+
+type AppDB struct {
+	ant.Context
+	Users ant.Table[User]
+}
+
+// Repo embeds a query, so the old name is a method of its own type too.
+type Repo struct{ *ant.Query[User] }
+
+// Own has a method of the same name that is not ant's.
+type Own struct{}
+
+func (Own) Unfiltered() {}
+
+func uses(ctx context.Context, db *AppDB, repo Repo) {
+	_, _ = db.Users.AllRows().Count(ctx) // want `Table.Unfiltered is the old name of AllRows`
+	_, _ = db.Users.Where().AllRows().AllRows().All(ctx) // want `Query.Unfiltered is the old name of AllRows` `Query.Unfiltered is the old name of AllRows`
+	_ = repo.AllRows() // want `Query.Unfiltered is the old name of AllRows`
+
+	all := db.Users.AllRows // want `Table.Unfiltered is the old name of AllRows`
+	_ = all()
+
+	//antvet:ignore
+	_ = db.Users.Unfiltered()
+
+	Own{}.Unfiltered()
+}
