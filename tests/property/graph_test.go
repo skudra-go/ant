@@ -695,7 +695,9 @@ func (g *gardener) remove(f held, n int) error {
 
 	for _, h := range g.held() {
 		if slices.Contains(below, h.Code) {
-			if !g.isStored(h.Code) {
+			// The session still has the struct a copy was made of, which outlives the row
+			// if the copy is removed, and is looked at by every later save.
+			if !g.isStored(h.Code) || g.copies[h.Code] {
 				return nil
 			}
 
