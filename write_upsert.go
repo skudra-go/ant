@@ -1003,7 +1003,8 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 // whose key the database fills from a default go in one at a time, since
 // nothing else ties a returned row to its struct, and a database with no
 // RETURNING refuses them, as Insert does. With WithConflict, where rows may be
-// skipped, nothing is read back, keys included.
+// skipped, nothing is read back, keys and versions included. If it fails, the
+// structs are as they were.
 func (t *Table[T]) InsertMany(
 	ctx context.Context,
 	entities []*T,
@@ -1068,10 +1069,9 @@ func (t *Table[T]) InsertMany(
 		}
 	}
 
-	// Only an outer transaction that ant can settle needs an undo step. A
-	// standalone InsertMany opens its own transaction and its failure cleanup
-	// below already resets the values; keeping this off the common path avoids
-	// per-row allocation on the bulk insert benchmark.
+	// Only an outer transaction that ant can settle needs an undo step. The
+	// failure cleanup below resets the values itself, which takes no memory per
+	// row.
 	stamper := newUnit(t.state)
 	visibleTx := t.state.txOf(ctx)
 	recordUndo := visibleTx != nil && visibleTx.sees()
@@ -1086,11 +1086,20 @@ func (t *Table[T]) InsertMany(
 		undo = make([]bulkInsertUndo, 0, len(entities))
 	}
 
-	for _, e := range entities {
+	// Rows next to each other that got the same stamps, as most batches are one of.
+	var stamps []stampedRows
+
+	for i, e := range entities {
 		ptr := unsafe.Pointer(e)
 
 		stamped.entity, stamped.stamped = ptr, stamped.stamped[:0]
 		stamper.stamp(&stamped)
+
+		if n := len(stamps); n > 0 && slices.Equal(stamps[n-1].fields, stamped.stamped) {
+			stamps[n-1].to = i + 1
+		} else {
+			stamps = append(stamps, stampedRows{slices.Clone(stamped.stamped), i, i + 1})
+		}
 
 		if !recordUndo {
 			continue
@@ -1252,6 +1261,14 @@ func (t *Table[T]) InsertMany(
 			key.Value(unsafe.Pointer(e)).SetZero()
 		}
 
+		// The rows are not there, so the entities must not say they have a version,
+		// which an Upsert would then look for.
+		for _, s := range stamps {
+			for _, field := range s.fields {
+				clearField(entities[s.from:s.to], field)
+			}
+		}
+
 		// What was read back was zero before, as the database filled it.
 		for _, f := range filled {
 			for _, e := range f.rows {
@@ -1264,7 +1281,30 @@ func (t *Table[T]) InsertMany(
 		return 0, err
 	}
 
+	// A row that was there already has a version of its own. An Update of an
+	// entity with none takes it from the row, and one with a 1 would miss it.
+	if o.conflict != nil {
+		for _, s := range stamps {
+			if v := model.Version; v != nil && slices.Contains(s.fields, v) {
+				clearField(entities[s.from:s.to], v)
+			}
+		}
+	}
+
 	return total, nil
+}
+
+func clearField[T any](entities []*T, field *meta.Field) {
+	for _, e := range entities {
+		field.Value(unsafe.Pointer(e)).SetZero()
+	}
+}
+
+// stampedRows are rows of InsertMany, from one up to another, that were given the same
+// fields: the version, the times, the kind and a key made in Go.
+type stampedRows struct {
+	fields   []*meta.Field
+	from, to int
 }
 
 // filledRows are the rows a group wrote and what the database filled in them.

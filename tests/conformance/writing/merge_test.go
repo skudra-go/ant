@@ -430,3 +430,46 @@ func TestConformanceMergeRefusals(t *testing.T) {
 		})
 	})
 }
+
+// Several clauses may update or delete, and a row gets the first that fits, also on
+// SQL Server, which takes one update and one delete in a MERGE.
+func TestConformanceMergeTakesTheFirstClauseThatFits(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		db := openMergeFilters(t, target)
+		ctx := t.Context()
+		tom := &MergeCat{Name: "Tom"}
+
+		require.NoError(t, db.Cats.Insert(ctx, tom))
+
+		var (
+			wanted []fixture.Wanted
+			names  = []string{"a", "b", "c", "d", "e", "f"}
+		)
+
+		for i, name := range names {
+			require.NoError(t, db.Dogs.Insert(ctx, &MergeDog{Name: name}))
+			wanted = append(wanted, fixture.Wanted{Name: name, Rank: i})
+		}
+
+		rank := &fixture.Wanteds.Rank
+
+		n, err := ant.Merge(
+			&db.Dogs,
+			ant.Values(db, append(wanted, fixture.Wanted{Name: "new"})...),
+			ant.EqCol(&MergeDogs.Name, &fixture.Wanteds.Name),
+		).
+			WhenMatchedIf(ant.Eq(rank, 0), ant.Set(&MergeDogs.Name, "first")).
+			WhenMatchedIf(ant.Lt(rank, 2)).Delete().
+			WhenMatchedIf(ant.Lt(rank, 4), ant.SetExpr(&MergeDogs.Name, ant.Upper(&MergeDogs.Name))).
+			WhenMatchedIf(ant.Eq(rank, 3)).Delete().
+			WhenMatchedIf(ant.Eq(rank, 4)).Delete().
+			WhenNotMatched(ant.Into(&MergeDogs.Name, &fixture.Wanteds.Name)).
+			Exec(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 6, n)
+
+		dogs, err := ant.Pluck(ctx, db.Dogs.OrderBy(&MergeDogs.ID), &MergeDogs.Name)
+		require.NoError(t, err)
+		require.Equal(t, []string{"first", "C", "D", "f", "new"}, dogs)
+	})
+}

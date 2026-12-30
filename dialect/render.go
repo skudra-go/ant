@@ -2259,7 +2259,13 @@ func (r *renderer) merge(s *qb.Merge) {
 	r.write(" ON ")
 	r.joined(s.On, " AND ", "1 = 1")
 
-	for _, a := range s.Actions {
+	actions := s.Actions
+
+	if r.s.MergeOnce {
+		actions = oneOfEach(s.Table, actions)
+	}
+
+	for _, a := range actions {
 		if a.Matched {
 			r.write(" WHEN MATCHED")
 		} else {
@@ -2293,6 +2299,98 @@ func (r *renderer) merge(s *qb.Merge) {
 	if r.s.MergeSemicolon {
 		r.write(";")
 	}
+}
+
+// oneOfEach returns actions with one update and one delete of matched rows at most,
+// for a database that takes no more. A row still gets the first action that fits it:
+// a CASE over the conditions, in their order, picks which.
+func oneOfEach(table *qb.TableRef, actions []qb.MergeAction) []qb.MergeAction {
+	var updates, deletes, others []qb.MergeAction
+
+	// Which is 1 for a row to update, and 2 for one to delete.
+	var which qb.Case
+
+	for _, a := range actions {
+		if !a.Matched {
+			others = append(others, a)
+
+			continue
+		}
+
+		kind := "1"
+
+		if a.Delete {
+			deletes, kind = append(deletes, a), "2"
+		} else {
+			updates = append(updates, a)
+		}
+
+		which.Whens = append(which.Whens, qb.When{
+			If:   qb.And{Children: a.If},
+			Then: qb.Fragment{SQL: kind},
+		})
+	}
+
+	if len(updates) < 2 && len(deletes) < 2 {
+		return actions
+	}
+
+	is := func(kind string) []qb.Cond {
+		return []qb.Cond{qb.Compare{Left: which, Op: qb.OpEq, Right: qb.Fragment{SQL: kind}}}
+	}
+
+	var out []qb.MergeAction
+
+	if len(updates) > 0 {
+		out = append(out, qb.MergeAction{
+			Matched: true,
+			If:      is("1"),
+			Set:     firstThatFits(table, updates),
+		})
+	}
+
+	if len(deletes) > 0 {
+		out = append(out, qb.MergeAction{Matched: true, If: is("2"), Delete: true})
+	}
+
+	return append(out, others...)
+}
+
+// firstThatFits returns the assignments of the first of updates whose condition a row
+// meets. A column that one does not assign keeps its value.
+func firstThatFits(table *qb.TableRef, updates []qb.MergeAction) []qb.Assignment {
+	var out []qb.Assignment
+
+	for _, u := range updates {
+		for _, a := range u.Set {
+			if slices.ContainsFunc(out, func(o qb.Assignment) bool {
+				return o.Column == a.Column
+			}) {
+				continue
+			}
+
+			value := qb.Case{}
+
+			for _, other := range updates {
+				var then qb.Expr = qb.Column{Table: table, Name: a.Column}
+
+				for _, o := range other.Set {
+					if o.Column == a.Column {
+						then = o.Value
+					}
+				}
+
+				value.Whens = append(value.Whens, qb.When{
+					If:   qb.And{Children: other.If},
+					Then: then,
+				})
+			}
+
+			out = append(out, qb.Assignment{Column: a.Column, Value: value})
+		}
+	}
+
+	return out
 }
 
 func (r *renderer) where(conds []qb.Cond) {

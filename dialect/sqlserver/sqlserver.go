@@ -44,6 +44,7 @@ var syntax = dialect.Syntax{
 	NoRowIn:            true,
 	MergeSemicolon:     true,
 	MergeHoldLock:      true,
+	MergeOnce:          true,
 	TransactSavepoints: true,
 	RetryEndsTx:        true,
 	RecursiveUnionAll:  true,

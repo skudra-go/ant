@@ -300,6 +300,43 @@ func TestUpsertKeepsVersions(t *testing.T) {
 			require.EqualValues(t, 3, got.Version)
 		})
 
+		t.Run("an InsertMany that fails takes its versions back", func(t *testing.T) {
+			seed(t, "taken")
+
+			docs := []*Article{{Slug: "free", Title: "a"}, {Slug: "taken", Title: "b"}}
+			_, err := db.Articles.InsertMany(ctx, docs)
+			require.True(t, ant.IsUniqueViolation(err), "%v", err)
+
+			for _, doc := range docs {
+				require.Zero(t, doc.ID)
+				require.Zero(t, doc.Version)
+			}
+
+			needUpsert(t)
+
+			// With a version, this would look for the row at version 1.
+			wrote, err := db.Articles.Upsert(ctx, docs[1], onSlug)
+			require.NoError(t, err)
+			require.True(t, wrote)
+			require.EqualValues(t, 4, docs[1].Version)
+		})
+
+		t.Run("InsertMany with a conflict leaves the version to the row", func(t *testing.T) {
+			needUpsert(t)
+
+			old := seed(t, "known")
+			doc := &Article{Slug: "known", Title: "again"}
+
+			_, err := db.Articles.InsertMany(ctx, []*Article{doc}, ant.WithConflict(onSlug))
+			require.NoError(t, err)
+			require.Zero(t, doc.Version)
+
+			doc.ID, doc.Title = old.ID, "whole"
+			require.NoError(t, ant.Session(db, ant.WithTracking(false)).Articles.Update(ctx, doc))
+			require.EqualValues(t, 5, doc.Version)
+			require.Equal(t, "whole", stored(t, "known").Title)
+		})
+
 		t.Run("InsertMany with a conflict moves each version on", func(t *testing.T) {
 			needUpsert(t)
 
