@@ -9,16 +9,15 @@ Benchmarks of ant, GORM 1.31, Bun 1.3, ent 0.14 and plain `database/sql` doing t
 ```sh
 make db-up DATABASES=postgres   # from the repo root
 cd tools/compare
-go test -run '^$' -bench . -benchmem -count 10 | tee new.txt
-COMPARE_DATABASE_SQL=1 go test -run '^$' -bench /ant -benchmem -count 10 | tee database-sql.txt
+for round in $(seq 10); do go test -run '^$' -bench . -benchmem | tee -a new.txt; done
 go run golang.org/x/perf/cmd/benchstat@latest new.txt
 ```
 
-`go run ./summary results` prints the tables below from the files in [results](results). To make tables of your own, put your output in another directory as `run-1.txt` and `run-1-database-sql.txt`, a second run as `run-2.txt` and so on, and pass that directory.
+A round takes about four minutes. `ANT_PG_DSN` picks another database. After changing `ent/schema`, run `go generate ./ent`.
 
-The module imports `pgxext`, so ant's reads run on pgx itself. With `COMPARE_DATABASE_SQL` set they go through `database/sql`, as in a program that doesn't import it.
+`go run ./summary results` prints the tables below from the files in [results](results). To make tables of your own, put your output in another directory as `run-1.txt`, a second run as `run-2.txt` and so on, and pass that directory.
 
-`ANT_PG_DSN` picks another database. After changing `ent/schema`, run `go generate ./ent`.
+The numbers below come from GitHub's machines. The [Benchmarks workflow](../../.github/workflows/benchmarks.yml) starts by hand, or when a branch called `measure/...` is pushed. It measures on five machines and puts the tables in the summary of its run. A pull request then copies the raw files here and updates the tables.
 
 ## What each benchmark does
 
@@ -34,24 +33,41 @@ The tables hold 1000 users with 5 posts each.
 | `Insert` | One user |
 | `UpdateOneColumn` | `UPDATE ... SET age` by key, without loading the row |
 | `LoadEditSave` | Load a user, change the age, save it: one request's work |
+| `InsertMany` | 100 users at once, whose new keys are read back |
 
-Those are one statement or two. The next four are requests of a small shop, which has customers, products with a JSON column, and orders with lines. Orders are soft-deleted, carry a version that a write checks, and have a hook that tidies their note. `TestShopsAgree` checks that every library returns the same data and leaves the same rows.
+The rest are requests of a small shop, which has customers, products with a JSON column, and orders with lines. Orders are soft-deleted, carry a version that a write checks, and have a hook that tidies their note. `TestShopsAgree` checks that every library returns the same data and leaves the same rows.
 
 | Benchmark | Work |
 | --- | --- |
+| `UpsertMany` | 100 products by their SKU, each with a new price |
+| `Reprice` | Load 100 products, give each another price, save them |
+| `OrderList` | Three columns of the orders and their customers, 20 rows, with one of four filters |
+| `OrderListVaried` | The same list, with other values in the filter each time |
 | `OrderPage` | A page of the paid orders of gold customers, the newest first: 20 orders, each with its customer, its lines and their products, and the total count |
+| `OrderPageBusy` | The same page, for 16 requests at once that share 8 connections |
 | `Checkout` | In a transaction: read a customer and the products, take one of each from the stock, insert the order and its lines |
 | `EditOrder` | Load an order with its lines, change one line, replace another and save, if the version is still the one read |
 | `BestSellers` | The ten products that brought the most money: two joins, two sums and a `GROUP BY` |
 
 Each library does it the way its own documentation would, so the number of round trips differs, and that decides most of these: one takes longer than everything a library does between two of them.
 
-- `OrderPage`: ant takes three with `IncludeJoined`, as plain SQL does. Bun counts and reads at the same time on two connections, which costs a second one from the pool. GORM and ent load each relation with a statement of its own.
-- `Checkout`: ant locks the products it reads, changes them and saves, with `ant.AllOrNothing()`, so that `SaveChanges` takes no savepoint inside the transaction. The others lower the stock with an `UPDATE` that checks it. Bun's inserts are prepared anew each time, as under [Reading them](#reading-them).
-- `EditOrder`: ant's `SaveChanges` finds what changed in the order and its lines. With the others, the code says what to write.
+- `OrderPage`: ant takes three with `IncludeJoined`, as plain SQL does. Bun counts and reads at the same time on two connections. GORM and ent load each relation with a statement of its own.
+- `Checkout`: with `SaveChanges`, ant locks the products it reads, changes them and saves. Everyone else, plain ant included, lowers the stock with an `UPDATE` that checks it. Both ways of ant use `ant.AllOrNothing()`, so that no write takes a savepoint inside the transaction.
+- `Reprice`: GORM saves the slice, Bun has a bulk update, and ent, which can't update many rows with a value each, upserts them.
 
-- All libraries share one connection pool. `pgx` has a pool of its own, pgx's.
-- `ant` has change tracking on, its default, with a new `ant.Session` per operation, like a request handler. `ant-notrack` uses `NoTracking`.
+### Two ways to use ant
+
+- **tracking, SaveChanges**: a new `ant.Session` per operation, as a request handler has. The code loads, changes the structs and calls `SaveChanges`, which finds what to write.
+- **plain**: reads with `NoTracking`, and writes that say what to write, such as `Insert`, `Update` and `UpdateMany`. That is how the other libraries work, so compare them with this one.
+
+Where ant has one way to do something, as for an upsert or a report, only the plain column has a number. The third column is the plain one in a program that imports `pgxext`, so that ant's reads run on pgx itself.
+
+### What keeps it fair
+
+- Each library starts each benchmark with new tables, vacuumed, and connections of its own. It then runs the operation unmeasured for 0.3 seconds, and at least 20 times, so that connections are open, statements are prepared and the tables are in memory.
+- They run one after the other, ant last. As each has its own start, that should gain nothing. With `COMPARE_ANT_FIRST=1` ant goes first: tried on four of the benchmarks, its numbers moved by up to 9% both ways, which is their noise on that machine.
+- Every edit changes the row, so no library can skip a write that another one sends. The first results of v0.18.0 had that flaw: `EditOrder` set the same values for each library in turn, so the one that came second found many rows as it wanted them. They also measured ant without `pgxext` in a process of its own. Both are fixed here, so don't compare the two.
+- Tests check that all libraries return the same rows and leave the same ones, that every run starts the same, and that `pgxext` is used only where the column says so.
 - Commits don't wait for the disk (`synchronous_commit=off`). On the machine of the earlier results that wait was up to 9 ms and varied by ±90%, which hid the libraries completely.
 
 ## Results

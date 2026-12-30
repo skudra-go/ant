@@ -162,6 +162,15 @@ var filters = []filter{
 	{status: "paid", least: 500, customer: "mer 2"},
 }
 
+// picked returns the filter of a turn, with a least total that it shares with few
+// others, as each visitor picks something else.
+func picked(turn int) filter {
+	f := filters[turn%len(filters)]
+	f.least = int64(turn%997) + 1
+
+	return f
+}
+
 // Line is a row of the list.
 type Line struct {
 	ID       int64
@@ -314,7 +323,7 @@ func TestShopsAgree(t *testing.T) {
 
 		var list []string
 
-		for _, f := range filters {
+		for _, f := range append(slices.Clone(filters), picked(2), picked(990)) {
 			lines, err := s.list(ctx, f)
 			if err != nil {
 				t.Fatal(name, err)
@@ -358,7 +367,7 @@ func TestShopsAgree(t *testing.T) {
 		}
 	}
 
-	if len(lists[0]) != len(filters)*pageSize || len(priced[0]) != 2 ||
+	if len(lists[0]) != (len(filters)+2)*pageSize || len(priced[0]) != 2 ||
 		priced[0][0] == priced[0][1] {
 		t.Fatalf(
 			"the list and the prices are not as expected: %d lines, %v",
@@ -440,17 +449,24 @@ func BenchmarkOrderPage(b *testing.B) { compare(b, eachShop(readPage)) }
 // connections.
 func BenchmarkOrderPageBusy(b *testing.B) { compareBusy(b, eachShop(readPage)) }
 
-// BenchmarkOrderList reads three columns of two tables, with the conditions a
-// visitor picked.
+// BenchmarkOrderList reads three columns of two tables, with one of four filters.
 func BenchmarkOrderList(b *testing.B) {
+	compare(b, eachList(func(turn int) filter { return filters[turn%len(filters)] }))
+}
+
+// BenchmarkOrderListVaried is BenchmarkOrderList with other values each time, as
+// BenchmarkFindVaried is to BenchmarkFindOne.
+func BenchmarkOrderListVaried(b *testing.B) { compare(b, eachList(picked)) }
+
+func eachList(of func(turn int) filter) work {
 	// Nothing is tracked in a list of columns, so ant has one way.
-	compare(b, eachShop(
+	return eachShop(
 		func(b *testing.B, s shop, turn int) {
-			lines, err := s.list(context.Background(), filters[turn%len(filters)])
+			lines, err := s.list(context.Background(), of(turn))
 			check(b, len(lines), pageSize, err)
 		},
 		"ant",
-	))
+	)
 }
 
 // BenchmarkCheckout places an order of five items.

@@ -89,6 +89,7 @@ var rows = []string{
 	"UpsertMany",
 	"Reprice",
 	"OrderList",
+	"OrderListVaried",
 	"OrderPage",
 	"OrderPageBusy",
 	"Checkout",
