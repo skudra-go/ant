@@ -116,7 +116,8 @@ func TestConformanceArithmeticBetweenExpressions(t *testing.T) {
 		require.Equal(t, "31.5", second.Amount.String())
 
 		// An error of either side is the expression's.
-		_, err = db.Tickets.Where(id.PlusExpr(ant.FailedExpr[int64](sql.ErrNoRows)).Eq(1)).Count(ctx)
+		_, err = db.Tickets.Where(id.PlusExpr(ant.FailedExpr[int64](sql.ErrNoRows)).Eq(1)).
+			Count(ctx)
 		require.ErrorIs(t, err, sql.ErrNoRows)
 	})
 }

@@ -90,6 +90,14 @@ func (s *settings) checkTxSettings() error {
 	return nil
 }
 
+// keepsTx reports whether s, a copy of parent that options changed, has its transaction
+// settings. WithTxSetting always makes a new list.
+func (s *settings) keepsTx(parent *settings) bool {
+	n := len(s.txSettings)
+
+	return n == len(parent.txSettings) && (n == 0 || &s.txSettings[0] == &parent.txSettings[0])
+}
+
 // setTx returns what makes the settings, or nil if there are none.
 func (s *settings) setTx() exec.Setting {
 	if len(s.txSettings) == 0 {

@@ -374,15 +374,23 @@ func Session[DB any](db *DB, options ...Option) *DB {
 // of parent have its interceptors, error detail and transaction settings, so with
 // them the options would reach only the statements of transactions s opens (#210).
 func (s *state) reopen(parent *state) {
-	if s.tx == nil {
-		s.exec = exec.Wrap(s.outside(), s.settings.running(false))
+	kept := s.settings.keepsTx(&parent.settings)
+
+	if s.tx != nil || kept {
+		s.exec = rewrap(parent.exec, &s.settings, false)
 	} else {
-		s.exec = rewrap(parent.exec, &s.settings)
+		s.exec = exec.Wrap(s.outside(), s.settings.running(false))
 	}
 
 	s.replicas = make([]exec.Executor, len(parent.replicas), len(s.settings.replicas))
 
-	for i := range s.replicas {
+	for i, replica := range parent.replicas {
+		if kept {
+			s.replicas[i] = rewrap(replica, &s.settings, true)
+
+			continue
+		}
+
 		s.replicas[i] = exec.Wrap(
 			s.settings.onPool(s.settings.replicas[i]),
 			s.settings.running(true),
@@ -403,14 +411,14 @@ func (s *state) outside() exec.Executor {
 // rewrap returns e wrapped with the interceptors and error detail of settings
 // in place of those it had. A savepoint's guard stays outside them, so the
 // statements still stop once the savepoint ends.
-func rewrap(e exec.Executor, settings *settings) exec.Executor {
+func rewrap(e exec.Executor, settings *settings, replica bool) exec.Executor {
 	switch e := e.(type) {
 	case savepointExec:
-		return savepointExec{rewrap(e.Executor, settings), e.sp}
+		return savepointExec{rewrap(e.Executor, settings, replica), e.sp}
 	case *exec.Plain:
-		return exec.Wrap(e.Executor, settings.running(false))
+		return exec.Wrap(e.Executor, settings.running(replica))
 	case *exec.Observed:
-		return exec.Wrap(e.Executor, settings.running(false))
+		return exec.Wrap(e.Executor, settings.running(replica))
 	}
 
 	return e
