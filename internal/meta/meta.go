@@ -84,6 +84,10 @@ type Field struct {
 	// Comparer is the change tracker's comparison of two values of Type, kept
 	// here so that it is found once and not per row.
 	Comparer atomic.Pointer[func(a, b unsafe.Pointer) bool]
+	// Parent is the field a generated key refers to, as Profile.UserID refers to
+	// User.ID when both rows share the key, or nil. A key of the database's own would
+	// be some other parent's. Open sets it, once it has resolved every relation.
+	Parent atomic.Pointer[ParentKey]
 
 	pointer func(unsafe.Pointer) any
 	// json is the value of an ant.JSON column, for resolving probes into it.
@@ -662,6 +666,12 @@ type Relation struct {
 	link     Link
 	linkErr  error
 	linkOnce sync.Once
+}
+
+// ParentKey is the key of a parent, which the key of a child refers to.
+type ParentKey struct {
+	Model *Model
+	Field *Field
 }
 
 // Pivot is the join table of a many-to-many relation.

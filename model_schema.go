@@ -169,7 +169,52 @@ func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 		return nil, err
 	}
 
+	shareKeys(seen)
+
 	return filteredPivotModels(seen)
+}
+
+// shareKeys records which generated keys are also the foreign key to a parent, for
+// zeroKey to refuse a row without one. A relation without a constraint says nothing
+// of whose the key is, and one side without it is enough, as in merge. Neither does a
+// key that refers to its own table.
+func shareKeys(models []*meta.Model) {
+	parents := map[*meta.Field]*meta.ParentKey{}
+
+	for _, m := range models {
+		for _, r := range m.Relations {
+			link, err := r.Link()
+			if err != nil || r.Pivot != nil || r.MorphField != nil {
+				continue
+			}
+
+			child, key := link.Target, link.Foreign
+			parent := &meta.ParentKey{Model: m, Field: link.Local}
+
+			if link.BelongsTo {
+				child, key = m, link.Local
+				parent = &meta.ParentKey{Model: link.Target, Field: link.Foreign}
+			}
+
+			if !key.Primary || !key.Generated {
+				continue
+			}
+
+			if r.NoForeignKey || parent.Model.ReadOnly || shareTable(child, parent.Model) {
+				parent = nil
+			}
+
+			if known, ok := parents[key]; !ok || known != nil {
+				parents[key] = parent
+			}
+		}
+	}
+
+	for key, parent := range parents {
+		if parent != nil {
+			key.Parent.Store(parent)
+		}
+	}
 }
 
 // checkScope builds what the conditions of r's Where left for later, and refuses
@@ -1305,6 +1350,9 @@ func (b *schemaBuilder) foreignKeys() error {
 			if err := b.selfAction(t, key.onDelete, key.onUpdate, column.Name); err != nil {
 				return err
 			}
+		} else if key.column.Primary {
+			// The key is the parent's, so there is none for the database to make.
+			column.Identity = false
 		}
 
 		typeAsTarget(column, key.column, key.ref, parent)

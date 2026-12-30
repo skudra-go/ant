@@ -2987,13 +2987,27 @@ func timeValue(f *meta.Field, now time.Time) reflect.Value {
 // when nothing fills it: no generator in Go and no default in the database. Such
 // a key was written as it was, and the next insert collided with it. An integer
 // key is the database's to generate, or one where zero is a key the application
-// chose.
+// chose. A generated key that is also the foreign key to a parent is refused too:
+// the number the database makes up is some other parent's.
 func zeroKey(model *meta.Model, entity unsafe.Pointer) error {
 	if len(model.Keys) != 1 {
 		return nil
 	}
 
 	f := model.Keys[0]
+
+	if parent := f.Parent.Load(); parent != nil && f.Generated && f.Value(entity).IsZero() {
+		return fmt.Errorf(
+			"%w: %s.%s is the key and refers to %s.%s, so the database can't make one up: "+
+				"set it to the key of the %s this row belongs to, or save the row through its relation",
+			ErrZeroKey,
+			model.Type.Name(),
+			f.Name,
+			parent.Model.Type.Name(),
+			parent.Field.Name,
+			parent.Model.Type.Name(),
+		)
+	}
 
 	switch {
 	case f.Generator != nil, f.FromDatabase(), f.ReadOnly, meta.IsInteger(f.Type):

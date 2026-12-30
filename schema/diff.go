@@ -1247,6 +1247,15 @@ func (p *phases) alterTable(o, t *Table, gone map[Ref]columns) {
 			existing = &same
 		}
 
+		// A key that is also the foreign key to a parent was an identity column before
+		// ant told the two apart. Nothing asks it for a value now, so it can stay one:
+		// SQL Server can't take it off, and SQLite makes the whole table again.
+		if existing != nil && existing.Identity && !c.Identity && t.sharesKey(c.Name) {
+			same := *existing
+			same.Identity = false
+			existing = &same
+		}
+
 		switch {
 		case existing == nil && c.Generated != "":
 			p.addGenerated = append(p.addGenerated, AddColumn{Table: ref, Column: c})

@@ -102,6 +102,17 @@ type Table struct {
 	ForeignKeys []*ForeignKey `json:"foreignKeys,omitempty"`
 }
 
+// sharesKey reports whether column is the primary key of t and the foreign key to a
+// parent as well, as a profile's user_id is.
+func (t *Table) sharesKey(column string) bool {
+	alone := []string{column}
+
+	return t.PrimaryKey != nil && slices.Equal(t.PrimaryKey.Columns, alone) &&
+		slices.ContainsFunc(t.ForeignKeys, func(k *ForeignKey) bool {
+			return slices.Equal(k.Columns, alone)
+		})
+}
+
 // Partition says how a table is split into partitions.
 type Partition struct {
 	Method  string   `json:"method"` // RANGE, LIST, or HASH
