@@ -66,79 +66,103 @@ Where ant has one way to do something, as for an upsert or a report, only the pl
 
 - Each library starts each benchmark with new tables, vacuumed, and connections of its own. It then runs the operation unmeasured for 0.3 seconds, and at least 20 times, so that connections are open, statements are prepared and the tables are in memory.
 - They run one after the other, ant last. As each has its own start, that should gain nothing. With `COMPARE_ANT_FIRST=1` ant goes first: tried on four of the benchmarks, its numbers moved by up to 9% both ways, which is their noise on that machine.
-- Every edit changes the row, so no library can skip a write that another one sends. The first results of v0.18.0 had that flaw: `EditOrder` set the same values for each library in turn, so the one that came second found many rows as it wanted them. They also measured ant without `pgxext` in a process of its own. Both are fixed here, so don't compare the two.
+- Every edit changes the row, so no library can skip a write that another one sends. The first results of v0.18.0 had that flaw: `EditOrder` set the same values for each library in turn, so the one that came second found many rows as it wanted them. The 1,001 µs given for ant with `pgxext` there was wrong because of it. They also measured ant without `pgxext` in a process of its own. Both are fixed here, so don't compare the two.
 - Tests check that all libraries return the same rows and leave the same ones, that every run starts the same, and that `pgxext` is used only where the column says so.
 - Commits don't wait for the disk (`synchronous_commit=off`). On the machine of the earlier results that wait was up to 9 ms and varied by ±90%, which hid the libraries completely.
 
 ## Results
 
-Five runs from 2026-12-30, with the code of ant v0.18.0, Go 1.27.5 and PostgreSQL 17.12. Each ran on its own GitHub Actions runner with 4 CPUs: two on an AMD EPYC 9V74, two on an EPYC 7763 and one on an EPYC 9V45. The raw output is in [results](results): `run-N.txt`, and `run-N-database-sql.txt` for ant without `pgxext`. Earlier results are in this file's history. They come from other machines, so don't compare them with these.
+Five runs from 2026-12-30, with the code of ant v0.18.0, Go 1.27.5 and PostgreSQL 17.12. Each ran on its own GitHub Actions runner with 4 CPUs: two on an AMD EPYC 7763, two on an Intel Xeon Platinum 8573C and one on a Xeon 6975P-C. The raw output is in [results](results). Earlier results are in this file's history. They come from other machines, so don't compare them with these.
 
-A run has 10 rounds, the two builds of each round one after the other, and a round repeats each operation for a second. A number in the tables is the median of the 10 rounds, averaged over the five runs. The round trip to the database is in every number. Within a run, rounds stayed within ±21% of the median, except Plain SQL on `Insert` (±26%) and GORM on `Read1000` (±44%). The slowest runner took about two and a half times as long as the fastest, so compare within a row.
+A run has 10 rounds, one after the other, and a round repeats each operation for a second. A number in the tables is the average of the 10 rounds, averaged over the five runs. The round trip to the database is in every number. Within a run, rounds stayed within ±26% of the median. The slowest runner took 1.8 times as long as the fastest, so compare within a row.
 
-🟢 marks the lowest number in each row. Libraries with the same number share it, and ant's three columns count as one library. A gap of a few percent can turn around from one run to the next: on `Insert` and `UpdateOneColumn` ent was ahead of ant in four runs and behind in one, by 1 to 2%. Plain SQL is the baseline and doesn't compete. On pgx it was measured for four reads.
+🟢 marks the lowest number in each row. Libraries with the same number share it, and ant's three columns count as one library. A gap of a few percent can turn around from one run to the next: on `Insert`, `UpdateOneColumn`, `OrderListVaried` and `BestSellers` no library was ahead in all five. Plain SQL is the baseline and doesn't compete. On pgx it was measured for four reads.
 
 Time per operation, in µs:
 
-| | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
+| | ant<br><sub>tracking,<br>SaveChanges</sub> | ant<br><sub>plain</sub> | ant<br><sub>plain,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
-| Read1000 | 1,310 | 1,164 | 🟢 **878** | 2,170 | 1,481 | 1,507 | | 1,089 | 739 |
-| FindOne | 149 | 140 | 134 | 151 | 🟢 **133** | 144 | | 128 | 124 |
-| FindVaried | 149 | 137 | 🟢 **132** | 151 | 386 | 144 | | 129 | 124 |
-| FilteredQuery | 267 | 252 | 🟢 **242** | 273 | 247 | 261 | | 236 | – |
-| Include100 | 1,020 | 951 | 🟢 **786** | 1,716 | 1,214 | 1,251 | | 908 | 705 |
-| Insert | 150 | – | – | 162 | 388 | 🟢 **149** | | 139 | – |
-| UpdateOneColumn | 149 | – | – | 157 | 176 | 🟢 **148** | | 135 | – |
-| LoadEditSave | 🟢 **310** | – | – | 313 | 320 | 675 | | 267 | – |
-| OrderPage | 1,662 | 1,409 | 1,347 | 2,030 | 🟢 **1,148** | 1,906 | | 1,408 | – |
-| Checkout | 1,373 | – | – | 1,965 | 2,298 | 🟢 **1,311** | | 1,157 | – |
-| EditOrder | 1,251 | – | – | 1,257 | 1,977 | 🟢 **1,204** | | 1,095 | – |
-| BestSellers | 1,851 | – | – | 1,820 | 1,784 | 🟢 **1,782** | | 1,796 | – |
+| Read1000 | 1,440 | 1,297 | 🟢 **951** | 2,348 | 1,586 | 1,660 | | 1,195 | 785 |
+| FindOne | 149 | 140 | 🟢 **134** | 152 | 136 | 147 | | 130 | 126 |
+| FindVaried | 149 | 139 | 🟢 **134** | 153 | 416 | 147 | | 132 | 128 |
+| FilteredQuery | 274 | 262 | 🟢 **250** | 283 | 255 | 273 | | 247 | – |
+| Include100 | 1,108 | 1,026 | 🟢 **842** | 1,887 | 1,290 | 1,367 | | 976 | 744 |
+| Insert | 167 | 151 | 🟢 **149** | 163 | 422 | 152 | | 140 | – |
+| UpdateOneColumn | – | 🟢 **149** | 150 | 156 | 174 | 🟢 **149** | | 135 | – |
+| LoadEditSave | 315 | 298 | 🟢 **292** | 318 | 326 | 693 | | 271 | – |
+| InsertMany | 1,342 | 1,095 | 1,031 | 788 | 🟢 **598** | 911 | | 456 | – |
+| UpsertMany | – | 1,365 | 1,362 | 🟢 **1,135** | 1,789 | 1,291 | | 884 | – |
+| Reprice | 1,601 | 1,239 | 🟢 **1,235** | 1,661 | 1,895 | 1,736 | | 838 | – |
+| OrderList | – | 545 | 535 | 556 | 🟢 **323** | 661 | | 456 | – |
+| OrderListVaried | – | 542 | 🟢 **538** | 559 | 779 | 678 | | 490 | – |
+| OrderPage¹ | 1,810 | 1,506 | 1,441 | 2,194 | 🟢 **1,218** | 2,043 | | 1,340 | – |
+| OrderPageBusy¹ | 823 | 671 | 🟢 **628** | 958 | 662 | 873 | | 618 | – |
+| Checkout | 1,468 | 1,376 | 🟢 **1,325** | 2,079 | 2,564 | 1,394 | | 1,210 | – |
+| EditOrder | 1,300 | 1,291 | 🟢 **1,249** | 1,334 | 2,187 | 1,278 | | 1,138 | – |
+| BestSellers | – | 1,874 | 1,880 | 1,873 | 🟢 **1,827** | 🟢 **1,827** | | 1,807 | – |
 
 Memory per operation, in KiB:
 
-| | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
+| | ant<br><sub>tracking,<br>SaveChanges</sub> | ant<br><sub>plain</sub> | ant<br><sub>plain,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
-| Read1000 | 356 | 275 | 🟢 **216** | 391 | 295 | 589 | | 257 | 282 |
-| FindOne | 3.6 | 3.0 | 🟢 **2.8** | 5.7 | 6.3 | 4.9 | | 1.5 | 1.0 |
-| FindVaried | 3.6 | 2.4 | 🟢 **2.2** | 5.7 | 7.2 | 4.9 | | 1.5 | 1.0 |
+| Read1000 | 356 | 275 | 🟢 **233** | 391 | 295 | 589 | | 257 | 282 |
+| FindOne | 3.6 | 2.4 | 🟢 **2.2** | 5.7 | 6.3 | 4.9 | | 1.5 | 0.9 |
+| FindVaried | 3.6 | 2.4 | 🟢 **2.2** | 5.7 | 7.2 | 4.9 | | 1.5 | 0.9 |
 | FilteredQuery | 8.9 | 7.5 | 🟢 **6.6** | 9.7 | 9.3 | 11.9 | | 3.8 | – |
-| Include100 | 254 | 221 | 🟢 **198** | 361 | 277 | 335 | | 257 | 264 |
-| Insert | 🟢 **1.8** | – | – | 7.1 | 6.8 | 3.7 | | 1.3 | – |
-| UpdateOneColumn | 🟢 **2.3** | – | – | 5.6 | 5.0 | 3.1 | | 0.3 | – |
-| LoadEditSave | 🟢 **5.1** | – | – | 11.2 | 11.2 | 10.7 | | 1.8 | – |
-| OrderPage | 213 | 95.3 | 🟢 **89.3** | 213 | 95.9 | 193 | | 92.9 | – |
-| Checkout | 38.7 | – | – | 56.5 | 🟢 **36.3** | 38.8 | | 8.2 | – |
-| EditOrder | 🟢 **23.1** | – | – | 40.2 | 38.5 | 27.8 | | 7.1 | – |
-| BestSellers | 13.7 | – | – | 12.9 | 8.3 | 🟢 **4.5** | | 2.1 | – |
+| Include100 | 254 | 221 | 🟢 **204** | 361 | 277 | 335 | | 257 | 264 |
+| Insert | 4.2 | 1.8 | 🟢 **1.6** | 7.1 | 6.8 | 3.7 | | 1.3 | – |
+| UpdateOneColumn | – | 2.3 | 🟢 **2.3** | 5.6 | 5.0 | 3.1 | | 0.3 | – |
+| LoadEditSave | 5.1 | 4.8 | 🟢 **4.5** | 11.2 | 11.2 | 10.7 | | 1.8 | – |
+| InsertMany | 303 | 203 | 178 | 209 | 🟢 **54.6** | 339 | | 44.2 | – |
+| UpsertMany | – | 206 | 206 | 220 | 🟢 **81.2** | 387 | | 122 | – |
+| Reprice | 239 | 🟢 **103** | 105 | 325 | 130 | 491 | | 59.7 | – |
+| OrderList | – | 14.6 | 14.5 | 15.6 | 🟢 **12.3** | 33.2 | | 5.2 | – |
+| OrderListVaried | – | 15.1 | 14.9 | 15.9 | 🟢 **13.2** | 33.7 | | 5.2 | – |
+| OrderPage¹ | 213 | 94.5 | 🟢 **90.7** | 213 | 95.7 | 193 | | 92.9 | – |
+| OrderPageBusy¹ | 212 | 94.6 | 🟢 **87.4** | 213 | 95.9 | 194 | | 93.2 | – |
+| Checkout | 38.6 | 21.9 | 🟢 **18.7** | 56.4 | 36.2 | 39.1 | | 8.2 | – |
+| EditOrder | 23.1 | 20.1 | 🟢 **18.7** | 40.1 | 38.5 | 27.9 | | 7.1 | – |
+| BestSellers | – | 13.7 | 13.6 | 12.9 | 8.3 | 🟢 **4.5** | | 2.1 | – |
 
 Allocations per operation:
 
-| | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
+| | ant<br><sub>tracking,<br>SaveChanges</sub> | ant<br><sub>plain</sub> | ant<br><sub>plain,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
-| Read1000 | 6,809 | 6,792 | 🟢 **2,033** | 14,810 | 8,790 | 15,843 | | 7,772 | 4,010 |
-| FindOne | 66 | 49 | 🟢 **28** | 89 | 41 | 126 | | 36 | 15 |
-| FindVaried | 64 | 43 | 🟢 **22** | 88 | 61 | 125 | | 36 | 15 |
+| Read1000 | 6,809 | 6,792 | 🟢 **2,035** | 14,809 | 8,790 | 15,843 | | 7,772 | 4,010 |
+| FindOne | 66 | 44 | 🟢 **23** | 89 | 41 | 126 | | 36 | 15 |
+| FindVaried | 64 | 43 | 🟢 **22** | 88 | 62 | 125 | | 36 | 15 |
 | FilteredQuery | 128 | 111 | 🟢 **54** | 219 | 124 | 305 | | 99 | – |
-| Include100 | 3,157 | 3,135 | 🟢 **810** | 9,558 | 6,218 | 8,152 | | 4,063 | 2,332 |
-| Insert | 🟢 **34** | – | – | 79 | 53 | 86 | | 22 | – |
-| UpdateOneColumn | 25 | – | – | 61 | 🟢 **14** | 64 | | 8 | – |
-| LoadEditSave | 108 | – | – | 146 | 🟢 **52** | 269 | | 44 | – |
-| OrderPage | 3,561 | 2,312 | 🟢 **1,507** | 4,904 | 2,472 | 4,318 | | 2,228 | – |
-| Checkout | 664 | – | – | 752 | 🟢 **317** | 846 | | 202 | – |
-| EditOrder | 387 | – | – | 527 | 🟢 **258** | 685 | | 150 | – |
-| BestSellers | 185 | – | – | 220 | 🟢 **108** | 187 | | 87 | – |
+| Include100 | 3,157 | 3,135 | 🟢 **811** | 9,558 | 6,218 | 8,152 | | 4,063 | 2,332 |
+| Insert | 76 | 35 | 🟢 **31** | 79 | 54 | 86 | | 23 | – |
+| UpdateOneColumn | – | 25 | 25 | 61 | 🟢 **14** | 64 | | 8 | – |
+| LoadEditSave | 108 | 69 | 🟢 **48** | 146 | 52 | 269 | | 44 | – |
+| InsertMany | 2,674 | 1,006 | 897 | 2,289 | 🟢 **735** | 4,688 | | 537 | – |
+| UpsertMany | – | 1,144 | 1,144 | 2,193 | 🟢 **833** | 4,844 | | 1,176 | – |
+| Reprice | 3,197 | 1,507 | 🟢 **1,110** | 3,983 | 1,658 | 6,905 | | 1,513 | – |
+| OrderList | – | 213 | 204 | 345 | 🟢 **169** | 650 | | 145 | – |
+| OrderListVaried | – | 217 | 208 | 352 | 🟢 **188** | 662 | | 146 | – |
+| OrderPage¹ | 3,561 | 2,302 | 🟢 **1,498** | 4,903 | 2,471 | 4,318 | | 2,228 | – |
+| OrderPageBusy¹ | 3,568 | 2,311 | 🟢 **1,506** | 4,916 | 2,480 | 4,332 | | 2,237 | – |
+| Checkout | 664 | 353 | 🟢 **269** | 751 | 322 | 847 | | 202 | – |
+| EditOrder | 392 | 306 | 🟢 **229** | 528 | 263 | 688 | | 152 | – |
+| BestSellers | – | 185 | 179 | 220 | 🟢 **108** | 187 | | 87 | – |
+
+¹ Bun reads the page and counts the orders at the same time, on two connections. The others use one. See below.
 
 ## Reading them
 
-- Small queries cost about the same everywhere: a single statement is within 18% of Plain SQL on `database/sql`, mostly the round trip, apart from Bun's insert, update and `FindVaried`.
-- On `Read1000` and `Include100`, each of ant's columns was faster than GORM, Bun and ent in all five runs. With tracking on and without `pgxext`, Bun, the next one, takes 13% and 19% longer.
-- With `pgxext` imported, ant's reads skip most of `database/sql`. Untracked, 1000 rows take 19% less time than Plain SQL on `database/sql`, and `Include100` 13% less. Plain SQL on pgx is faster still: ant takes 19% longer for 1000 rows, 11% longer for `Include100` and 8% longer for `FindOne`. With tracking, `pgxext` takes `Read1000` to 1,023 µs and `Include100` to 857 µs.
-- Without it, large `NoTracking` reads take 5 to 7% longer than Plain SQL on `database/sql`.
-- Change tracking costs on large reads. ant keeps a copy of each loaded row to find changes, so 1000 rows take about 13% longer and 29% more memory than with `NoTracking`.
-- `FindOne` reads the same key every time, which suits Bun: it puts values into the SQL text, so the statement is in pgx's cache only when the same values come again. `FindVaried` asks for a different key each time, as an application does, and there Bun takes three times as long.
-- Bun's insert is slow for the same reason: pgx prepares every insert as a new statement, an extra round trip. `default_query_exec_mode=simple_protocol` in the DSN avoids it. ent's `UpdateOne` reads the row back in a transaction, so `LoadEditSave` sends four statements instead of two.
-- Bun was the fastest on `OrderPage` in all five runs, as it counts and reads on two connections at once. On one connection ant does it with the time and the memory of Plain SQL, with `NoTracking`. ent takes 35% longer than that and GORM 44%.
-- ent was the fastest on `Checkout` and `EditOrder` in all five runs, 5% and 4% ahead of ant. There the code of ant changes structs and calls `SaveChanges`, and the code of the others says what to write. With `pgxext`, which the tables show for `NoTracking` only, ant takes 1,315 µs for `Checkout` and 1,001 µs for `EditOrder`.
-- `BestSellers` is one statement whose time PostgreSQL spends, so everyone is within 4%.
-- With `NoTracking` where it applies, ant uses the least memory of the four libraries in ten of the twelve rows. Bun uses 6% less on `Checkout`, and ent a third of it on `BestSellers`. Bun allocates the least on updates and on the last three rows; with `pgxext`, ant allocates the least on every read of rows, and on inserts either way.
+Compare ant's plain column with the other libraries unless it says otherwise.
+
+- Small queries cost about the same everywhere: a single statement is within 19% of Plain SQL on `database/sql`, mostly the round trip, apart from Bun's insert, update and `FindVaried`.
+- On `Read1000` and `Include100`, each of ant's columns was faster than GORM, Bun and ent in all five runs. With tracking on and without `pgxext`, Bun, the next one, takes 10% and 16% longer.
+- With `pgxext` imported, ant's reads skip most of `database/sql`. 1000 rows take 20% less time than Plain SQL on `database/sql`, and `Include100` 14% less. Plain SQL on pgx is faster still: ant takes 21% longer for 1000 rows, 13% longer for `Include100` and 6% longer for `FindOne`. With tracking, `pgxext` takes `Read1000` to 1,101 µs and `Include100` to 918 µs.
+- Without it, large reads take 5 to 9% longer than Plain SQL on `database/sql`.
+- Change tracking costs on large reads. ant keeps a copy of each loaded row to find changes, so 1000 rows take about 11% longer and 29% more memory than with `NoTracking`.
+- Bun puts values into the SQL text, so it gains when the same values come again, and loses when they don't. `FindOne` asks for the same key every time and `OrderList` has four filters that take turns: there Bun is close to the front, or wins by far. `FindVaried` and `OrderListVaried` send other values each time, as most applications do, and Bun takes three times as long as ant for the first and 44% longer for the second.
+- Bun's insert of one row is slow for the same reason: pgx prepares every insert as a new statement, an extra round trip. `default_query_exec_mode=simple_protocol` in the DSN avoids it. ent's `UpdateOne` reads the row back in a transaction, so `LoadEditSave` sends four statements instead of two.
+- **`InsertMany` is where ant is slowest.** Bun takes 45% less time, GORM 28% and ent 17%. ant opens a transaction around the insert, which Bun doesn't. For `UpsertMany` GORM is ahead by 17% and ent by 5%. For many rows `pgxext.Copy` is the fast way in, if their keys need not come back.
+- `Reprice` is the other way around: ant finds which of the 100 rows changed, or is told, and writes them in one `UPDATE`. GORM, the next one, takes 34% longer than plain ant, and 4% longer than `SaveChanges`.
+- Bun was the fastest on `OrderPage` in all five runs, as it counts and reads on two connections at once. Held to one connection, it took as long as ant (measured apart from this, on one machine). `OrderPageBusy` has more requests than connections, and there the lead is gone: Bun is 1% ahead of plain ant, and ant with `pgxext` 5% ahead of Bun. GORM and ent take 46% and 36% longer than ant for one page.
+- ant and ent are close on `Checkout` and `EditOrder`. Plain ant was 1% ahead of ent on the first and 1% behind on the second, and with `pgxext` ahead on both in all five runs, by 5% and 2%. `SaveChanges` takes 5% longer than ent for the checkout and 2% longer for the edit: it finds what changed by itself.
+- `BestSellers` is one statement whose time PostgreSQL spends, so everyone is within 3%.
+- ant uses the least memory of the four libraries in 13 of the 18 rows. Bun needs less on `InsertMany`, `UpsertMany` and the two lists, and ent a third of it on `BestSellers`. With `pgxext`, ant allocates the least in 12 rows, and Bun in the other six.

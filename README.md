@@ -206,34 +206,45 @@ users, err := client.User.Query().
 
 ## Performance
 
-[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17, here with ant v0.18.0 on 2026-12-30. Each number is the average of five runs, each on its own GitHub Actions runner with 4 CPUs, and each run takes the median of 10 rounds. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL, a hand-written query and `Scan` as sqlc generates, is the baseline: on `database/sql`, and on pgx itself for four of the reads.
+[tools/compare](tools/compare) runs the same operations in each library against PostgreSQL 17, here with ant v0.18.0 on 2026-12-30. Each number is the average of five runs of 10 rounds, each run on its own GitHub Actions runner with 4 CPUs. Every library starts with fresh tables and a warm-up. The database round trip is included, which is why small queries are close. Commits don't wait for the disk, so writes measure the library and not the drive. Plain SQL, a hand-written query and `Scan` as sqlc generates, is the baseline: on `database/sql`, and on pgx itself for four of the reads.
+
+ant is measured in two ways. With tracking, the code changes the structs and `SaveChanges` finds what to write. Plain reads with `NoTracking` and says what to write, as the other libraries do.
 
 Lower is better. 🟢 marks the lowest number in each row, and libraries with the same number share it. A gap of a few percent can turn around from one run to the next. Time per operation, in microseconds:
 
-| µs per operation | ant | ant<br><sub>NoTracking</sub> | ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
+| µs per operation | ant<br><sub>tracking,<br>SaveChanges</sub> | ant<br><sub>plain</sub> | ant<br><sub>plain,<br>pgxext</sub> | GORM | Bun | ent | | Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |
-| Read 1000 rows | 1,310 | 1,164 | 🟢 **878** | 2,170 | 1,481 | 1,507 | | 1,089 | 739 |
-| Find one by key | 149 | 140 | 134 | 151 | 🟢 **133** | 144 | | 128 | 124 |
-| Find one, a new key each time | 149 | 137 | 🟢 **132** | 151 | 386 | 144 | | 129 | 124 |
-| Filter, sort, 10 rows | 267 | 252 | 🟢 **242** | 273 | 247 | 261 | | 236 | – |
-| 100 users, 500 posts | 1,020 | 951 | 🟢 **786** | 1,716 | 1,214 | 1,251 | | 908 | 705 |
-| Insert one | 150 | – | – | 162 | 388 | 🟢 **149** | | 139 | – |
-| Update one column | 149 | – | – | 157 | 176 | 🟢 **148** | | 135 | – |
-| Load, edit, save | 🟢 **310** | – | – | 313 | 320 | 675 | | 267 | – |
-| A page of orders, 3 relations and a count | 1,662 | 1,409 | 1,347 | 2,030 | 🟢 **1,148** | 1,906 | | 1,408 | – |
-| Check out, in a transaction | 1,373 | – | – | 1,965 | 2,298 | 🟢 **1,311** | | 1,157 | – |
-| Edit an order and its lines | 1,251 | – | – | 1,257 | 1,977 | 🟢 **1,204** | | 1,095 | – |
-| Best sellers, a report | 1,851 | – | – | 1,820 | 1,784 | 🟢 **1,782** | | 1,796 | – |
+| Read 1000 rows | 1,440 | 1,297 | 🟢 **951** | 2,348 | 1,586 | 1,660 | | 1,195 | 785 |
+| Find one by key | 149 | 140 | 🟢 **134** | 152 | 136 | 147 | | 130 | 126 |
+| Find one, a new key each time | 149 | 139 | 🟢 **134** | 153 | 416 | 147 | | 132 | 128 |
+| Filter, sort, 10 rows | 274 | 262 | 🟢 **250** | 283 | 255 | 273 | | 247 | – |
+| 100 users, 500 posts | 1,108 | 1,026 | 🟢 **842** | 1,887 | 1,290 | 1,367 | | 976 | 744 |
+| Insert one | 167 | 151 | 🟢 **149** | 163 | 422 | 152 | | 140 | – |
+| Update one column | – | 🟢 **149** | 150 | 156 | 174 | 🟢 **149** | | 135 | – |
+| Load, edit, save | 315 | 298 | 🟢 **292** | 318 | 326 | 693 | | 271 | – |
+| Insert 100 rows | 1,342 | 1,095 | 1,031 | 788 | 🟢 **598** | 911 | | 456 | – |
+| Upsert 100 rows | – | 1,365 | 1,362 | 🟢 **1,135** | 1,789 | 1,291 | | 884 | – |
+| Load 100, change each, save | 1,601 | 1,239 | 🟢 **1,235** | 1,661 | 1,895 | 1,736 | | 838 | – |
+| A filtered list, four filters | – | 545 | 535 | 556 | 🟢 **323** | 661 | | 456 | – |
+| A filtered list, other values each time | – | 542 | 🟢 **538** | 559 | 779 | 678 | | 490 | – |
+| A page of orders, 3 relations and a count¹ | 1,810 | 1,506 | 1,441 | 2,194 | 🟢 **1,218** | 2,043 | | 1,340 | – |
+| The same page, 16 requests at once¹ | 823 | 671 | 🟢 **628** | 958 | 662 | 873 | | 618 | – |
+| Check out, in a transaction | 1,468 | 1,376 | 🟢 **1,325** | 2,079 | 2,564 | 1,394 | | 1,210 | – |
+| Edit an order and its lines | 1,300 | 1,291 | 🟢 **1,249** | 1,334 | 2,187 | 1,278 | | 1,138 | – |
+| Best sellers, a report | – | 1,874 | 1,880 | 1,873 | 🟢 **1,827** | 🟢 **1,827** | | 1,807 | – |
+
+¹ Bun reads the page and counts the orders at the same time, on two connections. The others use one.
 
 What the numbers say:
 
-- Small queries cost about the same in every library, and so do most writes.
+- Small queries cost about the same in every library, and so do most small writes.
 - On large reads ant was the fastest library in all five runs, with change tracking on or off.
-- The last four rows are requests of a small shop. Bun wins the page of orders, since it counts and reads at once on two connections. ent wins the checkout and the edit by about 5%. ant finds what changed by itself there, and the code for the others says what to write.
-- Import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` and reads run on pgx itself, with the same results. With `NoTracking`, large reads are then faster than plain SQL on `database/sql`, and take 11 to 19% longer than plain SQL on pgx.
-- Change tracking costs on large reads: 1000 rows take about 13% longer and 29% more memory, because ant keeps a copy of each row to find changes.
-- With `NoTracking` where it applies, ant uses the least memory of the four libraries in ten of the twelve operations. [tools/compare](tools/compare#results) has the memory and allocation tables.
-- Two defaults explain the outliers. Bun prepares each insert, and each lookup with a new key, as a new statement. ent's update reads the row back. [tools/compare](tools/compare#reading-them) has the details.
+- Inserting many rows is where ant is slowest: Bun takes 45% less time for 100 rows, and GORM 28% less. GORM also wins the upsert.
+- ant and ent are within a few percent on the checkout and the edit. Bun wins the page of orders with its second connection, and the lead is gone once requests have to share the connections.
+- Bun puts values into the SQL text, so it is fast when the same values come again, as in the list with four filters. With other values each time it is the slowest there, and takes three times as long to find a row by key.
+- Import `_ "github.com/skudra-go/ant/dialect/postgres/pgxext"` and reads run on pgx itself, with the same results. With `NoTracking`, large reads are then faster than plain SQL on `database/sql`, and take 13 to 21% longer than plain SQL on pgx.
+- Change tracking costs on large reads: 1000 rows take about 11% longer and 29% more memory, because ant keeps a copy of each row to find changes.
+- ant uses the least memory of the four libraries in 13 of the 18 operations. [tools/compare](tools/compare#results) has the memory and allocation tables, and [says more](tools/compare#reading-them) about each row.
 
 Speed is one part of the decision. [Why trust ant](https://antorm.dev/proof) has the rest: how it is tested, its record so far, and how to leave with your structs, SQL and migration files.
 
