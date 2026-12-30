@@ -65,7 +65,7 @@ func (Binder) Configure(b *ant.ModelBuilder[Binder]) {
 }
 
 func (BinderLabel) Configure(b *ant.ModelBuilder[BinderLabel]) {
-	b.Key(&BinderLabels.BinderID)
+	b.Key(&BinderLabels.BinderID).NotGenerated()
 }
 
 func (BinderSheet) Configure(b *ant.ModelBuilder[BinderSheet]) {

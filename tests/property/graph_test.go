@@ -322,6 +322,7 @@ type gardener struct {
 	stored  graph
 	wanted  graph
 	made    int
+	cuts    int
 
 	// alone holds the folders whose Children were not loaded, so that one taken out of
 	// them is not known to be gone, and copies those that are a second instance of a
@@ -486,10 +487,22 @@ func (g *gardener) setKeeper(folder, keeper string) {
 	g.wanted.folders[folder] = row
 }
 
+// without returns s with no element at i: moved together in its memory, which clears the
+// last place, or every other time in new memory, which leaves the old as it was.
+func without[E any](g *gardener, s []E, i int) []E {
+	g.cuts++
+
+	if g.cuts%2 == 0 {
+		return slices.Delete(s, i, i+1)
+	}
+
+	return slices.Concat(s[:i], s[i+1:])
+}
+
 // take takes a folder out of where it is held.
 func (g *gardener) take(h held) {
 	if h.in != nil {
-		h.in.Children = slices.Delete(h.in.Children, h.at, h.at+1)
+		h.in.Children = without(g, h.in.Children, h.at)
 	} else {
 		g.roots = slices.Delete(g.roots, h.at, h.at+1)
 	}
@@ -821,10 +834,10 @@ func (g *gardener) changePage(s graphStep, f *Folder) {
 		g.wanted.pages[key] = pages[i].Body
 		f.Pages = pages
 	case removePage:
-		f.Pages = slices.Delete(f.Pages, i, i+1)
+		f.Pages = without(g, f.Pages, i)
 		delete(g.wanted.pages, key)
 	case replacePage:
-		f.Pages = slices.Delete(f.Pages, i, i+1)
+		f.Pages = without(g, f.Pages, i)
 		f.Pages = append(f.Pages, Page{Number: key.number, Body: g.code("body")})
 		g.wanted.pages[key] = f.Pages[len(f.Pages)-1].Body
 	}

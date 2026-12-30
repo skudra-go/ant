@@ -1230,12 +1230,12 @@ func Attempts(n int) TxOption { return func(o *txOptions) { o.attempts = max(n, 
 
 // Tx runs f in a transaction, passing a context of the same type bound to it.
 // The transaction commits if f returns nil, and rolls back if it returns an
-// error, panics, or ends its goroutine, as a failed require in a test does. When the
-// rollback succeeds, f's error comes back unchanged;
-// the rollback's error is joined to it only if the rollback fails too. Inside a transaction, Tx uses a savepoint instead, so only
-// the inner part rolls back. There ReadOnly holds until the savepoint ends, and
-// returns ErrUnsupported on a database that cannot change it once a
-// transaction has begun; Isolation returns ErrNestedIsolation.
+// error, panics, or ends its goroutine, as a failed require in a test does. When
+// the rollback succeeds, f's error comes back unchanged; the rollback's error is
+// joined to it only if the rollback fails too. Inside a transaction, Tx uses a
+// savepoint instead, so only the inner part rolls back. There ReadOnly holds until
+// the savepoint ends, and returns ErrUnsupported on a database that cannot change
+// it once a transaction has begun; Isolation returns ErrNestedIsolation.
 //
 // The context shares this one's tracker. A rollback, or a panic, forgets every
 // entity the transaction began tracking, by a load, an Add, or a relation, so

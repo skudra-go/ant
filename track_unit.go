@@ -847,8 +847,9 @@ func (u *unit) plan() (bool, error) {
 // reconcile follows the moves of the members it knows, and this the rest. An
 // element no entry holds, whose row a tracked element held at an address that
 // no tracked parent's relation holds any more, or that holds another row by now, is
-// that element moved, and its entry goes with it. Without this the edit made to it would be lost, since the
-// entry would compare its old memory, which nothing changes, with its snapshot.
+// that element moved, and its entry goes with it. Without this the edit made to it
+// would be lost, since the entry would compare its old memory, which nothing
+// changes, with its snapshot.
 func (u *unit) adopt() error {
 	held := map[unsafe.Pointer]bool{}
 	u.placed = held
