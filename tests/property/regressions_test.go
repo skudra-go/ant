@@ -111,6 +111,78 @@ func TestTrackerRegressions(t *testing.T) {
 				{Op: rollback, Body: []step{{Op: save}, {Op: moveNote, A: 1}}},
 			},
 		},
+		{
+			// Remove gave the address of a sorted row to another entry, and the
+			// row that had it was no longer tracked.
+			"removal from a sorted slice",
+			[]step{
+				{Op: addOwner, A: 2},
+				{Op: save},
+				{Op: shuffle, B: 1},
+				{Op: markItem},
+				{Op: editItem},
+			},
+		},
+		{
+			// A row that lost its address got a copy, which was taken for the
+			// application's own, so Remove deleted another row.
+			"two removals after a move",
+			[]step{
+				{Op: addOwner, A: 1},
+				{Op: addItem},
+				{Op: addOwner, A: 2},
+				{Op: save},
+				{Op: removeItem},
+				{Op: moveItem, A: 1},
+				{Op: markItem, A: 1},
+				{Op: markItem, B: 1},
+			},
+		},
+		{
+			// The append left a copy of the row in the slice's old memory, so
+			// Remove took the row whose place it had taken.
+			"removal of a child that took another's place",
+			[]step{
+				{Op: addOwner, A: 2},
+				{Op: addOwner, A: 2},
+				{Op: save},
+				{Op: moveItem, A: 1, B: 1},
+				{Op: moveItem, C: 1},
+				{Op: markItem, A: 1, B: 1},
+			},
+		},
+		{
+			// The child kept the key of the owner that the rollback took it back
+			// from.
+			"child moved back after a rollback",
+			[]step{
+				{Op: addOwner},
+				{Op: addNote},
+				{Op: addOwner},
+				{Op: save},
+				{Op: moveNote, C: 1},
+				{Op: rollback, Body: []step{{Op: save}}},
+				{Op: moveNote, A: 1},
+			},
+		},
+		{
+			// The child's cleared memory was written over its row.
+			"child removed after a save that was rolled back",
+			[]step{
+				{Op: addOwner},
+				{Op: addOwner},
+				{Op: addNote},
+				{Op: save},
+				{
+					Op: rollback,
+					Body: []step{
+						{Op: moveNote, C: 1},
+						{Op: save},
+						{Op: removeNote, A: 1},
+					},
+				},
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) { replay(t, c.steps) })
 	}

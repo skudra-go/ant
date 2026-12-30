@@ -1195,12 +1195,18 @@ func stampPivotEntity(m *meta.Model, entity unsafe.Pointer, now time.Time) {
 // pivotDelete removes the join rows of local to foreign, except those that the
 // filters of the join model, if it has any, hide: they are not links.
 func pivotDelete(p *meta.Pivot, model *meta.Model, local any, foreign []any) *qb.Delete {
-	return &qb.Delete{
+	stmt := &qb.Delete{
 		Table: p.Table,
 		Where: append(
 			pivotPairs(p, local, foreign),
 			modelFilters(source{model: model}, nil)...),
 	}
+
+	if model != nil {
+		stmt.Keys = model.KeyColumns()
+	}
+
+	return stmt
 }
 
 // pivotPairs matches the join rows of local to foreign, in two conditions.

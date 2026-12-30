@@ -298,11 +298,39 @@ func storedAs(from, to string) string {
 	return ""
 }
 
+// numbersToUUIDs reports whether a change between the two types makes a UUID of
+// each whole number, as PostgreSQL's and MySQL's dialects write it: ant keeps a
+// UUID in char(36) on MySQL.
+func numbersToUUIDs(from, to string) bool {
+	from, _, _ = strings.Cut(strings.ToLower(from), "(")
+	from = strings.TrimSuffix(from, " unsigned")
+
+	switch from {
+	case "smallint", "int", "integer", "bigint":
+		to = strings.ToLower(to)
+
+		return to == "uuid" || to == "char(36)"
+	}
+
+	return false
+}
+
 // Warning implements Change.
 func (c AlterColumn) Warning() string {
 	var out []string
 
 	switch stored := storedAs(c.From.Type, c.To.Type); {
+	case numbersToUUIDs(c.From.Type, c.To.Type):
+		out = append(
+			out,
+			fmt.Sprintf(
+				"changing %s.%s from %s to %s makes a UUID of each number: 42 becomes 00000000-0000-0000-0000-00000000002a, here and in the columns of other tables that change with it.",
+				c.Table,
+				c.To.Name,
+				c.From.Type,
+				c.To.Type,
+			),
+		)
 	case stored != "":
 		out = append(
 			out,

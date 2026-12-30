@@ -161,6 +161,10 @@ func (p *Plan) Online() bool {
 // names. Index and constraint renames wait for the drops, as a name may move
 // from one that goes. A generated column reads other columns, so it stops being
 // generated, or is dropped, before they change, and is added after.
+//
+// Columns and tables that go with their data wait for the new ones where they
+// can, so that a statement that copies the data fits between the two (see
+// makesWay).
 type phases struct {
 	schemas, types, renames, dropKeys, dropRest, dropTables, objectRenames []Change
 	dropExpressions, dropGenerated, dropColumns, createTables, addColumns  []Change
@@ -188,20 +192,38 @@ func (p *phases) plan(old, to *Schema) []Change {
 		enums[i] = c
 	}
 
+	// The first go before what is new, and the last after it.
+	split := func(drops []Change) (first, last []Change) {
+		for _, c := range drops {
+			if p.makesWay(c, old, to) {
+				first = append(first, c)
+			} else {
+				last = append(last, c)
+			}
+		}
+
+		return first, last
+	}
+
+	firstTables, lastTables := split(p.dropTables)
+	firstColumns, lastColumns := split(p.dropColumns)
+
 	return slices.Concat(
 		p.schemas,
 		p.types,
 		p.renames,
 		p.dropKeys,
 		p.dropRest,
-		p.dropTables,
+		firstTables,
 		orderRenames(p.objectRenames, old, to),
 		p.dropExpressions,
 		p.dropGenerated,
-		p.dropColumns,
+		firstColumns,
 		enums,
 		p.createTables,
 		p.addColumns,
+		lastColumns,
+		lastTables,
 		p.alterColumns,
 		p.addGenerated,
 		p.addRest,
@@ -209,6 +231,70 @@ func (p *phases) plan(old, to *Schema) []Change {
 		p.comments,
 		p.dropTypes,
 	)
+}
+
+// makesWay reports whether what c drops has to go before anything new comes: an
+// enum that is made again must not be in use, a table has one numbered column and
+// one rowversion on some databases, and names clash, of tables and of what they
+// have, in any case.
+func (p *phases) makesWay(c Change, old, to *Schema) bool {
+	if len(p.rebuildEnums) > 0 {
+		return true
+	}
+
+	switch c := c.(type) {
+	case DropColumn:
+		return c.Column.Identity || slices.ContainsFunc(p.addColumns, func(added Change) bool {
+			a := added.(AddColumn)
+
+			return a.Table == c.Table && (a.Column.Identity ||
+				strings.EqualFold(a.Column.Name, c.Column.Name) ||
+				strings.EqualFold(a.Column.Type, "rowversion"))
+		})
+	case DropTable:
+		taken := map[string]bool{}
+
+		for _, t := range to.Tables {
+			for _, name := range t.names() {
+				taken[strings.ToLower(name)] = true
+			}
+		}
+
+		for _, name := range old.Table(c.Table).names() {
+			if name != "" && taken[strings.ToLower(name)] {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// names returns the name of t and of each constraint and index it has.
+func (t *Table) names() []string {
+	names := []string{t.Name}
+
+	if t.PrimaryKey != nil {
+		names = append(names, t.PrimaryKey.Name)
+	}
+
+	for _, u := range t.Uniques {
+		names = append(names, u.Name)
+	}
+
+	for _, c := range t.Checks {
+		names = append(names, c.Name)
+	}
+
+	for _, i := range t.Indexes {
+		names = append(names, i.Name)
+	}
+
+	for _, k := range t.ForeignKeys {
+		names = append(names, k.Name)
+	}
+
+	return names
 }
 
 // usesValue reports whether an expression of s writes value as a literal, as a

@@ -345,9 +345,23 @@ func (u *unit) writing(n *node) *nodeWrite {
 	return n.writing
 }
 
-// replacing keeps f's value in n's entity, to be put back if the unit fails,
-// before the unit replaces it.
-func (u *unit) replacing(n *node, f *meta.Field) {
+// replacing keeps f's value in n's entity, to be put back if the unit fails or is
+// rolled back, before the unit replaces it. The first value kept is the one to go
+// back to, whatever the unit puts there after it.
+func (n *node) replacing(f *meta.Field) {
+	if slices.Contains(n.stamped, f) ||
+		slices.ContainsFunc(n.restore, func(p prior) bool { return p.field == f }) {
+		return
+	}
+
+	// Most of them are empty, as a new child's foreign key is, and an empty value
+	// needs no copy.
+	if f.Value(n.entity).IsZero() {
+		n.stamped = append(n.stamped, f)
+
+		return
+	}
+
 	n.restore = append(n.restore, prior{f, copyOf(f, n.entity)})
 }
 
@@ -1276,7 +1290,11 @@ func (u *unit) scope(n *node, r *meta.Relation) {
 		value := given(param.Value)
 
 		current := f.Value(n.entity)
+
 		equal := reflect.DeepEqual(current.Interface(), value)
+		if !equal {
+			n.replacing(f)
+		}
 
 		v := reflect.ValueOf(value)
 		if v.Kind() == reflect.Pointer && !v.IsNil() {
@@ -1301,6 +1319,7 @@ func (u *unit) scope(n *node, r *meta.Relation) {
 // setMorph records which table a polymorphic foreign key refers to.
 func (n *node) setMorph(r *meta.Relation) {
 	if f := r.MorphField; f != nil && n.model.Has(f) {
+		n.replacing(f)
 		f.Value(n.entity).Set(reflect.ValueOf(r.MorphValue))
 	}
 }
@@ -1676,12 +1695,9 @@ func (n *node) assignForeignKeys() ([]*meta.Field, error) {
 			continue
 		}
 
-		// The new parent's row goes with a rollback, and its key would then look
-		// like one the application gave the child. An inserted child is new again
-		// by then, and linked again.
-		if l.parent.insert && !n.insert {
-			n.restore = append(n.restore, prior{l.field, copyOf(l.field, n.entity)})
-		}
+		// After a rollback the key would look like one the application gave the
+		// child: a child moved back to its old parent would keep the new one's.
+		n.replacing(l.field)
 
 		if err := setKey(l.field, n.entity, key, l.source.Sensitive); err != nil {
 			return nil, fmt.Errorf("ant: set foreign key %s: %w", l.field.Name, err)
@@ -3299,7 +3315,7 @@ func (u *unit) stampUpdate(n *node) {
 	set := slices.Contains(n.changed, updated)
 
 	if entity := n.entity; !set || updated.Value(entity).IsZero() {
-		u.replacing(n, updated)
+		n.replacing(updated)
 		setTime(updated, entity, u.s.settings.timestamp())
 
 		if !set {
@@ -3418,7 +3434,7 @@ func (u *unit) readBack(
 	dest := make([]any, len(back))
 
 	for i, f := range back {
-		u.replacing(n, f)
+		n.replacing(f)
 		dest[i] = f.Dest(n.entity)
 	}
 
@@ -3539,7 +3555,7 @@ func (u *unit) bumpVersion(n *node) {
 		return
 	}
 
-	u.replacing(n, v)
+	n.replacing(v)
 
 	value := v.Value(n.entity)
 

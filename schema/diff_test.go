@@ -1158,6 +1158,92 @@ func TestPlanOrder(t *testing.T) {
 	)
 }
 
+// A table or a column that goes is there until the new ones are, so that a
+// statement which copies its data fits between, unless a name would clash.
+func TestDropsWaitForWhatIsNew(t *testing.T) {
+	table := func(name string, columns ...string) *schema.Table {
+		out := &schema.Table{Name: name}
+
+		for _, c := range columns {
+			out.Columns = append(out.Columns, &schema.Column{Name: c, Type: "text", Nullable: true})
+		}
+
+		return out
+	}
+
+	for _, c := range []struct {
+		name    string
+		old, to *schema.Schema
+		want    []string
+	}{
+		{
+			name: "a column's values move to a new table and a new column",
+			old:  of(table("people", "email", "name")),
+			to:   of(table("people", "email", "title"), table("cards", "name")),
+			want: []string{
+				`CREATE TABLE "cards"`,
+				`ALTER TABLE "people" ADD COLUMN "title"`,
+				`ALTER TABLE "people" DROP COLUMN "name"`,
+			},
+		},
+		{
+			name: "a table's rows move to another",
+			old:  of(table("cards", "name"), table("people", "email")),
+			to:   of(table("people", "email", "name")),
+			want: []string{
+				`ALTER TABLE "people" ADD COLUMN "name"`,
+				`DROP TABLE "cards"`,
+			},
+		},
+		{
+			name: "a column with the same name in another case",
+			old:  of(table("people", "email", "Name")),
+			to:   of(table("people", "email", "name")),
+			want: []string{
+				`ALTER TABLE "people" DROP COLUMN "Name"`,
+				`ALTER TABLE "people" ADD COLUMN "name"`,
+			},
+		},
+		{
+			name: "a new index with the name of one that goes with its table",
+			old: of(
+				&schema.Table{
+					Name:    "cards",
+					Columns: []*schema.Column{{Name: "name", Type: "text"}},
+					Indexes: []*schema.Index{
+						{Name: "by_name", Parts: []schema.IndexPart{{Column: "name"}}},
+					},
+				},
+				table("people", "email"),
+			),
+			to: of(
+				&schema.Table{
+					Name:    "people",
+					Columns: []*schema.Column{{Name: "email", Type: "text", Nullable: true}},
+					Indexes: []*schema.Index{
+						{Name: "by_name", Parts: []schema.IndexPart{{Column: "email"}}},
+					},
+				},
+				table("tags", "name"),
+			),
+			want: []string{
+				`DROP TABLE "cards"`,
+				`CREATE TABLE "tags"`,
+				`CREATE INDEX "by_name"`,
+			},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := run(t, c.old, c.to)
+			require.Len(t, got, len(c.want), "%q", got)
+
+			for i, want := range c.want {
+				require.Contains(t, got[i], want, "%q", got)
+			}
+		})
+	}
+}
+
 // Enum values go where the models put them, a new value used in the same plan
 // takes the transaction away, and an order PostgreSQL cannot change is a
 // warning. A sequence's settings change in place.

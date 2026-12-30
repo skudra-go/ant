@@ -568,12 +568,17 @@ func columnConversion(c schema.AlterColumn, name string) string {
 // integer, as 1 or 0, and a number becomes a boolean as true when it is not
 // zero, with no integer between to overflow or round 0.4 to false. NULL stays
 // NULL.
+//
+// A whole number becomes the UUID with that number in its last digits. PostgreSQL
+// has no cast for it, and a key keeps matching the columns that refer to it.
 func converted(from, to, column string) string {
 	switch from, to = baseType(from), baseType(to); {
 	case boolean(from) && numeric(to):
 		return column + "::integer::" + to
 	case numeric(from) && boolean(to):
 		return "(" + column + " <> 0)"
+	case whole(from) && to == "uuid":
+		return "lpad(to_hex(" + column + "::bigint), 32, '0')::uuid"
 	case from == "bigint" && to == "interval":
 		return "(" + column + " / 1000) * interval '1 microsecond'"
 	case from == "bytea" && to == "inet":
@@ -599,6 +604,16 @@ func numeric(name string) bool {
 	switch name {
 	case "smallint", "integer", "bigint", "numeric", "decimal", "real", "double precision",
 		"int", "int2", "int4", "int8", "float4", "float8":
+		return true
+	}
+
+	return false
+}
+
+// whole reports whether a base type is one of PostgreSQL's integer types.
+func whole(name string) bool {
+	switch name {
+	case "smallint", "integer", "bigint", "int", "int2", "int4", "int8":
 		return true
 	}
 

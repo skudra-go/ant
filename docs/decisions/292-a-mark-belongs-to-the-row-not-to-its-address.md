@@ -2,11 +2,11 @@
 id: 292
 title: "A mark belongs to the row, not to its address"
 area: tracking
-status: active
+status: amended
 tags: [Remove, MarkModified, Detach, Entry, SaveChanges, slices.Delete, relation-slice, relocate, address]
 issues: [716]
 related: [149, 273]
-changed_by: []
+changed_by: [332]
 code: [internal/track/track.go, track_entry.go, track_unit.go]
 tests: [tests/features/change_tracking/remove_element_test.go, internal/track/track_test.go, tests/property/tracker_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/change_tracking/remove_element_test.go, internal/track/tr
 # 292. A mark belongs to the row, not to its address
 
 **In short:** `ant.Remove(ctx, db, &post.Comments[i])` deletes the row that the element held when it was called, whatever the slice does before the call or after it. `MarkModified`, `Detach` and `Entry` follow the row in the same way.
+
+> **Amended.** Decision 332 covers a row that has another instance, and rows that trade places, as in a sorted slice.
 
 ## Decision
 

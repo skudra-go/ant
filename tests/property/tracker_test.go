@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/internal/testdb"
@@ -34,14 +35,18 @@ type (
 		Code    string `ant:"unique"`
 		Title   string
 		Done    bool
+		Version int `ant:"version"`
 	}
 
-	// A Note outlives its owner, and is unlinked where an item is deleted.
+	// A Note outlives its owner, and is unlinked where an item is deleted. Its
+	// time, and the item's version, are written by ant, and a rollback puts back
+	// what was there.
 	Note struct {
-		ID      int64
-		OwnerID *int64
-		Code    string `ant:"unique"`
-		Text    string
+		ID        int64
+		OwnerID   *int64
+		Code      string `ant:"unique"`
+		Text      string
+		UpdatedAt time.Time
 	}
 
 	Label struct {
@@ -543,6 +548,13 @@ func (w *walker) note(s step, o *Owner, i int) {
 			return
 		}
 
+		// Nor does an edit the transaction saved, once a rollback makes it one
+		// again: it is written only if memory the note was in before holds it.
+		if row, saved := w.outside.notes[note.Code]; w.db != w.session && saved &&
+			row.text != note.Text {
+			return
+		}
+
 		w.taken[note.Code] = true
 		w.wanted.leave(note.Code, w.stored)
 
@@ -592,6 +604,7 @@ func (w *walker) load() error {
 	w.db = ant.Session(w.root, ant.WithTracking(true))
 	w.session = w.db
 	w.wanted = w.stored.clone()
+	clear(w.taken)
 
 	var err error
 

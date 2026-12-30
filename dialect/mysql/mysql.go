@@ -98,6 +98,8 @@ func shared(missing ...dialect.Feature) dialect.Syntax {
 		GroupsBySelected:    true,
 		IntegerDiv:          "DIV",
 		WrapLimitedIn:       true,
+		SetReadsWritten:     true,
+		SetInOrder:          true,
 		HintInSelect:        true,
 		CharLength:          "CHAR_LENGTH(?)",
 		FinishesCanceled:    true,

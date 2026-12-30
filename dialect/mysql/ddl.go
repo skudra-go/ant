@@ -47,6 +47,36 @@ func (c setIdentity) String() string {
 }
 func (setIdentity) Warning() string { return "" }
 
+// numbersToUUIDs returns the UPDATE that makes a UUID of each number in a column
+// that changed from an integer to the char(36) of a UUID, with the number in its
+// last digits. MySQL would keep the digits as text, which no UUID can be read from.
+func numbersToUUIDs(d *schema.Dialect, c schema.AlterColumn) []string {
+	from, _, _ := strings.Cut(strings.ToLower(c.From.Type), "(")
+	number := "SIGNED"
+
+	if whole, ok := strings.CutSuffix(from, " unsigned"); ok {
+		from, number = whole, "UNSIGNED"
+	}
+
+	switch from {
+	case "smallint", "int", "integer", "bigint":
+	default:
+		return nil
+	}
+
+	if !strings.EqualFold(c.To.Type, "char(36)") {
+		return nil
+	}
+
+	name := d.Quote(c.To.Name)
+	digits := "LPAD(HEX(CAST(" + name + " AS " + number + ")), 16, '0')"
+
+	return []string{
+		"UPDATE " + d.Table(c.Table) + " SET " + name +
+			" = LOWER(CONCAT('00000000-0000-0000-', LEFT(" + digits + ", 4), '-', RIGHT(" + digits + ", 12)))",
+	}
+}
+
 // Prepare says which kind of constraint a DropConstraint or RenameConstraint
 // is about, as MySQL drops and renames each kind its own way; makes a column's
 // comment a MODIFY COLUMN; renames a check or a foreign key by dropping and
@@ -446,9 +476,10 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 		return p.renameColumns(d, c)
 	case schema.AlterColumn:
 		modify := alter(c.Table, "MODIFY COLUMN "+p.column(d, c.To))
+		uuids := numbersToUUIDs(d, c)
 
 		if c.Fill == "" {
-			return modify, nil
+			return append(modify, uuids...), nil
 		}
 
 		fill := d.FillNull(c.Table, c.To.Name, defaultValue(c.To.Type, c.Fill))
@@ -464,6 +495,7 @@ func (p parts) Statements(d *schema.Dialect, change schema.Change) ([]string, er
 
 		return slices.Concat(
 			alter(c.Table, "MODIFY COLUMN "+p.column(d, &open)),
+			uuids,
 			[]string{fill},
 			modify,
 		), nil

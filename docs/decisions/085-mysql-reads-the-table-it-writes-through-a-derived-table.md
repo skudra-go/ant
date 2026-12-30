@@ -2,11 +2,11 @@
 id: 85
 title: "MySQL reads the table it writes through a derived table"
 area: dialects
-status: active
+status: amended
 tags: [mysql, error-1093, derived-table, no-merge, self-read, Upsert, on-duplicate-key, lazy]
 issues: []
 related: [38]
-changed_by: []
+changed_by: [333]
 code: [dialect/render.go, dialect/mysql/mysql.go, dialect/syntax.go]
 tests: [dialect/self_reads_test.go, tests/conformance]
 ---
@@ -14,6 +14,8 @@ tests: [dialect/self_reads_test.go, tests/conformance]
 # 85. MySQL reads the table it writes through a derived table
 
 **In short:** On MySQL, an UPDATE, DELETE or upsert whose subquery reads the written table is wrapped in a materialized derived table, or refused with ErrUnsupported when it cannot be.
+
+> **Amended.** Decision 333 joins the table to its keys instead of wrapping each subquery, since MySQL fills a wrapper that refers to the row again for every row. The wrapper stays for a `qb` statement without `Keys`, and the `SELECT` form for an upsert.
 
 ## Decision
 

@@ -150,6 +150,14 @@ func TestAlterColumnConvertsEarlierDefaults(t *testing.T) {
 		alter("bigint", "interval"),
 	)
 
+	for _, number := range []string{"smallint", "integer", "bigint"} {
+		require.Equal(
+			t,
+			`ALTER TABLE "hooks" ALTER COLUMN "v" TYPE uuid USING lpad(to_hex("v"::bigint), 32, '0')::uuid`,
+			alter(number, "uuid"),
+		)
+	}
+
 	require.Equal(
 		t,
 		`ALTER TABLE "hooks" ALTER COLUMN "v" TYPE inet USING CASE length("v")`+

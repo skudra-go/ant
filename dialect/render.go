@@ -111,6 +111,17 @@ type renderer struct {
 	maybe   bool
 	inner   bool
 
+	// apart says that a derived table which keeps a read of the written table
+	// apart from the write is being written, on a database with WrapSelfReads.
+	apart bool
+
+	// assigned holds, while a value of SET is watched, the assignments of the
+	// statement, and sets the ones whose columns the value reads. nested counts
+	// the SELECTs being written within a watched part.
+	assigned []qb.Assignment
+	sets     []setRead
+	nested   int
+
 	// lazies records what Lazy conditions built while a subquery was first
 	// written, and replay hands them out again when it is written a second time,
 	// so that each is built once.
@@ -225,6 +236,10 @@ func (r *renderer) build(c qb.Lazy) (qb.Cond, error) {
 	if len(r.replay) > 0 {
 		b := r.replay[0]
 		r.replay = r.replay[1:]
+
+		if r.recording {
+			r.lazies = append(r.lazies, b)
+		}
 
 		return b.cond, b.err
 	}
@@ -577,6 +592,10 @@ func (r *renderer) node(e qb.Expr) {
 			r.write(".")
 		}
 
+		if r.assigned != nil {
+			r.noteColumn(e)
+		}
+
 		r.quote(e.Name)
 	case qb.Param:
 		r.bind(e.Value)
@@ -835,9 +854,15 @@ func (r *renderer) fragment(f qb.Fragment) {
 		r.need(Feature(f.Needs))
 	}
 
-	// Raw SQL cannot be read, so naming the table counts as maybe reading it.
-	if r.writing != nil && namesTable(f.SQL, r.writing.Name) {
+	// Raw SQL cannot be read, so naming the table counts as maybe reading it,
+	// where a subquery can: outside one, the name only qualifies a column.
+	if w := r.writing; w != nil && namesTable(f.SQL, w.Name) &&
+		(r.nested > 0 || namesTable(f.SQL, "select")) {
 		r.maybe = true
+	}
+
+	if r.assigned != nil {
+		r.noteText(f.SQL)
 	}
 
 	esc := lexis(r.d)
@@ -1336,8 +1361,12 @@ func (r *renderer) selectStmt(s *qb.Select) {
 	// An enclosing SELECT's grouping is not this one's, and comes back after it.
 	outer, grouped := r.grouped, r.grouping(s)
 	r.grouped = nil
+	r.nested++
 
-	defer func() { r.grouped = outer }()
+	defer func() {
+		r.grouped = outer
+		r.nested--
+	}()
 
 	hint := ""
 
@@ -1930,7 +1959,8 @@ func (r *renderer) updateReadsTable(s *qb.Insert) bool {
 
 	start, args := r.sql.Len(), len(r.args)
 
-	// Inner keeps subqueries from wrapping themselves, which would not help.
+	// Inner keeps subqueries from wrapping themselves, which would not help. A
+	// subquery there is as good as nested: its raw SQL may read the table.
 	r.writing, r.inner, r.read, r.maybe = s.Table, true, false, false
 	r.recording, r.lazies = true, nil
 
@@ -2016,52 +2046,8 @@ func (r *renderer) duplicate(s *qb.Insert) {
 	}
 
 	r.duplicateKey = true
-	r.assignments(c.Set)
+	r.assignConflict(s)
 	r.duplicateKey = false
-}
-
-func (r *renderer) update(s *qb.Update) {
-	if len(s.Returning) > 0 {
-		r.need(ReturningUpdate)
-	}
-
-	r.write("UPDATE ")
-	r.table(s.Table)
-	r.write(" SET ")
-
-	r.writes(s.Table, func() {
-		r.assignments(s.Set)
-		r.output(s.Returning, "INSERTED")
-
-		if s.From != nil {
-			if !r.s.UpdateFrom && r.err == nil {
-				r.err = fmt.Errorf("%w: UPDATE ... FROM", errs.ErrUnsupported)
-			}
-
-			r.write(" FROM ")
-			r.source(*s.From)
-		}
-
-		r.where(s.Where)
-	})
-
-	r.returning(s.Returning)
-}
-
-func (r *renderer) delete(s *qb.Delete) {
-	if len(s.Returning) > 0 {
-		r.need(ReturningDelete)
-	}
-
-	r.write("DELETE FROM ")
-	r.table(s.Table)
-
-	r.writes(s.Table, func() {
-		r.output(s.Returning, "DELETED")
-		r.where(s.Where)
-	})
-
-	r.returning(s.Returning)
 }
 
 // writes renders the values and conditions of a write on table, watching its
@@ -2170,8 +2156,13 @@ func (r *renderer) subquery(s *qb.Select, exists bool) {
 	r.args = r.args[:args]
 	r.replay = r.lazies
 
+	r.apart = true
+
 	r.write("SELECT /*+ NO_MERGE(materialized) */ * FROM (")
 	r.selectStmt(derived)
+
+	r.apart = false
+
 	r.write(") AS materialized")
 
 	if columns > 0 {
@@ -2438,7 +2429,7 @@ func (r *renderer) cond(c qb.Cond) {
 	case qb.Lazy:
 		if c.Key != nil {
 			if slices.Contains(r.applying, c.Key) {
-				r.write("1 = 1")
+				r.write(r.constant(true))
 
 				return
 			}
@@ -2456,14 +2447,14 @@ func (r *renderer) cond(c qb.Cond) {
 				r.err = err
 			}
 		case built == nil:
-			r.write("1 = 1")
+			r.write(r.constant(true))
 		default:
 			r.cond(built)
 		}
 	case qb.And:
-		r.group(c.Children, " AND ", "1 = 1")
+		r.group(c.Children, " AND ", r.constant(true))
 	case qb.Or:
-		r.group(c.Children, " OR ", "1 = 0")
+		r.group(c.Children, " OR ", r.constant(false))
 	case qb.Not:
 		r.write("NOT (")
 		r.cond(c.Child)
@@ -2475,6 +2466,25 @@ func (r *renderer) cond(c qb.Cond) {
 	default:
 		r.fail("condition", c)
 	}
+}
+
+// constant returns a condition that always holds, or never does.
+//
+// MySQL folds a literal one as it prepares the statement. If that drops a
+// subquery which reads the table being written, it refuses the write with error
+// 1093, though a derived table holds the read. It learns the number of the
+// connection, which starts at 1, only when the statement runs.
+func (r *renderer) constant(holds bool) string {
+	switch {
+	case r.apart && holds:
+		return "CONNECTION_ID() > 0"
+	case r.apart:
+		return "CONNECTION_ID() = 0"
+	case holds:
+		return "1 = 1"
+	}
+
+	return "1 = 0"
 }
 
 func (r *renderer) group(conds []qb.Cond, sep, empty string) {
@@ -2498,9 +2508,9 @@ func (r *renderer) in(c qb.In) {
 
 	if c.Sub == nil && len(c.Values) == 0 {
 		if c.Negate {
-			r.write("1 = 1")
+			r.write(r.constant(true))
 		} else {
-			r.write("1 = 0")
+			r.write(r.constant(false))
 		}
 
 		return

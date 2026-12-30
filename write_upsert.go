@@ -2141,6 +2141,7 @@ func (t *Table[T]) UpdateMany(
 					)
 					stmt.Set = append(stmt.Set, kept...)
 					stmt.Where = append(stmt.Where, filters...)
+					stmt.Keys = model.KeyColumns()
 
 					return stmt
 				})
@@ -2157,6 +2158,7 @@ func (t *Table[T]) UpdateMany(
 			stmt := &qb.Update{
 				Table: model.Table,
 				Where: keyEquals(model, field, field.Value(entity).Interface()),
+				Keys:  model.KeyColumns(),
 			}
 
 			for _, f := range named {

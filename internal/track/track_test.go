@@ -323,8 +323,13 @@ func TestMoveOntoAnotherRow(t *testing.T) {
 
 		rows[0].ID = 2
 
-		if tr.At(m, unsafe.Pointer(&rows[0])) != entries[0] ||
-			entries[1].Entity != unsafe.Pointer(&rows[1]) {
+		// The address holds row 2 as far as anyone can tell, as when an append
+		// left that row's own memory behind, so row 2 is what is asked for.
+		if tr.At(m, unsafe.Pointer(&rows[0])) != entries[1] {
+			t.Error("the address gave the row it held before")
+		}
+
+		if entries[1].Entity != unsafe.Pointer(&rows[1]) {
 			t.Error("an instance that did not move was moved")
 		}
 

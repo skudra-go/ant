@@ -136,6 +136,14 @@ type Syntax struct {
 	// that reads the table being written, for a database that refuses such a read
 	// but reads a derived table, which it materializes first.
 	WrapSelfReads bool
+	// SetReadsWritten says that a subquery in SET reads the rows the UPDATE has
+	// changed already, rather than the rows as they were, so the values are
+	// worked out before the first row is written.
+	SetReadsWritten bool
+	// SetInOrder says that SET runs from left to right, so that a value reads
+	// what an earlier assignment gave a column. Those that read a column are
+	// then written before the one that assigns it.
+	SetInOrder bool
 	// HintInSelect moves an optimizer hint to just after SELECT.
 	HintInSelect bool
 	// MergeSemicolon ends MERGE with the semicolon the database demands.

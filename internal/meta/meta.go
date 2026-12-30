@@ -1824,6 +1824,17 @@ func (m *Model) Key() *Field {
 	return nil
 }
 
+// KeyColumns returns the columns of the primary key.
+func (m *Model) KeyColumns() []string {
+	out := make([]string, len(m.Keys))
+
+	for i, f := range m.Keys {
+		out[i] = f.Column
+	}
+
+	return out
+}
+
 // SetKey makes fields the primary key. A single integer key is generated.
 func (m *Model) SetKey(fields ...*Field) {
 	for _, other := range m.Fields {

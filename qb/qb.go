@@ -1174,6 +1174,9 @@ type Update struct {
 	From      *Source
 	Where     []Cond
 	Returning []Selected
+	// Keys names the columns of the primary key. MySQL and MariaDB need it for a
+	// write that reads its own table, which they find the rows of first.
+	Keys []string
 }
 
 // Delete is a DELETE statement.
@@ -1181,6 +1184,8 @@ type Delete struct {
 	Table     *TableRef
 	Where     []Cond
 	Returning []Selected
+	// Keys names the columns of the primary key, as Update's does.
+	Keys []string
 }
 
 // MergeAction is one WHEN clause of a Merge. With no Set and no Columns it is

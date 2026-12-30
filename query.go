@@ -1279,7 +1279,12 @@ func (q *Query[T]) update(ctx context.Context, a []Assignment) (*qb.Update, *Que
 
 	set = stamps(model, set, n.state.settings.timestamp())
 
-	return &qb.Update{Table: model.Table, Set: set, Where: where}, n, nil
+	return &qb.Update{
+		Table: model.Table,
+		Set:   set,
+		Where: where,
+		Keys:  model.KeyColumns(),
+	}, n, nil
 }
 
 // Update applies assignments to every matching row and returns the number of
@@ -1377,10 +1382,11 @@ func (q *Query[T]) delete(force bool) (qb.Statement, error) {
 				[]qb.Assignment{{Column: soft.Column, Value: qb.Param{Value: deleted}}},
 				q.state.settings.timestamp(),
 			),
+			Keys: model.KeyColumns(),
 		}, nil
 	}
 
-	return &qb.Delete{Table: model.Table, Where: where}, nil
+	return &qb.Delete{Table: model.Table, Where: where, Keys: model.KeyColumns()}, nil
 }
 
 // Delete removes every matching row and returns the number removed. A model with
@@ -1452,6 +1458,7 @@ func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
 			[]qb.Assignment{{Column: soft.Column, Value: qb.Param{Value: nil}}},
 			n.state.settings.timestamp(),
 		),
+		Keys: n.model().KeyColumns(),
 	})
 }
 
