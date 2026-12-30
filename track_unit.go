@@ -1208,7 +1208,9 @@ func (u *unit) reconcile(n *node) error {
 			if to, moved := claimed[rowID{link.Target, key}]; moved {
 				u.relocate(entry, to.entity)
 
-				if !to.leaving {
+				// The entry takes over what was asked for at its new place: a row
+				// removed there is deleted, though its parent goes as well.
+				if !to.leaving || entry.State == track.Deleted {
 					continue
 				}
 			}
