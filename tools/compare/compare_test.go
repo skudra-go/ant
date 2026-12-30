@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -42,9 +43,11 @@ import (
 	entuser "github.com/skudra-go/ant/tools/compare/ent/user"
 )
 
-// With COMPARE_DATABASE_SQL set, ant reads through database/sql, as in a program
-// that does not import pgxext.
-func init() { exec.ReadersOff = os.Getenv("COMPARE_DATABASE_SQL") != "" }
+// antFirst says whether ant is measured before the others, to check that the order
+// does not matter.
+func antFirst() bool { return os.Getenv("COMPARE_ANT_FIRST") != "" }
+
+func maxProcs() int { return runtime.GOMAXPROCS(0) }
 
 // User is the row every library but ent reads. ent reads the type it generates
 // from ent/schema, which has the same columns.
@@ -93,9 +96,7 @@ const ddl = `
 	INSERT INTO ant_compare.users (created_at, updated_at, name, email, age)
 	SELECT now(), now(), 'user ' || n, 'u' || n || '@example.com', n % 80 FROM generate_series(1, 1000) n;
 	INSERT INTO ant_compare.posts (created_at, updated_at, user_id, title)
-	SELECT now(), now(), u, 'post ' || p FROM generate_series(1, 1000) u, generate_series(1, 5) p;
-	ANALYZE ant_compare.users;
-	ANALYZE ant_compare.posts`
+	SELECT now(), now(), u, 'post ' || p FROM generate_series(1, 1000) u, generate_series(1, 5) p`
 
 const columns = "id, created_at, updated_at, name, email, age, bio"
 
@@ -103,6 +104,7 @@ type libraries struct {
 	plain *sql.DB
 	pgx   *pgxpool.Pool
 	ant   *AppDB
+	shop  *ShopDB
 	gorm  *gorm.DB
 	bun   *bun.DB
 	ent   *ent.Client
@@ -130,8 +132,12 @@ func setup(tb testing.TB) *libraries {
 		tb.Skip("no database: ", err)
 	}
 
-	if _, err := plain.ExecContext(ctx, ddl); err != nil {
-		tb.Fatal(err)
+	// VACUUM leaves the tables as a database that has been running keeps them, and
+	// can't be sent with other statements.
+	for _, statement := range []string{ddl, shopDDL, "VACUUM ANALYZE"} {
+		if _, err := plain.ExecContext(ctx, statement); err != nil {
+			tb.Fatal(err)
+		}
 	}
 
 	pool, err := pgxpool.New(ctx, dsn)
@@ -142,6 +148,11 @@ func setup(tb testing.TB) *libraries {
 	tb.Cleanup(pool.Close)
 
 	db, err := ant.Wrap[AppDB](antpg.Dialect, plain)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	shop, err := ant.Wrap[ShopDB](antpg.Dialect, plain)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -165,6 +176,7 @@ func setup(tb testing.TB) *libraries {
 		plain: plain,
 		pgx:   pool,
 		ant:   db,
+		shop:  shop,
 		gorm:  orm,
 		bun:   bun.NewDB(plain, pgdialect.New()),
 		ent:   client,
@@ -554,89 +566,53 @@ func TestIncludeLoadsEveryRow(t *testing.T) {
 }
 
 func BenchmarkRead1000(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			rows, err := l.plain.QueryContext(ctx, "SELECT "+columns+" FROM users")
 			if err != nil {
 				b.Fatal(err)
 			}
 
 			check(b, len(scanUsers(b, rows, 1000)), 1000, nil)
-		}
-	})
-
-	b.Run("pgx", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"pgx": func(b *testing.B, l *libraries) {
 			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users")
 			check(b, len(pgxUsers(b, rows, err, 1000)), 1000, nil)
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant": func(b *testing.B, l *libraries) {
 			out, err := ant.Session(l.ant).Users.All(ctx)
 			check(b, len(out), 1000, err)
-		}
-	})
-
-	b.Run("ant-notrack", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
 			out, err := l.ant.Users.NoTracking().All(ctx)
 			check(b, len(out), 1000, err)
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			var out []*User
 
 			err := l.gorm.WithContext(ctx).Find(&out).Error
 			check(b, len(out), 1000, err)
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			var out []*User
 
 			err := l.bun.NewSelect().Model(&out).Scan(ctx)
 			check(b, len(out), 1000, err)
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			out, err := l.ent.User.Query().All(ctx)
 			check(b, len(out), 1000, err)
-		}
+		},
 	})
 }
 
 func BenchmarkFindOne(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			u := new(User)
 
 			err := l.plain.QueryRowContext(ctx, "SELECT "+columns+" FROM users WHERE id = $1", 500).
@@ -644,70 +620,38 @@ func BenchmarkFindOne(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("pgx", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"pgx": func(b *testing.B, l *libraries) {
 			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users WHERE id = $1", int64(500))
 			check(b, len(pgxUsers(b, rows, err, 1)), 1, nil)
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant": func(b *testing.B, l *libraries) {
 			if _, err := ant.Session(l.ant).Users.Find(ctx, int64(500)); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ant-notrack", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
-			if _, err := l.ant.Users.NoTracking().
-				Where(ant.Eq(&Users.ID, 500)).
-				First(ctx); err != nil {
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
+			if _, err := l.ant.Users.NoTracking().Find(ctx, int64(500)); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			var u User
 			if err := l.gorm.WithContext(ctx).First(&u, 500).Error; err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			var u User
 			if err := l.bun.NewSelect().Model(&u).Where("id = ?", 500).Scan(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			if _, err := l.ent.User.Get(ctx, 500); err != nil {
 				b.Fatal(err)
 			}
-		}
+		},
 	})
 }
 
@@ -715,7 +659,6 @@ func BenchmarkFindOne(b *testing.B) {
 // them. A library that writes the key into the SQL text sends a new statement for
 // each, which pgx prepares first.
 func BenchmarkFindVaried(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 
 	last := int64(0)
@@ -725,10 +668,8 @@ func BenchmarkFindVaried(b *testing.B) {
 		return last%1000 + 1
 	}
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			rows, err := l.plain.QueryContext(
 				ctx,
 				"SELECT "+columns+" FROM users WHERE id = $1",
@@ -739,79 +680,46 @@ func BenchmarkFindVaried(b *testing.B) {
 			}
 
 			check(b, len(scanUsers(b, rows, 1)), 1, nil)
-		}
-	})
-
-	b.Run("pgx", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"pgx": func(b *testing.B, l *libraries) {
 			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users WHERE id = $1", next())
 			check(b, len(pgxUsers(b, rows, err, 1)), 1, nil)
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant": func(b *testing.B, l *libraries) {
 			if _, err := ant.Session(l.ant).Users.Find(ctx, next()); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ant-notrack", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
 			if _, err := l.ant.Users.NoTracking().Find(ctx, next()); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			var u User
 			if err := l.gorm.WithContext(ctx).First(&u, next()).Error; err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			var u User
 			if err := l.bun.NewSelect().Model(&u).Where("id = ?", next()).Scan(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			if _, err := l.ent.User.Query().Where(entuser.ID(next())).Only(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
+		},
 	})
 }
 
 func BenchmarkFilteredQuery(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			rows, err := l.plain.QueryContext(
 				ctx,
 				"SELECT "+columns+" FROM users WHERE age > $1 AND name LIKE $2 ORDER BY name LIMIT 10",
@@ -823,13 +731,8 @@ func BenchmarkFilteredQuery(b *testing.B) {
 			}
 
 			check(b, len(scanUsers(b, rows, 10)), 10, nil)
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant": func(b *testing.B, l *libraries) {
 			out, err := ant.Session(l.ant).
 				Users.
 				Where(ant.Gt(&Users.Age, 30), ant.Like(&Users.Name, "user 1%")).
@@ -837,13 +740,8 @@ func BenchmarkFilteredQuery(b *testing.B) {
 				Limit(10).
 				All(ctx)
 			check(b, len(out), 10, err)
-		}
-	})
-
-	b.Run("ant-notrack", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
 			out, err := l.ant.Users.
 				NoTracking().
 				Where(ant.Gt(&Users.Age, 30), ant.Like(&Users.Name, "user 1%")).
@@ -851,13 +749,8 @@ func BenchmarkFilteredQuery(b *testing.B) {
 				Limit(10).
 				All(ctx)
 			check(b, len(out), 10, err)
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			var out []*User
 
 			err := l.gorm.WithContext(ctx).
@@ -867,13 +760,8 @@ func BenchmarkFilteredQuery(b *testing.B) {
 				Find(&out).
 				Error
 			check(b, len(out), 10, err)
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			var out []*User
 
 			err := l.bun.NewSelect().
@@ -884,33 +772,25 @@ func BenchmarkFilteredQuery(b *testing.B) {
 				Limit(10).
 				Scan(ctx)
 			check(b, len(out), 10, err)
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			out, err := l.ent.User.Query().
 				Where(entuser.AgeGT(30), entuser.NameHasPrefix("user 1")).
 				Order(entuser.ByName()).
 				Limit(10).
 				All(ctx)
 			check(b, len(out), 10, err)
-		}
+		},
 	})
 }
 
 // BenchmarkInclude100 loads 100 users and their 500 posts. Every library sends two
 // queries: the users, then the posts of all of them.
 func BenchmarkInclude100(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			rows, err := l.plain.QueryContext(
 				ctx,
 				"SELECT "+columns+" FROM users ORDER BY id LIMIT 100",
@@ -958,13 +838,8 @@ func BenchmarkInclude100(b *testing.B) {
 
 			rows.Close()
 			check(b, n, 500, rows.Err())
-		}
-	})
-
-	b.Run("pgx", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"pgx": func(b *testing.B, l *libraries) {
 			rows, err := l.pgx.Query(ctx, "SELECT "+columns+" FROM users ORDER BY id LIMIT 100")
 			users := pgxUsers(b, rows, err, 100)
 			ids := make([]int64, len(users))
@@ -1005,13 +880,8 @@ func BenchmarkInclude100(b *testing.B) {
 
 			rows.Close()
 			check(b, n, 500, rows.Err())
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant": func(b *testing.B, l *libraries) {
 			out, err := ant.Session(l.ant).
 				Users.
 				Include(&Users.Posts).
@@ -1019,13 +889,8 @@ func BenchmarkInclude100(b *testing.B) {
 				Limit(100).
 				All(ctx)
 			check(b, len(out)*len(out[0].Posts), 500, err)
-		}
-	})
-
-	b.Run("ant-notrack", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
 			out, err := l.ant.Users.
 				NoTracking().
 				Include(&Users.Posts).
@@ -1033,13 +898,8 @@ func BenchmarkInclude100(b *testing.B) {
 				Limit(100).
 				All(ctx)
 			check(b, len(out)*len(out[0].Posts), 500, err)
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			var out []*User
 
 			err := l.gorm.WithContext(ctx).
@@ -1049,13 +909,8 @@ func BenchmarkInclude100(b *testing.B) {
 				Find(&out).
 				Error
 			check(b, len(out)*len(out[0].Posts), 500, err)
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			var out []*User
 
 			err := l.bun.NewSelect().
@@ -1065,25 +920,19 @@ func BenchmarkInclude100(b *testing.B) {
 				Limit(100).
 				Scan(ctx)
 			check(b, len(out)*len(out[0].Posts), 500, err)
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			out, err := l.ent.User.Query().
 				WithPosts().
 				Order(entuser.ByID()).
 				Limit(100).
 				All(ctx)
 			check(b, len(out)*len(out[0].Edges.Posts), 500, err)
-		}
+		},
 	})
 }
 
 func BenchmarkInsert(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 	n := 0
 	fresh := func() *User {
@@ -1096,10 +945,8 @@ func BenchmarkInsert(b *testing.B) {
 		}
 	}
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			u := fresh()
 			now := time.Now()
 
@@ -1116,43 +963,34 @@ func BenchmarkInsert(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
+		},
+		"ant": func(b *testing.B, l *libraries) {
+			session := ant.Session(l.ant)
 
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
+			if err := ant.Add(ctx, session, fresh()); err != nil {
+				b.Fatal(err)
+			}
 
-		for b.Loop() {
+			if err := session.SaveChanges(ctx); err != nil {
+				b.Fatal(err)
+			}
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
 			if err := l.ant.Users.Insert(ctx, fresh()); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			if err := l.gorm.WithContext(ctx).Create(fresh()).Error; err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			if _, err := l.bun.NewInsert().Model(fresh()).Exec(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			u := fresh()
 			if _, err := l.ent.User.Create().
 				SetName(u.Name).
@@ -1162,20 +1000,17 @@ func BenchmarkInsert(b *testing.B) {
 				Save(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
+		},
 	})
 }
 
 // BenchmarkUpdateOneColumn updates one row by key without loading it first.
 func BenchmarkUpdateOneColumn(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 	age := 0
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			age++
 			if _, err := l.plain.ExecContext(
 				ctx,
@@ -1186,25 +1021,15 @@ func BenchmarkUpdateOneColumn(b *testing.B) {
 			); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
 			age++
 			if _, err := l.ant.Users.Where(ant.Eq(&Users.ID, 500)).
 				Update(ctx, ant.Set(&Users.Age, age%90)); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			age++
 			if err := l.gorm.WithContext(ctx).
 				Model(&User{}).
@@ -1213,13 +1038,8 @@ func BenchmarkUpdateOneColumn(b *testing.B) {
 				Error; err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			age++
 			if _, err := l.bun.NewUpdate().
 				Model((*User)(nil)).
@@ -1229,13 +1049,8 @@ func BenchmarkUpdateOneColumn(b *testing.B) {
 				Exec(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			age++
 			if _, err := l.ent.User.Update().
 				Where(entuser.ID(500)).
@@ -1243,7 +1058,7 @@ func BenchmarkUpdateOneColumn(b *testing.B) {
 				Save(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
+		},
 	})
 }
 
@@ -1251,14 +1066,11 @@ func BenchmarkUpdateOneColumn(b *testing.B) {
 // it: two statements in every library. ant finds the change by comparing with the
 // copy it kept when loading; the others are told which column to write.
 func BenchmarkLoadEditSave(b *testing.B) {
-	l := setup(b)
 	ctx := context.Background()
 	age := 0
 
-	b.Run("sql", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
 			u := new(User)
 
 			err := l.plain.QueryRowContext(ctx, "SELECT "+columns+" FROM users WHERE id = $1", 500).
@@ -1279,13 +1091,8 @@ func BenchmarkLoadEditSave(b *testing.B) {
 			); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ant", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ant": func(b *testing.B, l *libraries) {
 			session := ant.Session(l.ant)
 
 			u, err := session.Users.Find(ctx, int64(500))
@@ -1299,13 +1106,21 @@ func BenchmarkLoadEditSave(b *testing.B) {
 			if err := session.SaveChanges(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
+			u, err := l.ant.Users.NoTracking().Find(ctx, int64(500))
+			if err != nil {
+				b.Fatal(err)
+			}
 
-	b.Run("gorm", func(b *testing.B) {
-		b.ReportAllocs()
+			age++
 
-		for b.Loop() {
+			if _, err := l.ant.Users.Where(ant.Eq(&Users.ID, u.ID)).
+				Update(ctx, ant.Set(&Users.Age, age%90)); err != nil {
+				b.Fatal(err)
+			}
+		},
+		"gorm": func(b *testing.B, l *libraries) {
 			var u User
 			if err := l.gorm.WithContext(ctx).First(&u, 500).Error; err != nil {
 				b.Fatal(err)
@@ -1318,13 +1133,8 @@ func BenchmarkLoadEditSave(b *testing.B) {
 				Error; err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("bun", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"bun": func(b *testing.B, l *libraries) {
 			var u User
 			if err := l.bun.NewSelect().Model(&u).Where("id = ?", 500).Scan(ctx); err != nil {
 				b.Fatal(err)
@@ -1341,13 +1151,8 @@ func BenchmarkLoadEditSave(b *testing.B) {
 				Exec(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
-	})
-
-	b.Run("ent", func(b *testing.B) {
-		b.ReportAllocs()
-
-		for b.Loop() {
+		},
+		"ent": func(b *testing.B, l *libraries) {
 			u, err := l.ent.User.Get(ctx, 500)
 			if err != nil {
 				b.Fatal(err)
@@ -1357,6 +1162,106 @@ func BenchmarkLoadEditSave(b *testing.B) {
 			if _, err := u.Update().SetAge(age % 90).Save(ctx); err != nil {
 				b.Fatal(err)
 			}
-		}
+		},
 	})
+}
+
+// batch is how many rows the benchmarks of many rows write.
+const batch = 100
+
+// BenchmarkInsertMany inserts 100 users, as an import does.
+func BenchmarkInsertMany(b *testing.B) {
+	ctx := context.Background()
+
+	compare(b, work{
+		"sql": func(b *testing.B, l *libraries) {
+			var (
+				names  = make([]string, batch)
+				emails = make([]string, batch)
+				ages   = make([]int64, batch)
+			)
+
+			for i, u := range newUsers() {
+				names[i], emails[i], ages[i] = u.Name, u.Email, int64(u.Age)
+			}
+
+			rows, err := l.plain.QueryContext(
+				ctx,
+				`INSERT INTO users (created_at, updated_at, name, email, age)
+				SELECT $1, $1, * FROM unnest($2::text[], $3::text[], $4::bigint[]) RETURNING id`,
+				time.Now(),
+				names,
+				emails,
+				ages,
+			)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			defer rows.Close()
+
+			ids := make([]int64, 0, batch)
+
+			for rows.Next() {
+				var id int64
+				if err := rows.Scan(&id); err != nil {
+					b.Fatal(err)
+				}
+
+				ids = append(ids, id)
+			}
+
+			check(b, len(ids), batch, rows.Err())
+		},
+		"gorm": func(b *testing.B, l *libraries) {
+			users := newUsers()
+			err := l.gorm.WithContext(ctx).Create(&users).Error
+			check(b, len(users), batch, err)
+		},
+		"bun": func(b *testing.B, l *libraries) {
+			users := newUsers()
+			_, err := l.bun.NewInsert().Model(&users).Exec(ctx)
+			check(b, len(users), batch, err)
+		},
+		"ent": func(b *testing.B, l *libraries) {
+			users := make([]*ent.UserCreate, batch)
+
+			for i, u := range newUsers() {
+				users[i] = l.ent.User.Create().
+					SetName(u.Name).
+					SetEmail(u.Email).
+					SetAge(u.Age).
+					SetNillableBio(u.Bio)
+			}
+
+			saved, err := l.ent.User.CreateBulk(users...).Save(ctx)
+			check(b, len(saved), batch, err)
+		},
+		"ant-notrack": func(b *testing.B, l *libraries) {
+			n, err := l.ant.Users.InsertMany(ctx, newUsers())
+			check(b, int(n), batch, err)
+		},
+		"ant": func(b *testing.B, l *libraries) {
+			session := ant.Session(l.ant)
+
+			for _, u := range newUsers() {
+				if err := ant.Add(ctx, session, u); err != nil {
+					b.Fatal(err)
+				}
+			}
+
+			if err := session.SaveChanges(ctx); err != nil {
+				b.Fatal(err)
+			}
+		},
+	})
+}
+
+func newUsers() []*User {
+	users := make([]*User, batch)
+	for i := range users {
+		users[i] = &User{Name: "new", Email: "new@example.com", Age: i}
+	}
+
+	return users
 }

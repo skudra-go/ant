@@ -1,0 +1,84 @@
+name: Benchmarks
+
+# Measures tools/compare, the numbers of the README and of antorm.dev, on five
+# machines. Start it by hand, or push a branch called measure/..., to measure a
+# change before it is merged. It changes nothing: the summary of the run has the
+# tables, and a pull request puts its files into tools/compare/results.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["measure/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ant
+          POSTGRES_PASSWORD: ant
+          POSTGRES_DB: ant_test
+        ports:
+          - 15432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    defaults:
+      run:
+        working-directory: tools/compare
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache-dependency-path: tools/compare/go.sum
+      - run: go test -c -o bench .
+      # Benchmarks skip without a database, so the tests go first and must run.
+      - name: Check that the libraries do the same work
+        run: |
+          ./bench -test.v -test.run 'Agree|Same|Every' | tee tests.txt
+          ! grep -q -- '--- SKIP' tests.txt
+      # One round after the other. In a round each library starts from fresh tables
+      # and a warm-up, one after the other as well.
+      - name: Measure
+        run: |
+          set -o pipefail
+          for round in $(seq 10); do
+            ./bench -test.run '^$' -test.bench . -test.benchmem | tee -a run-${{ matrix.run }}.txt
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: run-${{ matrix.run }}
+          path: tools/compare/run-${{ matrix.run }}.txt
+
+  tables:
+    needs: measure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/compare/go.mod
+          check-latest: true
+          cache-dependency-path: tools/compare/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          path: measured
+          merge-multiple: true
+      - run: go run -C tools/compare ./summary "$PWD/measured" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results
+          path: measured

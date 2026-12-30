@@ -2,11 +2,11 @@ package compare
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,8 +108,7 @@ const shopDDL = `
 	SELECT CASE WHEN n % 10 = 0 THEN now() END, n % 300 + 1, (ARRAY['paid', 'sent', 'new', 'paid'])[n % 4 + 1],
 		'2026-01-01'::timestamptz + n * interval '1 minute', 1000, 'as usual', 1 FROM generate_series(1, 2000) n;
 	INSERT INTO ant_compare.items (order_id, product_id, quantity, price)
-	SELECT o, (o * 7 + i) % 200 + 1, i, 100 FROM generate_series(1, 2000) o, generate_series(1, 5) i;
-	ANALYZE ant_compare.customers; ANALYZE ant_compare.products; ANALYZE ant_compare.orders; ANALYZE ant_compare.items`
+	SELECT o, (o * 7 + i) % 200 + 1, i, 100 FROM generate_series(1, 2000) o, generate_series(1, 5) i`
 
 // pageOf describes a page of orders and their items, so that the libraries' pages can be compared.
 type pageOf struct {
@@ -136,8 +135,39 @@ type shop interface {
 	// adds one, and saves the order with its new total, if its version is still
 	// the one it read. A hook checks the order.
 	edit(ctx context.Context, order int64, quantity int64) error
+	// list reads the 20 newest orders that f lets through, with the name of the
+	// customer, for a table on a screen.
+	list(ctx context.Context, f filter) ([]Line, error)
+	// upsert writes products by their SKU, with a new price: a stored one gets the
+	// price, and a new one is inserted.
+	upsert(ctx context.Context, products []*Product) error
+	// reprice loads the products with a key up to batch and gives each a price of
+	// its own.
+	reprice(ctx context.Context, price func(id int64) int64) error
 	// best reports the ten products that paid orders brought the most money.
 	best(ctx context.Context) ([]Best, error)
+}
+
+// filter is what a visitor of the list picked. Only what is set is a condition.
+type filter struct {
+	status   string
+	least    int64  // of the total
+	customer string // a part of the name
+}
+
+var filters = []filter{
+	{status: "paid"},
+	{status: "sent", least: 500},
+	{customer: "mer 1"},
+	{status: "paid", least: 500, customer: "mer 2"},
+}
+
+// Line is a row of the list.
+type Line struct {
+	ID       int64
+	Customer string
+	Total    int64
+	PlacedAt time.Time
 }
 
 const pageSize = 20
@@ -159,30 +189,36 @@ func checkOrder(customer, total int64, note *string) error {
 	return nil
 }
 
-func shops(tb testing.TB) (names []string, all map[string]shop, db *sql.DB) {
-	l := setup(tb)
+// shopOf returns the shop as a library does it, by the name of its benchmark.
+func shopOf(tb testing.TB, l *libraries, name string) shop {
+	tb.Helper()
 
-	if _, err := l.plain.ExecContext(context.Background(), shopDDL); err != nil {
-		tb.Fatal(err)
+	switch name {
+	case "sql":
+		return &sqlShop{l.plain}
+	case "gorm":
+		return &gormShop{l.gorm}
+	case "bun":
+		return newBunShop(l.bun)
+	case "ent":
+		return newEntShop(l.ent)
+	case "ant":
+		return &antShop{l.shop}
+	case "ant-notrack":
+		return &antPlainShop{antShop{l.shop}}
 	}
 
-	antShop, untracked := newAntShops(tb, l)
-	all = map[string]shop{
-		"sql":         &sqlShop{l.plain},
-		"ant":         antShop,
-		"ant-notrack": untracked,
-		"gorm":        &gormShop{l.gorm},
-		"bun":         newBunShop(l.bun),
-		"ent":         newEntShop(l.ent),
-	}
+	tb.Fatalf("no shop is called %q", name)
 
-	return []string{"sql", "ant", "ant-notrack", "gorm", "bun", "ent"}, all, l.plain
+	return nil
 }
+
+var shopNames = []string{"sql", "gorm", "bun", "ent", "ant-notrack", "ant"}
 
 // TestShopsAgree checks that every library reads and writes the same.
 func TestShopsAgree(t *testing.T) {
-	names, all, db := shops(t)
-	ctx := context.Background()
+	l, names := setup(t), shopNames
+	db, ctx := l.plain, context.Background()
 
 	// state describes an order and the stock of the products it can have.
 	state := func(t *testing.T, order int64) string {
@@ -205,6 +241,20 @@ func TestShopsAgree(t *testing.T) {
 		return out
 	}
 
+	products := func(t *testing.T) string {
+		t.Helper()
+
+		var out string
+
+		if err := db.QueryRowContext(ctx, `
+			SELECT count(*) || ' ' || string_agg(concat_ws(':', sku, name, price, stock, attributes), ',' ORDER BY sku)
+			FROM products`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+
+		return out
+	}
+
 	stock := func(t *testing.T) (sum int64) {
 		t.Helper()
 
@@ -220,10 +270,11 @@ func TestShopsAgree(t *testing.T) {
 		pages          []pageOf
 		bests          [][]Best
 		placed, edited []string
+		lists, priced  [][]string
 	)
 
 	for _, name := range names {
-		s := all[name]
+		s := shopOf(t, l, name)
 
 		_, page, err := s.page(ctx, 2, true)
 		if err != nil {
@@ -261,6 +312,39 @@ func TestShopsAgree(t *testing.T) {
 			t.Fatal(name, err)
 		}
 
+		var list []string
+
+		for _, f := range filters {
+			lines, err := s.list(ctx, f)
+			if err != nil {
+				t.Fatal(name, err)
+			}
+
+			for _, l := range lines {
+				list = append(list, fmt.Sprint(l.ID, l.Customer, l.Total, l.PlacedAt.UTC()))
+			}
+		}
+
+		if err := s.reprice(ctx, func(id int64) int64 { return id * 3 }); err != nil {
+			t.Fatal(name, err)
+		}
+
+		prices := []string{products(t)}
+
+		if err := s.upsert(ctx, stocked(7)); err != nil {
+			t.Fatal(name, err)
+		}
+
+		prices = append(prices, products(t))
+
+		if _, err := db.ExecContext(
+			ctx,
+			"DELETE FROM products WHERE sku LIKE 'new-%'; UPDATE products SET price = 100 + id, stock = 1000000000",
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		lists, priced = append(lists, list), append(priced, prices)
 		pages, bests = append(pages, page), append(bests, best)
 		placed = append(placed, state(t, order))
 		edited = append(edited, state(t, target))
@@ -272,6 +356,15 @@ func TestShopsAgree(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	if len(lists[0]) != len(filters)*pageSize || len(priced[0]) != 2 ||
+		priced[0][0] == priced[0][1] {
+		t.Fatalf(
+			"the list and the prices are not as expected: %d lines, %v",
+			len(lists[0]),
+			priced[0],
+		)
 	}
 
 	if len(pages[0].rows) != pageSize*6 || pages[0].total < 100 || len(bests[0]) != 10 {
@@ -291,79 +384,169 @@ func TestShopsAgree(t *testing.T) {
 			t.Errorf("%s left %s, want %s", name, edited[i], edited[0])
 		}
 
+		if !slices.Equal(lists[i], lists[0]) {
+			t.Errorf("%s listed\n%v\nwant\n%v", name, lists[i], lists[0])
+		}
+
+		if !slices.Equal(priced[i], priced[0]) {
+			t.Errorf("%s left the products\n%v\nwant\n%v", name, priced[i], priced[0])
+		}
+
 		if !slices.Equal(bests[i], bests[0]) {
 			t.Errorf("%s reported %v, want %v", name, bests[i], bests[0])
 		}
 	}
 }
 
-// eachShop runs f with every library. Only reads have a version of ant's with
-// NoTracking.
-func eachShop(b *testing.B, reads bool, f func(b *testing.B, s shop, i int)) {
-	names, all, _ := shops(b)
+// eachShop is work that every library does in the shop. f gets the number of the
+// call, which counts on from the warm-up. Only without skip is there a version of
+// ant with SaveChanges.
+func eachShop(f func(b *testing.B, s shop, turn int), skip ...string) work {
+	w := work{}
 
-	for _, name := range names {
-		if name == "ant-notrack" && !reads {
+	for _, name := range shopNames {
+		if slices.Contains(skip, name) {
 			continue
 		}
 
-		b.Run(name, func(b *testing.B) {
-			b.ReportAllocs()
+		var (
+			of   *libraries
+			s    shop
+			turn atomic.Int64
+		)
 
-			i := 0
-
-			for b.Loop() {
-				f(b, all[name], i)
-				i++
+		w[name] = func(b *testing.B, l *libraries) {
+			// The first call of a run is in its warm-up, on one goroutine.
+			if of != l {
+				of, s = l, shopOf(b, l, name)
 			}
-		})
+
+			f(b, s, int(turn.Add(1)))
+		}
 	}
+
+	return w
+}
+
+func readPage(b *testing.B, s shop, turn int) {
+	n, _, err := s.page(context.Background(), turn%3+1, false)
+	check(b, n, pageSize, err)
 }
 
 // BenchmarkOrderPage reads a page of orders with all that belongs to them.
-func BenchmarkOrderPage(b *testing.B) {
-	eachShop(b, true, func(b *testing.B, s shop, i int) {
-		n, _, err := s.page(context.Background(), i%3+1, false)
-		check(b, n, pageSize, err)
-	})
+func BenchmarkOrderPage(b *testing.B) { compare(b, eachShop(readPage)) }
+
+// BenchmarkOrderPageBusy is BenchmarkOrderPage with 16 requests at once, on 8
+// connections.
+func BenchmarkOrderPageBusy(b *testing.B) { compareBusy(b, eachShop(readPage)) }
+
+// BenchmarkOrderList reads three columns of two tables, with the conditions a
+// visitor picked.
+func BenchmarkOrderList(b *testing.B) {
+	// Nothing is tracked in a list of columns, so ant has one way.
+	compare(b, eachShop(
+		func(b *testing.B, s shop, turn int) {
+			lines, err := s.list(context.Background(), filters[turn%len(filters)])
+			check(b, len(lines), pageSize, err)
+		},
+		"ant",
+	))
 }
 
 // BenchmarkCheckout places an order of five items.
 func BenchmarkCheckout(b *testing.B) {
-	eachShop(b, false, func(b *testing.B, s shop, i int) {
-		from := int64(i % 190)
+	compare(b, eachShop(func(b *testing.B, s shop, turn int) {
+		from := int64(turn % 190)
 
 		_, err := s.checkout(
 			context.Background(),
-			int64(i%300)+1,
+			int64(turn%300)+1,
 			[]int64{from + 1, from + 2, from + 3, from + 4, from + 5},
 		)
 		if err != nil {
 			b.Fatal(err)
 		}
-	})
+	}))
+}
+
+// edited returns the order that a turn of BenchmarkEditOrder edits, one that is not
+// soft-deleted, and the quantity it gets, which is not the one it has.
+func edited(turn int) (order, quantity int64) {
+	order = int64(turn%1990) + 1
+	if order%10 == 0 {
+		order++
+	}
+
+	return order, int64(turn%191) + 2
 }
 
 // BenchmarkEditOrder changes an order and its items.
 func BenchmarkEditOrder(b *testing.B) {
-	eachShop(b, false, func(b *testing.B, s shop, i int) {
-		// The orders that are not soft-deleted.
-		order := int64(i%1990) + 1
-		if order%10 == 0 {
-			order++
-		}
+	compare(b, eachShop(func(b *testing.B, s shop, turn int) {
+		order, quantity := edited(turn)
 
-		if err := s.edit(context.Background(), order, int64(i%7)+2); err != nil {
+		if err := s.edit(context.Background(), order, quantity); err != nil {
 			b.Fatal(err)
 		}
-	})
+	}))
+}
+
+// BenchmarkReprice loads 100 products and gives each another price.
+func BenchmarkReprice(b *testing.B) {
+	compare(b, eachShop(func(b *testing.B, s shop, turn int) {
+		if err := s.reprice(
+			context.Background(),
+			func(id int64) int64 { return id + int64(turn%1000) + 1 },
+		); err != nil {
+			b.Fatal(err)
+		}
+	}))
+}
+
+// stocked returns 100 products of a supplier, half of which the shop has.
+func stocked(price int64) []*Product {
+	out := make([]*Product, batch)
+
+	for i := range out {
+		sku := fmt.Sprint("sku-", i+1)
+
+		if i >= batch/2 {
+			sku = fmt.Sprint("new-", i+1)
+		}
+
+		out[i] = &Product{
+			SKU:        sku,
+			Name:       "from the supplier",
+			Price:      price + int64(i),
+			Stock:      1,
+			Attributes: Attributes{Color: "red", Sizes: []string{"s", "m", "l"}},
+		}
+	}
+
+	return out
+}
+
+// BenchmarkUpsertMany writes 100 products by their SKU.
+func BenchmarkUpsertMany(b *testing.B) {
+	// An upsert loads nothing, so ant has one way.
+	compare(b, eachShop(
+		func(b *testing.B, s shop, turn int) {
+			if err := s.upsert(context.Background(), stocked(int64(turn%1000)+1)); err != nil {
+				b.Fatal(err)
+			}
+		},
+		"ant",
+	))
 }
 
 // BenchmarkBestSellers joins three tables and adds them up. The database does
 // nearly all of the work.
 func BenchmarkBestSellers(b *testing.B) {
-	eachShop(b, false, func(b *testing.B, s shop, _ int) {
-		best, err := s.best(context.Background())
-		check(b, len(best), 10, err)
-	})
+	compare(b, eachShop(
+		func(b *testing.B, s shop, _ int) {
+			best, err := s.best(context.Background())
+			check(b, len(best), 10, err)
+		},
+		"ant",
+	))
 }

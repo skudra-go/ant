@@ -1,9 +1,8 @@
 // Command summary turns the raw benchmark output in results into the tables of
 // the README: go run ./summary results.
 //
-// Each run-N.txt is one run, on a machine of its own, and run-N-database-sql.txt
-// is ant without pgxext in the same run. A run gives the median of its rounds for
-// each benchmark, and the tables show the mean of the runs.
+// Each run-N.txt is one run, on a machine of its own, of several rounds. A run gives
+// the mean of its rounds for each benchmark, and the tables show the mean of the runs.
 package main
 
 import (
@@ -34,19 +33,47 @@ var metrics = []metric{
 type column struct {
 	library  string
 	name     string // the sub-benchmark
-	plain    bool   // read from the database-sql file
+	title    string
+	sub      string // under the title
 	baseline bool
 }
 
 var columns = []column{
-	{library: "ant", name: "ant", plain: true},
-	{library: "ant", name: "ant-notrack", plain: true},
-	{library: "ant", name: "ant-notrack"},
-	{library: "gorm", name: "gorm"},
-	{library: "bun", name: "bun"},
-	{library: "ent", name: "ent"},
-	{library: "sql", name: "sql", baseline: true},
-	{library: "pgx", name: "pgx", baseline: true},
+	{
+		library: "ant",
+		name:    "ant",
+		title:   "ant",
+		sub:     "tracking,<br>SaveChanges",
+	},
+	{
+		library: "ant",
+		name:    "ant-notrack",
+		title:   "ant",
+		sub:     "plain",
+	},
+	{
+		library: "ant",
+		name:    "ant-notrack-pgxext",
+		title:   "ant",
+		sub:     "plain,<br>pgxext",
+	},
+	{library: "gorm", name: "gorm", title: "GORM"},
+	{library: "bun", name: "bun", title: "Bun"},
+	{library: "ent", name: "ent", title: "ent"},
+	{
+		library:  "sql",
+		name:     "sql",
+		title:    "Plain SQL",
+		sub:      "database/sql",
+		baseline: true,
+	},
+	{
+		library:  "pgx",
+		name:     "pgx",
+		title:    "Plain SQL",
+		sub:      "pgx",
+		baseline: true,
+	},
 }
 
 var rows = []string{
@@ -58,17 +85,22 @@ var rows = []string{
 	"Insert",
 	"UpdateOneColumn",
 	"LoadEditSave",
+	"InsertMany",
+	"UpsertMany",
+	"Reprice",
+	"OrderList",
 	"OrderPage",
+	"OrderPageBusy",
 	"Checkout",
 	"EditOrder",
 	"BestSellers",
 }
 
+// notes are marks on a row, which the README explains under the tables.
+var notes = map[string]string{"OrderPage": "¹", "OrderPageBusy": "¹"}
+
 // samples holds the values of each benchmark and unit in one file.
 type samples map[string]map[string][]float64
-
-// run is one run: with pgxext, and ant without it.
-type run struct{ pgx, plain samples }
 
 func main() {
 	if len(os.Args) != 2 {
@@ -87,13 +119,13 @@ func main() {
 	}
 }
 
-func readRuns(dir string) ([]run, error) {
-	var runs []run
+func readRuns(dir string) ([]samples, error) {
+	var runs []samples
 
 	for i := 1; ; i++ {
 		name := filepath.Join(dir, fmt.Sprintf("run-%d", i))
 
-		pgx, err := readFile(name + ".txt")
+		run, err := readFile(name + ".txt")
 		if os.IsNotExist(err) && len(runs) > 0 {
 			return runs, nil
 		}
@@ -102,12 +134,7 @@ func readRuns(dir string) ([]run, error) {
 			return nil, err
 		}
 
-		plain, err := readFile(name + "-database-sql.txt")
-		if err != nil {
-			return nil, err
-		}
-
-		runs = append(runs, run{pgx, plain})
+		runs = append(runs, run)
 	}
 }
 
@@ -158,32 +185,18 @@ func parse(r io.Reader) (samples, error) {
 	return out, lines.Err()
 }
 
-// medians returns the median of row in c for each run, or nil if it was not
-// measured in all of them.
-func medians(runs []run, row string, c column, m metric) []float64 {
+// means returns the mean of row in c for each run, or nil if it was not measured in
+// all of them.
+func means(runs []samples, row string, c column, m metric) []float64 {
 	out := make([]float64, 0, len(runs))
 
-	for _, r := range runs {
-		from := r.pgx
-
-		if c.plain {
-			from = r.plain
-		}
-
-		values := slices.Sorted(slices.Values(from[row+"/"+c.name][m.unit]))
+	for _, run := range runs {
+		values := run[row+"/"+c.name][m.unit]
 		if len(values) == 0 {
 			return nil
 		}
 
-		half := len(values) / 2
-
-		median := values[half]
-
-		if len(values)%2 == 0 {
-			median = (values[half-1] + values[half]) / 2
-		}
-
-		out = append(out, median/m.scale)
+		out = append(out, mean(values)/m.scale)
 	}
 
 	return out
@@ -200,7 +213,7 @@ func mean(values []float64) float64 {
 }
 
 // winners returns the columns to mark in a row: the lowest number, and the
-// lowest of any other library that shows the same one. cells holds the medians of
+// lowest of any other library that shows the same one. cells holds the means of
 // each column.
 func winners(cells [][]float64, m metric) []int {
 	lowest := -1
@@ -233,27 +246,39 @@ func winners(cells [][]float64, m metric) []int {
 	return marked
 }
 
-func table(runs []run, m metric) string {
+func table(runs []samples, m metric) string {
 	var out strings.Builder
 
 	fmt.Fprintf(&out, "%s:\n\n", m.title)
 
-	out.WriteString("| | ant | ant<br><sub>NoTracking</sub> | " +
-		"ant<br><sub>NoTracking,<br>pgxext</sub> | GORM | Bun | ent | | " +
-		"Plain SQL<br><sub>database/sql</sub> | Plain SQL<br><sub>pgx</sub> |\n")
+	out.WriteString("| |")
 
-	out.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |\n")
+	for _, c := range columns {
+		if c.library == "sql" {
+			out.WriteString(" |")
+		}
+
+		out.WriteString(" " + c.title)
+
+		if c.sub != "" {
+			out.WriteString("<br><sub>" + c.sub + "</sub>")
+		}
+
+		out.WriteString(" |")
+	}
+
+	out.WriteString("\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | - | ---: | ---: |\n")
 
 	for _, row := range rows {
 		cells := make([][]float64, len(columns))
 
 		for i, c := range columns {
-			cells[i] = medians(runs, row, c, m)
+			cells[i] = means(runs, row, c, m)
 		}
 
 		marked := winners(cells, m)
 
-		out.WriteString("| " + row + " |")
+		out.WriteString("| " + row + notes[row] + " |")
 
 		for i, c := range columns {
 			if c.library == "sql" {

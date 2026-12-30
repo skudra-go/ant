@@ -12,6 +12,7 @@ import (
 	entorder "github.com/skudra-go/ant/tools/compare/ent/order"
 	entproduct "github.com/skudra-go/ant/tools/compare/ent/product"
 	_ "github.com/skudra-go/ant/tools/compare/ent/runtime" // runs the hooks of the schema
+	entschema "github.com/skudra-go/ant/tools/compare/ent/schema"
 )
 
 type entShop struct{ client *ent.Client }
@@ -212,4 +213,90 @@ func (s *entShop) best(ctx context.Context) ([]Best, error) {
 	defer rows.Close()
 
 	return out, entsql.ScanSlice(rows, &out)
+}
+
+// list loads the customers, as ent reads a relation, with only their names.
+func (s *entShop) list(ctx context.Context, f filter) ([]Line, error) {
+	q := s.client.Order.Query().Where(entorder.DeletedAtIsNil())
+
+	if f.status != "" {
+		q = q.Where(entorder.Status(f.status))
+	}
+
+	if f.least > 0 {
+		q = q.Where(entorder.TotalGTE(f.least))
+	}
+
+	if f.customer != "" {
+		q = q.Where(entorder.HasCustomerWith(entcustomer.NameContains(f.customer)))
+	}
+
+	q = q.WithCustomer(func(q *ent.CustomerQuery) { q.Select(entcustomer.FieldName) }).
+		Order(
+			entorder.ByPlacedAt(entsql.OrderDesc()),
+			entorder.ByID(entsql.OrderDesc()),
+		).
+		Limit(pageSize)
+
+	q.Select(entorder.FieldTotal, entorder.FieldPlacedAt, entorder.FieldCustomerID)
+
+	found, err := q.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Line, len(found))
+
+	for i, o := range found {
+		out[i] = Line{o.ID, o.Edges.Customer.Name, o.Total, o.PlacedAt}
+	}
+
+	return out, nil
+}
+
+func (s *entShop) creates(products []*Product) []*ent.ProductCreate {
+	out := make([]*ent.ProductCreate, len(products))
+
+	for i, p := range products {
+		out[i] = s.client.Product.Create().
+			SetSku(p.SKU).
+			SetName(p.Name).
+			SetPrice(p.Price).
+			SetStock(p.Stock).
+			SetAttributes(entschema.Attributes(p.Attributes))
+	}
+
+	return out
+}
+
+func (s *entShop) upsert(ctx context.Context, products []*Product) error {
+	return s.client.Product.CreateBulk(s.creates(products)...).
+		OnConflictColumns(entproduct.FieldSku).
+		Update(func(u *ent.ProductUpsert) { u.UpdatePrice() }).
+		Exec(ctx)
+}
+
+// reprice is an upsert too, since ent has no update of many rows with a value each.
+func (s *entShop) reprice(ctx context.Context, price func(id int64) int64) error {
+	found, err := s.client.Product.Query().Where(entproduct.IDLTE(batch)).All(ctx)
+	if err != nil {
+		return err
+	}
+
+	rows := make([]*ent.ProductCreate, len(found))
+
+	for i, p := range found {
+		rows[i] = s.client.Product.Create().
+			SetID(p.ID).
+			SetSku(p.Sku).
+			SetName(p.Name).
+			SetPrice(price(p.ID)).
+			SetStock(p.Stock).
+			SetAttributes(p.Attributes)
+	}
+
+	return s.client.Product.CreateBulk(rows...).
+		OnConflictColumns(entproduct.FieldID).
+		Update(func(u *ent.ProductUpsert) { u.UpdatePrice() }).
+		Exec(ctx)
 }

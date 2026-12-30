@@ -229,3 +229,53 @@ func (s *bunShop) best(ctx context.Context) ([]Best, error) {
 
 	return out, err
 }
+
+func (s *bunShop) list(ctx context.Context, f filter) ([]Line, error) {
+	q := s.db.NewSelect().
+		Model((*BunOrder)(nil)).
+		ColumnExpr("o.id, c.name AS customer, o.total, o.placed_at").
+		Join("JOIN customers AS c ON c.id = o.customer_id")
+
+	if f.status != "" {
+		q = q.Where("o.status = ?", f.status)
+	}
+
+	if f.least > 0 {
+		q = q.Where("o.total >= ?", f.least)
+	}
+
+	if f.customer != "" {
+		q = q.Where("c.name LIKE ?", "%"+f.customer+"%")
+	}
+
+	var out []Line
+
+	err := q.Order("o.placed_at DESC", "o.id DESC").Limit(pageSize).Scan(ctx, &out)
+
+	return out, err
+}
+
+func (s *bunShop) upsert(ctx context.Context, products []*Product) error {
+	_, err := s.db.NewInsert().
+		Model(&products).
+		On("CONFLICT (sku) DO UPDATE").
+		Set("price = EXCLUDED.price").
+		Exec(ctx)
+
+	return err
+}
+
+func (s *bunShop) reprice(ctx context.Context, price func(id int64) int64) error {
+	var found []*Product
+	if err := s.db.NewSelect().Model(&found).Where("id <= ?", batch).Scan(ctx); err != nil {
+		return err
+	}
+
+	for _, p := range found {
+		p.Price = price(p.ID)
+	}
+
+	_, err := s.db.NewUpdate().Model(&found).Column("price").Bulk().Exec(ctx)
+
+	return err
+}

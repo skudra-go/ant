@@ -205,3 +205,52 @@ func (s *gormShop) best(ctx context.Context) ([]Best, error) {
 
 	return out, err
 }
+
+func (s *gormShop) list(ctx context.Context, f filter) ([]Line, error) {
+	q := s.db.WithContext(ctx).
+		Model(&GormOrder{}).
+		Select("orders.id, customers.name AS customer, orders.total, orders.placed_at").
+		Joins("JOIN customers ON customers.id = orders.customer_id")
+
+	if f.status != "" {
+		q = q.Where("orders.status = ?", f.status)
+	}
+
+	if f.least > 0 {
+		q = q.Where("orders.total >= ?", f.least)
+	}
+
+	if f.customer != "" {
+		q = q.Where("customers.name LIKE ?", "%"+f.customer+"%")
+	}
+
+	var out []Line
+
+	err := q.Order("orders.placed_at DESC, orders.id DESC").Limit(pageSize).Scan(&out).Error
+
+	return out, err
+}
+
+func (s *gormShop) upsert(ctx context.Context, products []*Product) error {
+	return s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "sku"}},
+			DoUpdates: clause.AssignmentColumns([]string{"price"}),
+		}).
+		Create(&products).
+		Error
+}
+
+// reprice saves the slice, which GORM writes as one upsert of every column.
+func (s *gormShop) reprice(ctx context.Context, price func(id int64) int64) error {
+	var found []*Product
+	if err := s.db.WithContext(ctx).Find(&found, "id <= ?", batch).Error; err != nil {
+		return err
+	}
+
+	for _, p := range found {
+		p.Price = price(p.ID)
+	}
+
+	return s.db.WithContext(ctx).Save(&found).Error
+}

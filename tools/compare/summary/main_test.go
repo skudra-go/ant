@@ -46,45 +46,31 @@ func TestWinners(t *testing.T) {
 	}
 }
 
-func TestMedians(t *testing.T) {
-	read := func(text string) samples {
-		s, err := parse(strings.NewReader(text))
+func TestMeans(t *testing.T) {
+	var runs []samples
+
+	for _, text := range []string{
+		`goos: linux
+BenchmarkFindOne/ant-notrack-pgxext-4 	 100	 3000 ns/op	 2048 B/op	 5 allocs/op
+BenchmarkFindOne/ant-notrack-pgxext-4 	 100	 1000 ns/op	 2048 B/op	 5 allocs/op
+BenchmarkFindOne/ant-notrack-pgxext-4 	 100	 8000 ns/op	 2048 B/op	 5 allocs/op
+PASS`,
+		`BenchmarkFindOne/ant-notrack-pgxext-4 	 100	 4000 ns/op	 2048 B/op	 5 allocs/op
+BenchmarkFindOne/ant-notrack-pgxext-4 	 100	 6000 ns/op	 2048 B/op	 5 allocs/op`,
+	} {
+		run, err := parse(strings.NewReader(text))
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		return s
+		runs = append(runs, run)
 	}
 
-	runs := []run{
-		{
-			pgx: read(`goos: linux
-BenchmarkFindOne/ant-notrack-4 	 100	 3000 ns/op	 2048 B/op	 5 allocs/op
-BenchmarkFindOne/ant-notrack-4 	 100	 1000 ns/op	 2048 B/op	 5 allocs/op
-BenchmarkFindOne/ant-notrack-4 	 100	 9000 ns/op	 2048 B/op	 5 allocs/op
-PASS`),
-		},
-		{
-			pgx: read(
-				`BenchmarkFindOne/ant-notrack-4 	 100	 4000 ns/op	 2048 B/op	 5 allocs/op
-BenchmarkFindOne/ant-notrack-4 	 100	 6000 ns/op	 2048 B/op	 5 allocs/op`,
-			),
-		},
+	if got := means(runs, "FindOne", columns[2], metrics[0]); !slices.Equal(got, []float64{4, 5}) {
+		t.Errorf("the means are %v, want [4 5]", got)
 	}
 
-	notrack := columns[2]
-
-	if got := medians(
-		runs,
-		"FindOne",
-		notrack,
-		metrics[0],
-	); len(got) != 2 || got[0] != 3 ||
-		got[1] != 5 {
-		t.Errorf("medians are %v, want [3 5]", got)
-	}
-
-	if got := medians(runs, "FindOne", columns[0], metrics[0]); got != nil {
+	if got := means(runs, "FindOne", columns[0], metrics[0]); got != nil {
 		t.Errorf("a column that was not measured gives %v", got)
 	}
 }

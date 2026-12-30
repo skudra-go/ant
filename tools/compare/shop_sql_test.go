@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -402,4 +404,135 @@ func (s *sqlShop) best(ctx context.Context) ([]Best, error) {
 	}
 
 	return out, rows.Err()
+}
+
+func (s *sqlShop) list(ctx context.Context, f filter) ([]Line, error) {
+	var (
+		query strings.Builder
+		args  []any
+	)
+
+	query.WriteString(`SELECT o.id, c.name, o.total, o.placed_at
+		FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.deleted_at IS NULL`)
+
+	and := func(condition string, arg any) {
+		args = append(args, arg)
+		query.WriteString(" AND " + condition + " $" + strconv.Itoa(len(args)))
+	}
+
+	if f.status != "" {
+		and("o.status =", f.status)
+	}
+
+	if f.least > 0 {
+		and("o.total >=", f.least)
+	}
+
+	if f.customer != "" {
+		and("c.name LIKE", "%"+f.customer+"%")
+	}
+
+	query.WriteString(" ORDER BY o.placed_at DESC, o.id DESC LIMIT 20")
+
+	rows, err := s.db.QueryContext(ctx, query.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	out := make([]Line, 0, pageSize)
+
+	for rows.Next() {
+		var l Line
+		if err := rows.Scan(&l.ID, &l.Customer, &l.Total, &l.PlacedAt); err != nil {
+			return nil, err
+		}
+
+		out = append(out, l)
+	}
+
+	return out, rows.Err()
+}
+
+func (s *sqlShop) upsert(ctx context.Context, products []*Product) error {
+	var (
+		skus       = make([]string, len(products))
+		names      = make([]string, len(products))
+		prices     = make([]int64, len(products))
+		stocks     = make([]int64, len(products))
+		attributes = make([]string, len(products))
+	)
+
+	for i, p := range products {
+		text, err := json.Marshal(p.Attributes)
+		if err != nil {
+			return err
+		}
+
+		skus[i], names[i], prices[i], stocks[i], attributes[i] = p.SKU, p.Name, p.Price, p.Stock, string(
+			text,
+		)
+	}
+
+	_, err := s.db.ExecContext(
+		ctx,
+		`INSERT INTO products (sku, name, price, stock, attributes)
+		SELECT sku, name, price, stock, attributes::jsonb
+		FROM unnest($1::text[], $2::text[], $3::bigint[], $4::bigint[], $5::text[]) AS v (sku, name, price, stock, attributes)
+		ON CONFLICT (sku) DO UPDATE SET price = excluded.price`,
+		skus,
+		names,
+		prices,
+		stocks,
+		attributes,
+	)
+
+	return err
+}
+
+func (s *sqlShop) reprice(ctx context.Context, price func(id int64) int64) error {
+	rows, err := s.db.QueryContext(
+		ctx,
+		"SELECT "+productColumns+" FROM products WHERE id <= $1",
+		batch,
+	)
+	if err != nil {
+		return err
+	}
+
+	defer rows.Close()
+
+	ids, prices := make([]int64, 0, batch), make([]int64, 0, batch)
+
+	for rows.Next() {
+		var (
+			p          Product
+			attributes []byte
+		)
+
+		if err := rows.Scan(&p.ID, &p.SKU, &p.Name, &p.Price, &p.Stock, &attributes); err != nil {
+			return err
+		}
+
+		if err := json.Unmarshal(attributes, &p.Attributes); err != nil {
+			return err
+		}
+
+		ids, prices = append(ids, p.ID), append(prices, price(p.ID))
+	}
+
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	_, err = s.db.ExecContext(
+		ctx,
+		`UPDATE products p SET price = v.price
+		FROM unnest($1::bigint[], $2::bigint[]) AS v (id, price) WHERE p.id = v.id`,
+		ids,
+		prices,
+	)
+
+	return err
 }
