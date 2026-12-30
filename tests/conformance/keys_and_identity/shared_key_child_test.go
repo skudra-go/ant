@@ -15,12 +15,6 @@ import (
 // nothing and returned no error.
 func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
-		if target.Name == "sqlserver" {
-			t.Skip(
-				"SQL Server takes no key of the application's in an identity column: NotGenerated is needed",
-			)
-		}
-
 		ctx := t.Context()
 		db := openOwners(t, target)
 
@@ -153,6 +147,106 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 
 			require.ErrorIs(t, session.SaveChanges(ctx), ant.ErrNotTracked)
 			require.Equal(t, "g", badge(t, owner))
+		})
+	})
+}
+
+// A badge that was loaded with its owner still points to it once the owner is removed.
+// Each later save then wrote what the owner held and had never been saved, which the
+// foreign key refused, so the session could save nothing any more.
+func TestConformanceChildOfARemovedParent(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openOwners(t, target)
+
+		load := func(t *testing.T, name string) (*OwnerDB, *Badge) {
+			t.Helper()
+
+			session := ant.Session(db)
+			require.NoError(t, ant.Add(ctx, session, &Owner{Name: name, Badge: &Badge{Code: name}}))
+			require.NoError(t, session.SaveChanges(ctx))
+
+			session = ant.Session(db)
+
+			badge, err := session.Badges.
+				Where(ant.Eq(&Badges.Code, name)).
+				IncludeOne(&Badges.Owner).
+				First(ctx)
+			require.NoError(t, err)
+
+			return session, badge
+		}
+
+		lockers := func(t *testing.T) int64 {
+			t.Helper()
+
+			count, err := db.Lockers.Count(ctx)
+			require.NoError(t, err)
+
+			return count
+		}
+
+		remove := func(session *OwnerDB, badge *Badge) error {
+			badge.Owner.Locker = &Locker{Code: "new"}
+
+			if err := ant.Remove(ctx, session, badge.Owner); err != nil {
+				return err
+			}
+
+			return session.SaveChanges(ctx)
+		}
+
+		t.Run("removed", func(t *testing.T) {
+			session, badge := load(t, "ann")
+			require.NoError(t, remove(session, badge))
+
+			changed, err := session.HasChanges(ctx)
+			require.NoError(t, err)
+			require.False(t, changed)
+
+			for range 2 {
+				require.NoError(t, session.SaveChanges(ctx))
+			}
+
+			require.Zero(t, lockers(t))
+		})
+
+		t.Run("removed and added again", func(t *testing.T) {
+			session, badge := load(t, "ben")
+			require.NoError(t, remove(session, badge))
+
+			owner := badge.Owner
+			owner.ID, owner.Locker, owner.Badge = 0, nil, nil
+
+			require.NoError(t, ant.Detach(ctx, session, badge))
+			require.NoError(t, ant.Add(ctx, session, &Badge{Code: "ben again", Owner: owner}))
+			require.NoError(t, session.SaveChanges(ctx))
+
+			badge, err := db.Badges.Where(ant.Eq(&Badges.OwnerID, owner.ID)).First(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "ben again", badge.Code)
+		})
+
+		// The rollback undoes the save, not the request to remove the owner.
+		t.Run("removed in a transaction that rolls back", func(t *testing.T) {
+			session, badge := load(t, "cat")
+			undo := errors.New("undo")
+
+			err := session.Tx(ctx, func(tx *OwnerDB) error {
+				return errors.Join(remove(tx, badge), undo)
+			})
+			require.ErrorIs(t, err, undo)
+
+			_, err = db.Owners.Find(ctx, badge.OwnerID)
+			require.NoError(t, err)
+
+			for range 2 {
+				require.NoError(t, session.SaveChanges(ctx))
+			}
+
+			_, err = db.Owners.Find(ctx, badge.OwnerID)
+			require.ErrorIs(t, err, ant.ErrNotFound)
+			require.Zero(t, lockers(t))
 		})
 	})
 }

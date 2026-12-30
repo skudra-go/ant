@@ -55,6 +55,7 @@ var (
 )
 
 func (Owner) Configure(b *ant.ModelBuilder[Owner]) {
+	b.HasOne(&Owners.Badge).ForeignKey(&Badges.OwnerID).OnDelete(ant.Cascade)
 	b.HasOne(&Owners.Locker).ForeignKey(&Lockers.OwnerID).OnDelete(ant.Cascade)
 	b.HasOne(&Owners.Note).ForeignKey(&Notes.ID).NoForeignKey()
 }

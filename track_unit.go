@@ -1608,6 +1608,10 @@ func (u *unit) drop(entry *track.Entry) *node {
 // tracked relation that still holds what was loaded adds no link, so that a
 // foreign key changed directly is not overwritten.
 func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) error {
+	if link.BelongsTo && u.nodes[entity] == nil && n.pointsToRemoved(r, entity) {
+		return nil
+	}
+
 	seen := u.nodes[entity] != nil
 
 	other := u.add(link.Target, entity)
@@ -1669,6 +1673,22 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 	}
 
 	return u.walk(other)
+}
+
+// removedParent is what an entry remembers of a pointer to a parent that a save deleted,
+// in place of the parent's key. The entity it points to is of no row, so later saves
+// don't write what it holds.
+type removedParent struct{ entity unsafe.Pointer }
+
+// pointsToRemoved reports whether r of n still holds entity, whose row a save deleted.
+func (n *node) pointsToRemoved(r *meta.Relation, entity unsafe.Pointer) bool {
+	if n.entry == nil {
+		return false
+	}
+
+	parent, _ := n.entry.Parents.Of(r)
+
+	return parent == removedParent{entity}
 }
 
 // morph records which table n's polymorphic foreign key refers to, unless the
@@ -4501,6 +4521,12 @@ func (u *unit) remember(n *node) track.Change {
 
 			for _, entity := range r.Related(n.entity) {
 				key, _ = link.Target.KeyOf(entity)
+
+				parent := u.nodes[entity]
+				if link.BelongsTo && (parent != nil && parent.remove ||
+					parent == nil && n.pointsToRemoved(r, entity)) {
+					key = removedParent{entity}
+				}
 			}
 
 			parents = parents.With(r, key)
