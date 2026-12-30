@@ -571,7 +571,9 @@ err = session.SaveChanges(ctx)
   carries values that differ from its row. `Include` the relation before the edit. A
   loaded has-one pointer works the same way: replacing or clearing
   `user.Profile` deletes the old profile (or clears its key), unless another parent
-  holds it now. A has-one with `Latest` or `Oldest` is a view of many rows, so
+  holds it now. A struct put in place of a loaded row with the same key, in a slice or a
+  has-one, is an edit of that row, zero values included; a key that holds the parent's
+  may leave that part out. A has-one with `Latest` or `Oldest` is a view of many rows, so
   replacing or clearing it deletes nothing, and `HasOne` and `Join` on it read the row
   it picks. A soft-deleted old row keeps its key,
   so a unique index on that key must leave deleted rows out

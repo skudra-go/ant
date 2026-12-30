@@ -31,8 +31,9 @@ type GraphNode struct {
 //	})
 //	err := db.SaveChanges(ctx)
 //
-// Foreign keys between the entities are filled in by SaveChanges. It claims the
-// tracker while it walks, as Add does.
+// Foreign keys between the entities are filled in by SaveChanges, and one that is
+// part of an entity's own key by TrackGraph. It claims the tracker while it walks, as
+// Add does.
 func TrackGraph[T any](
 	ctx context.Context,
 	h Handle,
@@ -103,6 +104,13 @@ func TrackGraph[T any](
 			}
 
 			for _, related := range r.Related(entity) {
+				// Its key says which row it is, so it is whole before it is tracked.
+				if r.Pivot == nil && !link.BelongsTo {
+					if _, err := completeKey(r, link, entity, related); err != nil {
+						return err
+					}
+				}
+
 				if err := walk(link.Target, related, entity); err != nil {
 					return err
 				}

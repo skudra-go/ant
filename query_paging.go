@@ -278,10 +278,7 @@ func (s *state) letGo(ctx context.Context, mark uint64) {
 
 	defer release()
 
-	u := newUnit(s)
-	u.dry = true
-
-	if err := u.collect(); err != nil || u.writesAnything() {
+	if writes, err := newUnit(s).plan(); err != nil || writes {
 		return
 	}
 

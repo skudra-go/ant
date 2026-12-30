@@ -192,14 +192,7 @@ func (c *Context) HasChanges(ctx context.Context) (bool, error) {
 
 	defer release()
 
-	u := newUnit(s)
-	u.dry = true
-
-	if err := u.collect(); err != nil {
-		return false, err
-	}
-
-	return u.writesAnything(), nil
+	return newUnit(s).plan()
 }
 
 // ClearTracked stops tracking everything, forgetting unsaved changes.

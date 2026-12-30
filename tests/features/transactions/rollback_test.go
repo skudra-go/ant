@@ -1,6 +1,7 @@
 package transactions
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -88,6 +89,56 @@ func TestRollbackForgetsWhatItTracked(t *testing.T) {
 
 			require.False(t, fixture.HasChanges(t, s))
 			require.Zero(t, stored(account.ID).Age)
+		})
+
+		// A failed require in a test ends its goroutine with no panic. The transaction
+		// stayed open, and the next write waited for its locks.
+		t.Run("a goroutine that ends", func(t *testing.T) {
+			account := user("ended")
+			require.NoError(t, db.Users.Insert(ctx, account))
+
+			for name, end := range map[string]func(tx *AppDB) error{
+				"in the Tx": func(*AppDB) error {
+					runtime.Goexit()
+
+					return nil
+				},
+				"in a nested one": func(tx *AppDB) error {
+					return tx.Tx(ctx, func(*AppDB) error {
+						runtime.Goexit()
+
+						return nil
+					})
+				},
+			} {
+				s := ant.Session(db)
+				ended := make(chan struct{})
+
+				go func() {
+					defer close(ended)
+
+					_ = s.Tx(ctx, func(tx *AppDB) error {
+						u, err := tx.Users.Find(ctx, account.ID)
+						if err != nil {
+							return err
+						}
+
+						u.Age = 1
+
+						if err := tx.SaveChanges(ctx); err != nil {
+							return err
+						}
+
+						return end(tx)
+					})
+				}()
+
+				<-ended
+
+				require.Zero(t, stored(account.ID).Age, name)
+				require.NoError(t, db.Users.Insert(ctx, user("after "+name)), name)
+				require.Zero(t, db.DB().Stats().InUse, name)
+			}
 		})
 
 		t.Run("Begin and Rollback, with a nested Tx that loads relations", func(t *testing.T) {

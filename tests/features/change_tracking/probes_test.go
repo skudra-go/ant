@@ -2322,8 +2322,8 @@ func TestProbeFKAndPointerDisagree(t *testing.T) {
 					assert.Equal(t, it.Grp.ID, *it.GrpID, "pointer vs FK in memory")
 				}
 
-				if it.Grp == nil {
-					assert.Nil(t, it.GrpID, "pointer nil but FK still set in memory")
+				if it.Grp == nil && assert.NotNil(t, it.GrpID, "the key set beside it stays") {
+					assert.Equal(t, g2.ID, *it.GrpID)
 				}
 
 				idle(t, ses, w)

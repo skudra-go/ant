@@ -807,18 +807,13 @@ func (s *state) transactHooked(
 	// What a hook did through its bound ctx is settled with the write: the
 	// tracker changes of its writes, and the entities it began tracking. A write
 	// that panics is rolled back as one that fails.
-	err = func() error {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				t.abort(ctx)
-				_ = t.rollback(ctx)
-
-				panic(recovered)
-			}
-		}()
-
-		return write(inner, run)
-	}()
+	err = orUndo(
+		func() error { return write(inner, run) },
+		func() {
+			t.abort(ctx)
+			_ = t.rollback(ctx)
+		},
+	)
 	if err != nil {
 		t.abort(ctx)
 
@@ -887,19 +882,35 @@ func (s *state) savepoint(ctx context.Context, body func() error) error {
 		return err
 	}
 
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			s.undoSavepoint(ctx, sp)
+	return orUndo(
+		func() error {
+			if err := body(); err != nil {
+				return joinCleanup(err, s.rollbackSavepoint(ctx, sp))
+			}
 
-			panic(recovered)
+			return s.releaseSavepoint(ctx, sp)
+		},
+		func() { s.undoSavepoint(ctx, sp) },
+	)
+}
+
+// orUndo runs body, and undo if body doesn't return. That is when it panics, and when
+// it ends its goroutine, as t.FailNow does and so every failed require in a test:
+// recover says nothing of that, and a transaction left open would keep its locks and
+// its connection, for the next test to wait for. The panic goes on once undo ran.
+func orUndo(body func() error, undo func()) error {
+	returned := false
+
+	defer func() {
+		if !returned {
+			undo()
 		}
 	}()
 
-	if err := body(); err != nil {
-		return joinCleanup(err, s.rollbackSavepoint(ctx, sp))
-	}
+	err := body()
+	returned = true
 
-	return s.releaseSavepoint(ctx, sp)
+	return err
 }
 
 // orFail runs the body of a write in a transaction of AllOrNothing, which fails
@@ -908,15 +919,7 @@ func (s *state) orFail(ctx context.Context, body func() error) error {
 	root := s.tx
 	before := root.here()
 
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			root.fail(ctx, before, errWritePanic)
-
-			panic(recovered)
-		}
-	}()
-
-	err := body()
+	err := orUndo(body, func() { root.fail(ctx, before, errWritePanic) })
 	if err != nil {
 		root.fail(ctx, before, err)
 	}
@@ -1227,7 +1230,8 @@ func Attempts(n int) TxOption { return func(o *txOptions) { o.attempts = max(n, 
 
 // Tx runs f in a transaction, passing a context of the same type bound to it.
 // The transaction commits if f returns nil, and rolls back if it returns an
-// error or panics. When the rollback succeeds, f's error comes back unchanged;
+// error, panics, or ends its goroutine, as a failed require in a test does. When the
+// rollback succeeds, f's error comes back unchanged;
 // the rollback's error is joined to it only if the rollback fails too. Inside a transaction, Tx uses a savepoint instead, so only
 // the inner part rolls back. There ReadOnly holds until the savepoint ends, and
 // returns ErrUnsupported on a database that cannot change it once a
@@ -1362,36 +1366,35 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 		return joinCleanup(err, t.rollback(ctx))
 	}
 
-	defer func() {
-		if recovered := recover(); recovered != nil {
+	return orUndo(
+		func() error {
+			if err := f(db); err != nil {
+				t.abort(ctx)
+
+				return joinCleanup(err, t.rollback(ctx))
+			}
+
+			if broken := t.broken(); broken != nil {
+				t.abort(ctx)
+
+				return joinCleanup(broken, t.rollback(ctx))
+			}
+
+			t.done = true
+
+			if err := t.commit(ctx, s); err != nil {
+				t.abort(ctx)
+
+				return err
+			}
+
+			return nil
+		},
+		func() {
 			t.abort(ctx)
 			_ = t.rollback(ctx)
-
-			panic(recovered)
-		}
-	}()
-
-	if err := f(db); err != nil {
-		t.abort(ctx)
-
-		return joinCleanup(err, t.rollback(ctx))
-	}
-
-	if broken := t.broken(); broken != nil {
-		t.abort(ctx)
-
-		return joinCleanup(broken, t.rollback(ctx))
-	}
-
-	t.done = true
-
-	if err := t.commit(ctx, s); err != nil {
-		t.abort(ctx)
-
-		return err
-	}
-
-	return nil
+		},
+	)
 }
 
 // Begin starts a transaction and returns a context bound to it. End it with
