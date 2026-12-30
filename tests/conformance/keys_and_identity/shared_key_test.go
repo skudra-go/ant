@@ -151,8 +151,10 @@ func TestConformanceZeroSharedKey(t *testing.T) {
 		require.NoError(t, err)
 
 		for name, write := range map[string]func() error{
-			"Insert":        func() error { return db.Badges.Insert(ctx, &Badge{Code: "a"}) },
-			"Insert of two": func() error { return db.Badges.Insert(ctx, &Badge{Code: "a"}, &Badge{Code: "b"}) },
+			"Insert": func() error { return db.Badges.Insert(ctx, &Badge{Code: "a"}) },
+			"Insert of two": func() error {
+				return db.Badges.Insert(ctx, &Badge{Code: "a"}, &Badge{Code: "b"})
+			},
 			"InsertMany": func() error {
 				_, err := db.Badges.InsertMany(ctx, []*Badge{{Code: "a"}, {Code: "b"}})
 
@@ -214,12 +216,16 @@ func noDrift(t *testing.T, target testdb.Target) {
 
 	var out bytes.Buffer
 
-	require.NoError(t, migrate.Run[OwnerDB](t.Context(), target.Dialect, []string{"drift"}, migrate.Config{
-		Dir:    t.TempDir(),
-		DSN:    target.DSN,
-		Out:    &out,
-		Ignore: []string{"posts", "users"}, // created by testdb.ResetSchema
-	}), out.String())
+	require.NoError(
+		t,
+		migrate.Run[OwnerDB](t.Context(), target.Dialect, []string{"drift"}, migrate.Config{
+			Dir:    t.TempDir(),
+			DSN:    target.DSN,
+			Out:    &out,
+			Ignore: []string{"posts", "users"}, // created by testdb.ResetSchema
+		}),
+		out.String(),
+	)
 }
 
 // A shared key is no identity column. One made before that was so stays as it is.
