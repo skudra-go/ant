@@ -175,6 +175,26 @@ func TestATriggerThatWritesToAnotherRowOfTheSave(t *testing.T) {
 			swapped(t, depots)
 		})
 
+		// With no savepoint to go back to, the save can't be run again, and says so.
+		t.Run("in a transaction that is all or nothing", func(t *testing.T) {
+			db, depots := load(t)
+			swap(depots)
+
+			err := db.Tx(
+				ctx,
+				func(tx *DepotDB) error {
+					return tx.SaveChanges(ctx)
+				},
+				ant.AllOrNothing(),
+			)
+			require.Equal(t, "27000", ant.SQLState(err))
+			require.ErrorContains(t, err, "without ant.AllOrNothing")
+			require.True(t, fixture.HasChanges(t, db))
+
+			require.NoError(t, db.SaveChanges(ctx))
+			swapped(t, depots)
+		})
+
 		t.Run("with rows inserted in the same save", func(t *testing.T) {
 			db, depots := load(t)
 			swap(depots)

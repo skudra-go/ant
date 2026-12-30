@@ -397,6 +397,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Nested `Tx` as a savepoint
 - [x] Isolation levels: `ant.Isolation(sql.LevelSerializable)`, `ant.ReadOnly()`
 - [x] Automatic savepoint in `SaveChanges`
+- [x] No savepoints for a function that returns its first error: `ant.AllOrNothing()`
 - [x] Use an external `*sql.Tx`: `ant.UseTx(db, tx)`
 - [x] Join a framework's transaction handle that only runs statements: `ant.UseExecutor(db, handle)`
 - [x] Use an external `*sql.Conn`: `ant.UseConn(db, conn)`

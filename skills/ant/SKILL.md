@@ -623,7 +623,9 @@ err := db.Tx(ctx, func(tx *AppDB) error {
 - Options go after the function: `ant.Isolation(sql.LevelSerializable)`,
   `ant.ReadOnly()`, `ant.Attempts(3)` to rerun after a deadlock or serialization
   failure. Before a rerun, an entity loaded before the transaction gets back the
-  values it had.
+  values it had. `ant.AllOrNothing()` suits a function that returns the first error
+  it gets: saves take no savepoint, which spares two round trips each, and a write
+  that fails fails the whole transaction, even if the function returns nil.
 - `ForUpdate()` on a query locks the rows it reads. SQL Server returns
   `ant.ErrUnsupported`, and so does SQLite, except in a writable transaction on a
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,

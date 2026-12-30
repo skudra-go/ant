@@ -3177,8 +3177,15 @@ func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) 
 
 		return stmt
 	})
+
+	whole := u.s.wholly(ctx)
+
 	if err != nil {
 		if refusedForItsTrigger(err) {
+			if whole {
+				return refusedInWhole(model, err)
+			}
+
 			u.clash = err
 		}
 
@@ -3186,12 +3193,75 @@ func (u *unit) updateMany(ctx context.Context, to exec.Executor, batch []*node) 
 	}
 
 	if affected < int64(len(batch)) {
+		if whole {
+			return u.gone(ctx, to, batch, len(batch)-int(affected))
+		}
+
 		u.clash = &ConcurrencyError{Model: model.Type.Name()}
 
 		return u.clash
 	}
 
 	return nil
+}
+
+// gone returns the conflict of a shared UPDATE that missed rows of batch, in a
+// transaction that can't undo it to write them one by one. It names the first row
+// it is sure of. The UPDATE itself can move a row out of the model's filters, so
+// the hidden rows are the missed ones only if there are no more of them, and a
+// row that is not there at all is one in any case.
+func (u *unit) gone(ctx context.Context, to exec.Executor, batch []*node, missed int) error {
+	var hidden []*node
+
+	missing := func(n *node, filtered bool) (bool, error) {
+		match, err := n.keyMatch()
+		if err != nil {
+			return false, err
+		}
+
+		found, err := u.matchesOne(ctx, to, n.model, match.where(filtered))
+
+		return !found, err
+	}
+
+	for _, n := range batch {
+		is, err := missing(n, true)
+		if err != nil {
+			return err
+		}
+
+		if is {
+			hidden = append(hidden, n)
+		}
+	}
+
+	if len(hidden) == missed {
+		return hidden[0].conflict()
+	}
+
+	for _, n := range hidden {
+		is, err := missing(n, false)
+		if err != nil {
+			return err
+		}
+
+		if is {
+			return n.conflict()
+		}
+	}
+
+	return &ConcurrencyError{Model: batch[0].model.Type.Name()}
+}
+
+// refusedInWhole says what to do about refusedForItsTrigger in a transaction that
+// can't undo the UPDATE to write its rows one by one.
+func refusedInWhole(model *meta.Model, err error) error {
+	return fmt.Errorf(
+		"ant: a trigger on %s changes rows that share an UPDATE, which ant writes one by one "+
+			"in a transaction without ant.AllOrNothing: %w",
+		model.Table.Name,
+		err,
+	)
 }
 
 // runShared runs the statement that build makes of rows, and returns how many rows

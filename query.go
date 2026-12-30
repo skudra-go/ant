@@ -1495,7 +1495,7 @@ func (q *Query[T]) returning() []qb.Selected {
 }
 
 func (q *Query[T]) readRows(ctx context.Context, stmt qb.Statement) ([]*T, error) {
-	if !q.state.rollsBackCanceled(ctx) {
+	if !q.state.rollsBackCanceled(ctx) && !q.state.wholly(ctx) {
 		rows, err := q.state.query(ctx, stmt)
 		if err != nil {
 			return nil, err

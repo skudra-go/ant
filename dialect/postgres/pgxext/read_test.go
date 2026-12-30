@@ -3,6 +3,7 @@ package pgxext
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -168,6 +169,41 @@ func dests() []reflect.Type {
 	return append(types, reflect.TypeFor[**string](), reflect.TypeFor[**int64]())
 }
 
+// outer is a column of an outer join, as ant reads one.
+type outer struct {
+	dst  any
+	seen *bool
+}
+
+func (o *outer) Outer() (dst any, seen *bool) { return o.dst, o.seen }
+
+func (o *outer) Scan(src any) error {
+	if src == nil {
+		return nil
+	}
+
+	*o.seen = true
+
+	return sql.ConvertAssign(driver.ScanContext{}, o.dst, src)
+}
+
+// outerOutcome is outcome for a column of an outer join, which NULL leaves as it
+// was.
+func outerOutcome(rows exec.Rows, t reflect.Type) []string {
+	defer rows.Close()
+
+	var out []string
+
+	for rows.Next() {
+		v := reflect.New(t)
+		seen := false
+		err := rows.Scan(&outer{dst: v.Interface(), seen: &seen})
+		out = append(out, fmt.Sprint(describe(v.Elem(), err), " seen: ", seen))
+	}
+
+	return append(out, fmt.Sprint("end: ", rows.Err(), rows.Close()))
+}
+
 // outcome reads every row into a new value of t, and describes what it got.
 func outcome(rows exec.Rows, t reflect.Type) []string {
 	defer rows.Close()
@@ -226,16 +262,20 @@ func TestReadsWhatDatabaseSQLReads(t *testing.T) {
 
 		for name := range parityColumns {
 			t.Run(mode+"/"+name, func(t *testing.T) {
+				reads := []func(exec.Rows, reflect.Type) []string{outcome, outerOutcome}
+
 				for _, dest := range dests() {
-					want, err := pool.QueryContext(t.Context(), name)
-					require.NoError(t, err)
+					for _, read := range reads {
+						want, err := pool.QueryContext(t.Context(), name)
+						require.NoError(t, err)
 
-					expected := outcome(want, dest)
+						expected := read(want, dest)
 
-					got, err := native.QueryContext(t.Context(), name)
-					require.NoError(t, err)
-					require.IsType(t, &rows{}, got)
-					require.Equal(t, expected, outcome(got, dest), "%s", dest)
+						got, err := native.QueryContext(t.Context(), name)
+						require.NoError(t, err)
+						require.IsType(t, &rows{}, got)
+						require.Equal(t, expected, read(got, dest), "%s", dest)
+					}
 				}
 			})
 		}

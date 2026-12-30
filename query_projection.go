@@ -132,12 +132,9 @@ type rowReader struct {
 	rows    exec.Rows
 	sources []source
 	fields  [][]*meta.Field
-	// drivers holds, for a source that may have no row, the columns only the
-	// driver converts, by field, nil for the others.
-	drivers [][]*driverColumn
+	outer   []*outerReader // for a source that may have no row, nil for the others
 	dest    []any
 	values  []unsafe.Pointer
-	seen    []bool
 }
 
 func newRowReader(sources []source, rows exec.Rows) *rowReader {
@@ -145,9 +142,8 @@ func newRowReader(sources []source, rows exec.Rows) *rowReader {
 		rows:    rows,
 		sources: sources,
 		fields:  make([][]*meta.Field, len(sources)),
-		drivers: make([][]*driverColumn, len(sources)),
+		outer:   make([]*outerReader, len(sources)),
 		values:  make([]unsafe.Pointer, len(sources)),
-		seen:    make([]bool, len(sources)),
 	}
 
 	columns := 0
@@ -157,7 +153,7 @@ func newRowReader(sources []source, rows exec.Rows) *rowReader {
 		columns += len(r.fields[i])
 
 		if s.nullable {
-			r.drivers[i] = driverColumns(r.fields[i])
+			r.outer[i] = newOuterReader(r.fields[i])
 		}
 	}
 
@@ -183,6 +179,11 @@ func (c *nullableColumn) Scan(src any) error {
 
 	return sql.ConvertAssign(driver.ScanContext{}, c.dst, src)
 }
+
+// Outer returns what a value is scanned into, and what records that there was
+// one. A reader that knows dst's type fills it from the row's bytes, in place of
+// Scan.
+func (c *nullableColumn) Outer() (dst any, seen *bool) { return c.dst, c.seen }
 
 // driverColumn holds a column of a source that may have no row, of a type only
 // the driver converts, as pgx does netip.Addr or []string: database/sql would
@@ -233,30 +234,60 @@ func (c *driverColumn) settle(entity unsafe.Pointer) bool {
 	return true
 }
 
-// outerDest returns what the column of field j of a source that may have no row
-// is scanned into, for the entity at entity.
-func outerDest(
-	drivers []*driverColumn,
-	j int,
-	f *meta.Field,
-	entity unsafe.Pointer,
-	seen *bool,
-) any {
-	if drivers != nil && drivers[j] != nil {
-		return drivers[j].dest()
-	}
-
-	return &nullableColumn{dst: f.Dest(entity), seen: seen}
+// outerReader reads the columns of a source that may have no row, one row after
+// another.
+type outerReader struct {
+	fields  []*meta.Field
+	columns []nullableColumn
+	// drivers holds the columns only the driver converts, by field, nil for the
+	// others.
+	drivers []*driverColumn
+	seen    bool
 }
 
-// settleOuter moves what the driver columns of a source read into entity, and
-// records in seen whether any of them held a value.
-func settleOuter(drivers []*driverColumn, entity unsafe.Pointer, seen *bool) {
-	for _, c := range drivers {
+func newOuterReader(fields []*meta.Field) *outerReader {
+	return &outerReader{
+		fields:  fields,
+		columns: make([]nullableColumn, len(fields)),
+		drivers: driverColumns(fields),
+	}
+}
+
+// into sets dest to what the source's columns of the next row are scanned into,
+// for the entity at entity.
+func (r *outerReader) into(dest []any, entity unsafe.Pointer) {
+	r.seen = false
+
+	for i, f := range r.fields {
+		if r.drivers != nil && r.drivers[i] != nil {
+			dest[i] = r.drivers[i].dest()
+
+			continue
+		}
+
+		r.columns[i] = nullableColumn{dst: f.Dest(entity), seen: &r.seen}
+		dest[i] = &r.columns[i]
+	}
+}
+
+// settle finishes the entity a row was scanned into, and reports whether the
+// source had a row: whether any of its columns held a value.
+func (r *outerReader) settle(entity unsafe.Pointer) bool {
+	for _, c := range r.drivers {
 		if c != nil && c.settle(entity) {
-			*seen = true
+			r.seen = true
 		}
 	}
+
+	if !r.seen {
+		return false
+	}
+
+	for _, f := range r.fields {
+		f.InUTC(entity)
+	}
+
+	return true
 }
 
 // read returns one pointer per source, nil for an unmatched outer join side.
@@ -266,15 +297,15 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 	for i, s := range r.sources {
 		r.values[i] = s.alloc()
 
-		r.seen[i] = false
+		if outer := r.outer[i]; outer != nil {
+			outer.into(r.dest[column:], r.values[i])
+			column += len(outer.fields)
 
-		for j, f := range r.fields[i] {
-			if s.nullable {
-				r.dest[column] = outerDest(r.drivers[i], j, f, r.values[i], &r.seen[i])
-			} else {
-				r.dest[column] = f.Dest(r.values[i])
-			}
+			continue
+		}
 
+		for _, f := range r.fields[i] {
+			r.dest[column] = f.Dest(r.values[i])
 			column++
 		}
 	}
@@ -283,13 +314,11 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 		return nil, err
 	}
 
-	for i, s := range r.sources {
-		if s.nullable {
-			settleOuter(r.drivers[i], r.values[i], &r.seen[i])
-		}
-
-		if s.nullable && !r.seen[i] {
-			r.values[i] = nil
+	for i := range r.sources {
+		if outer := r.outer[i]; outer != nil {
+			if !outer.settle(r.values[i]) {
+				r.values[i] = nil
+			}
 
 			continue
 		}

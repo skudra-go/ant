@@ -179,6 +179,10 @@ func (e *ConcurrencyError) Error() string {
 		return fmt.Sprintf("%v: %s [redacted]", ErrConcurrency, e.Model)
 	}
 
+	if e.Key == nil {
+		return fmt.Sprintf("%v: %s", ErrConcurrency, e.Model)
+	}
+
 	return fmt.Sprintf("%v: %s %v", ErrConcurrency, e.Model, e.Key)
 }
 

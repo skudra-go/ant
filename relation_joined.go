@@ -243,13 +243,13 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 	}
 
 	dest := make([]any, total)
-	seen := make([]bool, len(q.inJoin))
-	drivers := make([][]*driverColumn, len(q.inJoin))
+	joined := make([]*outerReader, len(q.inJoin))
+	values := make([]unsafe.Pointer, len(q.inJoin))
 	tracked := q.tracked()
 	out = []*T{}
 
 	for i, j := range q.inJoin {
-		drivers[i] = driverColumns(j.source.model.Stored())
+		joined[i] = newOuterReader(j.source.model.Stored())
 	}
 
 	for rows.Next() {
@@ -261,16 +261,10 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 			column++
 		}
 
-		values := make([]unsafe.Pointer, len(q.inJoin))
-
 		for i, j := range q.inJoin {
 			values[i] = j.source.alloc()
-			seen[i] = false
-
-			for k, f := range j.source.model.Stored() {
-				dest[column] = outerDest(drivers[i], k, f, values[i], &seen[i])
-				column++
-			}
+			joined[i].into(dest[column:], values[i])
+			column += len(joined[i].fields)
 		}
 
 		if err := rows.Scan(dest...); err != nil {
@@ -281,19 +275,10 @@ func (q *Query[T]) collectJoined(ctx context.Context, rows exec.Rows) (out []*T,
 			f.InUTC(unsafe.Pointer(entity))
 		}
 
-		for i := range q.inJoin {
-			settleOuter(drivers[i], values[i], &seen[i])
-		}
-
 		for i, j := range q.inJoin {
-			if !seen[i] {
-				continue
-			}
-
 			value := values[i]
-
-			for _, f := range j.source.model.Stored() {
-				f.InUTC(value)
+			if !joined[i].settle(value) {
+				continue
 			}
 
 			if tracked {

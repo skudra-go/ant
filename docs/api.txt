@@ -437,6 +437,7 @@ ant: func (w Window) OrderBy(terms ...Sort) Window
 ant: func (w Window) PartitionBy(exprs ...exprNode) Window
 ant: func Add[T any](ctx context.Context, h Handle, entity *T) error
 ant: func AllOf[V comparable](v V, fields ...*V) Cond
+ant: func AllOrNothing() TxOption
 ant: func And(conds ...Cond) Cond
 ant: func AnyOf[V comparable](v V, fields ...*V) Cond
 ant: func Attach[T any](ctx context.Context, h Handle, entity *T) error

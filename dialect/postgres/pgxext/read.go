@@ -371,6 +371,21 @@ func (r *rows) Scan(dest ...any) error {
 // scan sets dest without putting the value in an interface, for the types most
 // columns are, and reports whether it did. It must do only what convert would.
 func (c *column) scan(src []byte, dest any) bool {
+	if outer, ok := dest.(outerColumn); ok {
+		dst, seen := outer.Outer()
+
+		switch {
+		case src == nil:
+			return true
+		case !c.scan(src, dst):
+			return false
+		}
+
+		*seen = true
+
+		return true
+	}
+
 	if src == nil {
 		return setNil(dest)
 	}
@@ -433,6 +448,10 @@ func (c *column) scan(src []byte, dest any) bool {
 
 // timeScanner is what ant reads a time.Time or *time.Time field through.
 type timeScanner interface{ ScanTime(value time.Time) }
+
+// outerColumn is what ant reads a column of an outer join through, which leaves
+// dst alone when the column is NULL and sets seen when it is not.
+type outerColumn interface{ Outer() (dst any, seen *bool) }
 
 func setNil(dest any) bool {
 	switch d := dest.(type) {

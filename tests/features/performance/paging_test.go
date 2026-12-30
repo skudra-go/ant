@@ -1,6 +1,7 @@
 package performance
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"fmt"
@@ -90,6 +91,65 @@ func TestPage(t *testing.T) {
 		})
 	})
 }
+
+// The last page tells the total by itself, so Page counts the rows only when there
+// may be more of them.
+func TestPageCountsOnlyWhenItHasTo(t *testing.T) {
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		ctx := t.Context()
+		seen := &counted{}
+		db := fixture.Open[fixture.AppDB](t, target, ant.WithInterceptor(seen))
+		seed(t, db, 25)
+
+		q := db.Users.OrderBy(&Users.Name)
+		none := db.Users.Where(ant.Eq(&Users.Name, "none"))
+
+		for _, tt := range []struct {
+			name         string
+			q            *ant.Query[fixture.User]
+			number, size int
+			items        int
+			total        int64
+			queries      int
+		}{
+			{"a middle page", q, 2, 10, 10, 25, 2},
+			{"the last page", q, 3, 10, 5, 25, 1},
+			{"a full last page", q, 5, 5, 5, 25, 2},
+			{"past the end", q, 4, 10, 0, 25, 2},
+			{"all on one page", q, 1, 100, 25, 25, 1},
+			{"no rows", none, 1, 10, 0, 0, 1},
+			{"no rows, further on", none, 2, 10, 0, 0, 2},
+			{"up to the query's Limit", q.Limit(12), 2, 10, 2, 12, 1},
+			{"a page that ends at the Limit", q.Limit(20), 2, 10, 10, 20, 1},
+			{"past the Limit", q.Limit(20), 3, 10, 0, 20, 1},
+			{"a Limit past the end", q.Limit(40), 3, 10, 5, 25, 1},
+			{"an Offset", q.Offset(20), 1, 10, 5, 5, 1},
+			{"a Limit of none", q.Limit(0), 1, 10, 0, 0, 1},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				seen.queries = 0
+
+				page, err := tt.q.Page(ctx, tt.number, tt.size)
+				require.NoError(t, err)
+				require.NotNil(t, page.Items)
+				require.Len(t, page.Items, tt.items)
+				require.Equal(t, tt.total, page.Total)
+				require.Equal(t, tt.queries, seen.queries)
+			})
+		}
+	})
+}
+
+// counted counts the statements a context sends.
+type counted struct{ queries int }
+
+func (c *counted) Before(ctx context.Context, _ *ant.Statement) (context.Context, error) {
+	c.queries++
+
+	return ctx, nil
+}
+
+func (*counted) After(context.Context, *ant.Statement, ant.Outcome) {}
 
 // After pages by position in the ordering, so deep pages cost the same as the
 // first, and rows added meanwhile do not shift them.

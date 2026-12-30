@@ -35,6 +35,21 @@ The tables hold 1000 users with 5 posts each.
 | `UpdateOneColumn` | `UPDATE ... SET age` by key, without loading the row |
 | `LoadEditSave` | Load a user, change the age, save it: one request's work |
 
+Those are one statement or two. The next four are requests of a small shop, which has customers, products with a JSON column, and orders with lines. Orders are soft-deleted, carry a version that a write checks, and have a hook that tidies their note. `TestShopsAgree` checks that every library returns the same data and leaves the same rows.
+
+| Benchmark | Work |
+| --- | --- |
+| `OrderPage` | A page of the paid orders of gold customers, the newest first: 20 orders, each with its customer, its lines and their products, and the total count |
+| `Checkout` | In a transaction: read a customer and the products, take one of each from the stock, insert the order and its lines |
+| `EditOrder` | Load an order with its lines, change one line, replace another and save, if the version is still the one read |
+| `BestSellers` | The ten products that brought the most money: two joins, two sums and a `GROUP BY` |
+
+Each library does it the way its own documentation would, so the number of round trips differs, and that decides most of these: one takes longer than everything a library does between two of them.
+
+- `OrderPage`: ant takes three with `IncludeJoined`, as plain SQL does. Bun counts and reads at the same time on two connections, which costs a second one from the pool. GORM and ent load each relation with a statement of its own.
+- `Checkout`: ant locks the products it reads, changes them and saves, with `ant.AllOrNothing()`, so that `SaveChanges` takes no savepoint inside the transaction. The others lower the stock with an `UPDATE` that checks it. Bun's inserts are prepared anew each time, as under [Reading them](#reading-them).
+- `EditOrder`: ant's `SaveChanges` finds what changed in the order and its lines. With the others, the code says what to write.
+
 - All libraries share one connection pool. `pgx` has a pool of its own, pgx's.
 - `ant` has change tracking on, its default, with a new `ant.Session` per operation, like a request handler. `ant-notrack` uses `NoTracking`.
 - Commits don't wait for the disk (`synchronous_commit=off`). On the machine of the earlier results that wait was up to 9 ms and varied by ±90%, which hid the libraries completely.

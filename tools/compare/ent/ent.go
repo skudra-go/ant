@@ -12,7 +12,11 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"github.com/skudra-go/ant/tools/compare/ent/customer"
+	"github.com/skudra-go/ant/tools/compare/ent/item"
+	"github.com/skudra-go/ant/tools/compare/ent/order"
 	"github.com/skudra-go/ant/tools/compare/ent/post"
+	"github.com/skudra-go/ant/tools/compare/ent/product"
 	"github.com/skudra-go/ant/tools/compare/ent/user"
 )
 
@@ -74,8 +78,12 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			post.Table: post.ValidColumn,
-			user.Table: user.ValidColumn,
+			customer.Table: customer.ValidColumn,
+			item.Table:     item.ValidColumn,
+			order.Table:    order.ValidColumn,
+			post.Table:     post.ValidColumn,
+			product.Table:  product.ValidColumn,
+			user.Table:     user.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

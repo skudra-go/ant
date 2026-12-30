@@ -31,7 +31,12 @@ type txState struct {
 	// deadlock does on MySQL and SQL Server, which ant learns when returning to
 	// a savepoint fails. Statements on it are refused, since database/sql would
 	// run them outside any transaction, and it can only be rolled back.
-	lost    error
+	lost error
+	// whole says a failed write fails the transaction (AllOrNothing), so writes
+	// take no savepoint. failed is set once one did: statements are refused until
+	// the savepoint of the Tx it was in is rolled back, or the transaction is.
+	whole   bool
+	failed  error
 	depth   int                     // nested savepoints so far, for naming
 	undo    []undoStep              // tracker changes to settle when it ends
 	pending []func(context.Context) // observers to run after commit
@@ -380,6 +385,7 @@ type txOptions struct {
 	// attempts is zero until Attempts sets it, which leaves the context's retry
 	// policy in force.
 	attempts int
+	whole    bool
 }
 
 // TxOption configures a transaction.
@@ -402,6 +408,18 @@ func Isolation(level sql.IsolationLevel) TxOption {
 
 // ReadOnly makes the transaction read-only.
 func ReadOnly() TxOption { return func(o *txOptions) { o.sql.ReadOnly = true } }
+
+// AllOrNothing makes a write that fails fail the whole transaction. The rest of
+// f's statements return ErrTxDone, and Tx rolls back and returns the write's error
+// even if f does not. Without it, SaveChanges and other writes of several
+// statements take a savepoint, so that f can go on after one fails. This spares
+// those savepoints, which are two round trips each, for the usual f that returns
+// the first error it gets.
+//
+// A Tx inside f is still a savepoint, so a write that fails in it fails only that
+// one, if f does not return its error. Given to a Tx inside a transaction, the
+// option holds until that Tx ends.
+func AllOrNothing() TxOption { return func(o *txOptions) { o.whole = true } }
 
 // child returns a context state bound to a transaction.
 func (s *state) child(t *txState) *state {
@@ -462,6 +480,7 @@ func (s *state) begin(ctx context.Context, o txOptions) (*txState, error) {
 		writeLocked:  s.settings.beginLocks && !o.sql.ReadOnly,
 		interceptors: s.settings.interceptors,
 		detailed:     s.settings.detailed,
+		whole:        o.whole,
 	}
 
 	on := s.starter()
@@ -723,9 +742,18 @@ func (s *state) transactHooked(
 	}
 
 	several = several || s.rollsBackCanceled(ctx)
+	whole := s.tx != nil && s.tx.whole
 
-	if !several || !s.settings.autoTx {
-		if err := write(inner, s.exec); err != nil {
+	if whole || !several || !s.settings.autoTx {
+		run := func() error { return write(inner, s.exec) }
+
+		if whole {
+			run = func() error {
+				return s.orFail(ctx, func() error { return write(inner, s.exec) })
+			}
+		}
+
+		if err := run(); err != nil {
 			return err
 		}
 
@@ -823,6 +851,11 @@ func (s *state) nestedTx[DB any](ctx context.Context, f func(tx *DB) error, o tx
 		return fmt.Errorf("%w: %s on %s", ErrUnsupported, dialect.ReadOnlyInTx, s.dialect.Name())
 	}
 
+	was := s.tx.whole
+	s.tx.whole = was || o.whole
+
+	defer func() { s.tx.whole = was }()
+
 	if !o.sql.ReadOnly {
 		return s.savepoint(ctx, func() error { return f(s.self.(*DB)) })
 	}
@@ -858,6 +891,78 @@ func (s *state) savepoint(ctx context.Context, body func() error) error {
 	}
 
 	return s.releaseSavepoint(ctx, sp)
+}
+
+// orFail runs the body of a write in a transaction of AllOrNothing, which fails
+// with it.
+func (s *state) orFail(ctx context.Context, body func() error) error {
+	root := s.tx
+	before := root.here()
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			root.fail(ctx, before, errWritePanic)
+
+			panic(recovered)
+		}
+	}()
+
+	err := body()
+	if err != nil {
+		root.fail(ctx, before, err)
+	}
+
+	return err
+}
+
+// wholly reports whether a write with ctx is in a transaction of AllOrNothing,
+// which has no savepoint to undo the write to, so it can't run again another way.
+func (s *state) wholly(ctx context.Context) bool {
+	t := s.joined(ctx).tx
+
+	return t != nil && t.whole
+}
+
+// errWritePanic is why a transaction of AllOrNothing failed when a write
+// panicked.
+var errWritePanic = errors.New("it panicked")
+
+// fail records that a write failed in a transaction of AllOrNothing, and takes
+// back what ant noted of it.
+func (t *txState) fail(ctx context.Context, before *savepointState, cause error) {
+	t.returnTo(ctx, before)
+
+	if t.failed == nil {
+		t.failed = fmt.Errorf("%w: a write in it failed, with ant.AllOrNothing: %w", ErrTxDone, cause)
+	}
+}
+
+// broken returns why no statement can run in the transaction, or nil.
+func (t *txState) broken() error {
+	if t.lost != nil {
+		return t.lost
+	}
+
+	return t.failed
+}
+
+// here returns a savepointState of where the transaction stands, with no
+// savepoint of the database's behind it.
+func (t *txState) here() *savepointState {
+	return &savepointState{
+		mark:    len(t.undo),
+		waiting: len(t.pending),
+		tracked: len(t.tracked),
+	}
+}
+
+// returnTo takes back the tracker changes and observers since sp, and forgets
+// what the transaction began tracking. A savepoint opened before sp and ended
+// first has taken these back already.
+func (t *txState) returnTo(ctx context.Context, sp *savepointState) {
+	t.rollbackTo(ctx, min(sp.mark, len(t.undo)))
+	t.forgetTracked(ctx, sp.tracked)
+	t.pending = t.pending[:min(sp.waiting, len(t.pending))]
 }
 
 // savepointState is a savepoint ant opened in a transaction: by a nested Tx or
@@ -898,12 +1003,10 @@ func (s *state) openSavepoint(ctx context.Context) (*savepointState, error) {
 
 	root.open++
 
-	return &savepointState{
-		name:    name,
-		mark:    len(root.undo),
-		waiting: len(root.pending),
-		tracked: len(root.tracked),
-	}, nil
+	sp := root.here()
+	sp.name = name
+
+	return sp, nil
 }
 
 // rollbackSavepoint returns the transaction to sp, and takes back the tracker
@@ -912,11 +1015,10 @@ func (s *state) rollbackSavepoint(ctx context.Context, sp *savepointState) error
 	root := s.tx
 	sp.close(root)
 
-	// A savepoint opened before this one and ended first has taken these back
-	// already.
-	root.rollbackTo(ctx, min(sp.mark, len(root.undo)))
-	root.forgetTracked(ctx, sp.tracked)
-	root.pending = root.pending[:min(sp.waiting, len(root.pending))]
+	root.returnTo(ctx, sp)
+
+	// A write that failed did so after sp opened, or it could not have opened.
+	root.failed = nil
 
 	// The caller's context may be cancelled, and the transaction must still
 	// return to the savepoint.
@@ -961,8 +1063,8 @@ type txExec struct {
 }
 
 func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	if e.t.lost != nil {
-		return nil, e.t.lost
+	if err := e.t.broken(); err != nil {
+		return nil, err
 	}
 
 	result, err := e.t.run.ExecContext(ctx, query, args...)
@@ -971,8 +1073,8 @@ func (e txExec) ExecContext(ctx context.Context, query string, args ...any) (sql
 }
 
 func (e txExec) QueryContext(ctx context.Context, query string, args ...any) (exec.Rows, error) {
-	if e.t.lost != nil {
-		return nil, e.t.lost
+	if err := e.t.broken(); err != nil {
+		return nil, err
 	}
 
 	if rows, ok, err := e.t.read.InTx(ctx, e.t.taken, query, args); ok {
@@ -1007,9 +1109,15 @@ func (t *txState) lose(ctx context.Context, cause error) {
 
 // releaseSavepoint ends sp, keeping its changes in the transaction. If the
 // release fails, as when ctx has ended, it returns to sp instead: the caller is
-// told the work failed, so the transaction must not commit it.
+// told the work failed, so the transaction must not commit it. Nor is what a
+// failed write is part of kept, with AllOrNothing.
 func (s *state) releaseSavepoint(ctx context.Context, sp *savepointState) error {
 	root := s.tx
+
+	if failed := root.failed; failed != nil {
+		return joinCleanup(failed, s.rollbackSavepoint(ctx, sp))
+	}
+
 	sp.close(root)
 
 	_, _, release := dialect.SyntaxOf(s.dialect).SavepointCommands()
@@ -1256,10 +1364,10 @@ func runTx[DB any](ctx context.Context, s *state, o txOptions, f func(tx *DB) er
 		return joinCleanup(err, t.rollback(ctx))
 	}
 
-	if t.lost != nil {
+	if broken := t.broken(); broken != nil {
 		t.abort(ctx)
 
-		return joinCleanup(t.lost, t.rollback(ctx))
+		return joinCleanup(broken, t.rollback(ctx))
 	}
 
 	t.done = true
@@ -1506,10 +1614,10 @@ func (c *Context) Commit() error {
 		return errOwnerEnds
 	}
 
-	if t.lost != nil {
+	if broken := t.broken(); broken != nil {
 		t.abort(context.Background())
 
-		return joinCleanup(t.lost, t.rollback(t.ctx))
+		return joinCleanup(broken, t.rollback(t.ctx))
 	}
 
 	t.done = true

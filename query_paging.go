@@ -56,8 +56,9 @@ func (q *Query[T]) within(skip, size int) (*Query[T], bool) {
 	return q.Limit(size).Offset(skip), true
 }
 
-// Page returns one page, counted from 1, with the total row count. Order the
-// query, or pages may overlap. Use After for large tables, where counting and
+// Page returns one page, counted from 1, with the total row count. It counts the
+// rows with a query of its own, unless the page is the last one, which tells the
+// total by itself. Order the query, or pages may overlap. Use After for large tables, where counting and
 // skipping rows gets slow. A Limit or Offset on the query says which rows
 // there are to page through. A number or size below 1 returns ErrPaging.
 func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
@@ -74,15 +75,23 @@ func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
 		)
 	}
 
-	total, err := q.ClearOrder().Count(ctx)
-	if err != nil {
-		return nil, err
+	items, skip := []*T{}, (number-1)*size
+	total, counted := int64(0), false
+
+	if page, ok := q.within(skip, size); ok {
+		var err error
+
+		if items, err = page.All(ctx); err != nil {
+			return nil, err
+		}
+
+		total, counted = q.totalAt(skip, *page.limit, len(items))
 	}
 
-	items := []*T{}
+	if !counted {
+		var err error
 
-	if page, ok := q.within((number-1)*size, size); ok {
-		if items, err = page.All(ctx); err != nil {
+		if total, err = q.ClearOrder().Count(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -93,6 +102,20 @@ func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
 		Number: number,
 		Size:   size,
 	}, nil
+}
+
+// totalAt returns how many rows the query has, if a page of it says so: asked for
+// up to asked rows, starting skip rows in, it got found. A row lock can leave rows
+// out, so a page of a locked query does not say.
+func (q *Query[T]) totalAt(skip, asked, found int) (int64, bool) {
+	switch {
+	case q.lock != nil, found == 0 && skip > 0:
+		return 0, false
+	case found < asked, q.limit != nil && skip+found == *q.limit:
+		return int64(skip + found), true
+	}
+
+	return 0, false
 }
 
 // Chunk reads matching rows in groups of size, calling f with each until f

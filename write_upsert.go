@@ -2184,6 +2184,10 @@ func (t *Table[T]) UpdateMany(
 
 	err = t.state.transact(ctx, len(entities) > 1, write)
 	if shared && refusedForItsTrigger(err) {
+		if t.state.wholly(ctx) {
+			return 0, refusedInWhole(model, err)
+		}
+
 		together = 1
 		err = t.state.transact(ctx, len(entities) > 1, write)
 	}
