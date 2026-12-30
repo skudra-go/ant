@@ -13,11 +13,11 @@ tests: [tests/conformance/relations/relation_condition_test.go]
 
 # 326. A relation's condition can query its own model
 
-**In short:** a subquery with no context is built when the statement around it is rendered, so a relation's `Where` can use `ant.From` on the model that is being configured. A `Configure` that waits for itself is `ErrBadSchema` after five seconds, not a hang.
+**In short:** a subquery with no context is built when the statement around it is rendered, so a relation's `Where` can use `ant.SubOf` with a query of the model that is being configured. A `Configure` that waits for itself is `ErrBadSchema` after five seconds, not a hang.
 
 ## Decision
 
-Decision 314 deferred `Has` and the aggregates of related rows. A subquery written with `ant.From` still configured its model at once. In that model's own `Configure` this waited for the `sync.Once` it ran in, so `ant.Open` never returned.
+Decision 314 deferred `Has` and the aggregates of related rows. A subquery written with `ant.SubOf` still configured its model at once. In that model's own `Configure` this waited for the `sync.Once` it ran in, so `ant.Open` never returned.
 
 A query with no context now names its model without configuring it, and the subquery becomes a `qb.Deferred` that is built on rendering. `qb.In` takes one as its list. A query with a context configures at once as before, since it belongs to code that runs after `Open`.
 

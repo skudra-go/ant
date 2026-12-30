@@ -75,10 +75,11 @@ func TestSkillNamesExist(t *testing.T) {
 				continue
 			}
 
-			names[short][m[1]] = true
-
+			// Query.From is no ant.From: a method is not a name of the package.
 			if strings.Contains(line, ": func (") {
 				methods[m[1]] = true
+			} else {
+				names[short][m[1]] = true
 			}
 		}
 	}

@@ -582,8 +582,9 @@ err = session.SaveChanges(ctx)
   (`WHERE deleted_at IS NULL`). A target-side `Eq` in a relation `Where` assigns its
   value when the relation gains a row; other scope conditions only filter reads.
   An unmoved loaded relation does not reapply the scope over explicit edits. A relation
-  `Where` may use `ant.Has`, `ant.CountRelated` or a subquery (`ant.From`) on any
-  model, its own too; one that leads back to the same relation is `ErrBadSchema` at `Open`.
+  `Where` may use `ant.Has`, `ant.CountRelated` or a subquery on any model, its own too;
+  a query for it starts from a zero table, as `var drawers ant.Table[Drawer]` in
+  `ant.InSub(&Drawers.ID, ant.SubOf(drawers.Where(...), &Drawers.ID))`. One that leads back to the same relation is `ErrBadSchema` at `Open`.
 - `NoTracking()` on a query skips tracking for read-only work and is faster. `Each`,
   `Column`, `Omit`, `Raw`, `Select` and `Project` results are never tracked, so
   changing them saves nothing. `With` rows are tracked; their computed fields are
