@@ -741,6 +741,7 @@ func (u *unit) reach(
 	rest := slices.DeleteFunc(elements, func(n *node) bool {
 		return s.found[n] || !n.entry.Holds(n.entity)
 	})
+
 	held := map[*node]bool{}
 
 	for _, n := range rest {

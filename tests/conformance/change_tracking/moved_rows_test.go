@@ -482,6 +482,7 @@ func TestConformanceShiftedElements(t *testing.T) {
 			first.Sheets = slices.Concat(first.Sheets[:0], first.Sheets[1:])
 
 			saveTwice(t, s)
+
 			require.Equal(
 				t,
 				[]BinderSheet{{first.ID, 2, "first"}},

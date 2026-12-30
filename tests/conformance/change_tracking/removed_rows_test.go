@@ -19,11 +19,14 @@ func TestConformanceRowsRemovedWhileMoving(t *testing.T) {
 		seed := func(t *testing.T) (*BinderDB, *Binder) {
 			t.Helper()
 
-			b := &Binder{Name: "b", Children: []Binder{
-				{Name: "x", Seal: &BinderSeal{Color: "red"}},
-				{Name: "y"},
-				{Name: "z"},
-			}}
+			b := &Binder{
+				Name: "b",
+				Children: []Binder{
+					{Name: "x", Seal: &BinderSeal{Color: "red"}},
+					{Name: "y"},
+					{Name: "z"},
+				},
+			}
 			require.NoError(t, db.Binders.Insert(ctx, b))
 
 			s := ant.Session(db)
@@ -101,8 +104,12 @@ func TestConformanceRowsRemovedWhileMoving(t *testing.T) {
 		}
 
 		for name, cut := range map[string]func(s []Binder) []Binder{
-			"moved, then the whole tree goes":                          func(s []Binder) []Binder { return slices.Delete(s, 0, 1) },
-			"moved with its old memory left, then the whole tree goes": func(s []Binder) []Binder { return slices.Concat(s[1:]) },
+			"moved, then the whole tree goes": func(s []Binder) []Binder {
+				return slices.Delete(s, 0, 1)
+			},
+			"moved with its old memory left, then the whole tree goes": func(s []Binder) []Binder {
+				return slices.Concat(s[1:])
+			},
 		} {
 			t.Run(name, func(t *testing.T) {
 				from := &Binder{Name: "from", Children: []Binder{{Name: "x"}, {Name: "y"}}}
