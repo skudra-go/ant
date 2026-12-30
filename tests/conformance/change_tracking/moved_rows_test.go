@@ -304,7 +304,8 @@ func TestConformanceRowsMovedToAnotherParent(t *testing.T) {
 					reader = s
 				}
 
-				child, err := reader.Binders.IncludeOne(&Binders.Parent).Find(ctx, from.Children[0].ID)
+				child, err := reader.Binders.IncludeOne(&Binders.Parent).
+					Find(ctx, from.Children[0].ID)
 				require.NoError(t, err)
 				require.NotNil(t, child.Parent)
 
@@ -411,7 +412,8 @@ func TestConformanceShiftedElements(t *testing.T) {
 						Include(&Binders.Sheets).
 						OrderBy(&Binders.ID)
 				})
-			}).Find(ctx, root.ID)
+			}).
+				Find(ctx, root.ID)
 			require.NoError(t, err)
 
 			return s, &loaded.Children[0]
@@ -475,6 +477,7 @@ func TestConformanceShiftedElements(t *testing.T) {
 			for at := range 3 {
 				root := &Binder{Name: "root"}
 				loose := []*Binder{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+
 				require.NoError(t, db.Binders.Insert(ctx, root))
 				require.NoError(t, db.Binders.Insert(ctx, loose...))
 
@@ -497,7 +500,13 @@ func TestConformanceShiftedElements(t *testing.T) {
 				got, err := db.Binders.Find(ctx, edited)
 				require.NoError(t, err)
 				require.Equal(t, "edited", got.Name)
-				require.Len(t, loadBinder(t, db, root.ID).Children, 3, "it was not known to hold them")
+
+				require.Len(
+					t,
+					loadBinder(t, db, root.ID).Children,
+					3,
+					"it was not known to hold them",
+				)
 			}
 		})
 	})

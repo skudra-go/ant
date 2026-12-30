@@ -609,6 +609,7 @@ func (g *gardener) moveFolder(do move, f, to held) {
 		for _, h := range g.held() {
 			if h.Code == into {
 				h.Children = append(h.Children, moved)
+
 				g.setParent(code, into)
 
 				return
@@ -624,6 +625,7 @@ func (g *gardener) moveFolder(do move, f, to held) {
 
 		moved := *f.Folder
 		g.take(f)
+
 		to.Children = append(to.Children, moved)
 		g.alone[moved.Code], g.copies[moved.Code], g.moving[moved.Code] = true, true, true
 		g.setParent(moved.Code, to.Code)
@@ -980,7 +982,9 @@ func (g *gardener) load(how move) error {
 		return whole(q).Include(&Folders.Children, whole)
 	}
 
-	g.roots, err = q.Where(ant.IsNull(&Folders.ParentID)).Include(&Folders.Children, deep).All(g.ctx)
+	g.roots, err = q.Where(ant.IsNull(&Folders.ParentID)).
+		Include(&Folders.Children, deep).
+		All(g.ctx)
 
 	for _, root := range g.roots {
 		for _, child := range root.Children {

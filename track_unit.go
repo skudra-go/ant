@@ -660,18 +660,21 @@ func (u *unit) claims() (map[rowID]claim, error) {
 
 	u.claimed = map[rowID]claim{}
 
-	return u.claimed, reach(u.began, func(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) {
-		if r.Kind != meta.Many || r.Pivot != nil {
-			return
-		}
-
-		if key, ok := link.Target.KeyOf(entity); ok {
-			row := rowID{link.Target, key}
-			if _, held := u.claimed[row]; !held || !n.remove {
-				u.claimed[row] = claim{entity, n.remove}
+	return u.claimed, reach(
+		u.began,
+		func(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) {
+			if r.Kind != meta.Many || r.Pivot != nil {
+				return
 			}
-		}
-	})
+
+			if key, ok := link.Target.KeyOf(entity); ok {
+				row := rowID{link.Target, key}
+				if _, held := u.claimed[row]; !held || !n.remove {
+					u.claimed[row] = claim{entity, n.remove}
+				}
+			}
+		},
+	)
 }
 
 // reach calls visit with every entity that a relation of the tracked ones among from
@@ -1334,15 +1337,18 @@ func (u *unit) heldRows() (map[rowID]unsafe.Pointer, error) {
 		return n.remove || !u.current(n)
 	})
 
-	return u.held, reach(kept, func(_ *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) {
-		if r.Pivot != nil || link.BelongsTo {
-			return
-		}
+	return u.held, reach(
+		kept,
+		func(_ *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) {
+			if r.Pivot != nil || link.BelongsTo {
+				return
+			}
 
-		if key, ok := link.Target.KeyOf(entity); ok {
-			u.held[rowID{link.Target, key}] = entity
-		}
-	})
+			if key, ok := link.Target.KeyOf(entity); ok {
+				u.held[rowID{link.Target, key}] = entity
+			}
+		},
+	)
 }
 
 // vacate lets go of the node of a target unlinked from a many-to-many relation
@@ -2347,6 +2353,23 @@ func (n *node) linksTo(f *meta.Field) bool {
 	return slices.ContainsFunc(n.links(), func(l fkLink) bool { return l.field == f })
 }
 
+// lacksKey reports whether the database is to generate key, the key of n, whose parents
+// are written. The key can be the foreign key to one of them as well, and is zero until
+// it is copied here: left to the database, the row would go to some other parent.
+func (n *node) lacksKey(key *meta.Field) (bool, error) {
+	if key == nil || !key.Generated {
+		return false, nil
+	}
+
+	if n.linksTo(key) {
+		if _, err := n.assignForeignKeys(); err != nil {
+			return false, err
+		}
+	}
+
+	return key.Value(n.entity).IsZero(), nil
+}
+
 // failed takes back what a save that did not finish put in the entities: the
 // keys, times and versions of the rows it did not write. With standing set, each
 // statement stands once it ran, so what was written is recorded.
@@ -3111,7 +3134,10 @@ func (u *unit) insertBatch(
 
 	key := first.model.Key() // nil for a composite key, which is never generated
 
-	generated := key != nil && key.Generated && key.Value(first.entity).IsZero()
+	generated, err := first.lacksKey(key)
+	if err != nil {
+		return nil, err
+	}
 
 	// A row that writes no column is DEFAULT VALUES, which is one row.
 	if !slices.ContainsFunc(first.model.Writable(), func(f *meta.Field) bool {
@@ -3140,12 +3166,18 @@ func (u *unit) insertBatch(
 	members := map[*node]bool{}
 
 	for _, n := range order {
-		if !n.insert || n.model != first.model || len(batch) == limit ||
-			(key != nil && key.Generated && key.Value(n.entity).IsZero()) != generated {
+		if !n.insert || n.model != first.model || len(batch) == limit {
 			break
 		}
 
 		if slices.ContainsFunc(n.links(), func(l fkLink) bool { return members[l.parent] }) {
+			break
+		}
+
+		// A parent that isn't in the batch comes before it, so its key is known.
+		if lacks, err := n.lacksKey(key); err != nil {
+			return nil, err
+		} else if lacks != generated {
 			break
 		}
 
