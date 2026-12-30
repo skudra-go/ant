@@ -26,6 +26,10 @@ Entities that don't live in a slice are matched first, then the elements their s
 
 A new parent counts as a holder also when it is reached only through another new one, as the save writes both. The search for rows that moved runs only when a relation misses one.
 
+**That search goes by live memory too.** It starts at the entities that own their address and follows what they hold. An element's old address counts only if no relation holds its row. Go leaves the old array of a slice whole when an `append` or `slices.Concat` makes a new one, so the element there still held a line that was cut out since, and the save took the line for one that is kept.
+
+A row removed after it moved to another parent is deleted, also when that parent is removed. It was unlinked, as a row that leaves its parent is.
+
 **Rows with a key of their parent's.** A line decoded as `{Number: 1}` into `order.Lines`, whose key is (OrderID, Number), was compared with the key (0, 1), found nowhere, and inserted before the stored line was deleted, which the database refused. The parent's part is now filled in before rows are compared, by `TrackGraph` too. It is taken back if the save fails, and by `HasChanges`, which changes no entity.
 
 **A has-one replaced by a struct with the same key.** `user.Profile = &Profile{ID: id, Bio: "new"}` saved nothing and returned no error. As for an element of a slice, the entry of the row goes to the new struct, whose values are saved. That includes the zero ones. A struct with another key, or none, still replaces the row (decision 149).

@@ -472,6 +472,41 @@ func TestConformanceShiftedElements(t *testing.T) {
 			require.EqualValues(t, 1, seals)
 		})
 
+		// A cut that makes a new slice leaves the old one whole, in the memory the element
+		// had before the append. The save found the missing rows there, and kept them.
+		t.Run("a row that an append moved loses what it holds", func(t *testing.T) {
+			s, middle := tree(t)
+			middle.Children = append(slices.Clip(middle.Children), Binder{Name: "fourth"})
+
+			first := &middle.Children[0]
+			first.Sheets = slices.Concat(first.Sheets[:0], first.Sheets[1:])
+
+			saveTwice(t, s)
+			require.Equal(
+				t,
+				[]BinderSheet{{first.ID, 2, "first"}},
+				loadBinder(t, db, first.ID).Sheets,
+			)
+
+			// The same for a binder that a save of this session wrote.
+			middle.Children = append(middle.Children, Binder{
+				Name:     "fifth",
+				Children: []Binder{{Name: "low"}, {Name: "lower"}},
+			})
+
+			saveTwice(t, s)
+
+			last := len(middle.Children) - 1
+			low := middle.Children[last].Children[0].ID
+			middle.Children = append(slices.Clip(middle.Children), Binder{Name: "sixth"})
+			fifth := &middle.Children[last]
+			fifth.Children = slices.Concat(fifth.Children[1:])
+
+			saveTwice(t, s)
+			require.Nil(t, loadBinder(t, db, low).ParentID)
+			require.Len(t, loadBinder(t, db, fifth.ID).Children, 1)
+		})
+
 		// Every later save of the session said that a key was changed.
 		t.Run("a slice that was not loaded", func(t *testing.T) {
 			for at := range 3 {

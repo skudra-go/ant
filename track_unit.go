@@ -650,17 +650,9 @@ func (u *unit) claims() (map[rowID]claim, error) {
 		return u.claimed, nil
 	}
 
-	for _, n := range u.began {
-		if n.entry != nil {
-			if err := u.completeKeys(n); err != nil {
-				return nil, err
-			}
-		}
-	}
-
 	u.claimed = map[rowID]claim{}
 
-	return u.claimed, reach(
+	return u.claimed, u.reach(
 		u.began,
 		func(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) {
 			if r.Kind != meta.Many || r.Pivot != nil {
@@ -677,59 +669,153 @@ func (u *unit) claims() (map[rowID]claim, error) {
 	)
 }
 
+// search follows relations from the tracked entities of a save, as the save does: a
+// new parent can be known only from the slice or the pointer of another.
+type search struct {
+	u *unit
+	// visit is given each entity a relation holds, with the tracked node that holds it,
+	// or that led to the untracked one that does.
+	visit func(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer)
+	// at and rows find the tracked nodes, by address and those of elements by row.
+	at   map[unsafe.Pointer]*node
+	rows map[rowID]*node
+	// found has the nodes whose entity a relation holds, and seen the entities whose
+	// relations were followed.
+	found map[*node]bool
+	seen  map[unsafe.Pointer]bool
+}
+
 // reach calls visit with every entity that a relation of the tracked ones among from
-// holds, and with those that the untracked ones found that way hold in turn, as a save
-// follows them: a new parent can be known only from the slice or the pointer of
-// another. It is given the tracked node that the search began at.
-func reach(
+// holds, and with what those hold in turn.
+//
+// It goes by the memory the application uses. An element of a slice is where its
+// parent's slice has it, and the place it was tracked at counts only if no relation
+// holds its row: after an append or a cut made a new slice, the old one still holds the
+// element with everything that was in it.
+func (u *unit) reach(
 	from []*node,
 	visit func(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer),
 ) error {
-	seen := make(map[unsafe.Pointer]bool, len(from))
-
-	for _, n := range from {
-		seen[n.entity] = true
+	s := &search{
+		u:     u,
+		visit: visit,
+		at:    make(map[unsafe.Pointer]*node, len(from)),
+		rows:  map[rowID]*node{},
+		found: map[*node]bool{},
+		seen:  make(map[unsafe.Pointer]bool, len(from)),
 	}
 
-	var search func(n *node, model *meta.Model, entity unsafe.Pointer) error
+	var elements []*node
 
-	search = func(n *node, model *meta.Model, entity unsafe.Pointer) error {
-		for _, r := range model.Relations {
-			if r.Pivot != nil && r.Pivot.ReadOnly || r.Empty(entity) {
-				continue
-			}
-
-			link, err := linkFor(r)
-			if err != nil {
-				return err
-			}
-
-			for _, related := range r.Related(entity) {
-				visit(n, r, link, related)
-
-				if seen[related] {
-					continue
-				}
-
-				seen[related] = true
-
-				if err := search(n, link.Target, related); err != nil {
-					return err
-				}
-			}
+	for _, n := range from {
+		if n.entry == nil {
+			continue
 		}
 
-		return nil
+		s.at[n.entity] = n
+
+		if !n.entry.Element() {
+			continue
+		}
+
+		elements = append(elements, n)
+
+		if key, ok := n.entry.OriginalKey(); ok {
+			s.rows[rowID{n.model, key}] = n
+		}
 	}
 
 	// What a parent that stays holds is no part of one that goes.
 	for _, remove := range []bool{false, true} {
 		for _, n := range from {
-			if n.entry == nil || n.remove != remove {
-				continue
+			if n.entry != nil && !n.entry.Element() && n.remove == remove {
+				if err := s.follow(n, n.model, n.entity); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	// The rest are elements that left their slice, or whose parent isn't tracked. One
+	// that another of them holds is found from there, if it is in no circle.
+	rest := slices.DeleteFunc(elements, func(n *node) bool {
+		return s.found[n] || !n.entry.Holds(n.entity)
+	})
+	held := map[*node]bool{}
+
+	for _, n := range rest {
+		for _, r := range n.model.Relations {
+			for _, entity := range r.Related(n.entity) {
+				if other := s.node(meta.OfType(r.Target), entity); other != nil && other != n {
+					held[other] = true
+				}
+			}
+		}
+	}
+
+	for _, below := range []bool{false, true} {
+		for _, n := range rest {
+			if held[n] == below && !s.found[n] {
+				if err := s.follow(n, n.model, n.entity); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// node returns the tracked node of the entity a relation holds, or nil: the one tracked
+// there, or that of an element with its row, which moved.
+func (s *search) node(model *meta.Model, entity unsafe.Pointer) *node {
+	if n := s.at[entity]; n != nil && n.entry.Holds(entity) {
+		return n
+	}
+
+	key, ok := model.KeyOf(entity)
+	if !ok {
+		return nil
+	}
+
+	return s.rows[rowID{model, key}]
+}
+
+// follow visits what the relations of entity hold. It is n's, or was found from there.
+func (s *search) follow(n *node, model *meta.Model, entity unsafe.Pointer) error {
+	if s.seen[entity] {
+		return nil
+	}
+
+	s.seen[entity] = true
+
+	if !n.remove {
+		if err := s.u.completeKeys(model, entity); err != nil {
+			return err
+		}
+	}
+
+	for _, r := range model.Relations {
+		if r.Pivot != nil && r.Pivot.ReadOnly || r.Empty(entity) {
+			continue
+		}
+
+		link, err := linkFor(r)
+		if err != nil {
+			return err
+		}
+
+		for _, related := range r.Related(entity) {
+			s.visit(n, r, link, related)
+
+			next := s.node(link.Target, related)
+			if next == nil {
+				next = n
+			} else {
+				s.found[next] = true
 			}
 
-			if err := search(n, n.model, n.entity); err != nil {
+			if err := s.follow(next, link.Target, related); err != nil {
 				return err
 			}
 		}
@@ -738,21 +824,17 @@ func reach(
 	return nil
 }
 
-// completeKeys gives the rows in n's relations the part of their key that is the
-// key of n, where they leave it out, as an element decoded from a request body
+// completeKeys gives the rows in entity's relations the part of their key that is the
+// key of entity, where they leave it out, as an element decoded from a request body
 // does: {FolderID, Number} with only the Number. Which row such an element is
 // can't be told without it, and one taken for a new row would be inserted while
 // the row it stands for is still there.
 //
 // It writes into the entities, so each value is taken back if the save fails, and
 // once a dry unit is planned.
-func (u *unit) completeKeys(n *node) error {
-	if n.remove {
-		return nil
-	}
-
-	for _, r := range n.model.Relations {
-		if r.Pivot != nil || r.ThroughKey != nil || r.Pick != nil || r.Empty(n.entity) {
+func (u *unit) completeKeys(model *meta.Model, entity unsafe.Pointer) error {
+	for _, r := range model.Relations {
+		if r.Pivot != nil || r.ThroughKey != nil || r.Pick != nil || r.Empty(entity) {
 			continue
 		}
 
@@ -765,14 +847,14 @@ func (u *unit) completeKeys(n *node) error {
 			continue
 		}
 
-		for _, entity := range r.Related(n.entity) {
-			given, err := completeKey(r, link, n.entity, entity)
+		for _, child := range r.Related(entity) {
+			given, err := completeKey(r, link, entity, child)
 			if err != nil {
 				return err
 			}
 
 			if len(given) > 0 {
-				u.gaveKey(entity, given)
+				u.gaveKey(child, given)
 			}
 		}
 	}
@@ -1140,8 +1222,10 @@ func digest(model *meta.Model, skip *meta.Field, entity unsafe.Pointer) string {
 func (u *unit) reconcile(n *node) error {
 	// An entry that moved to an element of its parent is seen here first with the
 	// relations the element holds.
-	if err := u.completeKeys(n); err != nil {
-		return err
+	if !n.remove {
+		if err := u.completeKeys(n.model, n.entity); err != nil {
+			return err
+		}
 	}
 
 	defer u.holds(n)
@@ -1339,7 +1423,7 @@ func (u *unit) heldRows() (map[rowID]unsafe.Pointer, error) {
 		return n.remove || !u.current(n)
 	})
 
-	return u.held, reach(
+	return u.held, u.reach(
 		kept,
 		func(_ *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) {
 			if r.Pivot != nil || link.BelongsTo {
