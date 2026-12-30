@@ -69,10 +69,14 @@ func (c contender) warm(b *testing.B, l *libraries) {
 }
 
 // fresh returns tables as they are at the start, and connections of their own.
+// Until the test ends, ant runs with pgxext or without it, as c says: it looks for
+// pgxext when it opens a database and again at the start of each transaction.
 func (c contender) fresh(tb testing.TB) *libraries {
 	tb.Helper()
 
-	defer func(off bool) { exec.ReadersOff = off }(exec.ReadersOff)
+	off := exec.ReadersOff
+
+	tb.Cleanup(func() { exec.ReadersOff = off })
 
 	exec.ReadersOff = !c.pgx
 
@@ -193,6 +197,20 @@ func TestEveryRunStartsTheSame(t *testing.T) {
 		if _, err := (&sqlShop{l.plain}).checkout(ctx, 1, []int64{1}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestOnlyThePgxextRunsUsePgxext checks that a run without pgxext stays without it
+// once the database is open, as ant looks for it again in each transaction.
+func TestOnlyThePgxextRunsUsePgxext(t *testing.T) {
+	for _, c := range (work{"ant": nil, "ant-notrack": nil}).contenders(false) {
+		t.Run(c.name, func(t *testing.T) {
+			l := c.fresh(t)
+
+			if got := exec.ReaderOf(l.plain) != nil; got != c.pgx {
+				t.Errorf("pgxext is used: %t, want %t", got, c.pgx)
+			}
+		})
 	}
 }
 
