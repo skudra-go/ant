@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -51,6 +52,29 @@ func TestSetOperations(t *testing.T) {
 			got, err := young.Union(old).OrderByDesc(&Users.Age).Limit(1).All(ctx)
 			require.NoError(t, err)
 			require.Equal(t, []string{"Carol"}, fixture.Names(got))
+		})
+
+		// The name of a side's CTE is its own: here the left one is called what the
+		// right side reads a table by.
+		t.Run("each side keeps its own CTE", func(t *testing.T) {
+			if !dialect.Supports(db.Dialect(), dialect.SubqueryWith) {
+				t.Skip("no WITH inside a subquery")
+			}
+
+			alice, err := db.Users.Where(ant.Eq(&Users.Name, "Alice")).First(ctx)
+			require.NoError(t, err)
+			require.NoError(t, db.Posts.Insert(ctx, &fixture.Post{UserID: alice.ID, Title: "one"}))
+
+			carol := db.Users.Query().FromCTE("posts", db.Users.Where(ant.Eq(&Users.Name, "Carol")))
+			authors := db.Users.Where(ant.Has(&Users.Posts))
+
+			got, err := carol.Union(authors).OrderBy(&Users.Name).All(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Alice", "Carol"}, fixture.Names(got))
+
+			got, err = authors.Union(carol).Except(carol).All(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Alice"}, fixture.Names(got))
 		})
 
 		// A side's own ordering and paging pick its rows before they combine:
