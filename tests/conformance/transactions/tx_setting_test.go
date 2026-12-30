@@ -248,9 +248,11 @@ func TestConformanceTxSetting(t *testing.T) {
 			require.NoError(t, err)
 
 			reads := ant.Session(db, ant.WithReplicas(replica.DB()))
+
 			t.Cleanup(func() { replica.Close() })
 
-			got, err := reads.Notes.Where(ant.Col(&SetNotes.Who).EqExpr(ant.SQL[string]("current_setting('app.who')"))).Count(bob)
+			got, err := reads.Notes.Where(ant.Col(&SetNotes.Who).EqExpr(ant.SQL[string]("current_setting('app.who')"))).
+				Count(bob)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, got)
 		})

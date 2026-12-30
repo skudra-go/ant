@@ -105,7 +105,11 @@ func TestRowLevelSecurity(t *testing.T) {
 
 		one, two := withTenant(t.Context(), 1), withTenant(t.Context(), 2)
 
-		require.NoError(t, db.Papers.Insert(one, &Paper{TenantID: 1, Title: "one", Tags: []string{"a"}}))
+		require.NoError(
+			t,
+			db.Papers.Insert(one, &Paper{TenantID: 1, Title: "one", Tags: []string{"a"}}),
+		)
+
 		require.NoError(t, db.Papers.Insert(two, &Paper{TenantID: 2, Title: "two"}))
 
 		titles := func(t *testing.T, ctx context.Context, db *PapersDB) []string {
@@ -162,7 +166,11 @@ func TestRowLevelSecurity(t *testing.T) {
 			var n int
 
 			// Past ant, on the same connection.
-			require.NoError(t, db.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM papers").Scan(&n))
+			require.NoError(
+				t,
+				db.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM papers").Scan(&n),
+			)
+
 			require.Zero(t, n)
 		})
 	})
