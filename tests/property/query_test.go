@@ -164,8 +164,6 @@ func (b *Book) row() string {
 	)
 }
 
-func (t *Topic) row() string { return fmt.Sprintf("topic %d %s", t.ID, t.Name) }
-
 func rows[T any](list []*T, row func(*T) string) string {
 	out := make([]string, len(list))
 
