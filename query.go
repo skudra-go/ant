@@ -1733,14 +1733,17 @@ func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) boo
 // its own, but a SELECT's ORDER BY and LIMIT would apply to the whole set, and
 // some databases refuse them on a member. So a paged member becomes a derived
 // table, and an ordering with no paging, which cannot change which rows a set
-// holds, is left out.
+// holds, is left out. So does one with a WITH clause, which SQLite and MariaDB take
+// before the whole set alone, where the other side could read its names.
 func (q *Query[T]) member(columns []qb.Selected) *qb.Select {
 	stmt := q.statement(columns)
 
 	if stmt.Limit == nil && stmt.Offset == nil {
 		stmt.Order = nil
 
-		return stmt
+		if len(stmt.With) == 0 {
+			return stmt
+		}
 	}
 
 	return &qb.Select{

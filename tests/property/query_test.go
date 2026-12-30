@@ -616,6 +616,8 @@ type asker struct {
 	r  *rand.Rand
 	db *QueryDB
 	s  *shelf
+
+	sqlServer bool
 }
 
 func compareBool(a, b bool) int {
