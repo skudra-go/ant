@@ -88,6 +88,10 @@ type nodeWrite struct {
 	// it holds. Only that key and the scope are written, so a save checks that
 	// nothing else the application set there is lost.
 	child bool
+	// shared says the key of an untracked row is that of the parent whose relation holds
+	// it, and was the application's to give. Nothing tells a new row from a stored one
+	// then, so the save looks: seek.
+	shared bool
 	// whole says to write every field and no relation, as Table.Update does, tracked
 	// or not. The row is found among those the model's queries see.
 	whole bool
@@ -102,6 +106,11 @@ func (n *node) first() bool { return n.writing != nil && n.writing.first }
 
 // whole reports whether n is written whole, as Table.Update does.
 func (n *node) whole() bool { return n.writing != nil && n.writing.whole }
+
+// shared reports whether n may be a new row or a stored one, which seek settles.
+func (n *node) shared() bool {
+	return n.writing != nil && n.writing.shared && !n.insert && !n.remove
+}
 
 // links returns the foreign keys to fill before writing n.
 func (n *node) links() []fkLink {
@@ -1605,13 +1614,18 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 	unmoved := u.unmoved(n, r, link, entity)
 
 	// A target that was linked when last seen is a row, also with a key the
-	// application chose.
-	if !seen && other.entry == nil && isNew(link.Target, entity) && (r.Pivot == nil || !unmoved) {
+	// application chose. One whose key the unit filled in came without, so it is new.
+	if !seen && other.entry == nil && (r.Pivot == nil || !unmoved) &&
+		(isNew(link.Target, entity) || len(u.keyed[entity]) > 0) {
 		other.insert = true
 	}
 
 	if r.Pivot == nil && !link.BelongsTo && other.entry == nil && !other.insert {
 		u.writing(other).child = true
+
+		if link.Foreign.Primary && n.entry != nil && !n.insert {
+			u.writing(other).shared = true
+		}
 	}
 
 	switch {
@@ -2244,7 +2258,8 @@ func (u *unit) readsBack() bool {
 // writesAnything reports whether running the unit would write a row, which
 // HasChanges asks. writes counts an untracked row with a foreign key to set, which may
 // have to be checked; here a key that already holds its parent's does not count, since
-// assignForeignKeys leaves it and nothing is written.
+// assignForeignKeys leaves it and nothing is written. If the key is the row's own too,
+// the row may be new, which only the database can tell.
 func (u *unit) writesAnything() bool {
 	if len(u.pivots) > 0 {
 		return true
@@ -2256,7 +2271,7 @@ func (u *unit) writesAnything() bool {
 			return true
 		}
 
-		if len(n.linked()) > 0 || len(n.scoped()) > 0 {
+		if len(n.linked()) > 0 || len(n.scoped()) > 0 || n.shared() {
 			return true
 		}
 
@@ -2270,6 +2285,12 @@ func (u *unit) writesAnything() bool {
 
 // run writes the unit in one transaction and updates the tracker.
 func (u *unit) run(ctx context.Context) error {
+	if err := u.seek(ctx); err != nil {
+		u.failed(ctx, false)
+
+		return err
+	}
+
 	order, err := u.sorted()
 	if err != nil {
 		return err
@@ -2488,6 +2509,62 @@ func (u *unit) failed(ctx context.Context, standing bool) {
 	}
 }
 
+// seek settles which untracked rows with their parent's key as their own are new, such
+// as a Profile{UserID: user.ID} given to a loaded user: the key is the application's to
+// give, so it doesn't say, and no statement would write the row or miss it. One that is
+// not in the database, or that this save deletes, is inserted. It runs before the unit is
+// put in order, so that such an insert is like any other.
+func (u *unit) seek(ctx context.Context) error {
+	var sought []*node
+
+	for _, n := range u.order {
+		if n.shared() {
+			sought = append(sought, n)
+		}
+	}
+
+	if len(sought) == 0 {
+		return nil
+	}
+
+	known := map[rowID]*node{}
+
+	for _, n := range u.order {
+		if n.entry != nil && known[n.row()] == nil {
+			known[n.row()] = n
+		}
+	}
+
+	var unread []*node
+
+	for _, n := range sought {
+		switch other := known[n.row()]; {
+		case other == nil:
+			unread = append(unread, n)
+		case other.remove:
+			n.insert = true
+		default:
+			if err := n.loses(other.entity); err != nil {
+				return err
+			}
+
+			n.writing.child = false
+		}
+	}
+
+	return u.readChildren(ctx, u.s.exec, unread, func(n *node, row unsafe.Pointer) error {
+		if row == nil {
+			n.insert = true
+
+			return nil
+		}
+
+		n.writing.child = false
+
+		return n.loses(row)
+	})
+}
+
 // checkChildren refuses a save that would lose values of a row put into a
 // relation without being loaded, such as a line decoded from a request body: of
 // such a row only the foreign key and the relation's scope are written. A zero
@@ -2514,9 +2591,7 @@ func (u *unit) checkChildren(ctx context.Context, to exec.Executor) error {
 		}
 	}
 
-	var models []*meta.Model
-
-	unread := map[*meta.Model][]*node{}
+	var unread []*node
 
 	for _, n := range children {
 		if other := loaded[n.row()]; other != nil {
@@ -2527,6 +2602,33 @@ func (u *unit) checkChildren(ctx context.Context, to exec.Executor) error {
 			continue
 		}
 
+		unread = append(unread, n)
+	}
+
+	// A row that is not there is left to the update, which reports it.
+	return u.readChildren(ctx, to, unread, func(n *node, row unsafe.Pointer) error {
+		if row == nil {
+			return nil
+		}
+
+		return n.loses(row)
+	})
+}
+
+// readChildren reads the rows of untracked children, a statement for each model or for
+// as many as it can ask for, and calls check with each child and its row, or nil if the
+// database has none.
+func (u *unit) readChildren(
+	ctx context.Context,
+	to exec.Executor,
+	children []*node,
+	check func(n *node, row unsafe.Pointer) error,
+) error {
+	var models []*meta.Model
+
+	unread := map[*meta.Model][]*node{}
+
+	for _, n := range children {
 		if unread[n.model] == nil {
 			models = append(models, n.model)
 		}
@@ -2536,7 +2638,7 @@ func (u *unit) checkChildren(ctx context.Context, to exec.Executor) error {
 
 	for _, model := range models {
 		for batch := range slices.Chunk(unread[model], u.s.keyBatchSize()) {
-			if err := u.compareChildren(ctx, to, model, batch); err != nil {
+			if err := u.readChildrenOf(ctx, to, model, batch, check); err != nil {
 				return err
 			}
 		}
@@ -2565,14 +2667,13 @@ func (n *node) given() []*meta.Field {
 	return out
 }
 
-// compareChildren reads the rows of untracked children of model, and returns an
-// error for the first one that holds a value its row does not. A row that is
-// not there is left to the update, which reports it.
-func (u *unit) compareChildren(
+// readChildrenOf is readChildren for children of one model.
+func (u *unit) readChildrenOf(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
 	children []*node,
+	check func(n *node, row unsafe.Pointer) error,
 ) error {
 	// Only a row whose key ant or the database generates can be known to exist, so
 	// the key is one column.
@@ -2624,10 +2725,8 @@ func (u *unit) compareChildren(
 		}
 
 		for _, n := range children[:len(read.keys)] {
-			if row, ok := stored[n.row()]; ok {
-				if err := n.loses(row); err != nil {
-					return err
-				}
+			if err := check(n, stored[n.row()]); err != nil {
+				return err
 			}
 		}
 

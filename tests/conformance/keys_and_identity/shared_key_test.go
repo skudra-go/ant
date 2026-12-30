@@ -50,6 +50,17 @@ func (Badge) Configure(b *ant.ModelBuilder[Badge]) { b.Key(&Badges.OwnerID) }
 
 func (Locker) Configure(b *ant.ModelBuilder[Locker]) { b.Key(&Lockers.OwnerID) }
 
+func openOwners(t *testing.T, target testdb.Target) *OwnerDB {
+	t.Helper()
+
+	db, err := ant.Open[OwnerDB](t.Context(), target.Dialect, target.DSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.EnsureCreated(t.Context()))
+
+	return db
+}
+
 // Rows whose key is also the foreign key to their parent, saved several at once with
 // parents that were new as well, were inserted without their key. The database made
 // one, which was another parent's.
@@ -62,11 +73,7 @@ func TestConformanceSharedKeysOfNewParents(t *testing.T) {
 		}
 
 		ctx := t.Context()
-
-		db, err := ant.Open[OwnerDB](ctx, target.Dialect, target.DSN)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = db.Close() })
-		require.NoError(t, db.EnsureCreated(ctx))
+		db := openOwners(t, target)
 
 		// Owners who were here before, with neither a badge nor a locker.
 		stored := make([]*Owner, 12)
@@ -74,7 +81,7 @@ func TestConformanceSharedKeysOfNewParents(t *testing.T) {
 			stored[i] = &Owner{Name: "stored"}
 		}
 
-		_, err = db.Owners.InsertMany(ctx, stored)
+		_, err := db.Owners.InsertMany(ctx, stored)
 		require.NoError(t, err)
 
 		session := ant.Session(db)
