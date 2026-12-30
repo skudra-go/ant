@@ -29,6 +29,7 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 			t.Helper()
 
 			owner := &Owner{Name: t.Name()}
+
 			if code != "" {
 				owner.Badge = &Badge{Code: code}
 			}
@@ -76,6 +77,7 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 			require.False(t, changed)
 
 			owner.Badge.Code = code + "2"
+
 			require.NoError(t, session.SaveChanges(ctx))
 			require.Equal(t, code+"2", badge(t, owner))
 		}
@@ -95,6 +97,7 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 		t.Run("with nothing but its key", func(t *testing.T) {
 			session, owner := load(t, "")
 			owner.Locker = &Locker{OwnerID: owner.ID}
+
 			require.NoError(t, session.SaveChanges(ctx))
 
 			lockers, err := db.Lockers.Where(ant.Eq(&Lockers.OwnerID, owner.ID)).Count(ctx)
@@ -116,6 +119,7 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 
 				return tx.SaveChanges(ctx)
 			}))
+
 			require.Equal(t, "d", badge(t, owner))
 		})
 
@@ -138,6 +142,7 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 			require.NoError(t, err)
 
 			owner.Badge = &Badge{OwnerID: owner.ID, Code: "g"}
+
 			require.NoError(t, session.SaveChanges(ctx))
 
 			session = ant.Session(db, ant.WithTracking(true))
@@ -145,6 +150,7 @@ func TestConformanceSharedKeyOfAStoredParent(t *testing.T) {
 			require.NoError(t, err)
 
 			owner.Badge = &Badge{OwnerID: owner.ID, Code: "other"}
+
 			require.ErrorIs(t, session.SaveChanges(ctx), ant.ErrNotTracked)
 			require.Equal(t, "g", badge(t, owner))
 		})

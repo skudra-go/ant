@@ -264,7 +264,7 @@ On 2026-11-20 the decisions moved from one file, `docs/DECISIONS.md`, to a file 
 | [328](328-an-element-given-to-add-is-not-inserted-twice.md) | An element given to Add is not inserted twice | active | `Add` `SaveChanges` `relations` `slices` `append` `ErrAddedTwice` |
 | [331](331-a-rollback-puts-back-what-the-save-wrote-to-memory.md) | A rollback puts back what the save wrote to memory | active | `SaveChanges` `InTx` `rollback` `foreign-key` `UpdatedAt` `version` `relation-slice` |
 | [332](332-an-address-means-the-row-it-holds.md) | An address means the row it holds | active | `Remove` `MarkModified` `Entry` `sort` `slices.Delete` `relation-slice` `address` |
-| [341](341-a-save-goes-from-a-parent-to-what-it-holds.md) | A save goes from a parent to what it holds | active | `SaveChanges` `slice` `element` `append` `slices.Delete` `orphan` `composite-key` `HasOne` `replaced-entity` `TrackGraph` |
+| [341](341-a-save-goes-from-a-parent-to-what-it-holds.md) | A save goes from a parent to what it holds | active | `SaveChanges` `slice` `element` `append` `slices.Delete` `orphan` `composite-key` `shared-key` `HasOne` `replaced-entity` `TrackGraph` |
 | [342](342-a-new-key-beats-an-emptied-pointer.md) | A new key beats an emptied pointer, and a slice beats a copy's pointer | active | `foreign-key` `navigation` `move-child` `unlink` `PUT` `SaveChanges` `untracked` |
 
 #### Transactions
@@ -766,6 +766,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/developer_tooling/sensitive_keys_test.go` | [285](285-sensitive-keys-are-hidden-where-they-are-bound.md) |
 | `tests/conformance/developer_tooling/statement_table_test.go` | [227](227-statements-name-their-table-for-spans-and-metrics.md) |
 | `tests/conformance/developer_tooling/transaction_interceptor_test.go` | [226](226-transaction-controls-are-statements-to-interceptors.md) [257](257-a-rollback-after-its-context-ended-is-not-a-failed-rollback.md) |
+| `tests/conformance/keys_and_identity/shared_key_child_test.go` | [341](341-a-save-goes-from-a-parent-to-what-it-holds.md) |
 | `tests/conformance/keys_and_identity/unsigned_keys_test.go` | [138](138-a-uint64-column-on-postgresql-is-numeric.md) |
 | `tests/conformance/keys_and_identity/zero_key_test.go` | [150](150-a-zero-key-nothing-fills-is-refused.md) [178](178-a-zero-key-names-a-generator-of-its-own-type.md) |
 | `tests/conformance/lifecycle/bulk_validation_test.go` | [240](240-bulk-writes-validate-by-default.md) |
