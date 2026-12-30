@@ -260,6 +260,7 @@ const (
 	newSeal      move = "newSeal"      // of folder A, in place of the one it has
 	sealByPtr    move = "sealByPtr"    // of folder A, by the seal's Folder
 	editSeal     move = "editSeal"     // of folder A
+	givenSeal    move = "givenSeal"    // of folder A, by a new struct with its key
 	moveSeal     move = "moveSeal"     // from folder A to folder B
 	noSeal       move = "noSeal"       // of folder A
 	addPage      move = "addPage"      // to folder A
@@ -317,6 +318,7 @@ var graphMoves = []move{
 	newSeal,
 	sealByPtr,
 	editSeal,
+	givenSeal,
 	moveSeal,
 	noSeal,
 	addPage,
@@ -636,7 +638,7 @@ func (g *gardener) step(s graphStep) error {
 		g.forgetKeepers()
 	case newCover, editCover, givenCover, moveCover, noCover:
 		g.changeCover(s.Do, f.Folder, other.Folder)
-	case newSeal, sealByPtr, editSeal, moveSeal, noSeal:
+	case newSeal, givenSeal, sealByPtr, editSeal, moveSeal, noSeal:
 		return g.changeSeal(s.Do, f, other.Folder)
 	case addPage, editPage, removePage, replacePage, givenPages:
 		g.changePage(s, f.Folder)
@@ -750,6 +752,12 @@ func (g *gardener) remove(f held, n int) error {
 			// The session still has the struct a copy was made of, which outlives the row
 			// if the copy is removed, and is looked at by every later save.
 			if !g.isStored(h.Code) || g.copies[h.Code] {
+				return nil
+			}
+
+			// A seal added by its pointer waits to be saved with a folder that would go.
+			if h.Seal == nil && g.wanted.seals[h.Code] != g.stored.seals[h.Code] &&
+				g.wanted.seals[h.Code] != "" {
 				return nil
 			}
 
@@ -869,6 +877,9 @@ func (g *gardener) changeSeal(do move, f held, to *Folder) error {
 		// It was added by its pointer, and the folder doesn't know of it.
 	case do == newSeal:
 		f.Seal = g.seal(f.Code)
+	case do == givenSeal:
+		f.Seal = g.seal(f.Code)
+		f.Seal.FolderID = f.ID
 	case do == sealByPtr:
 		if sealed || g.stored.seals[f.Code] != "" || f.in != nil && !g.isStored(f.Code) {
 			return nil
@@ -890,7 +901,8 @@ func (g *gardener) changeSeal(do move, f held, to *Folder) error {
 			return nil
 		}
 
-		to.Seal, f.Seal = f.Seal, nil
+		// Its key is the folder's, and the key of a stored row can't change.
+		to.Seal, f.Seal = &Seal{Text: f.Seal.Text}, nil
 		delete(g.wanted.seals, f.Code)
 		g.wanted.seals[to.Code] = to.Seal.Text
 	}
