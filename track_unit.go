@@ -2080,7 +2080,7 @@ func (u *unit) writes() int {
 	count := len(u.pivots)
 
 	for _, n := range u.order {
-		if n.insert || n.remove || n.forced || n.whole() || len(n.links()) > 0 ||
+		if n.insert || n.remove || n.forced || n.whole() || n.relinks() ||
 			len(n.scoped()) > 0 ||
 			n.changed != nil ||
 			n.entry != nil && n.entity == n.entry.Entity && n.entry.Dirty() {
@@ -2095,6 +2095,27 @@ func (u *unit) writes() int {
 	}
 
 	return count
+}
+
+// relinks reports whether a link may write n: one that gives a tracked row the key it
+// has does not. An untracked row counts with any, as its save is refused if it holds
+// values that would be lost.
+func (n *node) relinks() bool {
+	if n.entry == nil {
+		return len(n.links()) > 0
+	}
+
+	return slices.ContainsFunc(n.links(), func(l fkLink) bool {
+		return l.parent.insert || n.changes(l)
+	})
+}
+
+// changes reports whether l gives n another foreign key than it has.
+func (n *node) changes(l fkLink) bool {
+	key, ok := l.source.Key(l.parent.entity)
+	current, set := l.field.Key(n.entity)
+
+	return ok && (!set || current != key)
 }
 
 // readsBack reports whether a row the unit writes is read back by a statement of
@@ -2127,9 +2148,9 @@ func (u *unit) readsBack() bool {
 }
 
 // writesAnything reports whether running the unit would write a row, which
-// HasChanges asks. writes counts each node with a foreign key to set, which
-// suits choosing a transaction; here a key that already holds its parent's does
-// not count, since assignForeignKeys leaves it and nothing is written.
+// HasChanges asks. writes counts an untracked row with a foreign key to set, which may
+// have to be checked; here a key that already holds its parent's does not count, since
+// assignForeignKeys leaves it and nothing is written.
 func (u *unit) writesAnything() bool {
 	if len(u.pivots) > 0 {
 		return true
@@ -2145,11 +2166,8 @@ func (u *unit) writesAnything() bool {
 			return true
 		}
 
-		for _, l := range n.links() {
-			key, ok := l.source.Key(l.parent.entity)
-			if current, set := l.field.Key(n.entity); ok && (!set || current != key) {
-				return true
-			}
+		if slices.ContainsFunc(n.links(), n.changes) {
+			return true
 		}
 	}
 

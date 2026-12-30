@@ -6,7 +6,7 @@ status: amended
 tags: [foreign-key, navigation, move-child, unlink, SaveChanges]
 issues: []
 related: [93, 111]
-changed_by: [156]
+changed_by: [156, 342]
 code: [track_unit.go, internal/track/track.go]
 tests: [tests/features/change_tracking/relations_test.go, tests/features/change_tracking/graph_tracking_test.go]
 ---
@@ -18,6 +18,8 @@ tests: [tests/features/change_tracking/relations_test.go, tests/features/change_
 > **Note.** Decision 111 refines the zero-foreign-key case.
 
 > **Amended.** Decision 156 also writes target-side `Eq` scope values when a row enters a scoped relation; an unmoved relation still leaves direct edits alone.
+
+> **Amended.** Decision 342: an emptied pointer unlinks only if the foreign key was not changed too.
 
 ## Decision
 
