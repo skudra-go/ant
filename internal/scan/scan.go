@@ -251,36 +251,59 @@ func (z *zeroNull) Scan(src any) error {
 // scanError names the model and field a failed scan met NULL in, when the
 // field's type cannot hold one, and the fix: database/sql's message names only a
 // column, and words the failure by the field's type. The row is read again into
-// plain values to find the column, which database/sql allows on the current row.
+// plain values to check for NULL in that column.
 // Any other failure, such as text into an int, is returned as it is. The
 // original error stays wrapped, so errors.Is and errors.As still reach it.
 func scanError(rows Row, model *meta.Model, fields []*meta.Field, err error) error {
-	values := make([]any, len(fields))
-	dest := make([]any, len(fields))
-
-	for i := range values {
-		dest[i] = &values[i]
-	}
-
-	if rows.Scan(dest...) != nil {
+	i := exec.ScanErrorIndex(err)
+	if i < 0 || i >= len(fields) {
 		return err
 	}
 
-	for i, f := range fields {
-		if f == nil || values[i] != nil || holdsNull(f.Type) {
-			continue
-		}
-
-		return &scanColumnError{
-			model:  model.Type.Name(),
-			field:  f.Name,
-			column: f.Column,
-			typ:    f.Type,
-			err:    err,
-		}
+	f := fields[i]
+	if f == nil || holdsNull(f.Type) {
+		return err
 	}
 
-	return err
+	dest := make([]any, len(fields))
+
+	var value, discard any
+
+	for j := range dest {
+		dest[j] = &discard
+	}
+
+	dest[i] = &value
+
+	if rows.Scan(dest...) != nil || value != nil {
+		return err
+	}
+
+	fix := fmt.Sprintf("make it *%s or sql.Null[%s]", f.Type, f.Type)
+
+	if model.Configured() && !model.ReadOnly && !f.ReadOnly && !f.Computed &&
+		(f == model.Created || f == model.Updated) {
+		table := model.Table.Name
+
+		if model.Table.Schema != "" {
+			table = model.Table.Schema + "." + table
+		}
+
+		fix = fmt.Sprintf(
+			"ant maintains this timestamp; if %s.%s contains NULLs, backfill them and make the column NOT NULL; "+
+				"otherwise, check the query or use a nullable result field",
+			table,
+			f.Column,
+		)
+	}
+
+	return &scanColumnError{
+		model: model.Type.Name(),
+		field: f.Name,
+		typ:   f.Type,
+		fix:   fix,
+		err:   err,
+	}
 }
 
 // holdsNull reports whether a value of t can be given NULL: a pointer, a map, a
@@ -294,24 +317,23 @@ func holdsNull(t reflect.Type) bool {
 	return reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
-// scanColumnError wraps a scan failure with the model, field and column the
-// NULL could not be read into, and the fix.
+// scanColumnError wraps a scan failure with the model and field the NULL could
+// not be read into, and the fix.
 type scanColumnError struct {
-	model  string
-	field  string
-	column string
-	typ    reflect.Type
-	err    error
+	model string
+	field string
+	typ   reflect.Type
+	fix   string
+	err   error
 }
 
 func (e *scanColumnError) Error() string {
 	return fmt.Sprintf(
-		"ant: %s.%s is NULL in the database but the field is a %s: make it *%s or sql.Null[%s]: %v",
+		"ant: %s.%s is NULL in the database but the field is a %s: %s: %v",
 		e.model,
 		e.field,
 		e.typ,
-		e.typ,
-		e.typ,
+		e.fix,
 		e.err,
 	)
 }

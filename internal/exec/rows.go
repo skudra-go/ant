@@ -127,12 +127,8 @@ func (r *arrayPlan) scanUnknown(dest []any, err error) error {
 			return err
 		}
 
-		column, ok := strings.CutPrefix(err.Error(), "sql: Scan error on column index ")
-		index, _, _ := strings.Cut(column, ",")
-
-		i, parseErr := strconv.Atoi(index)
-		if !ok || parseErr != nil || i < start || i >= len(dest) ||
-			fmt.Sprintf("%T", dest[i]) != target {
+		i := ScanErrorIndex(err)
+		if i < start || i >= len(dest) || fmt.Sprintf("%T", dest[i]) != target {
 			return err
 		}
 
@@ -159,6 +155,20 @@ func (r *arrayPlan) scanUnknown(dest []any, err error) error {
 	}
 
 	return nil
+}
+
+// ScanErrorIndex returns the column index from a database/sql or pgxext scan
+// error, or -1 if the index is absent.
+func ScanErrorIndex(err error) int {
+	column, ok := strings.CutPrefix(err.Error(), "sql: Scan error on column index ")
+	index, _, found := strings.Cut(column, ",")
+
+	i, parseErr := strconv.Atoi(index)
+	if !ok || !found || parseErr != nil || i < 0 {
+		return -1
+	}
+
+	return i
 }
 
 // statementRows are the rows of one statement. An error they end with names the
