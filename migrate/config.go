@@ -59,7 +59,9 @@ type Config struct {
 	// "migrations", or the root of FS.
 	Dir string
 	// FS reads migrations from a file system, such as a go:embed one, instead
-	// of the disk. Commands that write files need a real folder.
+	// of the disk. FS should contain versions/ and, optionally, code/ under Dir.
+	// Set VersionsDir to "." when FS embeds versioned SQL directly under Dir.
+	// Commands that write files need a real folder.
 	FS fs.FS
 	// Embedded is used in place of Dir when that folder is not on disk, so one
 	// program can generate migrations in a repository and apply them once

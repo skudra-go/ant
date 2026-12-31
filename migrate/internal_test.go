@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,6 +22,38 @@ import (
 	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/schema"
 )
+
+func TestMissingVersionFolderWithSQLAtRoot(t *testing.T) {
+	for _, dir := range []string{".", "migrations"} {
+		t.Run(dir, func(t *testing.T) {
+			file := path.Join(dir, "0001_init.up.sql")
+			config := Config{
+				FS: fstest.MapFS{
+					file: {Data: []byte("CREATE TABLE embedded (id bigint PRIMARY KEY);")},
+				},
+				Dir: dir,
+			}
+			source, err := config.resolve("sqlite").source()
+			require.NoError(t, err)
+
+			_, err = source.List(t.Context())
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.ErrorContains(t, err, "no migrations folder at "+path.Join(dir, "versions"))
+			require.ErrorContains(t, err, file)
+			require.ErrorContains(t, err, "Config.VersionsDir")
+		})
+	}
+}
+
+func TestMissingVersionFolderSuggestsEmbeddedParent(t *testing.T) {
+	files := fstest.MapFS{
+		"migrations/versions/0001_init.up.sql": {Data: []byte("SELECT 1;")},
+		"unrelated.sql":                        {Data: []byte("SELECT 2;")},
+	}
+	_, err := FS(files).List(t.Context())
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, `set Config.Dir to "migrations"`)
+}
 
 func TestCompareVersions(t *testing.T) {
 	require.Negative(t, compareVersions("9", "10"), "numbers, not text")
