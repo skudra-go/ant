@@ -474,7 +474,7 @@ func (q *untyped) after(
 		n.where = append(n.where, seek(q.sources[0], columns, values))
 	}
 
-	n.limit = new(size + 1)
+	n.limit = n.paging("Limit", size+1)
 
 	items, err := n.all(ctx)
 	if err != nil || len(items) <= size {

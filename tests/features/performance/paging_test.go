@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -363,6 +364,10 @@ func TestAfter(t *testing.T) {
 			_, err := db.Users.OrderBy(&Users.Name).After(ctx, "", 0)
 			require.ErrorIs(t, err, ant.ErrPaging)
 			require.NotErrorIs(t, err, ant.ErrCursor)
+
+			// After reads one row more than the page holds, which no int counts here.
+			_, err = db.Users.OrderBy(&Users.Name).After(ctx, "", math.MaxInt)
+			require.ErrorIs(t, err, ant.ErrPaging)
 		})
 	})
 }
