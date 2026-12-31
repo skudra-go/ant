@@ -89,11 +89,15 @@ func TestTxRunsOnceWhenTheAppRefuses(t *testing.T) {
 			errors.Join(refused{261}, slow{}),
 		} {
 			runs := 0
-			err = db.Tx(t.Context(), func(tx *DB) error {
-				runs++
+			err = db.Tx(
+				t.Context(),
+				func(tx *DB) error {
+					runs++
 
-				return reason
-			}, ant.Attempts(3))
+					return reason
+				},
+				ant.Attempts(3),
+			)
 			require.ErrorIs(t, err, reason)
 			require.Equal(t, 1, runs, "%v", reason)
 		}
@@ -113,6 +117,7 @@ func init() {
 
 		return ""
 	})
+
 	dialect.RegisterViolations(func(err error) (dialect.Violation, bool) {
 		e, ok := errors.AsType[*otherDriverError](err)
 
@@ -126,6 +131,7 @@ func other(t *testing.T, target testdb.Target) *sql.DB {
 	t.Helper()
 
 	db := sql.OpenDB(otherConnector{target.DB.Driver(), target.DSN})
+
 	t.Cleanup(func() { db.Close() })
 
 	return db
@@ -285,15 +291,19 @@ func TestAnAppTeachesAntADriver(t *testing.T) {
 		require.NoError(t, migrate.Up(ctx, db, migrate.Config{FS: files}))
 
 		runs := 0
-		err = db.Tx(ctx, func(tx *DB) error {
-			runs++
+		err = db.Tx(
+			ctx,
+			func(tx *DB) error {
+				runs++
 
-			if runs < 3 {
-				return fmt.Errorf("a deadlock: %w", &otherDriverError{"X40P01"})
-			}
+				if runs < 3 {
+					return fmt.Errorf("a deadlock: %w", &otherDriverError{"X40P01"})
+				}
 
-			return nil
-		}, ant.Attempts(3))
+				return nil
+			},
+			ant.Attempts(3),
+		)
 		require.NoError(t, err)
 		require.Equal(t, 3, runs)
 	})
@@ -314,6 +324,7 @@ func TestTheLastRegisteredReaderIsAskedFirst(t *testing.T) {
 
 		return ""
 	})
+
 	dialect.RegisterErrors(func(err error) string {
 		if _, ok := errors.AsType[louder](err); ok {
 			return "23505"

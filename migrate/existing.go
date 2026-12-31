@@ -34,7 +34,7 @@ func (e *engine) unrecorded(
 		return nil
 	}
 
-	made := e.creates(entries[i].migration.body())
+	made := e.creates(entries[i].migration.body(), false)
 	if len(made) == 0 {
 		return nil
 	}
@@ -88,7 +88,7 @@ func (e *engine) foreign(ctx context.Context, q schema.Querier, entries []Entry)
 		}
 
 		if m := entry.migration; m != nil && m.run == nil {
-			made = append(made, e.creates(m.body())...)
+			made = append(made, e.creates(m.body(), false)...)
 		}
 	}
 
@@ -170,7 +170,8 @@ func (e *engine) present(
 }
 
 // tableNames returns the names of the database's tables, in every schema it
-// shows. A dialect of someone else's whose database has no such list gets none.
+// shows. A dialect of someone else's whose database has no such list gets nil, and
+// a database without tables an empty list.
 func (e *engine) tableNames(ctx context.Context, q schema.Querier) ([]string, error) {
 	query := "SELECT table_name FROM information_schema.tables"
 
@@ -184,7 +185,7 @@ func (e *engine) tableNames(ctx context.Context, q schema.Querier) ([]string, er
 	}
 	defer rows.Close()
 
-	var out []string
+	out := []string{}
 
 	for rows.Next() {
 		var name string
@@ -206,18 +207,23 @@ type createdTable struct {
 	name    string
 	path    []string
 	created []string
+	// unsure takes a table that the server refuses to read, for another reason
+	// than that it isn't there, as there.
+	unsure bool
+	// at is the place of its statement in the script.
+	at int
 }
 
 // creates returns the tables a script makes, each as the script writes its
-// name. One it makes only if it is missing is left out, as it is no conflict.
-func (e *engine) creates(script string) []createdTable {
+// name. One it makes only if it is missing is no conflict, and is there with every.
+func (e *engine) creates(script string, every bool) []createdTable {
 	var (
 		out     []createdTable
 		path    []string
 		created []string
 	)
 
-	for _, statement := range e.d.Runner.Split(e.d, script) {
+	for at, statement := range e.d.Runner.Split(e.d, script) {
 		statement = unwrapped(statement)
 
 		if p, ok := searchPath(statement); ok {
@@ -240,16 +246,27 @@ func (e *engine) creates(script string) []createdTable {
 		}
 
 		if _, ok := afterWords(rest, "IF"); ok {
-			continue
+			rest, ok = afterWords(rest, "IF", "NOT", "EXISTS")
+			if !ok || !every {
+				continue
+			}
 		}
 
 		if name := qualifiedName(rest); name != "" {
 			if hasSchema(name) {
-				out = append(out, createdTable{name: name, created: slices.Clone(created)})
+				out = append(
+					out,
+					createdTable{name: name, created: slices.Clone(created), at: at},
+				)
 			} else {
 				out = append(
 					out,
-					createdTable{name: name, path: path, created: slices.Clone(created)},
+					createdTable{
+						name:    name,
+						path:    path,
+						created: slices.Clone(created),
+						at:      at,
+					},
 				)
 			}
 		}
@@ -317,7 +334,7 @@ func (e *engine) hasTable(ctx context.Context, q schema.Querier, table createdTa
 			return false, err
 		}
 
-		return false, nil
+		return table.unsure && !e.d.Runner.IsMissingTable(e.d, err), nil
 	}
 
 	if err := found.Close(); err != nil {

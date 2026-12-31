@@ -209,14 +209,19 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Nil pointer in `ant.Eq` renders `IS NULL`
 - [x] Logical grouping: `ant.And`, `ant.Or`, `ant.Not`
 - [x] Column comparison: `ant.EqCol(&Users.ID, &Posts.UserID)`
+- [x] A nullable column beside a required one: `ant.EqColNullable`, `ant.NullablePtr`, `ant.Nullable`
 - [x] Ordering: `q.OrderBy(&Users.Name)`
 - [x] Descending and secondary ordering: `q.OrderByDesc`, `q.ThenBy`, `q.ThenByDesc`
 - [x] Limit and offset: `q.Limit(10)`, `q.Offset(20)`
 - [x] All rows: `q.All(ctx)`
+- [ ] Rows of models as values: `[]T` from `q.All(ctx)`
+  - Skipped: A session knows an entity by its address, so a change to a copy in a loop would be lost without an error. `All` returned `[]T` once, and decision 27 changed it for that reason. `ant.Raw`, `ant.Project` and `Select` return values.
 - [x] First row: `q.First(ctx)`
 - [x] Exactly one row: `q.Single(ctx)`
 - [x] Find by primary key: `db.Users.Find(ctx, id)`
 - [x] Find with fallback: `ant.ErrNotFound` from `Find`, `First`, and `Single`
+- [ ] A read that returns `(T, bool, error)`
+  - Skipped: `errors.Is(err, ant.ErrNotFound)` is the one way to ask. With a second one, a dropped bool becomes a zero value that looks like data.
 - [x] Raw SQL into structs: `ant.Raw[User](db, sql, args...).All(ctx)`
 - [x] Raw scalar and unmapped type results: `ant.Raw[int]`, `ant.Raw[Summary]`
 - [x] Raw non-query statements: `ant.Raw[any](db, sql).Exec(ctx)`
@@ -505,6 +510,8 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Remove or reorder the values of a PostgreSQL enum, by making its type again
 - [x] Fill existing rows when adding a `NOT NULL` column, or making one `NOT NULL` with a default
 - [x] Start from an existing database: `migrate adopt`, `migrate baseline`
+- [x] Migrations from an open context: `migrate.Up`, `migrate.Status`, `migrate.Baseline`, `migrate.Drift`, `migrate.Check`
+- [x] Commands on a pool of the application's: `migrate.Config{Connect: ...}`
 - [x] Accept the models with no migration: `migrate snapshot`
 - [x] Replaceable SQL generation: `migrate.Config{Render: fn}`
 - [x] Automatic index on foreign keys, removed with `.NoIndex()`

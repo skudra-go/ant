@@ -438,7 +438,7 @@ func (e *engine) validate(
 			problems = append(
 				problems,
 				fmt.Errorf(
-					"%w: %s. Put the file back, or register its Go migration, or run repair to forget it",
+					"%w: %s ran on this database and has no file here. If a newer version of this program applied it, run that version. Otherwise put the file back, or register its Go migration, or run repair to forget it",
 					ErrMissing,
 					entry.ID,
 				),

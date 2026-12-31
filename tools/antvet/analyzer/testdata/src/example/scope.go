@@ -171,8 +171,10 @@ func several(ctx context.Context, users *ant.Table[User], posts *ant.Table[Post]
 	posts.Where(ant.Not(ant.NoneOf(int64(1), &P.UserID, &U.ID))).All(ctx) // want `condition on User in a query of Post`
 
 	user := &User{}
+	nick := &user.Name
 	ant.AnyOf("x", &P.ID, &user.Name) // want `ant.AnyOf needs a field of a probe`
 	ant.EqCol(&U.ID, &user.ID)        // want `ant.EqCol needs a field of a probe`
+	ant.EqColNullable(&nick, &U.Name) // want `ant.EqColNullable needs a field of a probe`
 	ant.Has(&user.Posts)              // want `ant.Has needs a field of a probe`
 }
 

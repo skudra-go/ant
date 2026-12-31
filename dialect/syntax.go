@@ -442,7 +442,9 @@ func StateOf(err error) string {
 	// Registering only appends, so what is here stays as it is without the lock,
 	// and a function may call StateOf itself.
 	statesMu.RLock()
+
 	registered := states
+
 	statesMu.RUnlock()
 
 	for _, state := range slices.Backward(registered) {
@@ -499,7 +501,9 @@ func ViolationOf(err error) (v Violation, ok bool) {
 	}
 
 	violationsMu.RLock()
+
 	registered := violations
+
 	violationsMu.RUnlock()
 
 	for _, read := range slices.Backward(registered) {

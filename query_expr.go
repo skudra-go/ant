@@ -599,6 +599,23 @@ func Nullable[V any](e Expr[V]) Expr[sql.Null[V]] {
 	}
 }
 
+// NullablePtr reads e as a *V, for an expression of a column that can't be NULL
+// where the type of a pointer field is wanted, as Nullable does for sql.Null. The
+// SQL stays the same:
+//
+//	ant.InSub(&Posts.EditorID, ant.SubExpr(admins, ant.NullablePtr(ant.Col(&Users.ID))))
+//
+// For the way back, from a *V to a V, Coalesce says what NULL becomes.
+func NullablePtr[V any](e Expr[V]) Expr[*V] {
+	return Expr[*V]{
+		node:     e.node,
+		refs:     e.refs,
+		err:      e.err,
+		nullable: true,
+		column:   e.column,
+	}
+}
+
 // Func calls a database function by name. Arguments that are an Expr render
 // inline, and any other is a bound value. The name is not quoted, so it must
 // never come from untrusted input.

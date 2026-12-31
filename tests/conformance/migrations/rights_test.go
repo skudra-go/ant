@@ -119,6 +119,7 @@ func TestUpNeedsNoRightToCreateWhatIsThere(t *testing.T) {
 
 			run(context.Background(), r.after)
 		})
+
 		run(ctx, r.grant)
 
 		open := func() *rightsDB {
@@ -136,7 +137,9 @@ func TestUpNeedsNoRightToCreateWhatIsThere(t *testing.T) {
 		}
 
 		config := migrate.Config{
-			FS:            fstest.MapFS{"versions/0001_things.sql": {Data: []byte("CREATE TABLE things (id int);")}},
+			FS: fstest.MapFS{
+				"versions/0001_things.sql": {Data: []byte("CREATE TABLE things (id int);")},
+			},
 			HistorySchema: schema,
 		}
 
@@ -173,12 +176,15 @@ func TestUpMakesTheHistorySchema(t *testing.T) {
 		require.NoError(t, err)
 
 		config := migrate.Config{
-			FS:            fstest.MapFS{"versions/0001_things.sql": {Data: []byte("CREATE TABLE things (id int);")}},
+			FS: fstest.MapFS{
+				"versions/0001_things.sql": {Data: []byte("CREATE TABLE things (id int);")},
+			},
 			HistorySchema: "hist_" + strings.ToLower(rand.Text()),
 		}
 
 		t.Cleanup(func() {
 			drop := "DROP SCHEMA " + config.HistorySchema
+
 			if target.Name == "postgres" {
 				drop += " CASCADE"
 			}
@@ -243,7 +249,11 @@ func TestEnsureCreatedNeedsNoRightToCreateWhatIsThere(t *testing.T) {
 
 		run(ctx, "CREATE ROLE "+user+" LOGIN PASSWORD '"+rightsPassword+"'")
 		run(ctx, "CREATE SCHEMA ant_rights_test AUTHORIZATION "+user)
-		run(ctx, "DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO "+user+"', current_schema()); END $$")
+
+		run(
+			ctx,
+			"DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO "+user+"', current_schema()); END $$",
+		)
 
 		pool, err := sql.Open(target.Dialect.DriverName(), dsnFor(t, target, user))
 		require.NoError(t, err)

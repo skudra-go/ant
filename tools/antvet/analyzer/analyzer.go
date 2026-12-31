@@ -107,6 +107,7 @@ var fieldFuncs = map[string]fields{
 	"AllOf":         {1, 0},
 	"NoneOf":        {1, 0},
 	"EqCol":         {0, 2},
+	"EqColNullable": {0, 2},
 	"Set":           first,
 	"SetExpr":       first,
 	"Inc":           first,

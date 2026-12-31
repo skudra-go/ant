@@ -32,7 +32,9 @@ package ant
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -213,7 +215,7 @@ func Open[DB any](
 
 	pool, err := sql.Open(d.DriverName(), dsn)
 	if err != nil {
-		return nil, err
+		return nil, unknownDriver(d.DriverName(), err)
 	}
 
 	if err := pool.PingContext(ctx); err != nil {
@@ -230,6 +232,31 @@ func Open[DB any](
 	}
 
 	return db, nil
+}
+
+// unknownDriver returns err, from sql.Open, with the ways on if it says that no driver
+// has the name a dialect opens.
+func unknownDriver(name string, err error) error {
+	registered := sql.Drivers()
+
+	if slices.Contains(registered, name) {
+		return err
+	}
+
+	others := "none is"
+
+	if len(registered) > 0 {
+		others = "registered are " + strings.Join(registered, ", ")
+	}
+
+	return fmt.Errorf(
+		"%w: ant.Open uses the driver named %q, and %s. Import that driver, or open "+
+			"a pool with another one and give it to ant.Wrap, and to the migrate commands with "+
+			"migrate.Config.Connect",
+		err,
+		name,
+		others,
+	)
 }
 
 // Wrap returns a context on an existing pool. The pool stays yours, but Close

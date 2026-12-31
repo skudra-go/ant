@@ -44,19 +44,29 @@ func TestALostConnectionIsUnavailable(t *testing.T) {
 				})
 
 				t.Run("exec", func(t *testing.T) {
-					_, err := ant.Raw[int](db, "UPDATE nothing SET x = 1 /* "+testdb.CutMarker+" */").Exec(ctx)
+					_, err := ant.Raw[int](
+						db,
+						"UPDATE nothing SET x = 1 /* "+testdb.CutMarker+" */",
+					).Exec(ctx)
 					check(t, err)
 				})
 
 				t.Run("in a transaction", func(t *testing.T) {
 					runs := 0
-					err := db.Tx(ctx, func(tx *DB) error {
-						runs++
+					err := db.Tx(
+						ctx,
+						func(tx *DB) error {
+							runs++
 
-						_, err := ant.Raw[int](tx, "UPDATE nothing SET x = 1 /* "+testdb.CutMarker+" */").Exec(ctx)
+							_, err := ant.Raw[int](
+								tx,
+								"UPDATE nothing SET x = 1 /* "+testdb.CutMarker+" */",
+							).Exec(ctx)
 
-						return err
-					}, ant.Attempts(3))
+							return err
+						},
+						ant.Attempts(3),
+					)
 					check(t, err)
 					require.Equal(t, 1, runs)
 				})

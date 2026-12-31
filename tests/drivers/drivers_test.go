@@ -65,6 +65,7 @@ func open(t *testing.T, target testdb.Target, driver string) *sql.DB {
 	t.Helper()
 
 	dsn := target.DSN
+
 	if driver == "sqlite3" {
 		dsn = "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "ant.db")) +
 			"?_pragma=foreign_keys(1)&_pragma=busy_timeout(50)&_txlock=immediate"
@@ -92,6 +93,7 @@ func failures(t *testing.T, target testdb.Target, driver string) {
 
 	parent := &Parent{}
 	require.NoError(t, db.Parents.Insert(ctx, parent))
+
 	require.NoError(
 		t,
 		db.Notes.Insert(ctx, &Note{ParentID: parent.ID, Name: "first"}),
@@ -212,7 +214,10 @@ func TestALostConnection(t *testing.T) {
 			db, err := ant.Wrap[DB](target.Dialect, target.Cut(t, "postgres", reset))
 			require.NoError(t, err)
 
-			_, err = ant.Raw[int](db, "SELECT 1 /* "+testdb.CutMarker+" */").Exec(context.WithoutCancel(t.Context()))
+			_, err = ant.Raw[int](
+				db,
+				"SELECT 1 /* "+testdb.CutMarker+" */",
+			).Exec(context.WithoutCancel(t.Context()))
 			require.Error(t, err)
 			t.Logf("%T: %v", err, err)
 			require.Equal(t, ant.KindUnavailable, ant.KindOf(err))

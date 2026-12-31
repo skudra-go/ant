@@ -648,7 +648,9 @@ func IsNull[V any](field *V) Cond { return nullCheck(field, false) }
 // IsNotNull matches rows where field is not NULL.
 func IsNotNull[V any](field *V) Cond { return nullCheck(field, true) }
 
-// EqCol matches rows where two columns are equal.
+// EqCol matches rows where two columns are equal. Both fields have the same Go type.
+// EqColNullable compares a pointer field with one that is not, and Nullable and
+// NullablePtr give any expression the type of a column that can be NULL.
 func EqCol[V comparable](a, b *V) Cond {
 	left, leftModel, err := valueOf(a)
 	if err != nil {
@@ -668,6 +670,12 @@ func EqCol[V comparable](a, b *V) Cond {
 		},
 		refs: []*meta.Model{leftModel, rightModel},
 	}
+}
+
+// EqColNullable matches rows where a column that can be NULL equals one that can't, such
+// as an optional foreign key and the key it refers to. NULL equals nothing.
+func EqColNullable[V comparable](nullable **V, required *V) Cond {
+	return Col(nullable).EqExpr(NullablePtr(Col(required)))
 }
 
 // And matches rows where every condition matches. With no conditions, it

@@ -657,28 +657,40 @@ func TestCreatesFollowsSearchPath(t *testing.T) {
 	e := &engine{d: d}
 
 	got := e.creates(
-		"CREATE SCHEMA app;\nSET search_path = app;\nCREATE TABLE widgets (id int);\n" +
+		"CREATE SCHEMA app;\nSET search_path = app;\nCREATE TABLE widgets (id int);\n"+
 			"CREATE TABLE other.things (id int);\n",
+		false,
 	)
 
 	require.Equal(
 		t,
 		[]createdTable{
-			{name: "widgets", path: []string{"app"}, created: []string{"app"}},
-			{name: "other.things", created: []string{"app"}},
+			{
+				name:    "widgets",
+				path:    []string{"app"},
+				created: []string{"app"},
+				at:      2,
+			},
+			{name: "other.things", created: []string{"app"}, at: 3},
 		},
 		got,
 	)
 
 	got = e.creates(
-		"SET search_path = app, public;\nCREATE SCHEMA IF NOT EXISTS \"My App\";\n" +
+		"SET search_path = app, public;\nCREATE SCHEMA IF NOT EXISTS \"My App\";\n"+
 			"SET search_path = \"My App\";\nCREATE TABLE widgets (id int);\n",
+		false,
 	)
 
 	require.Equal(
 		t,
 		[]createdTable{
-			{name: "widgets", path: []string{"My App"}, created: []string{"My App"}},
+			{
+				name:    "widgets",
+				path:    []string{"My App"},
+				created: []string{"My App"},
+				at:      3,
+			},
 		},
 		got,
 	)

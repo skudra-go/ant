@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -363,7 +364,11 @@ func TestBaselineNeedsAVersionForMoreThanOne(t *testing.T) {
 			"baseline 0001 records only the first, baseline 0002 all of them",
 		)
 
-		require.Empty(t, p.columns("ant_migrations"), "nothing was recorded, nor made to record it in")
+		require.Empty(
+			t,
+			p.columns("ant_migrations"),
+			"nothing was recorded, nor made to record it in",
+		)
 
 		must[V1DB](p, "baseline", "0001")
 		require.Contains(t, must[V1DB](p, "up"), "Applied 0002_add_imdb")
@@ -483,6 +488,48 @@ func TestUpChecksTablesInTheSchemaTheFileSets(t *testing.T) {
 			_, err := run[V1DB](p, "up")
 			require.ErrorIs(t, err, migrate.ErrNotBaselined)
 			require.ErrorContains(t, err, "widgets")
+		})
+	})
+}
+
+// migrate.Baseline is baseline for a program that has a context open, so one that
+// starts on databases from before ant and on new ones needs nobody to run a command.
+func TestBaselineAtStart(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		p.write("versions/0001_films.up.sql", "CREATE TABLE films (id int);")
+		p.write("versions/0002_add_imdb.up.sql", "ALTER TABLE films ADD imdb int;")
+
+		ctx := t.Context()
+		db := open[V1DB](p)
+
+		start := func() error {
+			err := migrate.Up(ctx, db, p.config)
+			if errors.Is(err, migrate.ErrNotBaselined) {
+				if err = migrate.Baseline(ctx, db, "0001", p.config); err == nil {
+					err = migrate.Up(ctx, db, p.config)
+				}
+			}
+
+			return err
+		}
+
+		p.sql("CREATE TABLE films (id int)")
+		p.sql("INSERT INTO films (id) VALUES (1)")
+
+		require.ErrorIs(t, migrate.Up(ctx, db, p.config), migrate.ErrNotBaselined)
+		require.NoError(t, start())
+		require.Equal(t, []string{"id", "imdb"}, p.columns("films"))
+		require.Equal(t, 1, scalar[int](p, "SELECT COUNT(*) FROM films"), "the rows stay")
+
+		t.Run("every later start does nothing", func(t *testing.T) {
+			require.NoError(t, start())
+			require.NoError(t, migrate.Baseline(ctx, db, "0001", p.config))
+			require.Equal(t, 2, scalar[int](p, "SELECT COUNT(*) FROM ant_migrations"))
+		})
+
+		t.Run("an unknown version is an error", func(t *testing.T) {
+			err := migrate.Baseline(ctx, db, "0009", p.config)
+			require.ErrorIs(t, err, migrate.ErrBadMigration)
 		})
 	})
 }

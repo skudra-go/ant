@@ -848,7 +848,10 @@ func (q *untyped) load(ctx context.Context, items []unsafe.Pointer) error {
 	return nil
 }
 
-// All returns every matching row, as an empty slice if there are none.
+// All returns every matching row, as an empty slice if there are none. Rows are
+// pointers, as a session knows an entity by its address: a change made through one is
+// what SaveChanges saves, and the same row read twice is the same pointer. Raw and the
+// projections give values, which nothing tracks.
 func (q *Query[T]) All(ctx context.Context) ([]*T, error) {
 	if err := q.readyToRead(); err != nil {
 		return nil, err

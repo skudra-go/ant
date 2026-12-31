@@ -284,12 +284,17 @@ Builder methods never return errors; the terminal call returns everything collec
 | `ant.Pluck(ctx, query, &Users.Name)` | one column as `[]string` |
 
 Conditions: `ant.Eq`, `Ne`, `Gt`, `Gte`, `Lt`, `Lte`, `Between`, `In`, `NotIn`,
-`Like`, `ILike`, `IsNull`, `IsNotNull`, `EqCol` (column to column), `And`, `Or`, `Not`,
+`Like`, `ILike`, `IsNull`, `IsNotNull`, `EqCol` (column to column), `EqColNullable`, `And`, `Or`, `Not`,
 `InTuples`, `AnyOf`. Several conditions in one `Where`, or several `Where` calls, are
 joined with `AND`. `ant.In(&Users.Age)` with no values matches nothing. For a
 search box, use `ant.Contains(&Users.Name, term)` (or `StartsWith`, `EndsWith`, and
 `IContains` to ignore case), never `ant.Like(field, "%"+term+"%")`: `Contains`
 matches the term as written, while `Like` reads a `%` or `_` in it as a wildcard.
+
+A `*V` field and a `V` field are two types to the compiler. Compare the columns with
+`ant.EqColNullable(&Posts.EditorID, &Users.ID)`, and elsewhere give the required side
+the other's type: `ant.InSub(&Posts.EditorID, ant.SubExpr(admins, ant.NullablePtr(ant.Col(&Users.ID))))`,
+or `ant.Nullable` for an `sql.Null[V]` field.
 
 NULL reads as Go: `ant.Eq(&Users.Bio, nil)` is `IS NULL`, and on a nullable column
 `ant.Ne(&Users.Bio, &x)`, `NotIn` and `ant.Not(ant.Eq(...))` with a value also match
@@ -731,6 +736,10 @@ database that has the tables of the first migration and no history needs
 `migrate baseline <version>`: `up` refuses it with `migrate.ErrNotBaselined`. On SQLite most column changes rebuild the table; that long file is
 expected.
 
+`migrate.ErrMissing` from `up` is an applied migration with no file, which most often
+means that this program is older than the database: deploy the newer one, and don't run
+`repair`.
+
 Two programs that migrate one database each need a `HistoryTable` of their own in
 `migrate.Config`, and `Ignore` with the other's tables and its history table. `reset`
 drops the tables of both.
@@ -752,7 +761,16 @@ pass it as `migrate.Config{DSN: appDSN}`. A non-empty `--dsn` wins, followed by
 `seed` print the connected database and a fixed source label. With PostgreSQL
 and pgx they also show the server address. `up --dry-run` keeps its existing
 output. Call `migrate.Up(ctx, db, config)` at startup to use the application's
-existing connection.
+existing connection. An application that opens its own pool for `ant.Wrap`, with another
+driver or a connector, gives the same pool to the commands with `migrate.Config{Connect:
+func(ctx context.Context, dsn string) (*sql.DB, error)}`.
+
+`migrate.Baseline(ctx, db, version, config)` is `baseline` for a program: when `Up`
+returns `ErrNotBaselined`, call it with the version the old databases have, then `Up`
+again. It refuses a database without the first migration's tables. In a test of the
+migrations, call `migrate.Up`, `migrate.Check` (the models have no change without a
+migration) and `migrate.Drift` (the database is what the models describe) on one
+context; their errors list what differs.
 
 `up` gives up on a lock after 5 seconds in a transaction, and the migration rolls back:
 run it again, or pass `--lock-timeout 1m` (`0` for no limit). `diff` writes an index with

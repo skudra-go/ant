@@ -714,6 +714,13 @@ func TestChecksums(t *testing.T) {
 			require.NoError(t, removeFile(p, "versions/0001_one.up.sql"))
 			_, err := run[V1DB](p, "up")
 			require.ErrorIs(t, err, migrate.ErrMissing)
+
+			require.ErrorContains(
+				t,
+				err,
+				"If a newer version of this program applied it, run that version",
+			)
+
 			require.Contains(t, must[V1DB](p, "repair"), "Forgot 0001_one")
 			require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
 		})

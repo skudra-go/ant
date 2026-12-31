@@ -476,6 +476,7 @@ ant: func Diagnose[DB any](db *DB, d Diagnostics) *DB
 ant: func DryRun[DB any](ctx context.Context, db *DB, fn func(tx *DB) error) ([]Statement, error)
 ant: func EndsWith[V any, S ~string](field *V, text S) Cond
 ant: func Entry[T any](ctx context.Context, h Handle, entity *T) (*EntityEntry[T], error)
+ant: func EqColNullable[V comparable](nullable **V, required *V) Cond
 ant: func EqCol[V comparable](a, b *V) Cond
 ant: func Eq[V comparable](field *V, v V) Cond
 ant: func Exists(q Selectable) Cond
@@ -551,6 +552,7 @@ ant: func Not(c Cond) Cond
 ant: func NotExists(q Selectable) Cond
 ant: func NotInSub[V any](field *V, sub Sub[V]) Cond
 ant: func NotIn[V comparable](field *V, values ...V) Cond
+ant: func NullablePtr[V any](e Expr[V]) Expr[*V]
 ant: func Nullable[V any](e Expr[V]) Expr[sql.Null[V]]
 ant: func Observe[T any](h Handle, o Observer[T]) error
 ant: func OnConflict[V any](field *V) *Conflict
@@ -896,8 +898,11 @@ migrate: const Superseded
 migrate: const Versioned
 migrate: func (m Migration) Checksum() string
 migrate: func (m Migration) ID() string
+migrate: func Baseline[DB any](ctx context.Context, db *DB, version string, config ...Config) error
+migrate: func Check[DB any](ctx context.Context, db *DB, config ...Config) error
 migrate: func DefaultName(n Next) string
 migrate: func Dir(path string) Store
+migrate: func Drift[DB any](ctx context.Context, db *DB, config ...Config) error
 migrate: func FS(fsys fs.FS) Source
 migrate: func Main[DB any](d dialect.Dialect, config ...Config)
 migrate: func NoTransaction(m *Migration)

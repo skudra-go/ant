@@ -1561,6 +1561,16 @@ func (c withoutClaims) Value(key any) any {
 // back, reload or clear what it saved. A savepoint ant makes in it, through Tx,
 // is ant's own, and its rollback is taken back in the tracker as usual.
 // Observers wait for a commit that ant cannot see, so they do not run.
+//
+// Code that holds db itself, such as a repository, joins the transaction through the
+// context, so bind it once, where the transaction begins:
+//
+//	bound, err := ant.UseTx(db, tx)
+//	if err != nil {
+//		return err
+//	}
+//
+//	ctx = ant.InTx(ctx, bound) // queries of db with this ctx now run in tx
 func UseTx[DB any](db *DB, tx *sql.Tx) (*DB, error) {
 	h, ok := any(db).(Handle)
 	if !ok {

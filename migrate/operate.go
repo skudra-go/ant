@@ -111,7 +111,12 @@ func (e *engine) repair(ctx context.Context) error {
 // baseline records versioned migrations as applied without running them, through
 // version, or with no version the one migration not yet recorded. It is how an
 // existing database joins.
-func (e *engine) baseline(ctx context.Context, version string) error {
+//
+// unattended is for a call with nobody watching, which a program makes at every
+// start. It refuses a database that lacks the first migration's tables, and with no
+// version it leaves alone one that has a history: the one migration not recorded
+// there is a new one, which has yet to run.
+func (e *engine) baseline(ctx context.Context, version string, unattended bool) error {
 	return e.locked(ctx, func(conn *sql.Conn) error {
 		// The migrations first, so that a folder that is not there records
 		// nothing.
@@ -154,6 +159,11 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 		// adopted after more were written would have them recorded without
 		// ever running them (#190). One migration to record is the baseline
 		// itself; more need the version the database has reached.
+		if unattended && version == "" &&
+			slices.ContainsFunc(rows, func(r record) bool { return r.Kind == Versioned }) {
+			unrecorded = nil
+		}
+
 		if version == "" && len(unrecorded) > 1 {
 			ids := make([]string, len(unrecorded))
 
@@ -170,6 +180,12 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 				unrecorded[0].Version,
 				unrecorded[len(unrecorded)-1].Version,
 			)
+		}
+
+		if unattended {
+			if err := e.hasBaseline(ctx, conn, c, unrecorded); err != nil {
+				return err
+			}
 		}
 
 		if len(unrecorded) > 0 {
@@ -336,15 +352,84 @@ func (e *engine) drift(
 	source string,
 	showSQL bool,
 ) error {
-	if err := e.d.Need("drift", schema.PartInspector); err != nil {
+	found, err := e.compare(ctx, target, source)
+	if err != nil {
 		return err
+	}
+
+	if err := e.report(found, showSQL); err != nil || found.count() == 0 {
+		return err
+	}
+
+	return fmt.Errorf("%w from %s: %s", ErrDrift, source, driftNote(found.count()))
+}
+
+// differences is what compare found.
+type differences struct {
+	source    string // what the database was compared with
+	pending   int    // migrations that have not run
+	plan      *schema.Plan
+	sequences []string
+	views     []string
+	external  []schema.ExternalType
+}
+
+func (d *differences) tables() int { return len(d.plan.Changes) + len(d.sequences) }
+func (d *differences) count() int  { return d.tables() + len(d.views) }
+
+// String lists the differences, or is "".
+func (d *differences) String() string {
+	var out []string
+
+	if d.tables() > 0 {
+		out = append(
+			out,
+			fmt.Sprintf("The database differs from %s. To match, it would need to:", d.source),
+		)
+	}
+
+	for _, change := range d.plan.Changes {
+		out = append(out, fmt.Sprintf("  %s", change))
+	}
+
+	for _, change := range d.sequences {
+		out = append(out, "  "+change)
+	}
+
+	if len(d.views) > 0 {
+		if d.tables() > 0 {
+			out = append(out, "")
+		}
+
+		out = append(out, "The views the models read differ from the database:")
+	}
+
+	for _, change := range d.views {
+		out = append(out, "  "+change)
+	}
+
+	if slices.ContainsFunc(d.plan.Changes, defaultMissing) {
+		out = append(out, "", defaultNote)
+	}
+
+	return strings.Join(out, "\n")
+}
+
+// compare compares the live database with target, which source names.
+func (e *engine) compare(
+	ctx context.Context,
+	target *schema.Schema,
+	source string,
+) (*differences, error) {
+	if err := e.d.Need("drift", schema.PartInspector); err != nil {
+		return nil, err
 	}
 
 	// Adopting a database runs drift before the first migration exists, so a
 	// versions folder that is not there yet has nothing pending.
 	entries, err := e.statusFrom(ctx, creating{e.source})
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	pending := 0
@@ -357,24 +442,24 @@ func (e *engine) drift(
 
 	conn, err := e.pool.Conn(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer conn.Close()
 
 	// Inspect names the default schema "", which the target may name outright.
 	target, err = liveschema.Relative(ctx, e.d, conn, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	canonical, err := e.d.Inspector.Canonical(ctx, e.d, conn, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	live, err := e.d.Inspector.Inspect(ctx, e.d, conn, target.Schemas)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	ignored := slices.Concat(e.config.Ignore, []string{e.history.table})
@@ -389,12 +474,12 @@ func (e *engine) drift(
 
 	pruned, err := prune(live, ignored)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	expected, err := prune(canonical, e.config.Ignore)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	schema.Reconcile(e.d, pruned, expected)
@@ -402,70 +487,51 @@ func (e *engine) drift(
 
 	plan, err := schema.Diff(pruned, expected)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	sequences := serialSequenceChanges(pruned, expected)
 
-	if pending > 0 {
-		e.say("%s", pendingNote(pending))
-	}
-
 	external, err := e.externalTypes(ctx, conn, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	views, err := e.viewChanges(ctx, conn, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	tables := len(plan.Changes) + len(sequences)
+	return &differences{
+		source:    source,
+		pending:   pending,
+		plan:      plan,
+		sequences: sequences,
+		views:     views,
+		external:  external,
+	}, nil
+}
 
-	if tables == 0 && len(views) == 0 {
-		e.say("No drift: the database matches %s.", source)
-		e.sayExternal(external)
+// report prints what compare found, with showSQL as SQL too.
+func (e *engine) report(found *differences, showSQL bool) error {
+	if found.pending > 0 {
+		e.say("%s", pendingNote(found.pending))
+	}
+
+	defer e.sayExternal(found.external)
+
+	if found.count() == 0 {
+		e.say("No drift: the database matches %s.", found.source)
 
 		return nil
 	}
 
-	defer e.sayExternal(external)
+	e.say("%s", found)
 
-	if tables > 0 {
-		e.say("The database differs from %s. To match, it would need to:", source)
-	}
+	if showSQL && !found.plan.Empty() {
+		schema.Backfill(e.d, found.plan)
 
-	for _, change := range plan.Changes {
-		e.say("  %s", change)
-	}
-
-	for _, change := range sequences {
-		e.say("  %s", change)
-	}
-
-	if len(views) > 0 {
-		header := "The views the models read differ from the database:"
-
-		if tables > 0 {
-			header = "\n" + header
-		}
-
-		e.say("%s", header)
-
-		for _, change := range views {
-			e.say("  %s", change)
-		}
-	}
-
-	if slices.ContainsFunc(plan.Changes, defaultMissing) {
-		e.say("\n%s", defaultNote)
-	}
-
-	if showSQL && !plan.Empty() {
-		schema.Backfill(e.d, plan)
-
-		text, err := schema.Script(e.d, plan)
+		text, err := schema.Script(e.d, found.plan)
 		if err != nil {
 			return err
 		}
@@ -473,7 +539,7 @@ func (e *engine) drift(
 		e.say("\n%s", text)
 	}
 
-	return fmt.Errorf("%w from %s: %s", ErrDrift, source, driftNote(tables+len(views)))
+	return nil
 }
 
 // keyOnUnique makes a unique constraint, or a unique index on whole columns, of a live

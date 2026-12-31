@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -515,6 +516,45 @@ func TestDriftExplicitDefaultSchema(t *testing.T) {
 			n, err := db.Racks.Count(ctx)
 			require.NoError(t, err)
 			require.Equal(t, int64(1), n)
+		})
+	})
+}
+
+// migrate.Check and migrate.Drift are check and drift on an open context, which makes
+// the test of a project's migrations three calls: they run, they have every change of
+// the models, and they leave the database the models describe.
+func TestMigrationsInATest(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		must[V1DB](p, "diff", "start")
+
+		ctx := t.Context()
+		db := open[V1DB](p)
+		config := migrate.Config{FS: os.DirFS(p.dir)}
+
+		require.NoError(t, migrate.Up(ctx, db, config))
+		require.NoError(t, migrate.Check(ctx, db, config))
+		require.NoError(t, migrate.Drift(ctx, db, config))
+
+		t.Run("Check lists the changes with no migration", func(t *testing.T) {
+			err := migrate.Check(ctx, open[V2DB](p), config)
+			require.ErrorIs(t, err, migrate.ErrPendingChanges)
+			require.ErrorContains(t, err, "add column accounts.bio")
+			require.ErrorContains(t, err, "add column accounts.age")
+		})
+
+		t.Run("Drift lists every difference", func(t *testing.T) {
+			p.sql("ALTER TABLE accounts ADD hotfix int")
+			p.sql("CREATE TABLE by_hand (id int)")
+
+			err := migrate.Drift(ctx, db, config)
+			require.ErrorIs(t, err, migrate.ErrDrift)
+			require.ErrorContains(t, err, "from the snapshot: 2 differences")
+			require.ErrorContains(t, err, "drop column accounts.hotfix")
+			require.ErrorContains(t, err, "drop table by_hand")
+
+			ignoring := config
+			ignoring.Ignore = []string{"by_hand", "accounts.hotfix"}
+			require.NoError(t, migrate.Drift(ctx, db, ignoring))
 		})
 	})
 }

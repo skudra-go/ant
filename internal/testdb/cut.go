@@ -91,6 +91,7 @@ func relay(client *net.TCPConn, address string, reset bool) {
 
 	// SQL Server's driver sends its SQL as UTF-16.
 	var wide []byte
+
 	for _, unit := range utf16.Encode([]rune(CutMarker)) {
 		wide = append(wide, byte(unit), byte(unit>>8))
 	}

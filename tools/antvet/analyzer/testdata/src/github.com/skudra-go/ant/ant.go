@@ -14,6 +14,7 @@ func Eq[V comparable](field *V, v V) Cond              { return Cond{} }
 func Gt[V any](field *V, v V) Cond                     { return Cond{} }
 func Contains[V any, S ~string](field *V, text S) Cond { return Cond{} }
 func EqCol[V comparable](a, b *V) Cond                 { return Cond{} }
+func EqColNullable[V comparable](n **V, r *V) Cond     { return Cond{} }
 func AnyOf[V comparable](v V, fields ...*V) Cond       { return Cond{} }
 func NoneOf[V comparable](v V, fields ...*V) Cond      { return Cond{} }
 func Exists(q any) Cond                                { return Cond{} }

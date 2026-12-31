@@ -286,12 +286,14 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 	}
 
 	if dsn == "" {
-		return fmt.Errorf("%s needs a database: pass --dsn, or set DATABASE_URL", command)
+		if c.Connect == nil {
+			return fmt.Errorf("%s needs a database: pass --dsn, or set DATABASE_URL", command)
+		}
+
+		dsnSource = "Config.Connect"
 	}
 
-	options := append(slices.Clip(c.Options), ant.WithTracking(false))
-
-	db, err := ant.Open[DB](ctx, d, dsn, options...)
+	db, err := connect[DB](ctx, d, dsn, c)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
@@ -331,7 +333,7 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 
 		return e.drift(ctx, target, label, showSQL)
 	case "baseline":
-		return e.baseline(ctx, name)
+		return e.baseline(ctx, name, false)
 	case "repair":
 		return e.repair(ctx)
 	case "seed":
@@ -351,6 +353,41 @@ func Run[DB any](ctx context.Context, d dialect.Dialect, args []string, config .
 	}
 
 	return err
+}
+
+// connect opens the context a command runs on, on the pool Config.Connect makes if it
+// is set.
+func connect[DB any](
+	ctx context.Context,
+	d dialect.Dialect,
+	dsn string,
+	c Config,
+) (*DB, error) {
+	options := append(slices.Clip(c.Options), ant.WithTracking(false))
+
+	if c.Connect == nil {
+		return ant.Open[DB](ctx, d, dsn, options...)
+	}
+
+	pool, err := c.Connect(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+
+	if pool == nil {
+		return nil, errors.New("ant: Config.Connect returned no pool")
+	}
+
+	if err := pool.PingContext(ctx); err != nil {
+		return nil, errors.Join(err, pool.Close())
+	}
+
+	db, err := ant.Wrap[DB](d, pool, options...)
+	if err != nil {
+		return nil, errors.Join(err, pool.Close())
+	}
+
+	return db, nil
 }
 
 // sayDatabaseTarget reads the name and address from the same connection. The

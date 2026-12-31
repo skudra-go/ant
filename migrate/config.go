@@ -1,6 +1,8 @@
 package migrate
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"io/fs"
@@ -97,10 +99,24 @@ type Config struct {
 	// DATABASE_URL variable come first and second, and this is the last resort.
 	// Main and Run do not load .env files; the application may load one itself.
 	DSN string
+	// Connect makes the pool for the commands that need a database, for a driver
+	// that ant.Open doesn't use or a connection a DSN can't describe, as ant.Wrap
+	// does for the application:
+	//
+	//	Connect: func(ctx context.Context, dsn string) (*sql.DB, error) {
+	//		return sql.Open("sqlite3", dsn)
+	//	}
+	//
+	// It gets the DSN that --dsn, DATABASE_URL or Config.DSN gave, or "" if none
+	// did, and the command closes the pool at the end. The DSN isn't checked, so
+	// on SQLite turn foreign keys on yourself. The functions that take an open
+	// context, such as Up and Status, don't call it.
+	Connect func(ctx context.Context, dsn string) (*sql.DB, error)
 	// Options are those the application gives ant.Open. Main and Run pass them
-	// to ant.SchemaOf and ant.Open, so that WithNaming and WithConvention name
-	// tables and columns in migrations as they do in the application. Up and
-	// Status use the context they are given, which was opened with them.
+	// to ant.SchemaOf and to ant.Open, or to ant.Wrap if Connect is set, so that
+	// WithNaming and WithConvention name tables and columns in migrations as they
+	// do in the application. The functions that take an open context, such as Up
+	// and Status, use that one, which was opened with them.
 	Options []ant.Option
 	// Skip lists versions to leave unapplied, for a migration that must not run
 	// in some environment.
