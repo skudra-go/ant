@@ -773,6 +773,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 			require.NoError(t, err)
 
 			store := Dir(t.TempDir())
+
 			for _, f := range migrations {
 				require.NoError(t, store.Save(t.Context(), f))
 			}
@@ -783,7 +784,9 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 				d:      d,
 				config: cfg,
 				source: store,
-				models: func() (*schema.Schema, error) { return &schema.Schema{Dialect: d.Name}, nil },
+				models: func() (*schema.Schema, error) {
+					return &schema.Schema{Dialect: d.Name}, nil
+				},
 			}
 
 			require.NoError(t, tl.squash(t.Context(), "baseline", true))
