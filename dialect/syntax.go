@@ -3,6 +3,8 @@ package dialect
 import (
 	"slices"
 	"sync"
+
+	"github.com/skudra-go/ant/internal/errs"
 )
 
 // Feature names something that not every database has.
@@ -401,8 +403,26 @@ var (
 )
 
 // RegisterErrors adds a function that turns a driver's error into a SQLSTATE
-// code, or "", for a database whose driver does not report one. A dialect calls
-// it when imported, which is what lets ant.IsUniqueViolation work everywhere.
+// code, or "" for an error it doesn't know. A dialect calls it when imported for
+// the drivers ant knows. An app calls it, from an init function, for one ant
+// doesn't:
+//
+//	dialect.RegisterErrors(func(err error) string {
+//		if e, ok := errors.AsType[*otherdriver.Error](err); ok && e.Code == 1062 {
+//			return "23505"
+//		}
+//
+//		return ""
+//	})
+//
+// Everything that asks what an error is then knows it: ant.KindOf,
+// ant.IsUniqueViolation and the others, the retry of Attempts, and the migrate
+// commands. The function registered last is asked first, so an app's answer
+// comes before ant's own. It gets every error, the app's own too, and must answer
+// "" for those. RegisterViolations does the same for ant.ConstraintName.
+//
+// This function, RegisterViolations and Violation are part of ant's stable API,
+// although the rest of this package is not.
 func RegisterErrors(state func(error) string) {
 	statesMu.Lock()
 	defer statesMu.Unlock()
@@ -410,18 +430,38 @@ func RegisterErrors(state func(error) string) {
 	states = append(states, state)
 }
 
-// StateOf returns the SQLSTATE code a registered dialect finds in err, or "".
+// StateOf returns the SQLSTATE code of err, or "": the one a function given to
+// RegisterErrors finds, the last registered first, or else the one the driver's
+// error reports with a method SQLState() string. It is the only place that reads a
+// code, so what an app registers holds everywhere.
 func StateOf(err error) string {
-	statesMu.RLock()
-	defer statesMu.RUnlock()
+	if err == nil {
+		return ""
+	}
 
-	for _, state := range states {
+	// Registering only appends, so what is here stays as it is without the lock,
+	// and a function may call StateOf itself.
+	statesMu.RLock()
+	registered := states
+	statesMu.RUnlock()
+
+	for _, state := range slices.Backward(registered) {
 		if code := state(err); code != "" {
 			return code
 		}
 	}
 
-	return ""
+	code := ""
+
+	errs.Find(err, func(e error) bool {
+		if s, ok := e.(interface{ SQLState() string }); ok {
+			code = s.SQLState()
+		}
+
+		return code != ""
+	})
+
+	return code
 }
 
 // Violation is what a driver's error says about the constraint a statement
@@ -439,8 +479,10 @@ var (
 )
 
 // RegisterViolations adds a function that reads a driver's error for the
-// constraint it broke. A dialect calls it when imported, beside
-// RegisterErrors, which is what lets ant.ConstraintName work everywhere.
+// constraint it broke, which is what ant.ConstraintName and
+// ant.ConstraintColumns return. ok is false for an error it doesn't know. A
+// dialect calls it when imported, and an app for a driver ant doesn't know, as
+// with RegisterErrors.
 func RegisterViolations(read func(error) (Violation, bool)) {
 	violationsMu.Lock()
 	defer violationsMu.Unlock()
@@ -448,17 +490,19 @@ func RegisterViolations(read func(error) (Violation, bool)) {
 	violations = append(violations, read)
 }
 
-// ViolationOf returns what a registered dialect finds in err about the
-// constraint it broke. ok is false if no dialect recognizes err.
+// ViolationOf returns what a function given to RegisterViolations finds in err
+// about the constraint it broke, the last registered first. ok is false if none
+// recognizes err.
 func ViolationOf(err error) (v Violation, ok bool) {
 	if err == nil {
 		return Violation{}, false
 	}
 
 	violationsMu.RLock()
-	defer violationsMu.RUnlock()
+	registered := violations
+	violationsMu.RUnlock()
 
-	for _, read := range violations {
+	for _, read := range slices.Backward(registered) {
 		if v, ok := read(err); ok {
 			return v, true
 		}

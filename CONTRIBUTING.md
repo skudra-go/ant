@@ -52,7 +52,7 @@ make fmt                       # lay out the code; lint fails on anything this w
 make lint                      # go vet, antvet, staticcheck and golangci-lint
 make vet                       # just the quick part of lint: go vet, antvet, antfmt -l -d (make layout alone prints what make fmt would change)
 make test                      # unit tests of every module; database tests skip
-make test-modules              # just the nested modules (tools/*, contrib/otel, anttest/containers)
+make test-modules              # just the nested modules (tools/*, contrib/otel, anttest/containers, tests/drivers)
 make tidy                      # go mod tidy in every module
 make deps                      # govulncheck, and a list of outdated dependencies
 

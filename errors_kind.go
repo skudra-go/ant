@@ -6,7 +6,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"os"
 	"strconv"
 
 	"github.com/skudra-go/ant/dialect"
@@ -23,21 +25,12 @@ func FailedSQL(err error) string {
 	return ""
 }
 
-// sqlStater is implemented by driver errors that carry a SQLSTATE code.
-type sqlStater interface {
-	SQLState() string
-}
-
 // SQLState returns the database's error code for err, or "". Dialects translate
 // their own codes to SQLSTATE, so one value means one thing on every database.
-func SQLState(err error) string {
-	var e sqlStater
-	if errors.As(err, &e) {
-		return e.SQLState()
-	}
-
-	return dialect.StateOf(err)
-}
+//
+// ant reads the errors of the drivers its docs name, and of others that are like
+// them. To teach it another driver, give dialect.RegisterErrors a function.
+func SQLState(err error) string { return dialect.StateOf(err) }
 
 // IsUniqueViolation reports whether err is a unique constraint failure.
 func IsUniqueViolation(err error) bool { return SQLState(err) == "23505" }
@@ -86,8 +79,9 @@ const (
 	// KindUnavailable is the database and not the request: the server's own
 	// deadline, SQLSTATE classes 08/53/57 (connection, resources, operator
 	// intervention) and 53300/25006, or a connection failure that carries no
-	// SQLSTATE (driver.ErrBadConn, sql.ErrConnDone, a net.Error such as a
-	// refused or dropped dial). A handler answers 503 and may retry.
+	// SQLSTATE (driver.ErrBadConn, sql.ErrConnDone, a dial that was refused, a
+	// connection that was dropped). A handler answers 503 and may retry the
+	// request, though a write may have been made before the connection went.
 	KindUnavailable
 	// KindCanceled is a request the client stopped waiting for.
 	KindCanceled
@@ -131,6 +125,9 @@ func (k ErrorKind) String() string {
 // A connection failure without a SQLSTATE (a refused or dropped connection,
 // the database/sql bad-conn sentinels) is matched by type before the final
 // internal fallback, so an outage is a 503 rather than a logged 500.
+//
+// An error ant can't read, such as one of a driver it doesn't know, is
+// KindInternal. dialect.RegisterErrors teaches it that driver.
 func KindOf(err error) ErrorKind {
 	if err == nil {
 		return KindInternal
@@ -169,18 +166,45 @@ func KindOf(err error) ErrorKind {
 		return KindInvalid
 	}
 
-	// Connection failures that reach here carry no SQLSTATE. Match the
-	// concrete connection shapes by type (structure, not error text); wrapped
-	// errors are unwrapped by errors.Is/As.
-	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) {
-		return KindUnavailable
-	}
-
-	if _, ok := errors.AsType[net.Error](err); ok {
+	if connectionFailed(err) {
 		return KindUnavailable
 	}
 
 	return KindInternal
+}
+
+// connectionFailed reports a connection that could not be made or was lost, of
+// those that carry no SQLSTATE. It goes by the concrete types of package net, which
+// every driver's failure to connect wraps. The interface net.Error would not do:
+// anything with Timeout and Temporary methods is one, which some drivers' errors
+// have for a duplicate key too, as a file that isn't there and an address that
+// doesn't parse do.
+func connectionFailed(err error) bool {
+	for _, lost := range []error{
+		driver.ErrBadConn,
+		sql.ErrConnDone,
+		net.ErrClosed,
+		os.ErrDeadlineExceeded,
+	} {
+		if errors.Is(err, lost) {
+			return true
+		}
+	}
+
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return true
+	}
+
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+
+	// A server that goes away while a statement runs ends the stream. Only a
+	// statement's error says that: elsewhere the same error is a request with half
+	// a body.
+	failed, ok := errors.AsType[*exec.Error](err)
+
+	return ok && (errors.Is(failed.Err, io.EOF) || errors.Is(failed.Err, io.ErrUnexpectedEOF))
 }
 
 // kindOfState maps a SQLSTATE code to its kind.

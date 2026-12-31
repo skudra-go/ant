@@ -3,7 +3,6 @@ package exec
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -118,11 +117,6 @@ func (e *Error) Error() string {
 // undefinedTable reports whether err is a database's error for a table that
 // does not exist, which dialects give as PostgreSQL's code 42P01.
 func undefinedTable(err error) bool {
-	var e interface{ SQLState() string }
-	if errors.As(err, &e) {
-		return e.SQLState() == "42P01"
-	}
-
 	return dialect.StateOf(err) == "42P01"
 }
 

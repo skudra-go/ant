@@ -37,3 +37,35 @@ func Quoted(s, marker, close string) string {
 
 	return name
 }
+
+// maxDepth ends a walk through errors that wrap themselves.
+const maxDepth = 32
+
+// Find calls match with err and then with each error it wraps, through both
+// forms of Unwrap, until match returns true, and reports whether it did. Unlike
+// errors.As it goes on past an error that has the right shape and turns out to
+// say nothing, or to be another library's.
+func Find(err error, match func(error) bool) bool { return find(err, match, 0) }
+
+func find(err error, match func(error) bool, depth int) bool {
+	if err == nil || depth > maxDepth {
+		return false
+	}
+
+	if match(err) {
+		return true
+	}
+
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return find(errors.Unwrap(err), match, depth+1)
+	}
+
+	for _, inner := range joined.Unwrap() {
+		if find(inner, match, depth+1) {
+			return true
+		}
+	}
+
+	return false
+}

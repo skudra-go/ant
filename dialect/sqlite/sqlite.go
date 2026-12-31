@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -183,15 +184,20 @@ func init() {
 // SQLite names no unique or primary key constraint, only its columns, as
 // "UNIQUE constraint failed: users.org, users.handle", and says nothing about
 // a foreign key. A named CHECK is "CHECK constraint failed: name".
-func violation(err error) (dialect.Violation, bool) {
-	var e interface{ Code() int }
-	if !errors.As(err, &e) {
-		return dialect.Violation{}, false
-	}
+func violation(err error) (v dialect.Violation, ok bool) {
+	// The message is the driver's own, without what wraps it: an error with
+	// WithDetailedErrors has the SQL after it.
+	driverErrors(err, func(code int, e error) bool {
+		v, ok = violationOfCode(code, e.Error())
 
-	msg := err.Error()
+		return ok
+	})
 
-	switch e.Code() {
+	return v, ok
+}
+
+func violationOfCode(code int, msg string) (dialect.Violation, bool) {
+	switch code {
 	case 1555, 2067: // primary key, unique
 		const marker = "UNIQUE constraint failed: "
 
@@ -273,58 +279,93 @@ func identifier(s string) bool {
 }
 
 func state(err error) string {
-	var e interface{ Code() int }
-	if errors.As(err, &e) {
-		return stateOfCode(e.Code(), err)
-	}
+	code := ""
 
-	if code, source := mattnErrorCode(err); source != nil {
-		return stateOfCode(code, source)
-	}
+	driverErrors(err, func(number int, e error) bool {
+		code = stateOfCode(number, e)
 
-	return ""
+		return code != ""
+	})
+
+	return code
 }
 
-func mattnErrorCode(err error) (int, error) {
-	if err == nil {
-		return 0, nil
+// driverErrors calls read with each error in err's chain that comes from a SQLite
+// driver, and its extended result code, until read returns true.
+//
+// Drivers agree on the codes, which are SQLite's own, and on little else:
+// modernc.org/sqlite has a method Code() int, mattn/go-sqlite3 a field
+// ExtendedCode, ncruces/go-sqlite3 a method ExtendedCode, each of another type. So
+// both names are looked for, as a method and as a field, but only on a type whose
+// package is named after SQLite: an app's own error may have a Code too, and
+// reading its 5 as SQLite's "busy" would run a transaction again.
+func driverErrors(err error, read func(code int, e error) bool) {
+	errs.Find(err, func(e error) bool {
+		v := reflect.ValueOf(e)
+		if !fromDriver(v.Type()) || v.Kind() == reflect.Pointer && v.IsNil() {
+			return false
+		}
+
+		code := resultCode(v)
+
+		return code != 0 && read(code, e)
+	})
+}
+
+// fromDriver reports whether t, or what it points to, is of a package named after
+// SQLite, as sqlite and sqlite3 are. The name counts and not the path, which holds
+// that of the repository, and forks change it.
+func fromDriver(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
 
-	if code, ok := mattnExtendedCode(err); ok {
-		return code, err
-	}
+	pkg, _, ok := strings.Cut(t.String(), ".")
 
-	joined, ok := err.(interface{ Unwrap() []error })
-	if !ok {
-		return mattnErrorCode(errors.Unwrap(err))
-	}
+	return ok && t.PkgPath() != "" && strings.Contains(strings.ToLower(pkg), "sqlite")
+}
 
-	for _, inner := range joined.Unwrap() {
-		if code, source := mattnErrorCode(inner); source != nil {
-			return code, source
+// resultCode returns the extended code of a driver's error, its plain code if it
+// has no extended one, or 0. Some drivers return the code itself as an error.
+//
+// Each method is looked up by a constant name (decision 283).
+func resultCode(v reflect.Value) int {
+	for _, code := range []reflect.Value{
+		called(v.MethodByName("ExtendedCode")),
+		field(v, "ExtendedCode"),
+		called(v.MethodByName("Code")),
+		field(v, "Code"),
+		v,
+	} {
+		switch {
+		case !code.IsValid():
+		case code.CanInt() && code.Int() != 0:
+			return int(code.Int())
+		case code.CanUint() && code.Uint() != 0:
+			return int(code.Uint())
 		}
 	}
 
-	return 0, nil
+	return 0
 }
 
-func mattnExtendedCode(err error) (int, bool) {
-	value := reflect.Indirect(reflect.ValueOf(err))
-	if value.Kind() != reflect.Struct {
-		return 0, false
+// called returns the one result of a method without parameters, or no value.
+func called(method reflect.Value) reflect.Value {
+	if !method.IsValid() || method.Type().NumIn() != 0 || method.Type().NumOut() != 1 {
+		return reflect.Value{}
 	}
 
-	typ := value.Type()
-	if typ.Name() != "Error" || typ.PkgPath() != "github.com/mattn/go-sqlite3" {
-		return 0, false
+	return method.Call(nil)[0]
+}
+
+// field returns a field of v, or of the struct it points to, or no value.
+func field(v reflect.Value, name string) reflect.Value {
+	v = reflect.Indirect(v)
+	if v.Kind() != reflect.Struct {
+		return reflect.Value{}
 	}
 
-	code := value.FieldByName("ExtendedCode")
-	if !code.CanInt() {
-		return 0, false
-	}
-
-	return int(code.Int()), true
+	return v.FieldByName(name)
 }
 
 func stateOfCode(code int, err error) string {
@@ -337,7 +378,7 @@ func stateOfCode(code int, err error) string {
 		return "23502"
 	case 275:
 		return "23514"
-	case 5, 261, 517: // busy
+	case 5, 261, 517, 773: // busy
 		return "40001"
 	case 1: // SQLITE_ERROR, a code for many errors
 		// SQLite gives a missing table no code of its own, only this text.

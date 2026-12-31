@@ -337,8 +337,11 @@ jobs:
           files: coverage.txt
           flags: postgres
           fail_ci_if_error: false
-      # PACKAGES leaves out the nested modules, so their tests run here.
+      # PACKAGES leaves out the nested modules, so their tests run here. SQLite
+      # needs no server, and tests/drivers has a driver of its own for it.
       - run: make test-modules TESTFLAGS="-v -race -failfast" COVER=1
+        env:
+          ANT_TEST_DATABASES: postgres,sqlite
       - name: Upload antvet coverage to Codecov
         if: ${{ !cancelled() }}
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0

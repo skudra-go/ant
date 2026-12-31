@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -148,9 +149,7 @@ func relations(ctx context.Context, q schema.Querier, kinds string) ([]schema.Ta
 
 // IsMissingTable reports undefined_table.
 func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
-	var driverError interface{ SQLState() string }
-
-	return errors.As(err, &driverError) && driverError.SQLState() == "42P01"
+	return dialect.StateOf(err) == "42P01"
 }
 
 // Database returns the name of the connected database.

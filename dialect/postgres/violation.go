@@ -1,11 +1,11 @@
 package postgres
 
 import (
-	"errors"
 	"reflect"
 	"strings"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/internal/exec"
 )
 
@@ -20,15 +20,17 @@ func init() {
 // made again. Both codes also stand for other errors, so the routine that raised the
 // error, which PostgreSQL sends as a field of its own, tells them apart. pgjdbc and
 // Rails recognize the first in the same way.
+//
+// Only pgx v5 forgets such a statement by itself, so only its errors count.
 func stale(err error) bool {
-	pg := pgError(err, 0)
-	if !pg.IsValid() {
+	e, ok := serverError(err)
+	if !ok || e.value.Type().PkgPath() != "github.com/jackc/pgx/v5/pgconn" {
 		return false
 	}
 
-	routine := pg.FieldByName("Routine").String()
+	routine := e.text("Routine")
 
-	switch pg.FieldByName("Code").String() {
+	switch e.text("Code") {
 	case "0A000":
 		return routine == "RevalidateCachedQuery"
 	case "XX000":
@@ -38,51 +40,64 @@ func stale(err error) bool {
 	return false
 }
 
-// violation reads the constraint a statement broke from pgx's *pgconn.PgError,
-// whose ConstraintName and ColumnName fields hold it apart from the message.
-// The fields are read by reflection, as in Explain, so the dialect imports no
-// driver.
+// violation reads the constraint a statement broke from the driver's error, which
+// has it apart from the message.
 func violation(err error) (dialect.Violation, bool) {
-	pg := pgError(err, 0)
-	if !pg.IsValid() || !strings.HasPrefix(pg.FieldByName("Code").String(), "23") {
+	e, ok := serverError(err)
+	if !ok || !strings.HasPrefix(e.text("Code"), "23") {
 		return dialect.Violation{}, false
 	}
 
-	v := dialect.Violation{Name: pg.FieldByName("ConstraintName").String()}
+	v := dialect.Violation{Name: e.text(e.constraint)}
 
-	if column := pg.FieldByName("ColumnName").String(); column != "" {
+	if column := e.text(e.column); column != "" {
 		v.Columns = []string{column}
 	}
 
 	return v, true
 }
 
-// pgError finds a *pgconn.PgError in err's chain, through both forms of
-// Unwrap, and returns the struct it points to.
-func pgError(err error, depth int) reflect.Value {
-	if err == nil || depth > 32 {
-		return reflect.Value{}
+// answer is what the server said, as a driver's error holds it: a struct with a
+// field for each part of the message. The fields are read by reflection, as in
+// Explain, so the dialect imports no driver.
+type answer struct {
+	value reflect.Value
+
+	// constraint and column name the fields that drivers call differently.
+	constraint, column string
+}
+
+func (a answer) text(field string) string {
+	f := a.value.FieldByName(field)
+	if f.Kind() != reflect.String {
+		return ""
 	}
 
-	v := reflect.ValueOf(err)
-	if v.Kind() == reflect.Pointer && !v.IsNil() {
-		t := v.Type().Elem()
-		if t.Kind() == reflect.Struct && t.Name() == "PgError" &&
-			t.PkgPath() == "github.com/jackc/pgx/v5/pgconn" {
-			return v.Elem()
+	return f.String()
+}
+
+// serverError finds the error of a driver that ant knows in err's chain: pgx, or
+// lib/pq.
+func serverError(err error) (found answer, ok bool) {
+	ok = errs.Find(err, func(e error) bool {
+		v := reflect.ValueOf(e)
+		if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			return false
 		}
-	}
 
-	switch u := err.(type) {
-	case interface{ Unwrap() []error }:
-		for _, inner := range u.Unwrap() {
-			if found := pgError(inner, depth+1); found.IsValid() {
-				return found
-			}
+		v = v.Elem()
+
+		switch t := v.Type(); t.PkgPath() + "." + t.Name() {
+		case "github.com/jackc/pgx/v5/pgconn.PgError", "github.com/jackc/pgconn.PgError":
+			found = answer{v, "ConstraintName", "ColumnName"}
+		case "github.com/lib/pq.Error":
+			found = answer{v, "Constraint", "Column"}
+		default:
+			return false
 		}
 
-		return reflect.Value{}
-	}
+		return true
+	})
 
-	return pgError(errors.Unwrap(err), depth+1)
+	return found, ok
 }

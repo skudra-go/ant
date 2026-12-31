@@ -105,8 +105,6 @@ func (e *driverError) SQLState() string {
 	return e.state
 }
 
-var _ sqlStater = (*driverError)(nil)
-
 func TestSafeErrorTextNeverContainsDriverValues(t *testing.T) {
 	for name, message := range leakyDriverErrors() {
 		t.Run(name, func(t *testing.T) {

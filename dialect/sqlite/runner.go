@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -305,9 +306,12 @@ func foreignKeyCheck(ctx context.Context, q schema.Querier) error {
 // Explain has nothing to add: SQLite's errors give no position.
 func (parts) Explain(d *schema.Dialect, err error) schema.Failure { return schema.Failure{} }
 
-// IsMissingTable reports SQLite's "no such table".
+// IsMissingTable reports SQLite's "no such table". The text alone is enough: err
+// is what a statement of a migration failed with, and some drivers, such as
+// libSQL's, give nothing else.
 func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no such table")
+	return err != nil &&
+		(dialect.StateOf(err) == "42P01" || strings.Contains(err.Error(), "no such table"))
 }
 
 // SessionReset is "": a migration's PRAGMA lasts, but SQLite has no statement

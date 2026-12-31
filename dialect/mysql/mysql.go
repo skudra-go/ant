@@ -237,6 +237,12 @@ func violation(err error) (dialect.Violation, bool) {
 // state translates the driver's error numbers. Its SQLSTATE is too coarse: 23000
 // covers every constraint.
 func state(err error) string {
+	// The connection went away while a statement ran on it. The statement may have
+	// run, so this is no reason to run it again, which 08006 doesn't say.
+	if errors.Is(err, mysql.ErrInvalidConn) {
+		return "08006"
+	}
+
 	var e *mysql.MySQLError
 	if !errors.As(err, &e) {
 		return ""

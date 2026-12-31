@@ -5,12 +5,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/schema"
 )
 
@@ -83,11 +83,9 @@ func (parts) DeferForeignKeys(
 // the statement, and up already names the statement's line in the file.
 func (parts) Explain(d *schema.Dialect, err error) schema.Failure { return schema.Failure{} }
 
-// IsMissingTable reports error 208, an object name that does not exist.
+// IsMissingTable reports an object name that does not exist, error 208.
 func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
-	var e interface{ SQLErrorNumber() int32 }
-
-	return errors.As(err, &e) && e.SQLErrorNumber() == 208
+	return dialect.StateOf(err) == "42P01"
 }
 
 // SessionReset is "": a migration's SET lasts until the connection closes, or

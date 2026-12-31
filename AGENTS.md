@@ -111,6 +111,7 @@ Pick the first rule that fits:
 | `tests/matrix` | a grid of source, condition, order, paging and terminal against a Go oracle, with SQL snapshots per dialect (`-update`); its `known` list must stay empty | every database |
 | `tests/concurrency` | what servers do, under the race detector | every database |
 | `tests/benchmarks` | allocation budgets and benchmarks | `make bench` |
+| `tests/drivers` | the errors of drivers that ant reads but does not depend on, such as `ncruces/go-sqlite3` and `lib/pq`. A nested module, so that `go.mod` does not name them | every database, `make test-modules` |
 | `tests/api`, `tests/docs` | repository invariants: the exported API and the skill's names; the decisions, the roadmap and the tables of this file | `make test` |
 
 - Both trees use the same sections: `model_definition`, `keys_and_identity`, `querying`, `relations`, `loading`, `writing`, `change_tracking`, `transactions`, `lifecycle`, `value_handling`, `performance`, `developer_tooling`, `testing`, `migrations`. [`tests/features/README.md`](tests/features/README.md) says what each covers. A new section needs a roadmap section first.

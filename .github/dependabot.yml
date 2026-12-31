@@ -9,6 +9,7 @@ updates:
       - /tools/antnew
       - /tools/compare
       - /contrib/otel
+      - /tests/drivers
       - /anttest/containers
     schedule:
       interval: weekly

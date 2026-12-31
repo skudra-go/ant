@@ -1,10 +1,10 @@
 package postgres
 
 import (
-	"errors"
 	"regexp"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 )
 
 func init() { dialect.RegisterErrors(state) }
@@ -22,11 +22,24 @@ var intEncodeRange = regexp.MustCompile(
 
 // state translates driver-specific errors that carry no SQLSTATE.
 func state(err error) string {
-	for e := err; e != nil; e = errors.Unwrap(e) {
-		if intEncodeRange.MatchString(e.Error()) {
-			return "22003" // numeric value out of range
-		}
+	// What the server answers has a code of its own.
+	if _, ok := serverError(err); ok {
+		return ""
+	}
+
+	if errs.Find(err, closed) {
+		return "08006" // connection failure
+	}
+
+	if errs.Find(err, func(e error) bool { return intEncodeRange.MatchString(e.Error()) }) {
+		return "22003" // numeric value out of range
 	}
 
 	return ""
 }
+
+// closed recognizes pgconn.ErrConnClosed, which pgx says of a connection that was
+// lost while it was in use: the network's error goes to the first call that meets
+// it, and the statement may report only that the connection is closed. It is known
+// by its text, which is the whole error, since this package imports no driver.
+func closed(err error) bool { return err.Error() == "conn closed" }
