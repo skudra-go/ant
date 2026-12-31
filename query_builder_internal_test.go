@@ -50,36 +50,36 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	base := db.Children.Where(Gt(&children.ID, 1), Gt(&children.ID, 2), Gt(&children.ID, 3))
 	next := base.Limit(1)
 
-	if &next.where[0] != &base.where[0] || &next.sources[0] != &base.sources[0] {
+	if &next.core.where[0] != &base.core.where[0] || &next.core.sources[0] != &base.core.sources[0] {
 		t.Error("a step copied a list it did not change")
 	}
 
-	if cap(next.where) != len(next.where) || cap(next.sources) != len(next.sources) ||
-		cap(next.refs) != len(next.refs) {
+	if cap(next.core.where) != len(next.core.where) || cap(next.core.sources) != len(next.core.sources) ||
+		cap(next.core.refs) != len(next.core.refs) {
 		t.Error("a shared list has room that two queries could both write into")
 	}
 
 	// The list every query of the model selects is the model's own.
-	if &base.selection()[0] != &base.model().Selection()[0] ||
-		&base.columns()[0] != &base.model().Stored()[0] {
+	if &base.core.selection()[0] != &base.core.model().Selection()[0] ||
+		&base.core.columns()[0] != &base.core.model().Stored()[0] {
 		t.Error("a query with no columns chosen built its own selection")
 	}
 
 	one := next.Where(Eq(&children.ParentID, 10))
 	two := next.Where(Eq(&children.ParentID, 20))
 
-	if len(base.where) != 3 || len(next.where) != 3 || len(one.where) != 4 || len(two.where) != 4 {
+	if len(base.core.where) != 3 || len(next.core.where) != 3 || len(one.core.where) != 4 || len(two.core.where) != 4 {
 		t.Fatalf(
 			"conditions: %d, %d, %d, %d",
-			len(base.where),
-			len(next.where),
-			len(one.where),
-			len(two.where),
+			len(base.core.where),
+			len(next.core.where),
+			len(one.core.where),
+			len(two.core.where),
 		)
 	}
 
 	for q, want := range map[*Query[sharedChild]]int64{one: 10, two: 20} {
-		if got := q.where[3].(*qb.Compare).Right.(*qb.Param).Value; got != want {
+		if got := q.core.where[3].(*qb.Compare).Right.(*qb.Param).Value; got != want {
 			t.Errorf("a query made from the same base holds %v, want %d", got, want)
 		}
 	}
@@ -87,11 +87,11 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	// A right join makes the tables before it nullable, in a copy.
 	right := base.RightJoinOn[sharedParent](EqCol(&children.ParentID, &parents.ID))
 
-	if base.sources[0].nullable || next.sources[0].nullable {
+	if base.core.sources[0].nullable || next.core.sources[0].nullable {
 		t.Error("a right join made its base's table nullable")
 	}
 
-	if !right.sources[0].nullable || len(base.sources) != 1 || len(right.sources) != 2 {
+	if !right.sources[0].nullable || len(base.core.sources) != 1 || len(right.sources) != 2 {
 		t.Errorf("right join sources: %+v", right.sources)
 	}
 
@@ -99,8 +99,8 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	inner := base.Join(&children.Parent)
 	using := base.JoinUsing[sharedParent, int64](&children.ID)
 
-	if len(base.joins) != 0 || len(inner.joins) != 1 || len(using.joins) != 1 {
-		t.Fatalf("joins: %d, %d, %d", len(base.joins), len(inner.joins), len(using.joins))
+	if len(base.core.joins) != 0 || len(inner.joins) != 1 || len(using.joins) != 1 {
+		t.Fatalf("joins: %d, %d, %d", len(base.core.joins), len(inner.joins), len(using.joins))
 	}
 
 	if left := inner.joins[0].On[0].(qb.Compare).Left.(qb.Column).Name; left != "parent_id" {
@@ -115,7 +115,7 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	ordered := base.OrderBy(&children.ID)
 	then := ordered.ThenBy(&children.ParentID)
 
-	if len(ordered.order) != 1 || len(then.order) != 2 || &ordered.order[0] == &then.order[0] {
+	if len(ordered.core.order) != 1 || len(then.core.order) != 2 || &ordered.core.order[0] == &then.core.order[0] {
 		t.Error("two queries share an ordering")
 	}
 
@@ -123,15 +123,15 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	omitted := base.Omit(&children.ParentID)
 	again := omitted.Limit(1)
 
-	if &omitted.omitted[0] == &again.omitted[0] {
+	if &omitted.core.omitted[0] == &again.core.omitted[0] {
 		t.Error("two queries share their omitted columns")
 	}
 
-	if got := len(omitted.columns()); got != 1 {
+	if got := len(omitted.core.columns()); got != 1 {
 		t.Errorf("%d columns with one of two omitted", got)
 	}
 
-	if len(base.model().Stored()) != 2 {
+	if len(base.core.model().Stored()) != 2 {
 		t.Error("omitting a column took it out of the model")
 	}
 }

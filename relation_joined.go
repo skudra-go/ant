@@ -32,30 +32,30 @@ func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T] {
 
 	r, link, err := linkOf[R](rel)
 	if err != nil {
-		n.fail(err)
+		n.core.fail(err)
 
 		return n
 	}
 
 	if r.Pivot != nil {
-		n.fail(ErrNotImplemented)
+		n.core.fail(ErrNotImplemented)
 
 		return n
 	}
 
-	target := sourceOf[R](q.state)
+	target := sourceOf[R](q.core.state)
 
 	if err := pickable(r, link); err != nil {
-		n.fail(err)
+		n.core.fail(err)
 
 		return n
 	}
 
-	target.alias = "ant_joined" + strconv.Itoa(len(n.inJoin))
+	target.alias = "ant_joined" + strconv.Itoa(len(n.core.inJoin))
 	target.nullable = true
 
-	n.refs = append(n.refs, r.Owner)
-	n.inJoin = append(n.inJoin, joinedInclude{r, link, target})
+	n.core.refs = append(n.core.refs, r.Owner)
+	n.core.inJoin = append(n.core.inJoin, joinedInclude{r, link, target})
 
 	return n
 }

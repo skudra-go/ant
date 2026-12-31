@@ -143,12 +143,12 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		s := &state{dialect: sqlserver.Dialect, exec: rec}
 
 		sub := newQuery[child](s)
-		sub.where = append(sub.where, qb.In{Left: sub.sources[0].col(childKind), Values: kinds})
+		sub.core.where = append(sub.core.where, qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds})
 
 		r := &meta.Relation{Name: "Children", Owner: parentModel}
 		link := meta.Link{Target: childModel, Local: parentID, Foreign: childParentID}
 
-		_, _, err := fetchChildren(t.Context(), r, link, &sub.untyped, groups)
+		_, _, err := fetchChildren(t.Context(), r, link, &sub.core, groups)
 		require.NoError(t, err)
 		require.LessOrEqual(t, rec.maxArgs, limit)
 		require.Len(t, rec.queries, 2)
@@ -183,13 +183,13 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 			}
 
 			sub := newQuery[child](s)
-			sub.where = append(sub.where, qb.In{Left: sub.sources[0].col(childKind), Values: kinds})
-			sub.order = []qb.Order{{Value: sub.sources[0].col(childName)}}
+			sub.core.where = append(sub.core.where, qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds})
+			sub.core.order = []qb.Order{{Value: sub.core.sources[0].col(childName)}}
 
 			r := &meta.Relation{Name: "Children", Owner: parentModel, Pivot: pivot}
 			link := meta.Link{Target: childModel, Local: parentID, Foreign: childID}
 
-			_, _, err := fetchChildren(t.Context(), r, link, &sub.untyped, orderedGroups)
+			_, _, err := fetchChildren(t.Context(), r, link, &sub.core, orderedGroups)
 			require.NoError(t, err)
 			require.LessOrEqual(t, rec.maxArgs, limit)
 			require.Len(t, rec.queries, 3, "loadPivot + 2 batched fetchOrdered queries")
@@ -220,7 +220,7 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		r := &meta.Relation{Name: "Children", Owner: parentModel, Pivot: pivot}
 		link := meta.Link{Target: childModel, Local: parentID, Foreign: childID}
 
-		_, err := loadPivot(t.Context(), &sub.untyped, r, link, groups)
+		_, err := loadPivot(t.Context(), &sub.core, r, link, groups)
 		require.NoError(t, err)
 		require.LessOrEqual(t, rec.maxArgs, limit)
 		require.Len(t, rec.queries, 2)
@@ -231,14 +231,14 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		s := &state{dialect: sqlserver.Dialect, exec: rec}
 
 		sub := newQuery[child](s)
-		sub.where = append(sub.where, qb.In{Left: sub.sources[0].col(childKind), Values: kinds})
+		sub.core.where = append(sub.core.where, qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds})
 
 		textKeys := make([]any, 1800)
 		for i := range textKeys {
 			textKeys[i] = fmt.Sprintf("K%d", i)
 		}
 
-		_, err := looseKeys(t.Context(), &sub.untyped, childCode, textKeys, false)
+		_, err := looseKeys(t.Context(), &sub.core, childCode, textKeys, false)
 		require.NoError(t, err)
 		require.LessOrEqual(t, rec.maxArgs, limit)
 		require.Len(t, rec.queries, 2)
@@ -298,8 +298,8 @@ func TestOrderedRelatedSkipsPartialReads(t *testing.T) {
 	d := &countedSelects{Dialect: sqlserver.Dialect}
 	q := newQuery[child](&state{dialect: d})
 	field := meta.Of[child]().Key()
-	q.where = []qb.Cond{
-		qb.Compare{Left: q.sources[0].col(field), Op: qb.OpGt, Right: qb.Param{Value: 0}},
+	q.core.where = []qb.Cond{
+		qb.Compare{Left: q.core.sources[0].col(field), Op: qb.OpGt, Right: qb.Param{Value: 0}},
 	}
 
 	limit := d.Syntax().ParameterLimit()
@@ -309,13 +309,13 @@ func TestOrderedRelatedSkipsPartialReads(t *testing.T) {
 		keys[i] = int64(i + 1)
 	}
 
-	_, fits, err := fetchRelated(t.Context(), &q.untyped, field, keys[:limit], false, true)
+	_, fits, err := fetchRelated(t.Context(), &q.core, field, keys[:limit], false, true)
 	require.NoError(t, err)
 	require.False(t, fits)
 	require.Equal(t, []int{limit + 1}, d.args)
 
 	d.args = nil
-	_, fits, err = fetchRelated(t.Context(), &q.untyped, field, keys, false, true)
+	_, fits, err = fetchRelated(t.Context(), &q.core, field, keys, false, true)
 	require.NoError(t, err)
 	require.False(t, fits)
 	require.Empty(t, d.args)

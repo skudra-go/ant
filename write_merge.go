@@ -47,13 +47,13 @@ func Merge[T, S any](t *Table[T], source *Query[S], on ...Cond) *Merger[T] {
 		return m
 	}
 
-	if err := source.problems(); err != nil {
+	if err := source.core.problems(); err != nil {
 		m.err = err
 
 		return m
 	}
 
-	if source.model() == model {
+	if source.core.model() == model {
 		m.err = fmt.Errorf("ant: Merge needs a source other than %s", model.Type.Name())
 
 		return m
@@ -62,8 +62,8 @@ func Merge[T, S any](t *Table[T], source *Query[S], on ...Cond) *Merger[T] {
 	m.stmt.Table = model.Table
 
 	m.stmt.Using = qb.Source{
-		Sub:   source.statement(source.selection()),
-		Alias: source.model().Table.Name,
+		Sub:   source.core.statement(source.core.selection()),
+		Alias: source.core.model().Table.Name,
 	}
 
 	merged := And(on...)

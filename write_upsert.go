@@ -1997,7 +1997,7 @@ func (t *Table[T]) InsertFrom(
 		return 0, o.conflict.err
 	}
 
-	if err := rows.ready(); err != nil {
+	if err := rows.builder.ready(); err != nil {
 		return 0, err
 	}
 
@@ -2051,7 +2051,7 @@ func (t *Table[T]) InsertFrom(
 		columns = append(columns, qb.Selected{Value: field.Value, Alias: field.Column})
 	}
 
-	stmt.From = rows.statement(columns)
+	stmt.From = rows.builder.statement(columns)
 
 	return t.state.run(ctx, stmt)
 }

@@ -138,10 +138,10 @@ func (g *Grouped) add(e exprNode) *Grouped {
 //	ant.Project[Stat](db.Posts.GroupBy(&Posts.UserID),
 //		ant.Into(&Stats.UserID, &Posts.UserID),
 //		ant.IntoExpr(&Stats.Posts, ant.Count()))
-func (q *Query[T]) GroupBy[V any](field *V) *Grouped { return groupedBy(q.builder, Col(field)) }
+func (q *Query[T]) GroupBy[V any](field *V) *Grouped { return groupedBy(q.core.builder, Col(field)) }
 
 // GroupByExpr groups rows by an expression.
-func (q *Query[T]) GroupByExpr[V any](e Expr[V]) *Grouped { return groupedBy(q.builder, e) }
+func (q *Query[T]) GroupByExpr[V any](e Expr[V]) *Grouped { return groupedBy(q.core.builder, e) }
 
 // Then groups by another column as well.
 func Then[V any](g *Grouped, field *V) *Grouped { return g.add(Col(field)) }
@@ -203,19 +203,19 @@ func FromRaw[T any](h Handle, text string, args ...any) *Query[T] {
 
 	e := SQL[T](text, args...)
 	if e.err != nil {
-		q.fail(e.err)
+		q.core.fail(e.err)
 
 		return q
 	}
 
 	fragment, ok := e.node.(qb.Fragment)
 	if !ok {
-		q.fail(fmt.Errorf("ant: FromRaw needs a SQL fragment"))
+		q.core.fail(fmt.Errorf("ant: FromRaw needs a SQL fragment"))
 
 		return q
 	}
 
-	q.from = &qb.Source{Raw: &fragment, Alias: q.model().Table.Name}
+	q.core.from = &qb.Source{Raw: &fragment, Alias: q.core.model().Table.Name}
 
 	return q
 }
@@ -244,13 +244,13 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 	q := newQuery[T](s)
 
 	if s == nil {
-		q.fail(ErrNotOpen)
+		q.core.fail(ErrNotOpen)
 
 		return q
 	}
 
 	if len(rows) == 0 {
-		q.fail(ErrNoRows)
+		q.core.fail(ErrNoRows)
 
 		return q
 	}
@@ -262,12 +262,12 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 	}
 
 	if err != nil && !errors.Is(err, schema.ErrUnsupported) {
-		q.fail(err)
+		q.core.fail(err)
 
 		return q
 	}
 
-	model := q.model()
+	model := q.core.model()
 	fields := model.Stored()
 	types := make([]string, len(fields))
 	// enums marks the casts to an enum's own type, which the renderer quotes,
@@ -310,8 +310,8 @@ func Values[T any](h Handle, rows ...T) *Query[T] {
 		values.Rows = append(values.Rows, row)
 	}
 
-	q.from = &qb.Source{Values: values, Alias: model.Table.Name}
-	q.fromKey = slices.Contains(fields, model.Key())
+	q.core.from = &qb.Source{Values: values, Alias: model.Table.Name}
+	q.core.fromKey = slices.Contains(fields, model.Key())
 
 	return q
 }

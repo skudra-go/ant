@@ -41,7 +41,7 @@ func (t *Table[T]) bind(s *state) error {
 // the query that every other one starts from off the heap: TestAllocationBudgets
 // fails if it grows.
 func (t *Table[T]) query() *Query[T] {
-	return &Query[T]{state: t.state, sources: []source{t.source()}}
+	return &Query[T]{untyped{state: t.state, sources: []source{t.source()}}}
 }
 
 // source is not inlined, as query would then cost too much to be.
@@ -349,7 +349,7 @@ func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error) {
 	}
 
 	for i, f := range model.Keys {
-		q.where = append(q.where, keyEquals(model, f, parts[i])...)
+		q.core.where = append(q.core.where, keyEquals(model, f, parts[i])...)
 	}
 
 	found, err := q.First(ctx)
@@ -386,12 +386,12 @@ func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error {
 	defer release()
 
 	q := t.query()
-	q.where = keyEquals(model, field, key)
-	q.filtered = true
+	q.core.where = keyEquals(model, field, key)
+	q.core.filtered = true
 
 	// Delete would mark every tracked row of the model as maybe deleted, where
 	// this one names the row it deletes.
-	n, err := q.deleteRows(ctx, false)
+	n, err := q.core.deleteRows(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -454,9 +454,9 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 	defer release()
 
 	q := t.query().WithDeleted()
-	q.where = keyConditions(model, unsafe.Pointer(e))
+	q.core.where = keyConditions(model, unsafe.Pointer(e))
 
-	rows, err := t.state.query(OnPrimary(ctx), q.statement(q.selection()))
+	rows, err := t.state.query(OnPrimary(ctx), q.core.statement(q.core.selection()))
 	if err != nil {
 		return err
 	}
@@ -477,7 +477,7 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 
 	before := *e
 
-	for _, f := range q.columns() {
+	for _, f := range q.core.columns() {
 		f.Value(unsafe.Pointer(e)).Set(f.Value(unsafe.Pointer(&read)))
 	}
 
@@ -621,13 +621,13 @@ func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error] { return t.quer
 func (t *Table[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
 	q := t.query()
 
-	model := q.model()
+	model := q.core.model()
 	if len(model.Keys) == 0 {
 		return nil, noKey(model)
 	}
 
 	for _, key := range model.Keys {
-		q.order = append(q.order, qb.Order{Value: q.sources[0].col(key)})
+		q.core.order = append(q.core.order, qb.Order{Value: q.core.sources[0].col(key)})
 	}
 
 	return q.Page(ctx, number, size)

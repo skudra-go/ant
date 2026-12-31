@@ -77,10 +77,10 @@ func TestCalledNameIsTheFunctionTheApplicationCalled(t *testing.T) {
 		t.Errorf("Gt: %v", cond.err)
 	}
 
-	if !errors.Is(q.err, ErrNotProbe) ||
-		!strings.Contains(q.err.Error(), "Query.OrderBy got a *int;") ||
-		!strings.Contains(q.err.Error(), "from ant.Fields[hintedUser](),") {
-		t.Errorf("OrderBy: %v", q.err)
+	if !errors.Is(q.core.err, ErrNotProbe) ||
+		!strings.Contains(q.core.err.Error(), "Query.OrderBy got a *int;") ||
+		!strings.Contains(q.core.err.Error(), "from ant.Fields[hintedUser](),") {
+		t.Errorf("OrderBy: %v", q.core.err)
 	}
 }
 

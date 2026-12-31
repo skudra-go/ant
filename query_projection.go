@@ -20,11 +20,11 @@ type Selectable interface {
 	base() *builder
 }
 
-func (q *Query[T]) base() *builder { return &q.builder }
+func (q *Query[T]) base() *builder { return &q.core.builder }
 
 // Projection is a query that returns values of R. Results are not tracked.
 type Projection[R any] struct {
-	builder
+	builder builder
 	columns []qb.Selected
 	reader  func(exec.Rows) (func() (R, error), error)
 }
@@ -62,7 +62,7 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 	// R scans by its fields, so a struct ant could not read fails the projection
 	// once, rather than each of its mappings.
 	if err := model.Err(); err != nil {
-		p.fail(err)
+		p.builder.fail(err)
 
 		mappings = nil
 	}
@@ -70,11 +70,11 @@ func Project[R any](q Selectable, mappings ...Mapping) *Projection[R] {
 	for _, m := range mappings {
 		switch {
 		case m.err != nil:
-			p.fail(m.err)
+			p.builder.fail(m.err)
 		case !model.Has(m.dst):
-			p.fail(intoOther(model, m))
+			p.builder.fail(intoOther(model, m))
 		default:
-			p.refs = append(p.refs, m.refs...)
+			p.builder.refs = append(p.builder.refs, m.refs...)
 			p.columns = append(p.columns, qb.Selected{Value: m.node, Alias: m.dst.Column})
 		}
 	}
@@ -110,7 +110,7 @@ func zeroOnNull(f *meta.Field) bool {
 func projectRows[R any](b builder, f func([]unsafe.Pointer) R) *Projection[R] {
 	p := &Projection[R]{builder: b.cloned(), columns: b.allColumns()}
 	p.reader = func(rows exec.Rows) (func() (R, error), error) {
-		row := newRowReader(p.sources, rows)
+		row := newRowReader(p.builder.sources, rows)
 
 		return func() (R, error) {
 			var zero R
@@ -333,7 +333,7 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 
 // runnable returns every error that stops the projection from running.
 func (p *Projection[R]) runnable() error {
-	if err := p.ready(); err != nil {
+	if err := p.builder.ready(); err != nil {
 		return err
 	}
 
@@ -350,7 +350,7 @@ func (p *Projection[R]) selection() []qb.Selected { return p.columns }
 // Query.Debug.
 func (p *Projection[R]) Debug() *Projection[R] {
 	n := *p
-	n.debug = true
+	n.builder.debug = true
 
 	return &n
 }
@@ -367,7 +367,7 @@ func (p *Projection[R]) ToSQLContext(ctx context.Context) (string, []any, error)
 		return "", nil, err
 	}
 
-	return p.selectSQL(ctx, p.columns)
+	return p.builder.selectSQL(ctx, p.columns)
 }
 
 // Count returns the number of rows the projection returns, counted over a
@@ -396,11 +396,11 @@ func (p *Projection[R]) open(ctx context.Context) (exec.Rows, func() (R, error),
 		return nil, nil, err
 	}
 
-	if p.toMany > 1 {
-		p.state.warnCartesian(ctx, p.toMany)
+	if p.builder.toMany > 1 {
+		p.builder.state.warnCartesian(ctx, p.builder.toMany)
 	}
 
-	rows, err := p.query(ctx, p.statement(p.columns))
+	rows, err := p.builder.query(ctx, p.builder.statement(p.columns))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -438,7 +438,7 @@ func (p *Projection[R]) All(ctx context.Context) (out []R, err error) {
 // First returns the first projected row, or ErrNotFound.
 func (p *Projection[R]) First(ctx context.Context) (*R, error) {
 	n := *p
-	n.limit = atMost(p.limit, 1)
+	n.builder.limit = atMost(p.builder.limit, 1)
 
 	found, err := n.All(ctx)
 
@@ -446,8 +446,8 @@ func (p *Projection[R]) First(ctx context.Context) (*R, error) {
 	case err != nil:
 		return nil, err
 	case len(found) == 0:
-		if len(p.sources) > 0 && p.sources[0].model != nil {
-			return nil, notFound(p.sources[0].model, nil)
+		if len(p.builder.sources) > 0 && p.builder.sources[0].model != nil {
+			return nil, notFound(p.builder.sources[0].model, nil)
 		}
 
 		return nil, ErrNotFound
@@ -472,7 +472,7 @@ func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error] {
 		defer rows.Close()
 
 		// As in Query.Each, the connection streams until the loop ends.
-		on := p.state.streamsOf(ctx)
+		on := p.builder.state.streamsOf(ctx)
 
 		on.start()
 		defer on.stop()

@@ -131,13 +131,13 @@ func rendered[T any](
 
 	if key != nil {
 		n = q.next()
-		n.where = append(n.where, keyEquals(q.model(), key, keyValue)...)
+		n.core.where = append(n.core.where, keyEquals(q.core.model(), key, keyValue)...)
 	}
 
-	stmt := n.statement(n.selection())
+	stmt := n.core.statement(n.core.selection())
 	stmt.Limit = limit
 
-	text, args, err := n.state.dialect.Render(
+	text, args, err := n.core.state.dialect.Render(
 		qb.Contextual{Context: context.Background(), Statement: stmt},
 	)
 	if err != nil {
@@ -277,7 +277,7 @@ func TestShapeCacheRendersAsTheUsualWay(t *testing.T) {
 						k, value = key, r.keyValue
 					}
 
-					text, args, ok := q.cachedSQL(k, value, r.limit)
+					text, args, ok := q.core.cachedSQL(k, value, r.limit)
 					if !ok {
 						t.Fatalf("%s, %s: the cache did not take the query", d.Name(), c.name)
 					}
@@ -332,16 +332,16 @@ func TestShapeCacheLeavesOtherQueries(t *testing.T) {
 	}
 
 	for name, q := range cases {
-		if _, _, ok := q.cachedSQL(nil, nil, nil); ok {
+		if _, _, ok := q.core.cachedSQL(nil, nil, nil); ok {
 			t.Errorf("the cache took a query with %s", name)
 		}
 	}
 
-	if _, _, ok := db.Tenants.Query().cachedSQL(nil, nil, nil); ok {
+	if _, _, ok := db.Tenants.Query().core.cachedSQL(nil, nil, nil); ok {
 		t.Error("the cache took a query with a filter that reads its context")
 	}
 
-	if _, _, ok := db.Tenants.Query().IgnoreFilters().cachedSQL(nil, nil, nil); !ok {
+	if _, _, ok := db.Tenants.Query().IgnoreFilters().core.cachedSQL(nil, nil, nil); !ok {
 		t.Error("the cache did not take a query with its filters switched off")
 	}
 }

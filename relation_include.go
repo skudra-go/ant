@@ -151,15 +151,15 @@ func newInclude(
 func (q *Query[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T] {
 	n := q.next()
 
-	inc, err := manyInclude(n.state, rel, shape, n.noTracking)
+	inc, err := manyInclude(n.core.state, rel, shape, n.core.noTracking)
 	if err != nil {
-		n.fail(err)
+		n.core.fail(err)
 
 		return n
 	}
 
-	n.refs = append(n.refs, inc.owner)
-	n.includes = append(n.includes, inc.include)
+	n.core.refs = append(n.core.refs, inc.owner)
+	n.core.includes = append(n.core.includes, inc.include)
 
 	return n
 }
@@ -170,15 +170,15 @@ func (q *Query[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) 
 func (q *Query[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T] {
 	n := q.next()
 
-	inc, err := oneInclude(n.state, rel, shape, n.noTracking)
+	inc, err := oneInclude(n.core.state, rel, shape, n.core.noTracking)
 	if err != nil {
-		n.fail(err)
+		n.core.fail(err)
 
 		return n
 	}
 
-	n.refs = append(n.refs, inc.owner)
-	n.includes = append(n.includes, inc.include)
+	n.core.refs = append(n.core.refs, inc.owner)
+	n.core.includes = append(n.core.includes, inc.include)
 
 	return n
 }
@@ -190,7 +190,7 @@ type ownedInclude struct {
 
 func shaped[R any](s *state, shape []func(*Query[R]) *Query[R], noTracking bool) *Query[R] {
 	sub := newQuery[R](s)
-	sub.noTracking = noTracking
+	sub.core.noTracking = noTracking
 
 	for _, f := range shape {
 		sub = f(sub)
@@ -210,7 +210,7 @@ func manyInclude[R any](
 		return ownedInclude{}, err
 	}
 
-	sub := scoped(&shaped(s, shape, noTracking).untyped, r)
+	sub := scoped(&shaped(s, shape, noTracking).core, r)
 	load := func(ctx context.Context, parents []unsafe.Pointer, tracked bool) error {
 		return loadMany(ctx, r, link, untrackedUnless(sub, tracked), parents)
 	}
@@ -229,7 +229,7 @@ func oneInclude[R any](
 		return ownedInclude{}, err
 	}
 
-	sub := scoped(&shaped(s, shape, noTracking).untyped, r)
+	sub := scoped(&shaped(s, shape, noTracking).core, r)
 
 	if r.Pick != nil {
 		sub = sub.clone()
@@ -1677,42 +1677,42 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 
 	switch {
 	case err != nil:
-		q.fail(err)
+		q.core.fail(err)
 
 		return q
 	case entity == nil:
-		q.fail(ErrNilEntity)
+		q.core.fail(ErrNilEntity)
 
 		return q
 	}
 
 	if model := configure[T](); r.Owner != model {
-		q.fail(wrongRelation(r, model))
+		q.core.fail(wrongRelation(r, model))
 
 		return q
 	}
 
 	key, ok := link.Local.Key(unsafe.Pointer(entity))
 	if !ok || len(morphParents(r, []unsafe.Pointer{unsafe.Pointer(entity)})) == 0 {
-		q.where = append(q.where, qb.Or{})
+		q.core.where = append(q.core.where, qb.Or{})
 
 		return q
 	}
 
 	if err := pickable(r, link); err != nil {
-		q.fail(err)
+		q.core.fail(err)
 
 		return q
 	}
 
-	q.where = append(
-		q.where,
-		relatedRows(r, link, q.sources[0], hidden(asDay(link.Local, key), link.Sensitive())),
+	q.core.where = append(
+		q.core.where,
+		relatedRows(r, link, q.core.sources[0], hidden(asDay(link.Local, key), link.Sensitive())),
 	)
 
-	q.filtered = true
+	q.core.filtered = true
 
-	return &Query[R]{*scoped(&q.untyped, r)}
+	return &Query[R]{*scoped(&q.core, r)}
 }
 
 // relatedRows returns the condition that a row of target is one that r relates to

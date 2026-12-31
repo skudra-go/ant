@@ -63,18 +63,18 @@ func readAggregate[V any](rows exec.Rows) (V, error) {
 // Count returns the number of matching rows. Limit, Offset, and Distinct are
 // honored, by counting over a subquery.
 func (q *Query[T]) Count(ctx context.Context) (int64, error) {
-	if q.picksRows() {
-		if err := q.readyToRead(); err != nil {
+	if q.core.picksRows() {
+		if err := q.core.readyToRead(); err != nil {
 			return 0, err
 		}
 	}
 
-	return countRows(ctx, &q.builder, q.selection, false)
+	return countRows(ctx, &q.core.builder, q.core.selection, false)
 }
 
 // Exists reports whether any row matches. It stops at the first one.
 func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
-	return existsRows(ctx, &q.builder, q.selection, false)
+	return existsRows(ctx, &q.core.builder, q.core.selection, false)
 }
 
 // picksRows reports whether Limit, Offset, Distinct or GroupBy decide which rows
@@ -215,8 +215,8 @@ func (q *Query[T]) DoesNotExist(ctx context.Context) (bool, error) {
 func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, error) {
 	var zero V
 
-	if q.limit == nil && q.offset == nil && !q.distinct {
-		return scalar(ctx, &q.builder, value)
+	if q.core.limit == nil && q.core.offset == nil && !q.core.distinct {
+		return scalar(ctx, &q.core.builder, value)
 	}
 
 	if value.err != nil {
@@ -224,9 +224,9 @@ func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, 
 	}
 
 	n := q.next()
-	n.refs = append(n.refs, value.refs...)
+	n.core.refs = append(n.core.refs, value.refs...)
 
-	if err := n.ready(); err != nil {
+	if err := n.core.ready(); err != nil {
 		return zero, err
 	}
 
@@ -237,16 +237,16 @@ func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, 
 
 	f := value.node.(qb.Func)
 
-	inner := n.statement(append(n.selection(), qb.Selected{Value: f.Args[0], Alias: column}))
+	inner := n.core.statement(append(n.core.selection(), qb.Selected{Value: f.Args[0], Alias: column}))
 	inner.Lock = nil
 
-	if n.limit == nil && n.offset == nil {
+	if n.core.limit == nil && n.core.offset == nil {
 		inner.Order = nil
 	}
 
 	f.Args = []qb.Expr{qb.Column{Alias: alias, Name: column}}
 
-	rows, err := n.query(ctx, lift(
+	rows, err := n.core.query(ctx, lift(
 		&qb.Select{
 			Columns: []qb.Selected{{Value: f}},
 			From:    qb.Source{Sub: inner, Alias: alias},
@@ -310,13 +310,13 @@ func Pluck[T, V any](ctx context.Context, q *Query[T], field *V) ([]V, error) {
 
 	n := q.next()
 
-	n.refs = append(n.refs, value.refs...)
+	n.core.refs = append(n.core.refs, value.refs...)
 
-	if err := n.ready(); err != nil {
+	if err := n.core.ready(); err != nil {
 		return nil, err
 	}
 
-	rows, err := n.query(ctx, n.statement([]qb.Selected{{Value: value.node}}))
+	rows, err := n.core.query(ctx, n.core.statement([]qb.Selected{{Value: value.node}}))
 	if err != nil {
 		return nil, err
 	}
