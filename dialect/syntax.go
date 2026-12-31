@@ -266,6 +266,11 @@ type Syntax struct {
 	// and commits it if it is outside a transaction, as the driver only closes
 	// the connection.
 	FinishesCanceled bool
+	// WholeStatements says that a statement which fails, for whatever reason, leaves
+	// nothing it wrote. Without it, a write of several rows gets a transaction even
+	// if it is one statement: a trigger's RAISERROR on SQL Server, and RAISE(FAIL)
+	// on SQLite, keep rows of a statement they fail.
+	WholeStatements bool
 	// Functions renames functions, such as LENGTH to LEN.
 	Functions map[string]string
 	// MaxParameters is the most bound values in one statement. The default is

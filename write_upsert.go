@@ -1035,8 +1035,8 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 
 // InsertMany writes many rows quickly, in multi-row statements, and returns how
 // many were inserted. It writes all of them or none: several statements run in one
-// transaction, and a single one after which nothing can fail runs by itself, which
-// spares two round trips. Unlike Insert, it ignores
+// transaction, and on PostgreSQL a single one after which nothing can fail runs by
+// itself, which spares two round trips. Unlike Insert, it ignores
 // relations, runs no hooks but Validate and does not track the rows, so a column
 // a BeforeInsert hook would set, such as a tenant, must be set on each row. Every
 // row is checked against the model's rules, and by its Validate method, before

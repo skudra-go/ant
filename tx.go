@@ -770,18 +770,19 @@ type alone struct{ exec.Executor }
 var errSplit = errors.New("ant: the write needs several statements")
 
 // transactOne is transact for a write of several rows. If they go in one statement,
-// which writes all of them or none by itself, it opens no transaction, which spares
-// two round trips. In an open transaction it takes a savepoint all the same, since
-// the caller may handle the error and go on.
+// and the database writes all of a statement or none of it, it opens no transaction,
+// which spares two round trips. In an open transaction it takes a savepoint all the
+// same, since the caller may handle the error and go on.
 //
-// MySQL and MariaDB finish a statement whose context has ended, so there only a
-// transaction undoes it (#686).
+// Only PostgreSQL qualifies. MySQL and MariaDB finish a statement whose context has
+// ended (#686), and on SQL Server and SQLite a trigger can fail a statement and
+// leave rows it wrote (#838).
 func (s *state) transactOne(
 	ctx context.Context,
 	one bool,
 	write func(exec.Executor) error,
 ) error {
-	if one && s.txOf(ctx) == nil && !dialect.SyntaxOf(s.dialect).FinishesCanceled {
+	if one && s.txOf(ctx) == nil && dialect.SyntaxOf(s.dialect).WholeStatements {
 		err := s.transact(ctx, false, func(to exec.Executor) error { return write(alone{to}) })
 		if !errors.Is(err, errSplit) {
 			return err

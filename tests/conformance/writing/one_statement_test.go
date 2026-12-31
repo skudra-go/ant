@@ -89,9 +89,9 @@ func openDrums(t *testing.T, target testdb.Target) (*DrumDB, *verbs) {
 	return db, seen
 }
 
-// A write of many rows that is one statement opens no transaction for it, as the
-// statement writes every row or none by itself. MySQL and MariaDB finish a
-// statement whose context ended, so there it has one.
+// A write of many rows that is one statement opens no transaction for it on
+// PostgreSQL, where the statement writes every row or none by itself. The others
+// don't promise that, so there it has one.
 func TestAWriteOfOneStatementOpensNoTransaction(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
@@ -103,11 +103,11 @@ func TestAWriteOfOneStatementOpensNoTransaction(t *testing.T) {
 		}
 
 		alone := func(verb string) []string {
-			if syntax.FinishesCanceled {
-				return in(verb)
+			if target.Name == "postgres" {
+				return []string{verb}
 			}
 
-			return []string{verb}
+			return in(verb)
 		}
 
 		weights := func() []int {
@@ -181,7 +181,7 @@ func TestAWriteOfOneStatementOpensNoTransaction(t *testing.T) {
 		require.NoError(t, err)
 
 		if syntax.UpdateFrom {
-			require.Equal(t, []string{"UPDATE"}, seen.take())
+			require.Equal(t, alone("UPDATE"), seen.take())
 		} else {
 			require.Equal(t, in("UPDATE", "UPDATE", "UPDATE"), seen.take())
 		}
@@ -263,10 +263,88 @@ func TestInsertManyUnderATriggerThatDropsARow(t *testing.T) {
 	})
 }
 
+// A trigger can refuse a row and leave those the statement wrote before it: with
+// RAISERROR on SQL Server, and with RAISE(FAIL) on SQLite. A write that returns an
+// error leaves none (#838).
+func TestARowATriggerRefusesLeavesNoOtherRow(t *testing.T) {
+	triggers := map[string][]string{
+		"postgres": {
+			`CREATE FUNCTION heavy_drum() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF NEW.weight > 100 THEN RAISE EXCEPTION 'too heavy'; END IF;
+				RETURN NEW;
+			END $$`,
+			`CREATE TRIGGER heavy_drum AFTER INSERT OR UPDATE ON conf_drums
+				FOR EACH ROW EXECUTE FUNCTION heavy_drum()`,
+		},
+		"mysql": {
+			`CREATE TRIGGER heavy_drum_i AFTER INSERT ON conf_drums FOR EACH ROW
+				IF NEW.weight > 100 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'too heavy'; END IF`,
+			`CREATE TRIGGER heavy_drum_u AFTER UPDATE ON conf_drums FOR EACH ROW
+				IF NEW.weight > 100 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'too heavy'; END IF`,
+		},
+		"sqlite": {
+			`CREATE TRIGGER heavy_drum_i AFTER INSERT ON conf_drums WHEN NEW.weight > 100
+				BEGIN SELECT RAISE(FAIL, 'too heavy'); END`,
+			`CREATE TRIGGER heavy_drum_u AFTER UPDATE ON conf_drums WHEN NEW.weight > 100
+				BEGIN SELECT RAISE(FAIL, 'too heavy'); END`,
+		},
+		"sqlserver": {
+			`CREATE TRIGGER heavy_drum ON conf_drums AFTER INSERT, UPDATE AS
+				IF EXISTS (SELECT 1 FROM inserted WHERE weight > 100) RAISERROR('too heavy', 16, 1)`,
+		},
+	}
+	triggers["mariadb"] = triggers["mysql"]
+
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, _ := openDrums(t, target)
+
+		_, err := db.Drums.InsertMany(ctx, drums(1, 2, 3))
+		require.NoError(t, err)
+
+		for _, ddl := range triggers[target.Name] {
+			_, err := target.DB.ExecContext(ctx, ddl)
+			require.NoError(t, err)
+		}
+
+		unchanged := func(err error) {
+			t.Helper()
+
+			require.ErrorContains(t, err, "too heavy")
+
+			all, err := db.Drums.OrderBy(&Drums.ID).All(ctx)
+			require.NoError(t, err)
+			require.Len(t, all, 3)
+
+			for _, d := range all {
+				require.EqualValues(t, d.ID, d.Weight)
+			}
+		}
+
+		_, err = db.Drums.InsertMany(ctx, drums(11, 500, 13))
+		unchanged(err)
+
+		if dialect.Supports(target.Dialect, dialect.OnConflict) {
+			rows := drums(1, 500, 13)
+			rows[0].Weight = 50
+
+			_, err = db.Drums.InsertMany(ctx, rows, ant.WithConflict(ant.OnConflict(&Drums.ID)))
+			unchanged(err)
+		}
+
+		rows := drums(1, 2, 3)
+		rows[0].Weight, rows[1].Weight, rows[2].Weight = 50, 500, 70
+
+		_, err = db.Drums.UpdateMany(ctx, rows, ant.F(&Drums.Weight))
+		unchanged(err)
+	})
+}
+
 // Whether a write fits one statement can depend on what the model's filters bind.
 // One that doesn't gets its transaction.
 func TestAWriteThatIsSplitOpensATransaction(t *testing.T) {
-	testdb.ForOnly(t, []string{"sqlite"}, func(t *testing.T, target testdb.Target) {
+	testdb.ForOnly(t, []string{"postgres"}, func(t *testing.T, target testdb.Target) {
 		seen := &verbs{}
 
 		db, err := ant.Open[PalletDB](
@@ -279,24 +357,27 @@ func TestAWriteThatIsSplitOpensATransaction(t *testing.T) {
 		t.Cleanup(func() { _ = db.Close() })
 		require.NoError(t, db.EnsureCreated(t.Context()))
 
-		pallets := make([]*Pallet, 199)
+		pallets := make([]*Pallet, 21_800)
 		for i := range pallets {
 			pallets[i] = &Pallet{ID: int64(i + 1), Name: "stored"}
 		}
 
-		conflict := ant.WithConflict(ant.OnConflict(&Pallets.ID))
+		// The rows bind three values each, and the filter has what is left.
+		most := dialect.SyntaxOf(target.Dialect).ParameterLimit() - 3*len(pallets)
 
-		// A row binds three values, and SQLite takes 32,766 in a statement.
 		for docks, want := range map[int][]string{
-			32169: {"INSERT"},
-			32170: {"BEGIN", "INSERT", "INSERT", "COMMIT"},
+			most:     {"INSERT"},
+			most + 1: {"BEGIN", "INSERT", "INSERT", "COMMIT"},
 		} {
 			seen.take()
 
+			ctx := context.WithValue(t.Context(), docksKey{}, docks-1)
+
 			_, err = db.Pallets.InsertMany(
-				context.WithValue(t.Context(), docksKey{}, docks-1),
+				context.WithValue(ctx, apartKey{}, true),
 				pallets,
-				conflict,
+				ant.WithConflict(ant.OnConflict(&Pallets.ID)),
+				ant.BatchSize(len(pallets)),
 			)
 			require.NoError(t, err)
 			require.Equal(t, want, seen.take(), "%d docks", docks)

@@ -22,6 +22,7 @@ type impl struct{}
 var syntax = dialect.Syntax{
 	IntegerDiv:              "div",
 	UpdateFrom:              true,
+	WholeStatements:         true,
 	EStringBackslashEscapes: true,
 	NestedComments:          true,
 	UTCTimes:                true,

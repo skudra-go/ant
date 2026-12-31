@@ -64,6 +64,10 @@ var Pallets = ant.Fields[Pallet]()
 
 type docksKey struct{}
 
+// apartKey asks the filter for a condition per dock, which stays that many
+// values where a long IN list becomes one array.
+type apartKey struct{}
+
 func (Pallet) Configure(b *ant.ModelBuilder[Pallet]) {
 	b.Filter("docks", func(ctx context.Context) ant.Cond {
 		n, _ := ctx.Value(docksKey{}).(int)
@@ -71,6 +75,16 @@ func (Pallet) Configure(b *ant.ModelBuilder[Pallet]) {
 
 		for i := range docks {
 			docks[i] = i
+		}
+
+		if ctx.Value(apartKey{}) != nil {
+			conds := make([]ant.Cond, len(docks))
+
+			for i, dock := range docks {
+				conds[i] = ant.Eq(&Pallets.Dock, dock)
+			}
+
+			return ant.Or(conds...)
 		}
 
 		return ant.In(&Pallets.Dock, docks...)

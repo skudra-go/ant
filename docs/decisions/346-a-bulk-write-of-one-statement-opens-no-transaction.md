@@ -6,7 +6,7 @@ status: amended
 tags: [InsertMany, UpdateMany, transaction, round-trips, savepoint, WithConflict, autocommit]
 issues: []
 related: [38, 186, 252, 334]
-changed_by: [347]
+changed_by: [347, 348]
 code: [tx.go, write_upsert.go, track_unit.go]
 tests: [tests/conformance/writing/one_statement_test.go]
 ---
@@ -15,7 +15,7 @@ tests: [tests/conformance/writing/one_statement_test.go]
 
 **In short:** `InsertMany` and `UpdateMany` send no `BEGIN` and `COMMIT` around a write that is a single statement, as that writes all of its rows or none by itself.
 
-> **Amended.** Decision 347: with `pgxext`, a write that does need a transaction sends its `BEGIN` together with its first statement.
+> **Amended.** Decision 347: with `pgxext`, a write that does need a transaction sends its `BEGIN` together with its first statement. Decision 348: only PostgreSQL goes without a transaction.
 
 ## Decision
 

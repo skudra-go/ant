@@ -81,6 +81,8 @@ Names, comments and strings are left alone as each database writes them: a name 
 - Once `COMMIT` is sent, the write may be stored even if the context ends, and if the connection fails then, the outcome is unknown.
 - `Prune` commits each batch of 1,000 rows, so the batches before the canceled one stay deleted. Run it in a `Tx` and return its error to undo them all.
 
+**A trigger that fails a statement and keeps its rows.** On SQL Server, a trigger that reports with `RAISERROR` and doesn't roll back leaves the rows in place, and on SQLite `RAISE(FAIL)` leaves those written before it. A write of several rows is in a transaction there, so ant rolls them back. A write that is one statement for one row, such as `Insert`, and a bulk `Update` or `Delete` are not, and what they wrote stays although ant returned the error. Use `THROW` or `RAISE(ABORT)` in the trigger, or write in a `Tx` ([decision 348](decisions/348-only-postgresql-writes-many-rows-with-no-transaction.md)).
+
 **A raw transaction under `UseConn`, on MySQL and MariaDB.** `START TRANSACTION` commits the transaction already open on the connection, and ant cannot see one begun with raw SQL. A write that needs a transaction, as every write of one statement does with `ant.WithRollbackOnCancel()` and a context that can end, then commits the caller's earlier work. Begin a `*sql.Tx` and pass it to `ant.UseTx` instead.
 
 **A nested read-only `Tx`.** A `Tx` inside another is a savepoint. On PostgreSQL `ant.ReadOnly()` holds there until the savepoint ends; MySQL, MariaDB, SQLite and SQL Server cannot make a transaction read-only once it has begun, so it returns `ant.ErrUnsupported`. `ant.Isolation` on a nested `Tx` is `ant.ErrNestedIsolation` everywhere.
