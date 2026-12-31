@@ -73,6 +73,55 @@ func TestCodeForEachModelIsSmall(t *testing.T) {
 	require.Greater(t, checked, 20, "the program has functions made for its models")
 }
 
+// A package that names the context compiles every method of Table and Query for each
+// model in it, whether it calls them or not, and so does the next package that names
+// it. The linker drops the copies, so the program's size hides them, and only the time
+// a build takes shows them (decision 354). Functions are counted, as seconds and bytes
+// depend on the machine and on Go's version.
+func TestCodeOfAPackageThatHoldsTheContext(t *testing.T) {
+	const most = 300
+
+	archive, err := exec.CommandContext(
+		t.Context(),
+		"go",
+		"list",
+		"-export",
+		"-f",
+		"{{.Export}}",
+		"./testdata/holds",
+	).Output()
+	require.NoError(t, err)
+
+	symbols, err := exec.CommandContext(
+		t.Context(),
+		"go",
+		"tool",
+		"nm",
+		strings.TrimSpace(string(archive)),
+	).Output()
+	require.NoError(t, err)
+
+	functions := 0
+
+	for line := range strings.Lines(string(symbols)) {
+		if strings.Contains(line, " T ") && strings.Contains(line, "Counted") {
+			functions++
+		}
+	}
+
+	require.Greater(t, functions, 100, "the package has functions made for its model")
+
+	require.LessOrEqual(
+		t,
+		functions,
+		most,
+		"%d functions are compiled for each model, in every package that names the context. A "+
+			"method that doesn't return a T belongs on untyped or state, and a struct in Query, "+
+			"Table or Projection is a named field, as an embedded one's methods are all wrapped",
+		functions,
+	)
+}
+
 // linkedSymbols builds testdata/linked and returns what is in it, a line each, as
 // go tool nm -size prints it.
 func linkedSymbols(t *testing.T) string {

@@ -55,6 +55,20 @@ func newQuery[T any](s *state) *Query[T] {
 	return &Query[T]{untyped{state: s, sources: []source{sourceOf[T](s)}}}
 }
 
+// as returns q, a query of T, as what it is. The two are one struct.
+func as[T any](q *untyped) *Query[T] { return (*Query[T])(unsafe.Pointer(q)) }
+
+// again returns a new query of q's model, with nothing added.
+func (q *untyped) again() *untyped {
+	of := q.sources[0]
+
+	return &untyped{
+		state:      q.state,
+		sources:    []source{{model: of.model, memory: of.memory}},
+		noTracking: q.noTracking,
+	}
+}
+
 // next returns a copy of q for a builder method to add to. See builder.cloned
 // for what the two share.
 func (q *Query[T]) next() *Query[T] {
@@ -854,12 +868,14 @@ func (q *untyped) load(ctx context.Context, items []unsafe.Pointer) error {
 // pointers, as a session knows an entity by its address: a change made through one is
 // what SaveChanges saves, and the same row read twice is the same pointer. Raw and the
 // projections give values, which nothing tracks.
-func (q *Query[T]) All(ctx context.Context) ([]*T, error) {
-	if err := q.core.readyToRead(); err != nil {
+func (q *Query[T]) All(ctx context.Context) ([]*T, error) { return typed[T](q.core.all(ctx)) }
+
+func (q *untyped) all(ctx context.Context) ([]unsafe.Pointer, error) {
+	if err := q.readyToRead(); err != nil {
 		return nil, err
 	}
 
-	return typed[T](q.core.read(ctx, q.core.limit, nil, nil))
+	return q.read(ctx, q.limit, nil, nil)
 }
 
 // Check runs T's field rules against every matching row and returns the
@@ -874,24 +890,14 @@ func (q *Query[T]) All(ctx context.Context) ([]*T, error) {
 // not joined with the validation failures, so a dropped connection is not
 // mistaken for a client validation failure.
 func (q *Query[T]) Check(ctx context.Context) error {
-	if err := q.core.readyToRead(); err != nil {
+	rows, err := q.core.checked()
+	if err != nil || rows == nil {
 		return err
 	}
 
-	if len(q.core.model().Rules) == 0 {
-		return nil
-	}
-
-	// Includes load relations after the base rows are read, and rules cannot
-	// name relation fields. Read a copy without them so Each's Include guard
-	// and a joined main statement neither abort the check nor multiply rows.
-	readQ := q.next()
-	readQ.core.includes = nil
-	readQ.core.inJoin = nil
-
 	var failures []error
 
-	for e, err := range readQ.Each(ctx) {
+	for e, err := range as[T](rows).Each(ctx) {
 		if err != nil {
 			return err
 		}
@@ -902,6 +908,26 @@ func (q *Query[T]) Check(ctx context.Context) error {
 	}
 
 	return errors.Join(failures...)
+}
+
+// checked returns the query whose rows Check reads, or nil if the model has no rules.
+func (q *untyped) checked() (*untyped, error) {
+	if err := q.readyToRead(); err != nil {
+		return nil, err
+	}
+
+	if len(q.model().Rules) == 0 {
+		return nil, nil
+	}
+
+	// Includes load relations after the base rows are read, and rules cannot
+	// name relation fields. Read a copy without them so Each's Include guard
+	// and a joined main statement neither abort the check nor multiply rows.
+	n := q.clone()
+	n.includes = nil
+	n.inJoin = nil
+
+	return n, nil
 }
 
 // atMost returns the smaller of limit and n, treating nil as no limit.
@@ -925,7 +951,17 @@ func (q *Query[T]) First(ctx context.Context) (*T, error) {
 
 // first is First, with a condition on the primary key if key is set.
 func (q *Query[T]) first(ctx context.Context, key *meta.Field, keyValue any) (*T, error) {
-	found, err := typed[T](q.core.read(ctx, atMost(q.core.limit, 1), key, keyValue))
+	found, err := q.core.first(ctx, key, keyValue)
+
+	return (*T)(found), err
+}
+
+func (q *untyped) first(
+	ctx context.Context,
+	key *meta.Field,
+	keyValue any,
+) (unsafe.Pointer, error) {
+	found, err := q.read(ctx, atMost(q.limit, 1), key, keyValue)
 
 	switch {
 	case err != nil:
@@ -935,7 +971,7 @@ func (q *Query[T]) first(ctx context.Context, key *meta.Field, keyValue any) (*T
 			keyValue = nil
 		}
 
-		return nil, notFound(q.core.model(), keyValue)
+		return nil, notFound(q.model(), keyValue)
 	}
 
 	return found[0], nil
@@ -1007,31 +1043,33 @@ func (q *Query[T]) DeleteSQL(ctx context.Context) (string, []any, error) {
 // row the database returns: EXPLAIN on PostgreSQL, EXPLAIN FORMAT=TREE on MySQL,
 // EXPLAIN FORMAT=JSON on MariaDB, and the details of EXPLAIN QUERY PLAN on
 // SQLite. SQL Server has no such statement, so it returns ErrUnsupported.
-func (q *Query[T]) Explain(ctx context.Context) (string, error) {
-	if err := q.core.readyToRead(); err != nil {
+func (q *Query[T]) Explain(ctx context.Context) (string, error) { return q.core.explain(ctx) }
+
+func (q *untyped) explain(ctx context.Context) (string, error) {
+	if err := q.readyToRead(); err != nil {
 		return "", err
 	}
 
-	syntax := dialect.SyntaxOf(q.core.state.dialect)
+	syntax := dialect.SyntaxOf(q.state.dialect)
 	if syntax.Lacks(dialect.ExplainPlan) {
 		return "", fmt.Errorf(
 			"%w: %s on %s",
 			ErrUnsupported,
 			dialect.ExplainPlan,
-			q.core.state.dialect.Name(),
+			q.state.dialect.Name(),
 		)
 	}
 
-	stmt := q.core.statement(q.core.selection())
-	q.core.addJoined(stmt)
+	stmt := q.statement(q.selection())
+	q.addJoined(stmt)
 
-	text, args, err := q.core.state.render(ctx, q.core.state.heldLock(ctx, stmt))
+	text, args, err := q.state.render(ctx, q.state.heldLock(ctx, stmt))
 	if err != nil {
 		return "", err
 	}
 
-	rows, err := q.core.state.exec.QueryContext(
-		q.core.state.withTable(ctx, tableOf(stmt)),
+	rows, err := q.state.exec.QueryContext(
+		q.state.withTable(ctx, tableOf(stmt)),
 		syntax.ExplainCommand()+text,
 		args...,
 	)
@@ -1100,44 +1138,10 @@ func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 // after it, or read the rows with All or Chunk.
 func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		var zero T
-
-		// A joined include could stream, but Each reads rows one model at a
-		// time, so it is refused as Include is rather than left nil.
-		if len(q.core.includes) > 0 || len(q.core.inJoin) > 0 {
-			yield(zero, ErrIncludeInEach)
-
-			return
-		}
-
-		if err := q.core.readyToRead(); err != nil {
-			yield(zero, err)
-
-			return
-		}
-
-		var (
-			rows exec.Rows
-			err  error
-		)
-
-		streaming := ctx
-
-		if q.core.state.pastSQL {
-			streaming = exec.Streaming(ctx)
-		}
-
-		if text, args, ok := q.core.cachedSQL(nil, nil, q.core.limit); ok {
-			rows, err = q.core.state.querySQL(
-				q.core.state.withTable(streaming, q.core.model().Table),
-				text,
-				args,
-			)
-		} else {
-			rows, err = q.core.query(streaming, q.core.statement(q.core.selection()))
-		}
-
+		rows, on, err := q.core.streamed(ctx)
 		if err != nil {
+			var zero T
+
 			yield(zero, err)
 
 			return
@@ -1145,13 +1149,52 @@ func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
 
 		// The connection streams until the loop ends, so in a transaction it
 		// refuses the loop's own statements meanwhile.
-		on := q.core.state.streamsOf(ctx)
-
 		on.start()
 		defer on.stop()
 
 		stream(rows, yield)
 	}
+}
+
+// streamed runs the SELECT of Each, and returns its rows and what counts the loops
+// that read on their connection.
+func (q *untyped) streamed(ctx context.Context) (exec.Rows, *streams, error) {
+	// A joined include could stream, but Each reads rows one model at a
+	// time, so it is refused as Include is rather than left nil.
+	if len(q.includes) > 0 || len(q.inJoin) > 0 {
+		return nil, nil, ErrIncludeInEach
+	}
+
+	if err := q.readyToRead(); err != nil {
+		return nil, nil, err
+	}
+
+	var (
+		rows exec.Rows
+		err  error
+	)
+
+	streaming := ctx
+
+	if q.state.pastSQL {
+		streaming = exec.Streaming(ctx)
+	}
+
+	if text, args, ok := q.cachedSQL(nil, nil, q.limit); ok {
+		rows, err = q.state.querySQL(
+			q.state.withTable(streaming, q.model().Table),
+			text,
+			args,
+		)
+	} else {
+		rows, err = q.query(streaming, q.statement(q.selection()))
+	}
+
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return rows, q.state.streamsOf(ctx), nil
 }
 
 // bulkTarget returns the conditions a bulk write uses, global filters included.
@@ -1453,35 +1496,37 @@ func (q *untyped) swept(n int64) {
 }
 
 // Restore undeletes matching soft-deleted rows and returns how many.
-func (q *Query[T]) Restore(ctx context.Context) (int64, error) {
-	soft := q.core.model().SoftDelete
+func (q *Query[T]) Restore(ctx context.Context) (int64, error) { return q.core.restore(ctx) }
+
+func (q *untyped) restore(ctx context.Context) (int64, error) {
+	soft := q.model().SoftDelete
 	if soft == nil {
 		return 0, ErrNotSoftDeleted
 	}
 
-	n := q.next()
-	n.core.ignored = append(n.core.ignored, meta.SoftDeleteFilter)
+	n := q.clone()
+	n.ignored = append(n.ignored, meta.SoftDeleteFilter)
 
-	n.core.where = append(n.core.where, qb.IsNull{Left: q.core.model().Col(soft), Negate: true})
+	n.where = append(n.where, qb.IsNull{Left: q.model().Col(soft), Negate: true})
 
-	if err := n.core.writable(); err != nil {
+	if err := n.writable(); err != nil {
 		return 0, err
 	}
 
-	where, err := n.core.bulkTarget()
+	where, err := n.bulkTarget()
 	if err != nil {
 		return 0, err
 	}
 
-	return n.core.state.run(ctx, &qb.Update{
-		Table: n.core.model().Table,
+	return n.state.run(ctx, &qb.Update{
+		Table: n.model().Table,
 		Where: where,
 		Set: stamps(
-			n.core.model(),
+			n.model(),
 			[]qb.Assignment{{Column: soft.Column, Value: qb.Param{Value: nil}}},
-			n.core.state.settings.timestamp(),
+			n.state.settings.timestamp(),
 		),
-		Keys: n.core.model().KeyColumns(),
+		Keys: n.model().KeyColumns(),
 	})
 }
 
@@ -1563,33 +1608,33 @@ func (b *builder) writable() error {
 // inheritColumns makes a derived table's fields the default selection, those it
 // computes included, which are read by name and not computed again. A set's
 // first member names its columns; the rest match them by position.
-func (q *Query[T]) inheritColumns(sub *Query[T]) {
-	q.core.dropInherited(func(computedColumn) bool { return true })
-	q.core.fromKeyless = sub.core.keyColumns() == nil
+func (q *untyped) inheritColumns(sub *untyped) {
+	q.dropInherited(func(computedColumn) bool { return true })
+	q.fromKeyless = sub.keyColumns() == nil
 
-	if q.core.selected != nil && !q.core.inherited {
+	if q.selected != nil && !q.inherited {
 		return
 	}
 
-	q.core.selected = nil
-	q.core.inherited = sub.core.selected != nil || len(sub.core.omitted) > 0
+	q.selected = nil
+	q.inherited = sub.selected != nil || len(sub.omitted) > 0
 
-	if q.core.inherited {
-		q.core.selected = sub.core.columns()
+	if q.inherited {
+		q.selected = sub.columns()
 	}
 
-	for _, c := range sub.core.computed {
-		omitted := slices.ContainsFunc(q.core.omitted, func(f *meta.Field) bool {
+	for _, c := range sub.computed {
+		omitted := slices.ContainsFunc(q.omitted, func(f *meta.Field) bool {
 			return f.Column == c.Alias
 		})
 
-		if omitted || q.core.computedIndex(c.Alias) >= 0 {
+		if omitted || q.computedIndex(c.Alias) >= 0 {
 			continue
 		}
 
-		q.core.computed = append(q.core.computed, computedColumn{
+		q.computed = append(q.computed, computedColumn{
 			Selected: qb.Selected{
-				Value: qb.Column{Table: q.core.model().Table, Name: c.Alias, Alias: q.core.sources[0].alias},
+				Value: qb.Column{Table: q.model().Table, Name: c.Alias, Alias: q.sources[0].alias},
 				Alias: c.Alias,
 			},
 			field:     c.field,
@@ -1601,39 +1646,38 @@ func (q *Query[T]) inheritColumns(sub *Query[T]) {
 // From reads from sub instead of the table. Conditions, ordering, and paging
 // apply to its results, and they are not tracked.
 func (q *Query[T]) From(sub *Query[T]) *Query[T] {
-	n := q.next()
+	return as[T](q.core.derived(&sub.core, false, ""))
+}
 
-	if err := sub.core.problems(); err != nil {
-		n.core.fail(err)
+// derived returns q reading from sub instead of the table: a derived table, or with
+// cte, one that a WITH clause names.
+func (q *untyped) derived(sub *untyped, cte bool, name string) *untyped {
+	n := q.clone()
+
+	if err := sub.problems(); err != nil {
+		n.fail(err)
 
 		return n
 	}
 
-	n.core.from = &qb.Source{Sub: sub.core.statement(sub.core.selection()), Alias: n.core.model().Table.Name}
+	read := sub.statement(sub.selection())
+	n.from = &qb.Source{Sub: read, Alias: n.model().Table.Name}
+
+	if cte {
+		n.with = append(n.with, qb.CTE{Name: name, Select: read})
+		n.from = &qb.Source{Name: name, Alias: n.model().Table.Name}
+	}
+
 	n.inheritColumns(sub)
-	n.core.fromKey = sub.core.keyIndex() >= 0
-	n.core.fromFiltered = sub.core.narrowed()
+	n.fromKey = sub.keyIndex() >= 0
+	n.fromFiltered = sub.narrowed()
 
 	return n
 }
 
 // FromCTE names sub in a WITH clause, and reads from it.
 func (q *Query[T]) FromCTE(name string, sub *Query[T]) *Query[T] {
-	n := q.next()
-
-	if err := sub.core.problems(); err != nil {
-		n.core.fail(err)
-
-		return n
-	}
-
-	n.core.with = append(n.core.with, qb.CTE{Name: name, Select: sub.core.statement(sub.core.selection())})
-	n.core.from = &qb.Source{Name: name, Alias: n.core.model().Table.Name}
-	n.inheritColumns(sub)
-	n.core.fromKey = sub.core.keyIndex() >= 0
-	n.core.fromFiltered = sub.core.narrowed()
-
-	return n
+	return as[T](q.core.derived(&sub.core, true, name))
 }
 
 // problems returns what stops q being used as a subquery.
@@ -1651,18 +1695,18 @@ func (q *untyped) problems() error {
 	return nil
 }
 
-func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
-	n := q.next()
+func (q *untyped) set(kind string, all bool, other *untyped) *untyped {
+	n := q.clone()
 
-	if err := errors.Join(q.core.problems(), other.core.problems()); err != nil {
-		n.core.fail(err)
+	if err := errors.Join(q.problems(), other.problems()); err != nil {
+		n.fail(err)
 
 		return n
 	}
 
-	left, right := q.core.selection(), other.core.selection()
+	left, right := q.selection(), other.selection()
 	if !q.alignComputed(other, left, right) {
-		n.core.fail(
+		n.fail(
 			fmt.Errorf(
 				"ant: both sides of %s must select the same computed fields at the same positions",
 				kind,
@@ -1672,31 +1716,30 @@ func (q *Query[T]) set(kind string, all bool, other *Query[T]) *Query[T] {
 		return n
 	}
 
-	combined := q.core.member(left)
+	combined := q.member(left)
 	combined.Sets = append(
 		combined.Sets,
-		qb.SetOp{Kind: kind, All: all, Select: other.core.member(right)},
+		qb.SetOp{Kind: kind, All: all, Select: other.member(right)},
 	)
 
-	out := newQuery[T](q.core.state)
-	out.core.noTracking = q.core.noTracking
-	out.core.from = &qb.Source{Sub: combined, Alias: q.core.model().Table.Name}
+	out := q.again()
+	out.from = &qb.Source{Sub: combined, Alias: q.model().Table.Name}
 	out.inheritColumns(q)
-	out.core.fromKey = q.core.keyIndex() >= 0 && q.core.keyIndex() == other.core.keyIndex()
-	out.core.fromFiltered = setFiltered(kind, q.core.narrowed(), other.core.narrowed())
+	out.fromKey = q.keyIndex() >= 0 && q.keyIndex() == other.keyIndex()
+	out.fromFiltered = setFiltered(kind, q.narrowed(), other.narrowed())
 
 	return out
 }
 
 // alignComputed puts right's computed fields in left's order. Stored columns
 // keep their SQL positions. Only a query's own selection has computed fields.
-func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) bool {
-	if q.core.selected == nil && other.core.selected == nil {
-		if len(q.core.computed) != len(other.core.computed) {
+func (q *untyped) alignComputed(other *untyped, left, right []qb.Selected) bool {
+	if q.selected == nil && other.selected == nil {
+		if len(q.computed) != len(other.computed) {
 			return false
 		}
 
-		if len(q.core.computed) == 0 {
+		if len(q.computed) == 0 {
 			return true
 		}
 
@@ -1704,8 +1747,8 @@ func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) boo
 			return false
 		}
 
-		left = left[len(left)-len(q.core.computed):]
-		right = right[len(right)-len(other.core.computed):]
+		left = left[len(left)-len(q.computed):]
+		right = right[len(right)-len(other.computed):]
 	}
 
 	name := func(columns []qb.Selected, i int) string {
@@ -1719,7 +1762,7 @@ func (q *Query[T]) alignComputed(other *Query[T], left, right []qb.Selected) boo
 		}
 
 		if col, ok := c.Value.(qb.Column); ok {
-			if f := q.core.model().Column(col.Name); f != nil && f.Computed {
+			if f := q.model().Column(col.Name); f != nil && f.Computed {
 				return col.Name
 			}
 		}
@@ -1794,16 +1837,24 @@ func setFiltered(kind string, left, right bool) bool {
 // Union returns the rows of q or other, without duplicates. Each side's own
 // ordering and paging pick its rows first, and conditions, ordering, and paging
 // added afterward apply to the combined rows.
-func (q *Query[T]) Union(other *Query[T]) *Query[T] { return q.set("UNION", false, other) }
+func (q *Query[T]) Union(other *Query[T]) *Query[T] {
+	return as[T](q.core.set("UNION", false, &other.core))
+}
 
 // UnionAll is Union, keeping duplicates.
-func (q *Query[T]) UnionAll(other *Query[T]) *Query[T] { return q.set("UNION", true, other) }
+func (q *Query[T]) UnionAll(other *Query[T]) *Query[T] {
+	return as[T](q.core.set("UNION", true, &other.core))
+}
 
 // Intersect returns the rows in both q and other.
-func (q *Query[T]) Intersect(other *Query[T]) *Query[T] { return q.set("INTERSECT", false, other) }
+func (q *Query[T]) Intersect(other *Query[T]) *Query[T] {
+	return as[T](q.core.set("INTERSECT", false, &other.core))
+}
 
 // Except returns the rows of q that are not in other.
-func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", false, other) }
+func (q *Query[T]) Except(other *Query[T]) *Query[T] {
+	return as[T](q.core.set("EXCEPT", false, &other.core))
+}
 
 // Recursive extends q with rows reached by repeatedly following a one-to-many
 // relation of the same model, such as a folder and everything under it. The
@@ -1813,36 +1864,40 @@ func (q *Query[T]) Except(other *Query[T]) *Query[T] { return q.set("EXCEPT", fa
 // many-to-many or HasManyThrough relation, and for a field that the source of
 // From or a set operation computed, which the rows it reaches do not have: call
 // With before Recursive, or Omit the field.
-func (q *Query[T]) Recursive(rel *[]T) *Query[T] { return recursive(q, rel) }
+func (q *Query[T]) Recursive(rel *[]T) *Query[T] {
+	return as[T](q.core.follow(linkOf[T](rel)))
+}
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
 // relation of the same model, such as a folder and all its ancestors. The
 // relation's conditions apply, and columns are read, as in Recursive.
-func (q *Query[T]) RecursiveOne(rel **T) *Query[T] { return recursive(q, rel) }
+func (q *Query[T]) RecursiveOne(rel **T) *Query[T] {
+	return as[T](q.core.follow(linkOf[T](rel)))
+}
 
 // recursiveName is the WITH name of a recursive query.
 const recursiveName = "ant_tree"
 
-func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
-	out := newQuery[T](q.core.state)
-	out.core.noTracking = q.core.noTracking
+// follow extends q with the rows that r, a relation of its model, reaches again and
+// again. Err is why r is none.
+func (q *untyped) follow(r *meta.Relation, link meta.Link, err error) *untyped {
+	out := q.again()
 
-	r, link, err := linkOf[T](rel)
 	if err != nil {
-		out.core.fail(err)
+		out.fail(err)
 
 		return out
 	}
 
-	if err := q.core.problems(); err != nil {
-		out.core.fail(err)
+	if err := q.problems(); err != nil {
+		out.fail(err)
 
 		return out
 	}
 
-	model := q.core.model()
+	model := q.model()
 	if r.Owner != model {
-		out.core.fail(out.core.wrongModel(r.Owner, usage{
+		out.fail(out.wrongModel(r.Owner, usage{
 			name:     r.Name,
 			clause:   calledName(),
 			relation: true,
@@ -1852,13 +1907,13 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 	}
 
 	if err := recursable(r); err != nil {
-		out.core.fail(err)
+		out.fail(err)
 
 		return out
 	}
 
-	if f := q.core.sourceComputed(); f != nil {
-		out.core.fail(fmt.Errorf(
+	if f := q.sourceComputed(); f != nil {
+		out.fail(fmt.Errorf(
 			"%w: Recursive and RecursiveOne reach rows of the table, which have no computed %s.%s: "+
 				"call With again immediately before this recursive step, or Omit the field",
 			ErrNotImplemented,
@@ -1869,17 +1924,17 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		return out
 	}
 
-	q = q.next()
-	q.core.need(recursiveReads(r, link)...)
+	q = q.clone()
+	q.need(recursiveReads(r, link)...)
 
-	if !q.core.fromKeyless {
-		q.core.need(model.Keys...)
+	if !q.fromKeyless {
+		q.need(model.Keys...)
 	}
 
 	step := &qb.Select{
-		Columns: q.core.selection(),
+		Columns: q.selection(),
 		From:    qb.Source{Table: model.Table},
-		Where:   append(q.core.filters(q.core.sources[0]), recursiveScope(r, link)...),
+		Where:   append(q.filters(q.sources[0]), recursiveScope(r, link)...),
 		Joins: []qb.Join{{
 			Source: qb.Source{Name: recursiveName},
 			On: []qb.Cond{qb.Compare{
@@ -1890,14 +1945,14 @@ func recursive[T, V any](q *Query[T], rel *V) *Query[T] {
 		}},
 	}
 
-	seed := q.core.member(q.core.selection())
+	seed := q.member(q.selection())
 	seed.Sets = []qb.SetOp{{Kind: "UNION", Select: step}}
-	out.core.with = []qb.CTE{{Name: recursiveName, Select: seed, Key: q.core.keyColumns()}}
-	out.core.recursive = true
-	out.core.from = &qb.Source{Name: recursiveName, Alias: model.Table.Name}
+	out.with = []qb.CTE{{Name: recursiveName, Select: seed, Key: q.keyColumns()}}
+	out.recursive = true
+	out.from = &qb.Source{Name: recursiveName, Alias: model.Table.Name}
 	out.inheritColumns(q)
-	out.core.fromKey = q.core.keyIndex() >= 0
-	out.core.fromFiltered = q.core.narrowed()
+	out.fromKey = q.keyIndex() >= 0
+	out.fromFiltered = q.narrowed()
 
 	return out
 }

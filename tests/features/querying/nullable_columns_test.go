@@ -177,6 +177,7 @@ func TestNullableColumns(t *testing.T) {
 		t.Run("a value that is no field of a probe is an error", func(t *testing.T) {
 			var id int64
 
+			//antvet:ignore not a probe, on purpose: the test checks the error
 			_, err := db.Payments.Where(ant.EqColNullable(&Payments.MerchantID, &id)).All(ctx)
 			require.ErrorIs(t, err, ant.ErrNotProbe)
 		})

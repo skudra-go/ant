@@ -62,14 +62,16 @@ func readAggregate[V any](rows exec.Rows) (V, error) {
 
 // Count returns the number of matching rows. Limit, Offset, and Distinct are
 // honored, by counting over a subquery.
-func (q *Query[T]) Count(ctx context.Context) (int64, error) {
-	if q.core.picksRows() {
-		if err := q.core.readyToRead(); err != nil {
+func (q *Query[T]) Count(ctx context.Context) (int64, error) { return q.core.count(ctx) }
+
+func (q *untyped) count(ctx context.Context) (int64, error) {
+	if q.picksRows() {
+		if err := q.readyToRead(); err != nil {
 			return 0, err
 		}
 	}
 
-	return countRows(ctx, &q.core.builder, q.core.selection, false)
+	return countRows(ctx, &q.builder, q.selection, false)
 }
 
 // Exists reports whether any row matches. It stops at the first one.
@@ -237,7 +239,9 @@ func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, 
 
 	f := value.node.(qb.Func)
 
-	inner := n.core.statement(append(n.core.selection(), qb.Selected{Value: f.Args[0], Alias: column}))
+	inner := n.core.statement(
+		append(n.core.selection(), qb.Selected{Value: f.Args[0], Alias: column}),
+	)
 	inner.Lock = nil
 
 	if n.core.limit == nil && n.core.offset == nil {

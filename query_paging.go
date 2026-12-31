@@ -40,20 +40,24 @@ func (p *Page[T]) HasNext() bool { return p.Number < p.Pages() }
 // within returns q cut down to at most size of its rows, starting skip rows
 // in. The query's own Limit and Offset say which rows are its rows, so the
 // window lies inside them. It reports false when no row is left there.
-func (q *Query[T]) within(skip, size int) (*Query[T], bool) {
-	if q.core.limit != nil {
-		size = min(size, *q.core.limit-skip)
+func (q *untyped) within(skip, size int) (*untyped, bool) {
+	if q.limit != nil {
+		size = min(size, *q.limit-skip)
 	}
 
 	if size <= 0 {
 		return nil, false
 	}
 
-	if q.core.offset != nil {
-		skip += *q.core.offset
+	if q.offset != nil {
+		skip += *q.offset
 	}
 
-	return q.Limit(size).Offset(skip), true
+	n := q.clone()
+	n.limit = n.paging("Limit", size)
+	n.offset = n.paging("Offset", skip)
+
+	return n, true
 }
 
 // Page returns one page, counted from 1, with the total row count. It counts the
@@ -62,39 +66,12 @@ func (q *Query[T]) within(skip, size int) (*Query[T], bool) {
 // skipping rows gets slow. A Limit or Offset on the query says which rows
 // there are to page through. A number or size below 1 returns ErrPaging.
 func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
-	if number < 1 || size < 1 {
-		return nil, fmt.Errorf("%w: page %d of size %d", ErrPaging, number, size)
+	rows, total, err := q.core.page(ctx, number, size)
+	if err != nil {
+		return nil, err
 	}
 
-	if number-1 > math.MaxInt/size {
-		return nil, fmt.Errorf(
-			"%w: page %d of size %d has an offset past the largest int",
-			ErrPaging,
-			number,
-			size,
-		)
-	}
-
-	items, skip := []*T{}, (number-1)*size
-	total, counted := int64(0), false
-
-	if page, ok := q.within(skip, size); ok {
-		var err error
-
-		if items, err = page.All(ctx); err != nil {
-			return nil, err
-		}
-
-		total, counted = q.core.totalAt(skip, *page.core.limit, len(items))
-	}
-
-	if !counted {
-		var err error
-
-		if total, err = q.ClearOrder().Count(ctx); err != nil {
-			return nil, err
-		}
-	}
+	items, _ := typed[T](rows, nil)
 
 	return &Page[T]{
 		Items:  items,
@@ -102,6 +79,46 @@ func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
 		Number: number,
 		Size:   size,
 	}, nil
+}
+
+// page returns the rows of a page, and how many rows there are in all.
+func (q *untyped) page(ctx context.Context, number, size int) ([]unsafe.Pointer, int64, error) {
+	if number < 1 || size < 1 {
+		return nil, 0, fmt.Errorf("%w: page %d of size %d", ErrPaging, number, size)
+	}
+
+	if number-1 > math.MaxInt/size {
+		return nil, 0, fmt.Errorf(
+			"%w: page %d of size %d has an offset past the largest int",
+			ErrPaging,
+			number,
+			size,
+		)
+	}
+
+	items, skip := []unsafe.Pointer{}, (number-1)*size
+
+	if page, ok := q.within(skip, size); ok {
+		var err error
+
+		if items, err = page.all(ctx); err != nil {
+			return nil, 0, err
+		}
+
+		if total, counted := q.totalAt(skip, *page.limit, len(items)); counted {
+			return items, total, nil
+		}
+	}
+
+	rows := q.clone()
+	rows.order = nil
+
+	total, err := rows.count(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return items, total, nil
 }
 
 // totalAt returns how many rows the query has, if a page of it says so: asked for
@@ -130,6 +147,18 @@ func (q *untyped) totalAt(skip, asked, found int) (int64, bool) {
 // anything on the context is left unsaved, by f or before Chunk, the group
 // stays tracked for the save that follows.
 func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) error {
+	return q.core.chunk(ctx, size, func(rows []unsafe.Pointer) error {
+		items, _ := typed[T](rows, nil)
+
+		return f(items)
+	})
+}
+
+func (q *untyped) chunk(
+	ctx context.Context,
+	size int,
+	f func([]unsafe.Pointer) error,
+) error {
 	if size < 1 {
 		return fmt.Errorf("%w: chunk size %d", ErrPaging, size)
 	}
@@ -142,9 +171,9 @@ func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) erro
 			return nil
 		}
 
-		mark := q.core.state.tracker.Mark()
+		mark := q.state.tracker.Mark()
 
-		items, err := page.All(reading)
+		items, err := page.all(reading)
 		if err != nil {
 			return err
 		}
@@ -154,14 +183,14 @@ func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) erro
 				return err
 			}
 
-			q.core.state.letGo(ctx, mark)
+			q.state.letGo(ctx, mark)
 		}
 
 		if len(items) < size {
 			return nil
 		}
 
-		reading = q.core.state.ownRead(ctx)
+		reading = q.state.ownRead(ctx)
 	}
 }
 
@@ -172,11 +201,23 @@ func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) erro
 // rows in key order: the offset is skipped once, and the limit ends the read.
 // Like Chunk, it stops tracking each group once f leaves nothing to save.
 func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error) error {
+	return q.core.chunkByKey(ctx, size, func(rows []unsafe.Pointer) error {
+		items, _ := typed[T](rows, nil)
+
+		return f(items)
+	})
+}
+
+func (q *untyped) chunkByKey(
+	ctx context.Context,
+	size int,
+	f func([]unsafe.Pointer) error,
+) error {
 	if size < 1 {
 		return fmt.Errorf("%w: chunk size %d", ErrPaging, size)
 	}
 
-	model := q.core.model()
+	model := q.model()
 	if len(model.Keys) == 0 {
 		return noKey(model)
 	}
@@ -184,32 +225,32 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 	// A composite key is one place too: the rows after (a, b) are those with a
 	// greater a, or the same a and a greater b.
 	keys := make([]sortColumn, len(model.Keys))
-	base := q.next()
-	base.core.order = make([]qb.Order, len(model.Keys))
+	base := q.clone()
+	base.order = make([]qb.Order, len(model.Keys))
 
 	for i, key := range model.Keys {
 		keys[i] = sortColumn{field: key}
-		base.core.order[i] = qb.Order{Value: q.core.sources[0].col(key)}
+		base.order[i] = qb.Order{Value: q.sources[0].col(key)}
 
-		base.core.need(key)
+		base.need(key)
 	}
 
 	// The place is kept by key from the second group on, so the offset applies
 	// to the first only, and the limit is counted down.
-	base.core.limit, base.core.offset = nil, nil
-	left, skip := q.core.limit, q.core.offset
+	base.limit, base.offset = nil, nil
+	left, skip := q.limit, q.offset
 
 	var after []any
 
 	reading := ctx
 
 	for {
-		page := base.next()
+		page := base.clone()
 
 		if after != nil {
-			page.core.where = append(page.core.where, seek(q.core.sources[0], keys, after))
+			page.where = append(page.where, seek(q.sources[0], keys, after))
 		} else {
-			page.core.offset = skip
+			page.offset = skip
 		}
 
 		take := size
@@ -222,9 +263,11 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 			return nil
 		}
 
-		mark := q.core.state.tracker.Mark()
+		mark := q.state.tracker.Mark()
 
-		items, err := page.Limit(take).All(reading)
+		page.limit = &take
+
+		items, err := page.all(reading)
 		if err != nil {
 			return err
 		}
@@ -233,7 +276,7 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 			return nil
 		}
 
-		last := unsafe.Pointer(items[len(items)-1])
+		last := items[len(items)-1]
 		after = make([]any, len(keys))
 
 		for i, k := range keys {
@@ -249,13 +292,13 @@ func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error)
 			return err
 		}
 
-		q.core.state.letGo(ctx, mark)
+		q.state.letGo(ctx, mark)
 
 		if len(items) < size {
 			return nil
 		}
 
-		reading = q.core.state.ownRead(ctx)
+		reading = q.state.ownRead(ctx)
 	}
 }
 
@@ -380,58 +423,72 @@ func (q *untyped) keyset() ([]sortColumn, error) {
 // key, so those columns are read even if Column or Omit left them out. A cursor holds a place and no count of the rows before it, so a
 // query with a Limit or Offset is refused.
 func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error) {
-	if size < 1 {
-		return nil, fmt.Errorf("%w: page size %d", ErrPaging, size)
+	rows, next, err := q.core.after(ctx, cursor, size)
+	if err != nil {
+		return nil, err
 	}
 
-	if q.core.limit != nil || q.core.offset != nil {
-		return nil, fmt.Errorf(
+	items, _ := typed[T](rows, nil)
+
+	return &CursorPage[T]{Items: items, Next: next}, nil
+}
+
+// after returns the rows of the page after cursor, and the cursor of the next one.
+func (q *untyped) after(
+	ctx context.Context,
+	cursor string,
+	size int,
+) ([]unsafe.Pointer, string, error) {
+	if size < 1 {
+		return nil, "", fmt.Errorf("%w: page size %d", ErrPaging, size)
+	}
+
+	if q.limit != nil || q.offset != nil {
+		return nil, "", fmt.Errorf(
 			"%w: After pages the whole query, without Limit or Offset",
 			ErrCursor,
 		)
 	}
 
-	columns, err := q.core.keyset()
+	columns, err := q.keyset()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	n := q.next()
+	n := q.clone()
 
-	n.core.order = make([]qb.Order, len(columns))
+	n.order = make([]qb.Order, len(columns))
 
 	for i, c := range columns {
-		n.core.order[i] = qb.Order{Value: q.core.sources[0].col(c.field), Desc: c.desc, Nulls: c.nulls}
+		n.order[i] = qb.Order{Value: q.sources[0].col(c.field), Desc: c.desc, Nulls: c.nulls}
 
-		n.core.need(c.field)
+		n.need(c.field)
 	}
 
 	if cursor != "" {
 		values, err := decodeCursor(cursor, columns)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 
-		n.core.where = append(n.core.where, seek(q.core.sources[0], columns, values))
+		n.where = append(n.where, seek(q.sources[0], columns, values))
 	}
 
-	items, err := n.Limit(size + 1).All(ctx)
+	n.limit = new(size + 1)
+
+	items, err := n.all(ctx)
+	if err != nil || len(items) <= size {
+		return items, "", err
+	}
+
+	items = items[:size]
+
+	next, err := encodeCursor(columns, items[size-1])
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	page := &CursorPage[T]{Items: items}
-
-	if len(items) > size {
-		page.Items = items[:size]
-
-		page.Next, err = encodeCursor(columns, unsafe.Pointer(page.Items[size-1]))
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return page, nil
+	return items, next, nil
 }
 
 // seek returns the condition for rows after values:

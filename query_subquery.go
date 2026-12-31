@@ -138,7 +138,9 @@ func (g *Grouped) add(e exprNode) *Grouped {
 //	ant.Project[Stat](db.Posts.GroupBy(&Posts.UserID),
 //		ant.Into(&Stats.UserID, &Posts.UserID),
 //		ant.IntoExpr(&Stats.Posts, ant.Count()))
-func (q *Query[T]) GroupBy[V any](field *V) *Grouped { return groupedBy(q.core.builder, Col(field)) }
+func (q *Query[T]) GroupBy[V any](field *V) *Grouped {
+	return groupedBy(q.core.builder, Col(field))
+}
 
 // GroupByExpr groups rows by an expression.
 func (q *Query[T]) GroupByExpr[V any](e Expr[V]) *Grouped { return groupedBy(q.core.builder, e) }

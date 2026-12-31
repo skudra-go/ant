@@ -50,11 +50,13 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	base := db.Children.Where(Gt(&children.ID, 1), Gt(&children.ID, 2), Gt(&children.ID, 3))
 	next := base.Limit(1)
 
-	if &next.core.where[0] != &base.core.where[0] || &next.core.sources[0] != &base.core.sources[0] {
+	if &next.core.where[0] != &base.core.where[0] ||
+		&next.core.sources[0] != &base.core.sources[0] {
 		t.Error("a step copied a list it did not change")
 	}
 
-	if cap(next.core.where) != len(next.core.where) || cap(next.core.sources) != len(next.core.sources) ||
+	if cap(next.core.where) != len(next.core.where) ||
+		cap(next.core.sources) != len(next.core.sources) ||
 		cap(next.core.refs) != len(next.core.refs) {
 		t.Error("a shared list has room that two queries could both write into")
 	}
@@ -68,7 +70,8 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	one := next.Where(Eq(&children.ParentID, 10))
 	two := next.Where(Eq(&children.ParentID, 20))
 
-	if len(base.core.where) != 3 || len(next.core.where) != 3 || len(one.core.where) != 4 || len(two.core.where) != 4 {
+	if len(base.core.where) != 3 || len(next.core.where) != 3 || len(one.core.where) != 4 ||
+		len(two.core.where) != 4 {
 		t.Fatalf(
 			"conditions: %d, %d, %d, %d",
 			len(base.core.where),
@@ -115,7 +118,8 @@ func TestBuilderSharesOnlyWhatItDoesNotChange(t *testing.T) {
 	ordered := base.OrderBy(&children.ID)
 	then := ordered.ThenBy(&children.ParentID)
 
-	if len(ordered.core.order) != 1 || len(then.core.order) != 2 || &ordered.core.order[0] == &then.core.order[0] {
+	if len(ordered.core.order) != 1 || len(then.core.order) != 2 ||
+		&ordered.core.order[0] == &then.core.order[0] {
 		t.Error("two queries share an ordering")
 	}
 

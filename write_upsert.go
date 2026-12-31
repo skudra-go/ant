@@ -421,10 +421,20 @@ func storedColumns(model *meta.Model) []qb.Selected {
 // or Observer callbacks.
 func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error) {
 	model, err := t.model()
-
-	switch {
-	case err != nil:
+	if err != nil {
 		return false, err
+	}
+
+	return t.in(ctx).state.upsert(ctx, model, unsafe.Pointer(e), conflict)
+}
+
+func (s *state) upsert(
+	ctx context.Context,
+	model *meta.Model,
+	e unsafe.Pointer,
+	conflict *Conflict,
+) (bool, error) {
+	switch {
 	case e == nil:
 		return false, ErrNilEntity
 	case conflict == nil:
@@ -437,8 +447,7 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		return false, fmt.Errorf("%w: %s", ErrReadOnly, model.Type.Name())
 	}
 
-	t = t.in(ctx)
-	now := t.state.settings.timestamp()
+	now := s.settings.timestamp()
 
 	if _, err := conflict.clause(model, now, nil, nil); err != nil {
 		return false, err
@@ -448,7 +457,7 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		return false, err
 	}
 
-	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+	ctx, release, err := s.claim(ctx, s.touchesTracker())
 	if err != nil {
 		return false, err
 	}
@@ -463,8 +472,8 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 	// stands.
 	hooked := ctx.Value(skipHooks{}) == nil && hooksOf(model).writes()
 
-	n := &node{model: model, entity: unsafe.Pointer(e)}
-	u := newUnit(t.state)
+	n := &node{model: model, entity: e}
+	u := newUnit(s)
 
 	// missed is a conflict that wrote nothing, which readInto reports as
 	// ErrNotFound, told apart from a hook's own ErrNotFound.
@@ -472,13 +481,13 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 	// The row read back replaces every value of e, so a failure or a rollback has to
 	// put back those that e had when the row was sent. Nil until then.
-	var sent *T
+	var sent unsafe.Pointer
 
 	// An AfterInsert error has to undo the write, which a transaction covers, and
 	// so has an error of the SELECT that reads the row back (decision 252).
-	err = t.state.transactHooked(
+	err = s.transactHooked(
 		ctx,
-		hooksOf(model).afterInsert || !t.upsertReturns(),
+		hooksOf(model).afterInsert || !s.upsertReturns(),
 		hooked,
 		func(ctx context.Context, to exec.Executor) error {
 			if err := n.beforeInsert(ctx); err != nil {
@@ -500,7 +509,7 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 			// The clause is made from e as the hooks and stamps left it, as the
 			// insert is, so that both leave the same columns to the database.
-			clause, err := conflict.clause(model, now, unsafe.Pointer(e), nil)
+			clause, err := conflict.clause(model, now, e, nil)
 			if err != nil {
 				return err
 			}
@@ -509,19 +518,19 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			// from. A new entity, whose version only the stamp gave it, has none
 			// to check.
 			checked = !slices.Contains(n.stamped, model.Version) &&
-				t.versionCheck(model, unsafe.Pointer(e), clause)
+				versionCheck(model, e, clause)
 
-			if err := t.guardSet(ctx, model, clause); err != nil {
+			if err := s.guardSet(ctx, model, clause); err != nil {
 				return err
 			}
 
-			stmt := insertStatement(model, unsafe.Pointer(e))
+			stmt := insertStatement(model, e)
 			stmt.Conflict = clause
-			sent = new(*e)
+			sent = copyEntity(model, e)
 
-			rows, err := t.upsertRows(ctx, to, model, stmt, unsafe.Pointer(e), checked)
+			rows, err := s.upsertRows(ctx, to, model, stmt, e, checked)
 			if err == nil {
-				err = readInto(rows, model.Type, unsafe.Pointer(e))
+				err = readInto(rows, model.Type, e)
 			}
 
 			if err != nil {
@@ -533,15 +542,15 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 			return n.afterInsert(ctx)
 		},
 		func(ctx context.Context) {
-			if t.state.tx != nil && t.state.tx.sees() {
-				n.restore = n.replaced(unsafe.Pointer(sent))
+			if s.tx != nil && s.tx.sees() {
+				n.restore = n.replaced(sent)
 			}
 
-			if !t.state.settings.tracking {
+			if !s.settings.tracking {
 				// As Insert does: without an entry, hand the restore to the
 				// transaction so a rollback takes back the key and stamps.
 				if restore := u.undoing(n); restore != nil {
-					t.state.recordRestore(ctx, func() { restore(n.entity) })
+					s.recordRestore(ctx, func() { restore(n.entity) })
 				}
 
 				return
@@ -553,17 +562,17 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 			// As a unit's commit does: a rollback takes back the key and the
 			// stamps and, for an entity tracked here, stops tracking it.
-			tracker := t.state.tracker
+			tracker := s.tracker
 
 			if entry := tracker.Get(n.entity); entry != nil {
-				t.state.record(ctx, tracker.Saved(entry, track.Unchanged, u.undoing(n)))
+				s.record(ctx, tracker.Saved(entry, track.Unchanged, u.undoing(n)))
 				entry.Stored(n.written)
 				tracker.Rekey(entry)
 
 				return
 			}
 
-			t.state.record(ctx, tracker.Added(model, n.entity, u.undoing(n)))
+			s.record(ctx, tracker.Added(model, n.entity, u.undoing(n)))
 
 			if added := tracker.Get(n.entity); added != nil {
 				added.Stored(n.written)
@@ -571,7 +580,7 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 		},
 	)
 	if err != nil {
-		for _, p := range n.replaced(unsafe.Pointer(sent)) {
+		for _, p := range n.replaced(sent) {
 			p.field.Value(n.entity).Set(p.value)
 		}
 
@@ -581,10 +590,10 @@ func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, 
 
 		switch {
 		case missed && checked:
-			key, _ := model.KeyOf(unsafe.Pointer(e))
+			key, _ := model.KeyOf(e)
 
 			ce := concurrencyError(model, key)
-			ce.by = conflictNames(model, conflict, unsafe.Pointer(e))
+			ce.by = conflictNames(model, conflict, e)
 
 			return false, ce
 		case missed:
@@ -629,7 +638,7 @@ func (n *node) replaced(before unsafe.Pointer) []prior {
 // reports whether it did. A zero version is a new entity, which has none to
 // check. A copy that is out of date then changes nothing, which the returned rows
 // or the row count tell.
-func (t *Table[T]) versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Conflict) bool {
+func versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Conflict) bool {
 	v := model.Version
 
 	switch {
@@ -656,8 +665,8 @@ func (t *Table[T]) versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Confl
 // they read therefore goes last. Where that isn't enough, as with two such
 // columns, the first assignment keeps the answer in a user variable, which the
 // others read. The filters are built here, once, and with ctx.
-func (t *Table[T]) guardSet(ctx context.Context, model *meta.Model, c *qb.Conflict) error {
-	if len(c.Where) == 0 || dialect.Supports(t.state.dialect, dialect.ConflictWhere) {
+func (s *state) guardSet(ctx context.Context, model *meta.Model, c *qb.Conflict) error {
+	if len(c.Where) == 0 || dialect.Supports(s.dialect, dialect.ConflictWhere) {
 		return nil
 	}
 
@@ -814,8 +823,8 @@ func guardChildren(children []qb.Cond, read map[string]bool) bool {
 
 // upsertReturns reports whether an upsert returns the stored row itself, rather
 // than have a SELECT read it back.
-func (t *Table[T]) upsertReturns() bool {
-	return t.state.dialect.SupportsReturning() && !dialect.SyntaxOf(t.state.dialect).DuplicateKey
+func (s *state) upsertReturns() bool {
+	return s.dialect.SupportsReturning() && !dialect.SyntaxOf(s.dialect).DuplicateKey
 }
 
 // upsertRows runs an upsert and returns the stored row, or ErrNotFound if it did
@@ -824,7 +833,7 @@ func (t *Table[T]) upsertReturns() bool {
 // columns are not known, a confirmed insert is read back by its primary key.
 // Checked says the update checks a version,
 // which moves on whenever it goes ahead, so no change means it was turned down.
-func (t *Table[T]) upsertRows(
+func (s *state) upsertRows(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
@@ -832,21 +841,21 @@ func (t *Table[T]) upsertRows(
 	e unsafe.Pointer,
 	checked bool,
 ) (exec.Rows, error) {
-	if t.upsertReturns() {
+	if s.upsertReturns() {
 		stmt.Returning = storedColumns(model)
 
-		return t.state.queryOn(ctx, to, stmt)
+		return s.queryOn(ctx, to, stmt)
 	}
 
 	if len(stmt.Conflict.Columns) == 0 {
 		return nil, fmt.Errorf(
 			"%w: an upsert with no conflict columns on %s",
 			ErrUnsupported,
-			t.state.dialect.Name(),
+			s.dialect.Name(),
 		)
 	}
 
-	d := t.state.dialect
+	d := s.dialect
 
 	conflictMatch, byKey, err := upsertConflictMatch(d, model, stmt, e)
 	if err != nil {
@@ -870,12 +879,12 @@ func (t *Table[T]) upsertRows(
 		}
 	}
 
-	text, args, err := t.state.render(ctx, stmt)
+	text, args, err := s.render(ctx, stmt)
 	if err != nil {
 		return nil, err
 	}
 
-	t.state.wrote()
+	s.wrote()
 
 	result, err := to.ExecContext(ctx, text, args...)
 	if err != nil {
@@ -934,7 +943,7 @@ func (t *Table[T]) upsertRows(
 		read.Where = append(read.Where, writeFilters(model)...)
 	}
 
-	return t.state.queryOn(ctx, to, read)
+	return s.queryOn(ctx, to, read)
 }
 
 func upsertConflictMatch(
@@ -1059,6 +1068,15 @@ func (t *Table[T]) InsertMany(
 		return 0, err
 	}
 
+	return t.state.insertMany(ctx, model, addresses(entities), options)
+}
+
+func (s *state) insertMany(
+	ctx context.Context,
+	model *meta.Model,
+	entities []unsafe.Pointer,
+	options []InsertOption,
+) (int64, error) {
 	o := insertOptions{batch: 1000}
 
 	for _, option := range options {
@@ -1070,7 +1088,7 @@ func (t *Table[T]) InsertMany(
 	}
 
 	// A batch is one VALUES list, which SQL Server takes up to 1000 rows of.
-	if most := dialect.SyntaxOf(t.state.dialect).MaxRows; most > 0 {
+	if most := dialect.SyntaxOf(s.dialect).MaxRows; most > 0 {
 		o.batch = min(o.batch, most)
 	}
 
@@ -1103,12 +1121,12 @@ func (t *Table[T]) InsertMany(
 	// A conflict's update can write the zero an insert leaves to a default, so
 	// there the zero is checked too, as Upsert does.
 	insert := o.conflict == nil || o.conflict.nothing
-	if err := validateMany(ctx, t.state, model, entities, nil, insert); err != nil {
+	if err := validateMany(ctx, s, model, entities, nil, insert); err != nil {
 		return 0, err
 	}
 
 	for _, e := range entities {
-		if err := zeroKey(model, unsafe.Pointer(e)); err != nil {
+		if err := zeroKey(model, e); err != nil {
 			return 0, err
 		}
 	}
@@ -1116,8 +1134,8 @@ func (t *Table[T]) InsertMany(
 	// Only an outer transaction that ant can settle needs an undo step. The
 	// failure cleanup below resets the values itself, which takes no memory per
 	// row.
-	stamper := newUnit(t.state)
-	visibleTx := t.state.txOf(ctx)
+	stamper := newUnit(s)
+	visibleTx := s.txOf(ctx)
 	recordUndo := visibleTx != nil && visibleTx.sees()
 
 	stamped := node{model: model}
@@ -1134,9 +1152,7 @@ func (t *Table[T]) InsertMany(
 	var stamps []stampedRows
 
 	for i, e := range entities {
-		ptr := unsafe.Pointer(e)
-
-		stamped.entity, stamped.stamped = ptr, stamped.stamped[:0]
+		stamped.entity, stamped.stamped = e, stamped.stamped[:0]
 		stamper.stamp(&stamped)
 
 		if n := len(stamps); n > 0 && slices.Equal(stamps[n-1].fields, stamped.stamped) {
@@ -1151,7 +1167,7 @@ func (t *Table[T]) InsertMany(
 
 		for _, field := range stamped.stamped {
 			undo = append(undo, bulkInsertUndo{
-				entity: ptr,
+				entity: e,
 				field:  field,
 				old:    reflect.Zero(field.Type),
 			})
@@ -1160,7 +1176,7 @@ func (t *Table[T]) InsertMany(
 		// Conflict rows are not read back, so only the stamp values changed on
 		// their structs before the write.
 		if o.conflict == nil {
-			for _, field := range databaseFills(model, ptr) {
+			for _, field := range databaseFills(model, e) {
 				// Stamped fields were appended above; databaseFills only overlaps
 				// them for a read-only field the stamp also sets.
 				if slices.Contains(stamped.stamped, field) {
@@ -1171,12 +1187,12 @@ func (t *Table[T]) InsertMany(
 				// needs its old copy kept.
 				old := reflect.Zero(field.Type)
 
-				if current := field.Value(ptr); !current.IsZero() {
-					old = copyOf(field, ptr)
+				if current := field.Value(e); !current.IsZero() {
+					old = copyOf(field, e)
 				}
 
 				undo = append(undo, bulkInsertUndo{
-					entity: ptr,
+					entity: e,
 					field:  field,
 					old:    old,
 				})
@@ -1186,8 +1202,8 @@ func (t *Table[T]) InsertMany(
 
 	var (
 		total    int64
-		assigned []*T
-		filled   []filledRows[T]
+		assigned []unsafe.Pointer
+		filled   []filledRows
 	)
 
 	key := model.Key()
@@ -1196,7 +1212,7 @@ func (t *Table[T]) InsertMany(
 
 	// Without DEFAULT in a VALUES list, as on SQLite, a statement leaves out the
 	// columns its rows leave to their defaults, so its rows must agree on them.
-	noDefault := !dialect.Supports(t.state.dialect, dialect.DefaultKeyword)
+	noDefault := !dialect.Supports(s.dialect, dialect.DefaultKeyword)
 
 	// Without a conflict, the rows of a group leave the same columns to their
 	// defaults, so what to read back is the same for all of them. DoNothing
@@ -1205,19 +1221,19 @@ func (t *Table[T]) InsertMany(
 		groups = defaultGroups(model, groups)
 	}
 
-	err = t.state.transactOne(ctx, t.oneStatement(model, groups, o), func(to exec.Executor) error {
+	err := s.transactOne(ctx, s.oneStatement(model, groups, o), func(to exec.Executor) error {
 		// Asked once, by the first group that has enough rows.
 		step, asked := int64(0), false
 
 		for _, group := range groups {
-			generated := key != nil && key.Generated && key.Value(unsafe.Pointer(group[0])).IsZero()
+			generated := key != nil && key.Generated && key.Value(group[0]).IsZero()
 			columns := insertColumns(model, generated)
 
 			if generated && o.conflict == nil && !asked && len(group) >= keyStepRows &&
-				o.batch > 1 && !t.state.dialect.SupportsReturning() {
+				o.batch > 1 && !s.dialect.SupportsReturning() {
 				var err error
 
-				if step, err = t.state.keyStep(ctx, to, model); err != nil {
+				if step, err = s.keyStep(ctx, to, model); err != nil {
 					return err
 				}
 
@@ -1225,18 +1241,18 @@ func (t *Table[T]) InsertMany(
 			}
 
 			if noDefault {
-				columns = withoutZeroDefaults(columns, unsafe.Pointer(group[0]))
+				columns = withoutZeroDefaults(columns, group[0])
 			}
 
 			// With a conflict, rows may be skipped or meet a stored row, so
 			// nothing is read back but the key, as the doc says.
-			if fills := databaseFills(model, unsafe.Pointer(group[0])); o.conflict == nil &&
+			if fills := databaseFills(model, group[0]); o.conflict == nil &&
 				slices.ContainsFunc(fills, func(f *meta.Field) bool {
 					return f != key || !generated
 				}) {
-				filled = append(filled, filledRows[T]{fields: fills})
+				filled = append(filled, filledRows{fields: fills})
 
-				n, err := t.insertReadingBack(
+				n, err := s.insertReadingBack(
 					ctx,
 					to,
 					model,
@@ -1258,11 +1274,11 @@ func (t *Table[T]) InsertMany(
 
 			size := min(
 				o.batch,
-				dialect.SyntaxOf(t.state.dialect).ParameterLimit()/max(len(columns), 1),
+				dialect.SyntaxOf(s.dialect).ParameterLimit()/max(len(columns), 1),
 			)
 
 			if generated && o.conflict == nil && step == 0 &&
-				!t.state.dialect.SupportsReturning() ||
+				!s.dialect.SupportsReturning() ||
 				len(columns) == 0 {
 				size = 1 // LastInsertId reports one key; DEFAULT VALUES is one row
 			}
@@ -1272,7 +1288,7 @@ func (t *Table[T]) InsertMany(
 					assigned = append(assigned, batch...)
 				}
 
-				n, err := t.insertBatch(ctx, to, model, batch, columns, o.conflict, generated, step)
+				n, err := s.insertBatch(ctx, to, model, batch, columns, o.conflict, generated, step)
 				if err != nil {
 					return err
 				}
@@ -1286,7 +1302,7 @@ func (t *Table[T]) InsertMany(
 		}
 
 		if len(undo) > 0 {
-			t.state.recordRestore(ctx, func() {
+			s.recordRestore(ctx, func() {
 				for i := range undo {
 					item := &undo[i]
 
@@ -1302,14 +1318,14 @@ func (t *Table[T]) InsertMany(
 	})
 	if err != nil {
 		for _, e := range assigned {
-			key.Value(unsafe.Pointer(e)).SetZero()
+			key.Value(e).SetZero()
 		}
 
 		// The rows are not there, so the entities must not say they have a version,
 		// which an Upsert would then look for.
-		for _, s := range stamps {
-			for _, field := range s.fields {
-				clearField(entities[s.from:s.to], field)
+		for _, given := range stamps {
+			for _, field := range given.fields {
+				clearField(entities[given.from:given.to], field)
 			}
 		}
 
@@ -1317,7 +1333,7 @@ func (t *Table[T]) InsertMany(
 		for _, f := range filled {
 			for _, e := range f.rows {
 				for _, field := range f.fields {
-					field.Value(unsafe.Pointer(e)).SetZero()
+					field.Value(e).SetZero()
 				}
 			}
 		}
@@ -1328,9 +1344,9 @@ func (t *Table[T]) InsertMany(
 	// A row that was there already has a version of its own. An Update of an
 	// entity with none takes it from the row, and one with a 1 would miss it.
 	if o.conflict != nil {
-		for _, s := range stamps {
-			if v := model.Version; v != nil && slices.Contains(s.fields, v) {
-				clearField(entities[s.from:s.to], v)
+		for _, given := range stamps {
+			if v := model.Version; v != nil && slices.Contains(given.fields, v) {
+				clearField(entities[given.from:given.to], v)
 			}
 		}
 	}
@@ -1338,9 +1354,9 @@ func (t *Table[T]) InsertMany(
 	return total, nil
 }
 
-func clearField[T any](entities []*T, field *meta.Field) {
+func clearField(entities []unsafe.Pointer, field *meta.Field) {
 	for _, e := range entities {
-		field.Value(unsafe.Pointer(e)).SetZero()
+		field.Value(e).SetZero()
 	}
 }
 
@@ -1352,9 +1368,9 @@ type stampedRows struct {
 }
 
 // filledRows are the rows a group wrote and what the database filled in them.
-type filledRows[T any] struct {
+type filledRows struct {
 	fields []*meta.Field
-	rows   []*T
+	rows   []unsafe.Pointer
 }
 
 // bulkInsertUndo is a value InsertMany filled on one row. old is its value
@@ -1371,30 +1387,30 @@ type bulkInsertUndo struct {
 // nothing can fail. If the database fills something in, ant reads it back and
 // checks it: a trigger that drops one row of many leaves a key too few, and the
 // others must not stay then.
-func (t *Table[T]) oneStatement(model *meta.Model, groups [][]*T, o insertOptions) bool {
+func (s *state) oneStatement(model *meta.Model, groups [][]unsafe.Pointer, o insertOptions) bool {
 	if len(groups) != 1 {
 		return false
 	}
 
 	group := groups[0]
 	key := model.Key()
-	generated := key != nil && key.Generated && key.Value(unsafe.Pointer(group[0])).IsZero()
+	generated := key != nil && key.Generated && key.Value(group[0]).IsZero()
 
-	if o.conflict == nil && (generated || len(databaseFills(model, unsafe.Pointer(group[0]))) > 0) {
+	if o.conflict == nil && (generated || len(databaseFills(model, group[0])) > 0) {
 		return false
 	}
 
 	columns := insertColumns(model, generated)
 
-	if !dialect.Supports(t.state.dialect, dialect.DefaultKeyword) {
-		columns = withoutZeroDefaults(columns, unsafe.Pointer(group[0]))
+	if !dialect.Supports(s.dialect, dialect.DefaultKeyword) {
+		columns = withoutZeroDefaults(columns, group[0])
 	}
 
 	if len(columns) == 0 {
 		return len(group) == 1 // DEFAULT VALUES is one row
 	}
 
-	most := dialect.SyntaxOf(t.state.dialect).ParameterLimit() / len(columns)
+	most := dialect.SyntaxOf(s.dialect).ParameterLimit() / len(columns)
 
 	return len(group) <= min(o.batch, most)
 }
@@ -1532,16 +1548,16 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 // database fills from a default, a model with no key, or a generated key with neither
 // RETURNING nor a step, the rows go in one by one the way Insert writes them,
 // refusals included. Written collects the rows whose fills may have been set.
-func (t *Table[T]) insertReadingBack(
+func (s *state) insertReadingBack(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
-	group []*T,
+	group []unsafe.Pointer,
 	columns []*meta.Field,
 	fills []*meta.Field,
 	size int,
 	step int64,
-	written *[]*T,
+	written *[]unsafe.Pointer,
 ) (int64, error) {
 	key := model.Key()
 	generated := key != nil && key.Generated && slices.Contains(fills, key)
@@ -1554,11 +1570,11 @@ func (t *Table[T]) insertReadingBack(
 	// The rows of a statement have keys a step apart, which then find them.
 	counted := generated && step > 0
 
-	if !given && !counted && (!generated || !t.state.dialect.SupportsReturning()) {
-		u := newUnit(t.state)
+	if !given && !counted && (!generated || !s.dialect.SupportsReturning()) {
+		u := newUnit(s)
 
 		for _, e := range group {
-			n := node{model: model, entity: unsafe.Pointer(e)}
+			n := node{model: model, entity: e}
 
 			// Before the write, so a failure partway through, as in its
 			// read-back, still sets what it may have filled back to zero.
@@ -1572,7 +1588,7 @@ func (t *Table[T]) insertReadingBack(
 		return int64(len(group)), nil
 	}
 
-	limit := dialect.SyntaxOf(t.state.dialect).ParameterLimit()
+	limit := dialect.SyntaxOf(s.dialect).ParameterLimit()
 	size = min(size, limit/max(len(columns), 1))
 
 	if len(columns) == 0 {
@@ -1591,14 +1607,14 @@ func (t *Table[T]) insertReadingBack(
 		}
 
 		var (
-			stored []*T
+			stored []unsafe.Pointer
 			err    error
 		)
 
 		if given || counted {
-			stored, err = t.readBackByKey(ctx, to, model, batch, columns, fills, step)
+			stored, err = s.readBackByKey(ctx, to, model, batch, columns, fills, step)
 		} else {
-			stored, err = t.readBackGenerated(ctx, to, model, batch, columns, fills)
+			stored, err = s.readBackGenerated(ctx, to, model, batch, columns, fills)
 		}
 
 		if err != nil {
@@ -1607,8 +1623,8 @@ func (t *Table[T]) insertReadingBack(
 
 		for i, e := range batch {
 			for _, f := range fills {
-				f.Value(unsafe.Pointer(e)).Set(f.Value(unsafe.Pointer(stored[i])))
-				f.InUTC(unsafe.Pointer(e))
+				f.Value(e).Set(f.Value(stored[i]))
+				f.InUTC(e)
 			}
 		}
 
@@ -1624,14 +1640,14 @@ func (t *Table[T]) insertReadingBack(
 // returns its stored rows in the order of batch. One statement draws the keys
 // in row order, while RETURNING promises no order, so ascending keys put the
 // rows in order.
-func (t *Table[T]) readBackGenerated(
+func (s *state) readBackGenerated(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
-	batch []*T,
+	batch []unsafe.Pointer,
 	columns []*meta.Field,
 	fills []*meta.Field,
-) (stored []*T, err error) {
+) (stored []unsafe.Pointer, err error) {
 	stmt := insertRows(model, batch, columns)
 	stmt.Returning = make([]qb.Selected, len(fills))
 
@@ -1639,7 +1655,7 @@ func (t *Table[T]) readBackGenerated(
 		stmt.Returning[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
 	}
 
-	rows, err := t.state.queryOn(ctx, to, stmt)
+	rows, err := s.queryOn(ctx, to, stmt)
 	if err != nil {
 		return nil, err
 	}
@@ -1649,10 +1665,10 @@ func (t *Table[T]) readBackGenerated(
 	dest := make([]any, len(fills))
 
 	for rows.Next() {
-		row := new(T)
+		row := newEntity(model)
 
 		for i, f := range fills {
-			dest[i] = f.Dest(unsafe.Pointer(row))
+			dest[i] = f.Dest(row)
 		}
 
 		if err := rows.Scan(dest...); err != nil {
@@ -1672,8 +1688,8 @@ func (t *Table[T]) readBackGenerated(
 
 	key := model.Key()
 
-	slices.SortFunc(stored, func(a, b *T) int {
-		return compareKeys(key.Value(unsafe.Pointer(a)), key.Value(unsafe.Pointer(b)))
+	slices.SortFunc(stored, func(a, b unsafe.Pointer) int {
+		return compareKeys(key.Value(a), key.Value(b))
 	})
 
 	return stored, nil
@@ -1684,18 +1700,18 @@ func (t *Table[T]) readBackGenerated(
 // and names each by its place in batch, so the database compares the keys its
 // own way, as it stored them: a time at the column's precision, a fixed-width
 // text padded, a value its driver.Valuer wrote, a uuid in its own form.
-func (t *Table[T]) readBackByKey(
+func (s *state) readBackByKey(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
-	batch []*T,
+	batch []unsafe.Pointer,
 	columns []*meta.Field,
 	fills []*meta.Field,
 	step int64,
-) (stored []*T, err error) {
+) (stored []unsafe.Pointer, err error) {
 	generated := slices.Contains(fills, model.Keys[0])
 
-	if _, err := t.insertBatch(ctx, to, model, batch, columns, nil, generated, step); err != nil {
+	if _, err := s.insertBatch(ctx, to, model, batch, columns, nil, generated, step); err != nil {
 		return nil, err
 	}
 
@@ -1703,7 +1719,7 @@ func (t *Table[T]) readBackByKey(
 
 	for i, e := range batch {
 		place.Whens[i] = qb.When{
-			If:   qb.And{Children: keyConditions(model, unsafe.Pointer(e))},
+			If:   qb.And{Children: keyConditions(model, e)},
 			Then: qb.Fragment{SQL: strconv.Itoa(i)},
 		}
 	}
@@ -1718,24 +1734,24 @@ func (t *Table[T]) readBackByKey(
 		read.Columns = append(read.Columns, qb.Selected{Value: qb.Column{Name: f.Column}})
 	}
 
-	rows, err := t.state.queryOn(ctx, to, read)
+	rows, err := s.queryOn(ctx, to, read)
 	if err != nil {
 		return nil, err
 	}
 
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	stored = make([]*T, len(batch))
+	stored = make([]unsafe.Pointer, len(batch))
 	dest := make([]any, 1+len(fills))
 
 	for rows.Next() {
 		var at int
 
-		row := new(T)
+		row := newEntity(model)
 		dest[0] = &at
 
 		for i, f := range fills {
-			dest[1+i] = f.Dest(unsafe.Pointer(row))
+			dest[1+i] = f.Dest(row)
 		}
 
 		if err := rows.Scan(dest...); err != nil {
@@ -1759,7 +1775,7 @@ func (t *Table[T]) readBackByKey(
 				"ant: insert returned no row for %s %v",
 				model.Type.Name(),
 				printed(
-					model.Keys[0].Value(unsafe.Pointer(batch[i])).Interface(),
+					model.Keys[0].Value(batch[i]).Interface(),
 					model.Keys[0].Sensitive,
 				),
 			)
@@ -1770,11 +1786,11 @@ func (t *Table[T]) readBackByKey(
 }
 
 // keysOf matches the rows of batch by their keys.
-func keysOf[T any](model *meta.Model, batch []*T) qb.Cond {
+func keysOf(model *meta.Model, batch []unsafe.Pointer) qb.Cond {
 	match := qb.Or{Children: make([]qb.Cond, len(batch))}
 
 	for i, e := range batch {
-		match.Children[i] = qb.And{Children: keyConditions(model, unsafe.Pointer(e))}
+		match.Children[i] = qb.And{Children: keyConditions(model, e)}
 	}
 
 	return match
@@ -1791,23 +1807,28 @@ func compareKeys(a, b reflect.Value) int {
 
 // keyGroups splits entities into those that need a generated key and the rest,
 // which need different column lists.
-func keyGroups[T any](model *meta.Model, entities []*T) [][]*T {
+func keyGroups(model *meta.Model, entities []unsafe.Pointer) [][]unsafe.Pointer {
 	key := model.Key()
 	if key == nil || !key.Generated {
-		return [][]*T{entities}
+		return [][]unsafe.Pointer{entities}
 	}
 
-	var generated, supplied []*T
+	var generated, supplied []unsafe.Pointer
 
 	for _, e := range entities {
-		if key.Value(unsafe.Pointer(e)).IsZero() {
+		if key.Value(e).IsZero() {
 			generated = append(generated, e)
 		} else {
 			supplied = append(supplied, e)
 		}
 	}
 
-	return slices.DeleteFunc([][]*T{generated, supplied}, func(g []*T) bool { return len(g) == 0 })
+	return slices.DeleteFunc(
+		[][]unsafe.Pointer{generated, supplied},
+		func(g []unsafe.Pointer) bool {
+			return len(g) == 0
+		},
+	)
 }
 
 // defaultGroups splits each group by which columns with a default its entities
@@ -1816,7 +1837,7 @@ func keyGroups[T any](model *meta.Model, entities []*T) [][]*T {
 // leave the same columns zero, and its update writes their zero. A database
 // without DEFAULT in a VALUES list needs the same split, since each statement
 // leaves those columns out.
-func defaultGroups[T any](model *meta.Model, groups [][]*T) [][]*T {
+func defaultGroups(model *meta.Model, groups [][]unsafe.Pointer) [][]unsafe.Pointer {
 	var defaulted []*meta.Field
 
 	for _, f := range model.Writable() {
@@ -1829,7 +1850,7 @@ func defaultGroups[T any](model *meta.Model, groups [][]*T) [][]*T {
 		return groups
 	}
 
-	var out [][]*T
+	var out [][]unsafe.Pointer
 
 	pattern := make([]byte, len(defaulted))
 
@@ -1841,7 +1862,7 @@ func defaultGroups[T any](model *meta.Model, groups [][]*T) [][]*T {
 			for i, f := range defaulted {
 				pattern[i] = '0'
 
-				if f.Value(unsafe.Pointer(e)).IsZero() {
+				if f.Value(e).IsZero() {
 					pattern[i] = '1'
 				}
 			}
@@ -1881,7 +1902,7 @@ func insertColumns(model *meta.Model, generated bool) []*meta.Field {
 }
 
 // insertRows builds a multi-row INSERT of batch into columns.
-func insertRows[T any](model *meta.Model, batch []*T, columns []*meta.Field) *qb.Insert {
+func insertRows(model *meta.Model, batch []unsafe.Pointer, columns []*meta.Field) *qb.Insert {
 	stmt := &qb.Insert{
 		Table:   model.Table,
 		Columns: make([]string, len(columns)),
@@ -1895,7 +1916,7 @@ func insertRows[T any](model *meta.Model, batch []*T, columns []*meta.Field) *qb
 	values := newRowBlock(len(batch), len(columns))
 
 	for i, e := range batch {
-		stmt.Rows[i] = values.row(i, columns, unsafe.Pointer(e))
+		stmt.Rows[i] = values.row(i, columns, e)
 	}
 
 	if len(columns) == 0 {
@@ -1905,11 +1926,11 @@ func insertRows[T any](model *meta.Model, batch []*T, columns []*meta.Field) *qb
 	return stmt
 }
 
-func (t *Table[T]) insertBatch(
+func (s *state) insertBatch(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
-	batch []*T,
+	batch []unsafe.Pointer,
 	columns []*meta.Field,
 	conflict *Conflict,
 	generated bool,
@@ -1920,19 +1941,19 @@ func (t *Table[T]) insertBatch(
 		// first one's values there are every row's.
 		clause, err := conflict.clause(
 			model,
-			t.state.settings.timestamp(),
-			unsafe.Pointer(batch[0]),
+			s.settings.timestamp(),
+			batch[0],
 			nil,
 		)
 		if err != nil {
 			return 0, err
 		}
 
-		if err := t.guardSet(ctx, model, clause); err != nil {
+		if err := s.guardSet(ctx, model, clause); err != nil {
 			return 0, err
 		}
 
-		return runShared(ctx, t.state, to, batch, len(columns), func(rows []*T) qb.Statement {
+		return runShared(ctx, s, to, batch, len(columns), func(rows []unsafe.Pointer) qb.Statement {
 			stmt := insertRows(model, rows, columns)
 			stmt.Conflict = clause
 
@@ -1943,18 +1964,18 @@ func (t *Table[T]) insertBatch(
 	stmt := insertRows(model, batch, columns)
 
 	if !generated {
-		return t.state.runOn(ctx, to, stmt)
+		return s.runOn(ctx, to, stmt)
 	}
 
 	key := model.Key()
 
-	keys, err := t.state.insertKeys(ctx, to, stmt, key, step)
+	keys, err := s.insertKeys(ctx, to, stmt, key, step)
 	if err != nil {
 		return 0, err
 	}
 
 	for i, e := range batch {
-		if err := assignKey(key, unsafe.Pointer(e), keys[i]); err != nil {
+		if err := assignKey(key, e, keys[i]); err != nil {
 			return 0, err
 		}
 	}
@@ -1987,6 +2008,16 @@ func (t *Table[T]) InsertFrom(
 		return 0, err
 	}
 
+	return t.state.insertFrom(ctx, model, &rows.builder, rows.columns, options)
+}
+
+func (s *state) insertFrom(
+	ctx context.Context,
+	model *meta.Model,
+	from *builder,
+	rows []qb.Selected,
+	options []InsertOption,
+) (int64, error) {
 	var o insertOptions
 
 	for _, option := range options {
@@ -1997,17 +2028,17 @@ func (t *Table[T]) InsertFrom(
 		return 0, o.conflict.err
 	}
 
-	if err := rows.builder.ready(); err != nil {
+	if err := from.ready(); err != nil {
 		return 0, err
 	}
 
-	if len(rows.columns) == 0 {
+	if len(rows) == 0 {
 		return 0, ErrNoColumns
 	}
 
 	stmt := &qb.Insert{Table: model.Table}
 
-	for _, c := range rows.columns {
+	for _, c := range rows {
 		stmt.Columns = append(stmt.Columns, c.Alias)
 	}
 
@@ -2019,7 +2050,7 @@ func (t *Table[T]) InsertFrom(
 		return 0, err
 	}
 
-	now := t.state.settings.timestamp()
+	now := s.settings.timestamp()
 
 	if o.conflict != nil {
 		clause, err := o.conflict.clause(model, now, nil, stmt.Columns)
@@ -2031,14 +2062,14 @@ func (t *Table[T]) InsertFrom(
 			return 0, err
 		}
 
-		if err := t.guardSet(ctx, model, clause); err != nil {
+		if err := s.guardSet(ctx, model, clause); err != nil {
 			return 0, err
 		}
 
 		stmt.Conflict = clause
 	}
 
-	columns := slices.Clone(rows.columns)
+	columns := slices.Clone(rows)
 
 	for i, c := range columns {
 		if f := model.Column(c.Alias); f != nil {
@@ -2051,9 +2082,9 @@ func (t *Table[T]) InsertFrom(
 		columns = append(columns, qb.Selected{Value: field.Value, Alias: field.Column})
 	}
 
-	stmt.From = rows.builder.statement(columns)
+	stmt.From = from.statement(columns)
 
-	return t.state.run(ctx, stmt)
+	return s.run(ctx, stmt)
 }
 
 // FirstOrCreate returns the first row that meets conds, or inserts e and returns
@@ -2170,6 +2201,16 @@ func (t *Table[T]) UpdateMany(
 		return 0, err
 	}
 
+	return t.state.updateMany(ctx, model, field, addresses(entities), fields)
+}
+
+func (s *state) updateMany(
+	ctx context.Context,
+	model *meta.Model,
+	field *meta.Field,
+	entities []unsafe.Pointer,
+	fields []FieldRef,
+) (int64, error) {
 	if len(fields) == 0 {
 		return 0, fmt.Errorf(
 			"%w: name the fields to write, as UpdateMany(ctx, rows, &...Name), or write them all with Update(ctx, rows...)",
@@ -2203,7 +2244,7 @@ func (t *Table[T]) UpdateMany(
 		return 0, ErrNilEntity
 	}
 
-	if err := validateMany(ctx, t.state, model, entities, named, false); err != nil {
+	if err := validateMany(ctx, s, model, entities, named, false); err != nil {
 		return 0, err
 	}
 
@@ -2212,7 +2253,7 @@ func (t *Table[T]) UpdateMany(
 	if f := model.Updated; f != nil && !slices.Contains(columns, f.Column) {
 		kept = append(kept, qb.Assignment{
 			Column: f.Column,
-			Value:  qb.Param{Value: timeValue(f, t.state.settings.timestamp()).Interface()},
+			Value:  qb.Param{Value: timeValue(f, s.settings.timestamp()).Interface()},
 		})
 	}
 
@@ -2225,8 +2266,8 @@ func (t *Table[T]) UpdateMany(
 	// Without a transaction, rows before a failure must stay, so each goes alone.
 	together := 1
 
-	if t.state.settings.autoTx && !uniqueAmong(model, named) {
-		together = sharedLimit(t.state.dialect, model, named)
+	if s.settings.autoTx && !uniqueAmong(model, named) {
+		together = sharedLimit(s.dialect, model, named)
 	}
 
 	var (
@@ -2246,21 +2287,28 @@ func (t *Table[T]) UpdateMany(
 
 				bound := len(model.Keys) + len(named)
 
-				n, err := runShared(ctx, t.state, to, batch, bound, func(rows []*T) qb.Statement {
-					stmt := sharedUpdate(
-						model,
-						named,
-						len(rows),
-						func(i int, f *meta.Field, _ bool) reflect.Value {
-							return f.Value(unsafe.Pointer(rows[i]))
-						},
-					)
-					stmt.Set = append(stmt.Set, kept...)
-					stmt.Where = append(stmt.Where, filters...)
-					stmt.Keys = model.KeyColumns()
+				n, err := runShared(
+					ctx,
+					s,
+					to,
+					batch,
+					bound,
+					func(rows []unsafe.Pointer) qb.Statement {
+						stmt := sharedUpdate(
+							model,
+							named,
+							len(rows),
+							func(i int, f *meta.Field, _ bool) reflect.Value {
+								return f.Value(rows[i])
+							},
+						)
+						stmt.Set = append(stmt.Set, kept...)
+						stmt.Where = append(stmt.Where, filters...)
+						stmt.Keys = model.KeyColumns()
 
-					return stmt
-				})
+						return stmt
+					},
+				)
 				if err != nil {
 					return err
 				}
@@ -2270,7 +2318,7 @@ func (t *Table[T]) UpdateMany(
 				continue
 			}
 
-			entity := unsafe.Pointer(batch[0])
+			entity := batch[0]
 			stmt := &qb.Update{
 				Table: model.Table,
 				Where: keyEquals(model, field, field.Value(entity).Interface()),
@@ -2287,7 +2335,7 @@ func (t *Table[T]) UpdateMany(
 			stmt.Set = append(stmt.Set, kept...)
 			stmt.Where = append(stmt.Where, filters...)
 
-			n, err := t.state.runOn(ctx, to, stmt)
+			n, err := s.runOn(ctx, to, stmt)
 			if err != nil {
 				return err
 			}
@@ -2298,20 +2346,22 @@ func (t *Table[T]) UpdateMany(
 		return nil
 	}
 
+	var err error
+
 	if len(entities) > 1 {
 		one := distinctRows(field, entities, together) == len(entities)
-		err = t.state.transactOne(ctx, one, write)
+		err = s.transactOne(ctx, one, write)
 	} else {
-		err = t.state.transact(ctx, false, write)
+		err = s.transact(ctx, false, write)
 	}
 
 	if shared && refusedForItsTrigger(err) {
-		if t.state.wholly(ctx) {
+		if s.wholly(ctx) {
 			return 0, refusedInWhole(model, err)
 		}
 
 		together = 1
-		err = t.state.transact(ctx, len(entities) > 1, write)
+		err = s.transact(ctx, len(entities) > 1, write)
 	}
 
 	if err != nil {
@@ -2324,7 +2374,7 @@ func (t *Table[T]) UpdateMany(
 // distinctRows returns how many entities at the start of rest, one or up to limit,
 // are sure to be different rows. One UPDATE writes a row once, with values it picks,
 // where one statement each leaves those of the last.
-func distinctRows[T any](key *meta.Field, rest []*T, limit int) int {
+func distinctRows(key *meta.Field, rest []unsafe.Pointer, limit int) int {
 	limit = min(limit, len(rest))
 	if limit <= 1 {
 		return 1
@@ -2333,7 +2383,7 @@ func distinctRows[T any](key *meta.Field, rest []*T, limit int) int {
 	seen := make(map[any]bool, limit)
 
 	for i, e := range rest[:limit] {
-		k, ok := rowKey(key.Value(unsafe.Pointer(e)))
+		k, ok := rowKey(key.Value(e))
 		if !ok || seen[k] {
 			return max(i, 1)
 		}
@@ -2405,18 +2455,22 @@ func (t *Table[T]) Truncate(ctx context.Context) error {
 		return err
 	}
 
-	name := t.state.dialect.Quote(model.Table.Name)
+	return t.state.truncate(ctx, model.Table)
+}
 
-	if model.Table.Schema != "" {
-		name = t.state.dialect.Quote(model.Table.Schema) + "." + name
+func (s *state) truncate(ctx context.Context, table *qb.TableRef) error {
+	name := s.dialect.Quote(table.Name)
+
+	if table.Schema != "" {
+		name = s.dialect.Quote(table.Schema) + "." + name
 	}
 
-	_, err = t.state.exec.ExecContext(
-		t.state.withTable(ctx, model.Table),
-		dialect.SyntaxOf(t.state.dialect).TruncateCommand()+name,
+	_, err := s.exec.ExecContext(
+		s.withTable(ctx, table),
+		dialect.SyntaxOf(s.dialect).TruncateCommand()+name,
 	)
 	if err == nil {
-		t.state.wrote()
+		s.wrote()
 	}
 
 	return err

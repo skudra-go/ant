@@ -171,46 +171,50 @@ func configureBases(model *meta.Model, t reflect.Type, path string) error {
 // configureModel runs a model's Configure method once. It finds the method by
 // reflection, so a model reached only through a relation is configured too.
 func configureModel(model *meta.Model) {
-	model.Configure(func() error {
-		if err := hookSignatures(model.Type); err != nil {
-			return err
-		}
+	// The closure is copied to every place this is inlined in, so it holds a call
+	// and nothing more.
+	model.Configure(func() error { return runConfigure(model) })
+}
 
-		applyConventions(model)
-		configureMixins(model)
+func runConfigure(model *meta.Model) error {
+	if err := hookSignatures(model.Type); err != nil {
+		return err
+	}
 
-		if err := configureBases(model, model.Type, ""); err != nil {
-			return err
-		}
+	applyConventions(model)
+	configureMixins(model)
 
-		method, ok := reflect.PointerTo(model.Type).MethodByName("Configure")
-		if !ok {
-			return nil
-		}
+	if err := configureBases(model, model.Type, ""); err != nil {
+		return err
+	}
 
-		setup, ok := configurer(model.Type, method.Type, true)
+	method, ok := reflect.PointerTo(model.Type).MethodByName("Configure")
+	if !ok {
+		return nil
+	}
 
-		// One the model gets from a struct it embeds ran with the bases.
-		if !ok && promoted(model.Type, method.Type) {
-			return nil
-		}
+	setup, ok := configurer(model.Type, method.Type, true)
 
-		if !ok {
-			return fmt.Errorf(
-				"ant: %s.Configure is never called: declare it as func (%s) Configure(b *ant.ModelBuilder[%s])",
-				model.Type.Name(),
-				model.Type.Name(),
-				model.Type.Name(),
-			)
-		}
+	// One the model gets from a struct it embeds ran with the bases.
+	if !ok && promoted(model.Type, method.Type) {
+		return nil
+	}
 
-		builder := reflect.ValueOf(setup)
+	if !ok {
+		return fmt.Errorf(
+			"ant: %s.Configure is never called: declare it as func (%s) Configure(b *ant.ModelBuilder[%s])",
+			model.Type.Name(),
+			model.Type.Name(),
+			model.Type.Name(),
+		)
+	}
 
-		setup.start(model)
-		method.Func.Call([]reflect.Value{reflect.New(model.Type), builder})
+	builder := reflect.ValueOf(setup)
 
-		return setup.result()
-	})
+	setup.start(model)
+	method.Func.Call([]reflect.Value{reflect.New(model.Type), builder})
+
+	return setup.result()
 }
 
 // configurer returns a new builder for a Configure method of type method, on a

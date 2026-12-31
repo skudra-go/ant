@@ -251,27 +251,30 @@ func (t *Table[T]) Update(ctx context.Context, entities ...*T) error {
 		return noKey(model)
 	}
 
-	t = t.in(ctx)
+	return t.in(ctx).state.update(ctx, model, addresses(entities))
+}
 
-	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+// update writes every column of entities of model, given by their addresses.
+func (s *state) update(ctx context.Context, model *meta.Model, entities []unsafe.Pointer) error {
+	ctx, release, err := s.claim(ctx, s.touchesTracker())
 	if err != nil {
 		return err
 	}
 
 	defer release()
 
-	u := newUnit(t.state)
+	u := newUnit(s)
 
 	for _, e := range entities {
 		if e == nil {
 			return ErrNilEntity
 		}
 
-		if err := unsetKey(model, unsafe.Pointer(e)); err != nil {
+		if err := unsetKey(model, e); err != nil {
 			return err
 		}
 
-		if err := u.whole(model, unsafe.Pointer(e)); err != nil {
+		if err := u.whole(model, e); err != nil {
 			return err
 		}
 	}
@@ -342,17 +345,29 @@ func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error) {
 		return nil, err
 	}
 
-	q := t.query()
+	found, err := t.query().core.findKey(ctx, model, parts)
 
+	return (*T)(found), err
+}
+
+func (q *untyped) findKey(
+	ctx context.Context,
+	model *meta.Model,
+	parts []any,
+) (unsafe.Pointer, error) {
 	if len(model.Keys) == 0 || len(parts) != len(model.Keys) {
 		return nil, keyParts(model, len(parts))
 	}
 
 	for i, f := range model.Keys {
-		q.core.where = append(q.core.where, keyEquals(model, f, parts[i])...)
+		q.where = append(q.where, keyEquals(model, f, parts[i])...)
 	}
 
-	found, err := q.First(ctx)
+	if err := q.readyToRead(); err != nil {
+		return nil, err
+	}
+
+	found, err := q.first(ctx, nil, nil)
 	if errors.Is(err, ErrNotFound) {
 		// One part is the key itself, as Find prints it.
 		if len(parts) == 1 {
@@ -446,45 +461,54 @@ func (t *Table[T]) Reload(ctx context.Context, e *T) error {
 		return ErrNilEntity
 	}
 
-	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+	q := t.query().WithDeleted()
+
+	return q.core.reload(ctx, model, unsafe.Pointer(e))
+}
+
+// reload reads the row of e, an entity of model, over it. The query is one with
+// nothing added but the rows it may see.
+func (q *untyped) reload(ctx context.Context, model *meta.Model, e unsafe.Pointer) error {
+	s := q.state
+
+	ctx, release, err := s.claim(ctx, s.touchesTracker())
 	if err != nil {
 		return err
 	}
 
 	defer release()
 
-	q := t.query().WithDeleted()
-	q.core.where = keyConditions(model, unsafe.Pointer(e))
+	q.where = keyConditions(model, e)
 
-	rows, err := t.state.query(OnPrimary(ctx), q.core.statement(q.core.selection()))
+	rows, err := s.query(OnPrimary(ctx), q.statement(q.selection()))
 	if err != nil {
 		return err
 	}
 
-	entry := t.state.tracker.Get(unsafe.Pointer(e))
+	entry := s.tracker.Get(e)
 
 	// The row is read into a value of its own and copied over, so that a
 	// Scanner that fills the map, slice, or pointee e holds leaves before as it
 	// was.
-	var read T
-	if err := readInto(rows, model.Type, unsafe.Pointer(&read)); err != nil {
+	read := newEntity(model)
+	if err := readInto(rows, model.Type, read); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return notFoundRow(model, unsafe.Pointer(e))
+			return notFoundRow(model, e)
 		}
 
 		return err
 	}
 
-	before := *e
+	before := copyEntity(model, e)
 
-	for _, f := range q.core.columns() {
-		f.Value(unsafe.Pointer(e)).Set(f.Value(unsafe.Pointer(&read)))
+	for _, f := range q.columns() {
+		f.Value(e).Set(f.Value(read))
 	}
 
 	if entry != nil {
 		// In a transaction, a rollback takes the read back with the rows it
 		// read: the values, and the state and snapshot.
-		t.state.record(ctx, t.state.tracker.Reloaded(entry, unsafe.Pointer(&before)))
+		s.record(ctx, s.tracker.Reloaded(entry, before))
 	}
 
 	return nil
@@ -620,17 +644,25 @@ func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error] { return t.quer
 //	page, err := db.Users.Page(ctx, 1, 20)
 func (t *Table[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
 	q := t.query()
-
-	model := q.core.model()
-	if len(model.Keys) == 0 {
-		return nil, noKey(model)
-	}
-
-	for _, key := range model.Keys {
-		q.core.order = append(q.core.order, qb.Order{Value: q.core.sources[0].col(key)})
+	if err := q.core.orderByKey(); err != nil {
+		return nil, err
 	}
 
 	return q.Page(ctx, number, size)
+}
+
+// orderByKey orders q by its model's key.
+func (q *untyped) orderByKey() error {
+	model := q.model()
+	if len(model.Keys) == 0 {
+		return noKey(model)
+	}
+
+	for _, key := range model.Keys {
+		q.order = append(q.order, qb.Order{Value: q.sources[0].col(key)})
+	}
+
+	return nil
 }
 
 // After returns the page of the table that follows cursor, in the order of its

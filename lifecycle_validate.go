@@ -44,11 +44,11 @@ func Validate[E any](entity *E) error {
 // names, nil for all of them. insert leaves a zero default field to the
 // database, as checkRules does. The error is the first bad entity's, and says
 // which one it is, since a bulk write is given many (#550).
-func validateMany[T any](
+func validateMany(
 	ctx context.Context,
 	s *state,
 	model *meta.Model,
-	entities []*T,
+	entities []unsafe.Pointer,
 	named []*meta.Field,
 	insert bool,
 ) error {
@@ -86,9 +86,9 @@ func validateMany[T any](
 	ctx = s.joined(ctx).bound(ctx)
 
 	for i, e := range entities {
-		err := checkFields(model, unsafe.Pointer(e), insert, rules, ranged)
+		err := checkFields(model, e, insert, rules, ranged)
 		if err == nil && hooked {
-			n := node{model: model, entity: unsafe.Pointer(e)}
+			n := node{model: model, entity: e}
 			err = n.hook(ctx, func(e any) error { return e.(Validator).Validate(ctx) })
 		}
 

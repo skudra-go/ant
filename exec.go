@@ -436,6 +436,17 @@ func addresses[T any](entities []*T) []unsafe.Pointer {
 	return unsafe.Slice((*unsafe.Pointer)(first), len(entities))
 }
 
+// newEntity returns the address of a new, empty entity of model.
+func newEntity(model *meta.Model) unsafe.Pointer { return reflect.New(model.Type).UnsafePointer() }
+
+// copyEntity returns the address of a copy of e, an entity of model.
+func copyEntity(model *meta.Model, e unsafe.Pointer) unsafe.Pointer {
+	out := reflect.New(model.Type)
+	out.Elem().Set(reflect.NewAt(model.Type, e).Elem())
+
+	return out.UnsafePointer()
+}
+
 // first reads one row and closes the rows, or returns ErrNotFound.
 func first[T any](rows exec.Rows) (*T, error) {
 	v := new(T)

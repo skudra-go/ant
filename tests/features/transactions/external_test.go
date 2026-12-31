@@ -34,6 +34,47 @@ func TestUseTx(t *testing.T) {
 	})
 }
 
+// signups holds the application's context, as a repository built at startup does.
+type signups struct{ db *fixture.AppDB }
+
+func (s signups) add(ctx context.Context, user *fixture.User) error {
+	return s.db.Users.Insert(ctx, user)
+}
+
+// Code that holds db joins a transaction started elsewhere through its ctx: bind a
+// context to the transaction with UseTx, and the ctx to that with InTx.
+func TestUseTxForCodeThatHoldsDB(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		ctx := t.Context()
+		users := signups{db}
+
+		tx, err := db.DB().BeginTx(ctx, nil)
+		require.NoError(t, err)
+
+		defer tx.Rollback()
+
+		bound, err := ant.UseTx(db, tx)
+		require.NoError(t, err)
+
+		inTx := ant.InTx(ctx, bound)
+		require.NoError(
+			t,
+			users.add(inTx, &fixture.User{Name: "Temp", Email: "temp@example.com"}),
+		)
+
+		// The transaction sees the row through db too.
+		count, err := db.Users.Count(inTx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
+
+		require.NoError(t, tx.Rollback())
+
+		count, err = db.Users.Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, count)
+	})
+}
+
 // A framework may hand libraries its transaction as a handle that runs
 // statements, not as a *sql.Tx. UseExecutor joins it the same way (#370).
 type frameworkTx struct{ tx *sql.Tx }

@@ -1560,38 +1560,32 @@ func Pointers[T any](values []T) []*T {
 	return out
 }
 
-func parentPointers[T any](entities []*T) ([]unsafe.Pointer, error) {
-	out := make([]unsafe.Pointer, 0, len(entities))
-
-	for _, e := range entities {
-		if e == nil {
-			return nil, ErrNilEntity
-		}
-
-		out = append(out, unsafe.Pointer(e))
-	}
-
-	return out, nil
-}
-
 func (t *Table[T]) run(ctx context.Context, inc include, entities []*T) error {
 	if _, err := t.model(); err != nil {
 		return err
 	}
 
-	parents, err := parentPointers(entities)
-	if err != nil || len(parents) == 0 {
-		return err
+	return t.state.include(ctx, inc, addresses(entities))
+}
+
+// include fills a relation on entities already in memory.
+func (s *state) include(ctx context.Context, inc include, entities []unsafe.Pointer) error {
+	if slices.Contains(entities, nil) {
+		return ErrNilEntity
 	}
 
-	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+	if len(entities) == 0 {
+		return nil
+	}
+
+	ctx, release, err := s.claim(ctx, s.touchesTracker())
 	if err != nil {
 		return err
 	}
 
 	defer release()
 
-	return inc.load(ctx, parents, t.state.settings.tracking)
+	return inc.load(ctx, slices.Clone(entities), s.settings.tracking)
 }
 
 // Load fills a one-to-many relation on entities already in memory, in one extra

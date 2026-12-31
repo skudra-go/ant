@@ -332,12 +332,15 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 }
 
 // runnable returns every error that stops the projection from running.
-func (p *Projection[R]) runnable() error {
-	if err := p.builder.ready(); err != nil {
+func (p *Projection[R]) runnable() error { return p.builder.projects(p.columns) }
+
+// projects returns every error that stops a projection of columns from running.
+func (b *builder) projects(columns []qb.Selected) error {
+	if err := b.ready(); err != nil {
 		return err
 	}
 
-	if len(p.columns) == 0 {
+	if len(columns) == 0 {
 		return ErrNoColumns
 	}
 
@@ -392,15 +395,7 @@ func (p *Projection[R]) Exists(ctx context.Context) (bool, error) {
 }
 
 func (p *Projection[R]) open(ctx context.Context) (exec.Rows, func() (R, error), error) {
-	if err := p.runnable(); err != nil {
-		return nil, nil, err
-	}
-
-	if p.builder.toMany > 1 {
-		p.builder.state.warnCartesian(ctx, p.builder.toMany)
-	}
-
-	rows, err := p.builder.query(ctx, p.builder.statement(p.columns))
+	rows, err := p.builder.project(ctx, p.columns)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -411,6 +406,19 @@ func (p *Projection[R]) open(ctx context.Context) (exec.Rows, func() (R, error),
 	}
 
 	return rows, read, nil
+}
+
+// project runs the SELECT of a projection of columns.
+func (b *builder) project(ctx context.Context, columns []qb.Selected) (exec.Rows, error) {
+	if err := b.projects(columns); err != nil {
+		return nil, err
+	}
+
+	if b.toMany > 1 {
+		b.state.warnCartesian(ctx, b.toMany)
+	}
+
+	return b.query(ctx, b.statement(columns))
 }
 
 // All returns every projected row, as an empty slice if there are none.

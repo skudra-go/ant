@@ -143,7 +143,10 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		s := &state{dialect: sqlserver.Dialect, exec: rec}
 
 		sub := newQuery[child](s)
-		sub.core.where = append(sub.core.where, qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds})
+		sub.core.where = append(
+			sub.core.where,
+			qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds},
+		)
 
 		r := &meta.Relation{Name: "Children", Owner: parentModel}
 		link := meta.Link{Target: childModel, Local: parentID, Foreign: childParentID}
@@ -183,7 +186,11 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 			}
 
 			sub := newQuery[child](s)
-			sub.core.where = append(sub.core.where, qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds})
+			sub.core.where = append(
+				sub.core.where,
+				qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds},
+			)
+
 			sub.core.order = []qb.Order{{Value: sub.core.sources[0].col(childName)}}
 
 			r := &meta.Relation{Name: "Children", Owner: parentModel, Pivot: pivot}
@@ -231,7 +238,10 @@ func TestIncludeBatchingOnSQLServerWithWideFilter(t *testing.T) {
 		s := &state{dialect: sqlserver.Dialect, exec: rec}
 
 		sub := newQuery[child](s)
-		sub.core.where = append(sub.core.where, qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds})
+		sub.core.where = append(
+			sub.core.where,
+			qb.In{Left: sub.core.sources[0].col(childKind), Values: kinds},
+		)
 
 		textKeys := make([]any, 1800)
 		for i := range textKeys {
