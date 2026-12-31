@@ -665,9 +665,14 @@ func TestLoadSkipsAByteOrderMark(t *testing.T) {
 		_, err = target.DB.ExecContext(t.Context(), "CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT)")
 		require.NoError(t, err)
 
-		anttest.Load(t, db, fstest.MapFS{
-			"plans.json": {Data: []byte("\ufeff[{\"id\": 1, \"name\": \"free\"}]")},
-		}, "plans.json")
+		anttest.Load(
+			t,
+			db,
+			fstest.MapFS{
+				"plans.json": {Data: []byte("\ufeff[{\"id\": 1, \"name\": \"free\"}]")},
+			},
+			"plans.json",
+		)
 
 		name, err := ant.Raw[string](db, "SELECT name FROM plans WHERE id = 1").First(t.Context())
 		require.NoError(t, err)
