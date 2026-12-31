@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -59,6 +60,12 @@ func (c *clock) next() time.Time {
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// session is a connection, which both reads and writes.
+type session interface {
+	execer
+	schema.Querier
 }
 
 // history reads and writes the table of applied migrations.
@@ -131,13 +138,28 @@ func (h history) definition() (*schema.Table, error) {
 	return t, nil
 }
 
-func (h history) ensure(ctx context.Context, e execer) error {
+// ensure makes the table, and its schema, where they are missing. It asks for
+// nothing that is there: a database refuses CREATE SCHEMA IF NOT EXISTS from a user
+// without the right to create one, although the schema exists.
+func (h history) ensure(ctx context.Context, e session) error {
+	hasSchema, err := h.hasSchema(ctx, e)
+	if err != nil {
+		return err
+	}
+
+	if hasSchema {
+		exists, err := h.exists(ctx, e)
+		if err != nil || exists {
+			return err
+		}
+	}
+
 	t, err := h.definition()
 	if err != nil {
 		return err
 	}
 
-	statements, err := ensureTable(h.d, t)
+	statements, err := ensureTable(h.d, t, hasSchema)
 	if err != nil {
 		return err
 	}
@@ -151,12 +173,49 @@ func (h history) ensure(ctx context.Context, e execer) error {
 	return nil
 }
 
-// ensureTable returns the statements that create t, and its schema, only if
-// they are missing.
-func ensureTable(d *schema.Dialect, t *schema.Table) ([]string, error) {
+// hasSchema reports whether the table's schema exists, as the default one does. It
+// says no for a dialect that can't tell, so that ensure creates it if it is missing.
+func (h history) hasSchema(ctx context.Context, q schema.Querier) (bool, error) {
+	if h.schema == "" {
+		return true, nil
+	}
+
+	finder, ok := h.d.Runner.(schema.SchemaFinder)
+	if !ok {
+		return false, nil
+	}
+
+	found, err := finder.HasSchema(ctx, h.d, q, h.schema)
+	if err != nil {
+		return false, fmt.Errorf("ant: look for schema %s: %w", h.schema, err)
+	}
+
+	return found, nil
+}
+
+// exists reports whether the table does.
+func (h history) exists(ctx context.Context, q schema.Querier) (bool, error) {
+	rows, err := q.QueryContext(ctx, "SELECT 1 FROM "+h.name()+" WHERE 1 = 0")
+	if err == nil {
+		err = errors.Join(rows.Close(), rows.Err())
+	}
+
+	switch {
+	case err == nil:
+		return true, nil
+	case h.d.Runner.IsMissingTable(h.d, err):
+		return false, nil
+	}
+
+	return false, fmt.Errorf("ant: read history: %w", err)
+}
+
+// ensureTable returns the statements that create t, and its schema unless
+// hasSchema says it is there, only if they are missing.
+func ensureTable(d *schema.Dialect, t *schema.Table, hasSchema bool) ([]string, error) {
 	var out []string
 
-	if t.Schema != "" {
+	if t.Schema != "" && !hasSchema {
 		create, err := d.Statements(schema.CreateSchema{Name: t.Schema})
 		if err != nil {
 			return nil, err
@@ -184,6 +243,14 @@ func (h history) read(ctx context.Context, q schema.Querier) ([]record, error) {
 	if err != nil {
 		if h.d.Runner.IsMissingTable(h.d, err) {
 			return nil, nil
+		}
+
+		// MySQL has an error of its own for a schema that isn't there, which it
+		// also gives for the database of the connection.
+		if _, ok := h.d.Runner.(schema.SchemaFinder); ok && h.schema != "" {
+			if found, missing := h.hasSchema(ctx, q); missing == nil && !found {
+				return nil, nil
+			}
 		}
 
 		return nil, fmt.Errorf("ant: read history: %w", err)

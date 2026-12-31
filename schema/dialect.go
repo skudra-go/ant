@@ -244,6 +244,16 @@ type LockTimeouter interface {
 	LockTimeout(d *Dialect, timeout time.Duration, inTx bool) (set, restore string)
 }
 
+// SchemaFinder is implemented by a Runner that can tell whether a schema exists.
+// A database checks the right to create one before it looks whether it is there,
+// even with IF NOT EXISTS, so a user who has only the rights it needs is refused.
+// It is apart from Runner so that a dialect without it still compiles.
+type SchemaFinder interface {
+	// HasSchema reports whether the schema exists, or false if the user can't
+	// see it.
+	HasSchema(ctx context.Context, d *Dialect, q Querier, name string) (bool, error)
+}
+
 // Warning returns what could go wrong with a change: its own warning, and what
 // the DDL knows of the locks it takes.
 func (d *Dialect) Warning(c Change) string {

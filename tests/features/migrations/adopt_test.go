@@ -363,11 +363,7 @@ func TestBaselineNeedsAVersionForMoreThanOne(t *testing.T) {
 			"baseline 0001 records only the first, baseline 0002 all of them",
 		)
 
-		require.Zero(
-			t,
-			scalar[int](p, "SELECT count(*) FROM ant_migrations"),
-			"nothing was recorded",
-		)
+		require.Empty(t, p.columns("ant_migrations"), "nothing was recorded, nor made to record it in")
 
 		must[V1DB](p, "baseline", "0001")
 		require.Contains(t, must[V1DB](p, "up"), "Applied 0002_add_imdb")

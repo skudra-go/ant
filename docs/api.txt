@@ -1196,6 +1196,7 @@ schema: type ReorderEnum
 schema: type Repartition
 schema: type Runner
 schema: type Schema
+schema: type SchemaFinder
 schema: type Sequence
 schema: type SetColumnComment
 schema: type SetTableComment

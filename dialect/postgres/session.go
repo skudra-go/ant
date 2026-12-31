@@ -152,6 +152,25 @@ func (parts) IsMissingTable(d *schema.Dialect, err error) bool {
 	return dialect.StateOf(err) == "42P01"
 }
 
+// HasSchema looks the schema up in the catalog, which every user can read.
+func (parts) HasSchema(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+	name string,
+) (bool, error) {
+	var found bool
+
+	err := queryRow(
+		ctx,
+		q,
+		[]any{&found},
+		"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = "+literal(name)+")",
+	)
+
+	return found, err
+}
+
 // Database returns the name of the connected database.
 func (parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name string

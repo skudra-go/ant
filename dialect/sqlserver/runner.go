@@ -105,6 +105,20 @@ func (parts) LockTimeout(
 	), "SET LOCK_TIMEOUT -1"
 }
 
+// HasSchema asks for the schema's number, which one that isn't there has not.
+func (parts) HasSchema(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+	name string,
+) (bool, error) {
+	var id sql.NullInt64
+
+	err := queryRow(ctx, q, []any{&id}, "SELECT SCHEMA_ID("+literal(name)+")")
+
+	return id.Valid, err
+}
+
 // Database returns the database the connection uses.
 func (parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name string

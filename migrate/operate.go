@@ -25,10 +25,7 @@ func (e *engine) repair(ctx context.Context) error {
 			return err
 		}
 
-		if err := e.history.ensure(ctx, conn); err != nil {
-			return err
-		}
-
+		// Without a history there is nothing to repair, and none is made.
 		rows, err := e.history.read(ctx, conn)
 		if err != nil {
 			return err
@@ -123,10 +120,6 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 			return err
 		}
 
-		if err := e.history.ensure(ctx, conn); err != nil {
-			return err
-		}
-
 		if version != "" &&
 			!slices.ContainsFunc(
 				c.versioned,
@@ -177,6 +170,12 @@ func (e *engine) baseline(ctx context.Context, version string) error {
 				unrecorded[0].Version,
 				unrecorded[len(unrecorded)-1].Version,
 			)
+		}
+
+		if len(unrecorded) > 0 {
+			if err := e.history.ensure(ctx, conn); err != nil {
+				return err
+			}
 		}
 
 		count := 0
@@ -799,7 +798,7 @@ func script(
 		return "", err
 	}
 
-	statements, err := ensureTable(d, t)
+	statements, err := ensureTable(d, t, false)
 	if err != nil {
 		return "", err
 	}

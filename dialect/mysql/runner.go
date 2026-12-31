@@ -98,6 +98,27 @@ func (parts) LockTimeout(
 		"SET SESSION lock_wait_timeout = @ant_lock_wait, SESSION innodb_lock_wait_timeout = @ant_row_wait"
 }
 
+// HasSchema looks the schema up, which MySQL calls a database. It lists only
+// those the user has a right on.
+func (parts) HasSchema(
+	ctx context.Context,
+	d *schema.Dialect,
+	q schema.Querier,
+	name string,
+) (bool, error) {
+	var found bool
+
+	err := queryRow(
+		ctx,
+		q,
+		[]any{&found},
+		"SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = "+
+			literal(name)+")",
+	)
+
+	return found, err
+}
+
 // Database returns the database the connection uses.
 func (p parts) Database(ctx context.Context, d *schema.Dialect, q schema.Querier) (string, error) {
 	var name sql.NullString
