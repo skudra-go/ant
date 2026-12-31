@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,7 +31,10 @@ type txState struct {
 	done         bool
 	interceptors []exec.Interceptor
 	detailed     bool
-	wrote        atomic.Bool // a write in this transaction needs a fresh sticky window on commit
+	// writers are the last write of each context with sticky reads that wrote in
+	// the transaction, whose windows start again on commit.
+	writers   []*atomic.Int64
+	writersMu sync.Mutex
 	// lost is set when the database ended the transaction on its own, as a
 	// deadlock does on MySQL and SQL Server, which ant learns when returning to
 	// a savepoint fails. Statements on it are refused, since database/sql would
@@ -332,6 +336,35 @@ func (r routed) QueryContext(ctx context.Context, query string, args ...any) (ex
 	return r.Executor.QueryContext(ctx, query, args...)
 }
 
+// wroteFrom notes a context that wrote in the transaction, by its last write.
+func (t *txState) wroteFrom(lastWrite *atomic.Int64) {
+	t.writersMu.Lock()
+	defer t.writersMu.Unlock()
+
+	if !slices.Contains(t.writers, lastWrite) {
+		t.writers = append(t.writers, lastWrite)
+	}
+}
+
+// startWindows starts the sticky window again, after the commit, for s, which began
+// the transaction, and for each other context that wrote in it through InTx.
+func (t *txState) startWindows(s *state) {
+	t.writersMu.Lock()
+	defer t.writersMu.Unlock()
+
+	if len(t.writers) == 0 {
+		return
+	}
+
+	now := time.Now().UnixNano()
+
+	for _, lastWrite := range t.writers {
+		lastWrite.Store(now)
+	}
+
+	s.lastWrite.Store(now)
+}
+
 // committed keeps the tracker changes the transaction made and runs what was
 // waiting for the commit.
 func (t *txState) committed(ctx context.Context) {
@@ -594,9 +627,7 @@ func joinCleanup(err, cleanup error) error {
 func (t *txState) commit(ctx context.Context, s *state) error {
 	defer func() {
 		if t.end == txCommitted {
-			if t.wrote.Load() {
-				s.wrote()
-			}
+			t.startWindows(s)
 
 			t.committed(ctx)
 		}
@@ -839,7 +870,11 @@ func (s *state) transactHooked(
 			}
 		}
 
-		if err := run(); err != nil {
+		err := run()
+
+		s.wrote(ctx)
+
+		if err != nil {
 			return err
 		}
 
@@ -851,7 +886,11 @@ func (s *state) transactHooked(
 	}
 
 	if s.tx != nil {
-		if err := s.savepoint(ctx, func() error { return write(inner, s.exec) }); err != nil {
+		err := s.savepoint(ctx, func() error { return write(inner, s.exec) })
+
+		s.wrote(ctx)
+
+		if err != nil {
 			return err
 		}
 
@@ -907,7 +946,9 @@ func (s *state) transactHooked(
 	// SaveChanges records its write on the parent before opening this
 	// transaction. Refresh the window on commit even if no hook wrote
 	// through the child and the original window has already expired.
-	t.wrote.Store(true)
+	if s.settings.sticky > 0 {
+		t.wroteFrom(s.lastWrite)
+	}
 
 	if err := t.commit(ctx, s); err != nil {
 		t.abort(ctx)

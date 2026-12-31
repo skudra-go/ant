@@ -55,7 +55,7 @@ func withConn(ctx context.Context, h Database, use func(*pgx.Conn) error) error 
 		return err
 	}
 	defer conn.Close()
-	defer exec.Wrote(h)
+	defer exec.Wrote(ctx, h)
 
 	return conn.Raw(func(raw any) error {
 		c, ok := raw.(*stdlib.Conn)

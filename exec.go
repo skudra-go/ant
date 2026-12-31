@@ -31,7 +31,7 @@ func OnPrimary(ctx context.Context) context.Context {
 func (s *state) reader(ctx context.Context, stmt qb.Statement) exec.Executor {
 	selecting, ok := stmt.(*qb.Select)
 	if !ok {
-		s.wrote()
+		s.wrote(ctx)
 
 		return s.exec
 	}
@@ -54,22 +54,50 @@ func (s *state) selectReader(ctx context.Context, locked bool) exec.Executor {
 }
 
 func init() {
-	exec.Wrote = func(db any) {
+	exec.Wrote = func(ctx context.Context, db any) {
 		if h, ok := db.(Handle); ok && h.context().state != nil {
-			h.context().state.wrote()
+			h.context().state.wrote(ctx)
 		}
 	}
 }
 
-// wrote records a write, for sticky reads.
-func (s *state) wrote() {
-	if s.settings.sticky > 0 {
-		if s.tx != nil {
-			s.tx.wrote.Store(true)
-		}
-
-		s.lastWrite.Store(time.Now().UnixNano())
+// wrote records a write made with ctx, for sticky reads. The window runs from the
+// last call, so a write calls it when it ends too: one that waits for a lock can
+// take longer than the window. A commit starts it again for each context that
+// wrote in the transaction (#860).
+func (s *state) wrote(ctx context.Context) {
+	if s.settings.sticky <= 0 {
+		return
 	}
+
+	if t := s.txOf(ctx); t != nil {
+		t.wroteFrom(s.lastWrite)
+	}
+
+	s.lastWrite.Store(time.Now().UnixNano())
+}
+
+// written gives the rows of a write, which can go on until they are closed.
+func (s *state) written(ctx context.Context, rows exec.Rows) exec.Rows {
+	if s.settings.sticky <= 0 {
+		return rows
+	}
+
+	s.wrote(ctx)
+
+	return &writtenRows{rows, func() { s.wrote(ctx) }}
+}
+
+// writtenRows are the rows a write returns, with what to do when it has ended.
+type writtenRows struct {
+	exec.Rows
+	ended func()
+}
+
+func (r *writtenRows) Close() error {
+	defer r.ended()
+
+	return r.Rows.Close()
 }
 
 // query renders and runs a statement that returns rows.
@@ -81,7 +109,19 @@ func (s *state) query(ctx context.Context, stmt qb.Statement) (exec.Rows, error)
 		return nil, err
 	}
 
-	return s.reader(ctx, stmt).QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+	rows, err := s.reader(ctx, stmt).QueryContext(s.withTable(ctx, tableOf(stmt)), text, args...)
+
+	if _, ok := stmt.(*qb.Select); ok {
+		return rows, err
+	}
+
+	if err != nil {
+		s.wrote(ctx)
+
+		return nil, err
+	}
+
+	return s.written(ctx, rows), nil
 }
 
 func (s *state) render(ctx context.Context, stmt qb.Statement) (string, []any, error) {
@@ -204,7 +244,7 @@ func (s *state) rowsOn(
 	text string,
 	args []any,
 ) (exec.Rows, error) {
-	s.wrote()
+	s.wrote(ctx)
 
 	return to.QueryContext(s.withTable(s.ownRead(ctx), tableOf(stmt)), text, args...)
 }
@@ -252,7 +292,9 @@ func (s *state) execOn(
 	text string,
 	args []any,
 ) (int64, error) {
-	s.wrote()
+	s.wrote(ctx)
+
+	defer s.wrote(ctx)
 
 	result, err := to.ExecContext(s.withTable(ctx, tableOf(stmt)), text, args...)
 	if err != nil {

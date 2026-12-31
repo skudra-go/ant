@@ -2553,7 +2553,7 @@ func (u *unit) run(ctx context.Context) error {
 		}
 	}
 
-	u.s.wrote()
+	u.s.wrote(ctx)
 
 	// Inside a transaction, even one write goes in a savepoint, so a failed
 	// save leaves the transaction usable, to be retried as SaveChanges promises.
@@ -4838,7 +4838,7 @@ func (u *unit) writeRow(ctx context.Context, to exec.Executor, n *node, w *rowWr
 		return err
 	}
 
-	u.s.wrote()
+	u.s.wrote(ctx)
 
 	result, err := to.ExecContext(u.s.withTable(ctx, n.model.Table), text, args...)
 	if err != nil {

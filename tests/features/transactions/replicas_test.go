@@ -374,6 +374,116 @@ func TestStickyWritesCoverRawAndCommits(t *testing.T) {
 			})
 		})
 
+		// A write that takes longer than the window, as one that waits for a lock,
+		// had used it up by the time it returned.
+		for _, tt := range []struct {
+			name  string
+			lacks dialect.Feature
+			write func(session *AppDB, attempt string) error
+		}{
+			{"an insert", "", func(session *AppDB, attempt string) error {
+				return session.Users.Insert(ctx, user("slow"+attempt))
+			}},
+			{"an insert of several rows", "", func(session *AppDB, attempt string) error {
+				_, err := session.Users.InsertMany(ctx, []*User{user("eve" + attempt), user("fay" + attempt)})
+
+				return err
+			}},
+			{"a bulk update", "", func(session *AppDB, _ string) error {
+				_, err := session.Users.Where(ant.Gt(&Users.ID, 0)).Update(ctx, ant.Set(&Users.Age, 7))
+
+				return err
+			}},
+			{"a bulk update that returns rows", dialect.ReturningUpdate, func(session *AppDB, _ string) error {
+				_, err := session.Users.Where(ant.Gt(&Users.ID, 0)).
+					UpdateReturning(ctx, ant.Set(&Users.Age, 7))
+
+				return err
+			}},
+			{"a raw statement", "", func(session *AppDB, _ string) error {
+				_, err := ant.Raw[int](session, "UPDATE users SET age = 8").Exec(ctx)
+
+				return err
+			}},
+			{"a raw statement with rows", "", func(session *AppDB, _ string) error {
+				_, err := ant.Raw[int](session, "SELECT 1").All(ctx)
+
+				return err
+			}},
+			// One that fails may have stored part of it.
+			{"a raw statement that fails", "", func(session *AppDB, _ string) error {
+				_, err := ant.Raw[int](session, "UPDATE missing SET age = 8").Exec(ctx)
+				require.Error(t, err)
+
+				return nil
+			}},
+			{"a raw statement with rows that fails", "", func(session *AppDB, _ string) error {
+				_, err := ant.Raw[int](session, "SELECT age FROM missing").All(ctx)
+				require.Error(t, err)
+
+				return nil
+			}},
+		} {
+			t.Run("after a slow write, "+tt.name, func(t *testing.T) {
+				if tt.lacks != "" {
+					fixture.Lacks(t, target, tt.lacks)
+				}
+
+				sticks(t, func(attempt string) (*AppDB, time.Time) {
+					slow := &delayedWrite{delay: 2 * window}
+					session := ant.Session(db, ant.WithInterceptor(slow))
+					require.NoError(t, tt.write(session, attempt))
+
+					return session, slow.last
+				})
+			})
+		}
+
+		// A write of another context joins the transaction through InTx, and the
+		// commit starts the window of that context too.
+		for _, tt := range []struct {
+			name  string
+			write func(ctx context.Context, session *AppDB) error
+		}{
+			{"a bulk update", func(ctx context.Context, session *AppDB) error {
+				_, err := session.Users.Where(ant.Gt(&Users.ID, 0)).Update(ctx, ant.Set(&Users.Age, 7))
+
+				return err
+			}},
+			{"a raw statement", func(ctx context.Context, session *AppDB) error {
+				_, err := ant.Raw[int](session, "UPDATE users SET age = 8").Exec(ctx)
+
+				return err
+			}},
+		} {
+			for _, reads := range []string{"the one that wrote", "the one that began it"} {
+				t.Run("commit after InTx, "+tt.name+", read by "+reads, func(t *testing.T) {
+					sticks(t, func(string) (*AppDB, time.Time) {
+						var before time.Time
+
+						began, wrote := ant.Session(db), ant.Session(db)
+						require.NoError(t, began.Tx(ctx, func(tx *AppDB) error {
+							if err := tt.write(ant.InTx(ctx, tx), wrote); err != nil {
+								return err
+							}
+
+							time.Sleep(2 * window)
+
+							before = time.Now()
+
+							return nil
+						}))
+
+						if reads == "the one that wrote" {
+							return wrote, before
+						}
+
+						return began, before
+					})
+				})
+			}
+		}
+
 		t.Run("read only transaction", func(t *testing.T) {
 			session := ant.Session(db)
 			require.NoError(t, session.Tx(ctx, func(tx *AppDB) error {

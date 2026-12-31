@@ -926,7 +926,7 @@ func (s *state) upsertRows(
 		return nil, err
 	}
 
-	s.wrote()
+	s.wrote(ctx)
 
 	result, err := to.ExecContext(ctx, text, args...)
 	if err != nil {
@@ -2523,7 +2523,7 @@ func (s *state) truncate(ctx context.Context, table *qb.TableRef) error {
 		return err
 	})
 	if err == nil {
-		s.wrote()
+		s.wrote(ctx)
 	}
 
 	return err

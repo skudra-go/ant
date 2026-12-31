@@ -106,10 +106,12 @@ func (r *RawQuery[T]) rows(ctx context.Context) (exec.Rows, error) {
 
 	rows, err := s.exec.QueryContext(ctx, text, args...)
 	if err != nil {
+		s.wrote(ctx)
+
 		return nil, err
 	}
 
-	s.wrote()
+	rows = s.written(ctx, rows)
 
 	if t := reflect.TypeFor[T](); !meta.IsValue(t) {
 		if err := s.checkColumns(rows, meta.OfType(t)); err != nil {
@@ -177,11 +179,12 @@ func (r *RawQuery[T]) Exec(ctx context.Context) (int64, error) {
 
 		return err
 	})
+
+	s.wrote(ctx)
+
 	if err != nil {
 		return 0, err
 	}
-
-	s.wrote()
 
 	return affected, nil
 }
