@@ -652,10 +652,13 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   values it had. `ant.AllOrNothing()` suits a function that returns the first error
   it gets: saves take no savepoint, which spares two round trips each, and a write
   that fails fails the whole transaction, even if the function returns nil.
-- `ForUpdate()` on a query locks the rows it reads. SQL Server returns
-  `ant.ErrUnsupported`, and so does SQLite, except in a writable transaction on a
-  DSN with `_txlock=immediate`, which already holds the write lock. `Count`,
-  `Exists` and the aggregates of a locked query run without the lock.
+- `ForUpdate()` and `ForShare()` on a query lock the rows it reads. Row locks
+  require a base table query and return `ant.ErrUnsupported` on a derived source,
+  CTE, set operation or recursive query (read the keys first, then lock with
+  `Where(ant.In(...)).ForUpdate()`). SQL Server returns `ant.ErrUnsupported`, and
+  so does SQLite, except in a writable transaction on a DSN with
+  `_txlock=immediate`, which already holds the write lock. `Count`, `Exists` and
+  the aggregates of a locked query run without the lock.
 - A transaction is one connection: use it from one goroutine at a time.
 - Interceptors see the whole top-level transaction: synthetic `BEGIN`, `COMMIT`
   and `ROLLBACK` statements around its SQL, including a failed commit. Nested
