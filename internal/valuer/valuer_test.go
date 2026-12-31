@@ -3,6 +3,7 @@ package valuer
 import (
 	"database/sql/driver"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,10 @@ var errFailing = errors.New("failing")
 
 func (failing) Value() (driver.Value, error) { return nil, errFailing }
 
+type unguarded struct{ s *string }
+
+func (u *unguarded) Value() (driver.Value, error) { return *u.s, nil }
+
 func TestOf(t *testing.T) {
 	v, p := byValue("a"), byPointer("b")
 
@@ -49,4 +54,22 @@ func TestOf(t *testing.T) {
 
 	_, err := Of(failing{})
 	require.ErrorIs(t, err, errFailing)
+}
+
+func TestOfZero(t *testing.T) {
+	for _, c := range []struct {
+		given any
+		want  any
+		says  bool
+	}{
+		{byValue(""), "v:", true},
+		{byPointer(""), "p:", true},
+		{7, nil, false},
+		{failing{}, nil, false},
+		{unguarded{}, nil, false}, // its method panics on it
+	} {
+		got, says := OfZero(reflect.TypeOf(c.given))
+		require.Equal(t, c.says, says, "%#v", c.given)
+		require.Equal(t, c.want, got, "%#v", c.given)
+	}
 }

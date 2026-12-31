@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -17,6 +16,7 @@ import (
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/liveschema"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
 )
@@ -1005,13 +1005,8 @@ func zeroFill(d *schema.Dialect, t reflect.Type, columnType string) string {
 		return ""
 	}
 
-	valuer, ok := reflect.New(t).Elem().Interface().(driver.Valuer)
-	if !ok {
-		return ""
-	}
-
-	value, err := valuer.Value()
-	if err != nil {
+	value, says := valuer.OfZero(t)
+	if !says {
 		return ""
 	}
 

@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -181,12 +182,12 @@ func parseCursorValue(f *meta.Field, text json.RawMessage) (any, error) {
 // storedForm returns the value the database is given for v, a value of f, if v's
 // type says what that is.
 func storedForm(f *meta.Field, v any) (driver.Value, bool) {
-	valuer, ok := f.Bound(v).(driver.Valuer)
-	if !ok || isNull(v) {
+	stores := valuer.Through(reflect.ValueOf(f.Bound(v)))
+	if stores == nil || isNull(v) {
 		return nil, false
 	}
 
-	stored, err := driver.DefaultParameterConverter.ConvertValue(valuer)
+	stored, err := driver.DefaultParameterConverter.ConvertValue(stores)
 
 	return stored, err == nil && stored != nil
 }

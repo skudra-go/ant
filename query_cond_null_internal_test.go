@@ -2,7 +2,9 @@ package ant
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,6 +54,8 @@ func TestIsNull(t *testing.T) {
 		{"empty map is a value", map[string]any{}, false},
 		{"nil []string", []string(nil), true},
 		{"nil slice that converts itself", JSON[[]string]{}, false},
+		{"nil slice whose pointer converts itself", pointerParts(nil), true},
+		{"nil byte slice whose pointer converts itself", pointerBytes(nil), false},
 		{"string is a value", "x", false},
 		{"int is a value", 0, false},
 	}
@@ -64,3 +68,11 @@ func TestIsNull(t *testing.T) {
 }
 
 type namedBytes []byte
+
+type pointerParts []string
+
+func (p *pointerParts) Value() (driver.Value, error) { return strings.Join(*p, ","), nil }
+
+type pointerBytes []byte
+
+func (p *pointerBytes) Value() (driver.Value, error) { return string(*p), nil }

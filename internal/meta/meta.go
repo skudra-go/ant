@@ -429,8 +429,8 @@ func keyOf(v reflect.Value, day bool) (any, bool) {
 		v = v.Elem()
 	}
 
-	if valuer, ok := v.Interface().(driver.Valuer); ok {
-		value, err := valuer.Value()
+	if stores := valuer.Through(v); stores != nil {
+		value, err := stores.Value()
 		if err != nil || value == nil {
 			return nil, false
 		}

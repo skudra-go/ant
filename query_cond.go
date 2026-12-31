@@ -14,6 +14,7 @@ import (
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -272,9 +273,10 @@ func inList(column qb.Expr, values []qb.Expr, null, negate, nullable bool) qb.Co
 // zero value of a netip address or prefix, or a value such as an invalid
 // sql.Null[T] that converts to nil. A write stores the same ones as NULL.
 func isNull(v any) bool {
-	valuer, converts := v.(driver.Valuer)
+	rv := reflect.ValueOf(v)
+	stores := valuer.Through(rv)
 
-	switch rv := reflect.ValueOf(v); rv.Kind() {
+	switch rv.Kind() {
 	case reflect.Invalid:
 		return true
 	case reflect.Pointer:
@@ -282,8 +284,16 @@ func isNull(v any) bool {
 			return true
 		}
 	case reflect.Slice, reflect.Map:
-		// One with a conversion of its own says itself what nil is.
-		if rv.IsNil() && !converts {
+		if !rv.IsNil() {
+			break
+		}
+
+		// One with a conversion of its own says itself what nil is, but a slice
+		// that isn't of bytes only if it has it without a pointer, as in
+		// meta.Field.Bound.
+		_, converts := v.(driver.Valuer)
+		if stores == nil || rv.Kind() == reflect.Slice && !converts &&
+			rv.Type().Elem().Kind() != reflect.Uint8 {
 			return true
 		}
 	}
@@ -292,8 +302,8 @@ func isNull(v any) bool {
 		return true
 	}
 
-	if converts {
-		value, err := valuer.Value()
+	if stores != nil {
+		value, err := stores.Value()
 
 		return err == nil && value == nil
 	}

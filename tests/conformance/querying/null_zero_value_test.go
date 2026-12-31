@@ -2,7 +2,9 @@ package querying
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -143,6 +145,82 @@ func TestConformanceNilByteSliceMatchesNull(t *testing.T) {
 		n, err = db.Rows.Where(ant.Col(&nullZeroBytesFields.Data).Ne(none)).Count(ctx)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, n, "Ne nil []byte matches the valued row")
+	})
+}
+
+// nullZeroParts converts itself through a pointer only, so a nil one is stored as
+// NULL like a slice with no conversion.
+type nullZeroParts []nullZeroPart
+
+type nullZeroPart struct{ name string }
+
+func (p *nullZeroParts) Value() (driver.Value, error) {
+	names := make([]string, len(*p))
+
+	for i, part := range *p {
+		names[i] = part.name
+	}
+
+	return strings.Join(names, ","), nil
+}
+
+func (p *nullZeroParts) Scan(src any) error {
+	var text sql.NullString
+	if err := text.Scan(src); err != nil {
+		return err
+	}
+
+	*p = nil
+
+	if !text.Valid {
+		return nil
+	}
+
+	for name := range strings.SplitSeq(text.String, ",") {
+		*p = append(*p, nullZeroPart{name: name})
+	}
+
+	return nil
+}
+
+type nullZeroPartsRow struct {
+	ID    int64
+	Label string
+	Parts nullZeroParts
+}
+
+func (nullZeroPartsRow) Configure(b *ant.ModelBuilder[nullZeroPartsRow]) {
+	b.Table("null_zero_parts")
+	b.Column(&nullZeroPartsFields.Parts).Type("varchar(50)").Nullable()
+}
+
+type nullZeroPartsDB struct {
+	ant.Context
+	Rows ant.Table[nullZeroPartsRow]
+}
+
+var nullZeroPartsFields = ant.Fields[nullZeroPartsRow]()
+
+func TestConformanceNilPointerValuerSliceMatchesNull(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db, err := ant.Open[nullZeroPartsDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		require.NoError(t, db.EnsureCreated(ctx))
+
+		require.NoError(t, db.Rows.Insert(ctx,
+			&nullZeroPartsRow{Label: "nil"},
+			&nullZeroPartsRow{Label: "parts", Parts: nullZeroParts{{"a"}, {"b"}}},
+		))
+
+		row, err := db.Rows.Where(ant.Col(&nullZeroPartsFields.Parts).Eq(nil)).Single(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "nil", row.Label, "Eq nil matches the NULL row")
+
+		row, err = db.Rows.Where(ant.Col(&nullZeroPartsFields.Parts).Ne(nil)).Single(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "parts", row.Label, "Ne nil matches the valued row")
 	})
 }
 

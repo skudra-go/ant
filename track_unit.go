@@ -17,6 +17,7 @@ import (
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -2057,14 +2058,9 @@ func nullable(f *meta.Field) bool {
 		return true
 	}
 
-	valuer, ok := reflect.Zero(f.Type).Interface().(driver.Valuer)
-	if !ok {
-		return false
-	}
+	value, says := valuer.OfZero(f.Type)
 
-	value, err := valuer.Value()
-
-	return err == nil && value == nil
+	return says && value == nil
 }
 
 // sorted returns the nodes with every new parent before its children. Only new
