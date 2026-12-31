@@ -778,7 +778,7 @@ func script(
 				continue
 			}
 
-			fmt.Fprintf(&b, "-- %s\n%s\n\n", m.ID(), strings.TrimSpace(m.body()))
+			fmt.Fprintf(&b, "-- %s\n%s\n\n", m.ID(), joinedBody(d, m.body()))
 		}
 
 		return b.String(), nil

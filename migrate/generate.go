@@ -1016,7 +1016,7 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 
 		for _, m := range c.versioned {
 			if m.run == nil {
-				fmt.Fprintf(&body, "-- From %s\n%s\n\n", m.ID(), strings.TrimSpace(m.body()))
+				fmt.Fprintf(&body, "-- From %s\n%s\n\n", m.ID(), joinedBody(t.d, m.body()))
 			} else {
 				fmt.Fprintf(
 					&body,
@@ -1113,4 +1113,26 @@ func countFiles(c *catalog) int {
 			func(m Migration) bool { return m.run != nil },
 		),
 	)
+}
+
+// joinedBody trims a migration body and, when its last statement has no closing
+// semicolon, appends one on its own line so a trailing comment cannot swallow it
+// and joined files stay separate (#858). SQL Server batches need no semicolon.
+func joinedBody(d *schema.Dialect, body string) string {
+	trimmed := strings.TrimSpace(body)
+	if d.Name == "sqlserver" || trimmed == "" {
+		return trimmed
+	}
+
+	orig := d.Runner.Split(d, trimmed)
+	if len(orig) == 0 {
+		return trimmed
+	}
+
+	if len(d.Runner.Split(d, trimmed+"\nSELECT 1")) == len(orig) &&
+		len(d.Runner.Split(d, trimmed+"\n;\nSELECT 1")) > len(orig) {
+		return trimmed + "\n;"
+	}
+
+	return trimmed
 }

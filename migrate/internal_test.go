@@ -735,3 +735,108 @@ func TestResolveSearchPath(t *testing.T) {
 	_, ok = resolveSearchPath([]string{"missing"}, map[string]bool{}, "")
 	require.False(t, ok)
 }
+
+// squash --keep and script --plain add a semicolon on its own line when a
+// joined file's last statement is unclosed, so statements stay separated even
+// if the file ends in a line comment (#858).
+func TestJoinedMigrationsTerminateStatements(t *testing.T) {
+	dialects := []struct {
+		name string
+		d    dialect.Dialect
+		want int
+	}{
+		{"postgres", postgres.Dialect, 2},
+		{"mysql", mysql.Dialect, 2},
+		{"sqlite", sqlite.Dialect, 2},
+	}
+
+	migrations := []Migration{
+		{
+			Kind:    Versioned,
+			Version: "0001",
+			Name:    "accounts",
+			File:    "0001_accounts.up.sql",
+			SQL:     "CREATE TABLE accounts (id int) -- first",
+		},
+		{
+			Kind:    Versioned,
+			Version: "0002",
+			Name:    "payments",
+			File:    "0002_payments.up.sql",
+			SQL:     "CREATE TABLE payments (id int)",
+		},
+	}
+
+	for _, tc := range dialects {
+		t.Run("squash "+tc.name, func(t *testing.T) {
+			d, err := schema.Of(tc.d)
+			require.NoError(t, err)
+
+			store := Dir(t.TempDir())
+			for _, f := range migrations {
+				require.NoError(t, store.Save(t.Context(), f))
+			}
+
+			var out bytes.Buffer
+			cfg := Config{Source: store, Out: &out}.resolve(d.Name)
+			tl := &tool{
+				d:      d,
+				config: cfg,
+				source: store,
+				models: func() (*schema.Schema, error) { return &schema.Schema{Dialect: d.Name}, nil },
+			}
+
+			require.NoError(t, tl.squash(t.Context(), "baseline", true))
+			list, err := store.List(t.Context())
+			require.NoError(t, err)
+			require.Len(t, list, 1)
+			require.Contains(t, list[0].SQL, "-- first\n;")
+			require.Len(t, d.Runner.Split(d, list[0].SQL), tc.want)
+		})
+
+		t.Run("script "+tc.name, func(t *testing.T) {
+			d, err := schema.Of(tc.d)
+			require.NoError(t, err)
+
+			text, err := script(d, history{}, &catalog{versioned: migrations}, true, "", func(string) {})
+			require.NoError(t, err)
+			require.Contains(t, text, "-- first\n;")
+			require.Len(t, d.Runner.Split(d, text), tc.want)
+		})
+	}
+
+	t.Run("already terminated and comments stay unchanged", func(t *testing.T) {
+		d, err := schema.Of(postgres.Dialect)
+		require.NoError(t, err)
+
+		closed := []Migration{
+			{
+				Kind:    Versioned,
+				Version: "0001",
+				Name:    "accounts",
+				File:    "0001_accounts.up.sql",
+				SQL:     "CREATE TABLE accounts (id int); -- done",
+			},
+			{
+				Kind:    Versioned,
+				Version: "0002",
+				Name:    "note",
+				File:    "0002_note.up.sql",
+				SQL:     "-- just a comment",
+			},
+		}
+
+		text, err := script(d, history{}, &catalog{versioned: closed}, true, "", func(string) {})
+		require.NoError(t, err)
+		require.NotContains(t, text, "\n;")
+	})
+
+	t.Run("sqlserver leaves files without trailing semicolon", func(t *testing.T) {
+		d, err := schema.Of(sqlserver.Dialect)
+		require.NoError(t, err)
+
+		text, err := script(d, history{}, &catalog{versioned: migrations}, true, "", func(string) {})
+		require.NoError(t, err)
+		require.NotContains(t, text, "\n;")
+	})
+}
