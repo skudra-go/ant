@@ -141,7 +141,7 @@ jobs:
       # The release binary installs in a second, where go install built it from
       # source in over a minute. The minor version is pinned, so a new release
       # cannot fail lint on its own.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15
           install-only: true
@@ -205,7 +205,7 @@ jobs:
         uses: ./.github/actions/setup-go
         with:
           key: antvet-plugin
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15
           install-only: true
