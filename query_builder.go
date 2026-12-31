@@ -120,6 +120,10 @@ func (b *builder) paging(name string, n int) *int {
 
 func (b *builder) narrowed() bool { return b.filtered || b.fromFiltered }
 
+func (b *builder) hasDerivedSource() bool {
+	return b.from != nil || len(b.with) > 0 || b.recursive
+}
+
 // cloned returns a copy of b that the copy's builder method can add to. A list
 // that is only ever appended to is shared with b, clipped so that the first
 // append copies it, which spares a query a copy of every list at every step of

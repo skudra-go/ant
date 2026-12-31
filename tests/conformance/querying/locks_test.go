@@ -1,13 +1,20 @@
 package querying
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"io"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/mysql"
+	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/internal/testdb"
 	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
@@ -378,4 +385,276 @@ func TestConformanceNoWaitOnALockedRow(t *testing.T) {
 			return nil
 		}))
 	})
+}
+
+// ForUpdate, ForShare, NoWait and SkipLocked on Recursive, FromCTE, From, set
+// operations, FromRaw and Values must return ErrUnsupported before sending SQL,
+// regardless of call order (#855).
+func TestConformanceRowLocksOnDerivedSources(t *testing.T) {
+	ctx := t.Context()
+	id1 := ant.Eq(&fixture.Nodes.ID, int64(1))
+	id2 := ant.Eq(&fixture.Nodes.ID, int64(2))
+	children := &fixture.Nodes.Children
+	parent := &fixture.Nodes.Parent
+
+	type queryCase struct {
+		name string
+		q    *ant.Query[fixture.Node]
+	}
+
+	buildCases := func(tx *fixture.NodeDB) []queryCase {
+		w1, w2 := tx.Nodes.Where(id1), tx.Nodes.Where(id2)
+		q := tx.Nodes.Query()
+
+		return []queryCase{
+			{"Recursive then ForUpdate", w1.Recursive(children).ForUpdate()},
+			{"Recursive then ForShare", w1.Recursive(children).ForShare()},
+			{"Recursive then NoWait", w1.Recursive(children).NoWait()},
+			{"Recursive then SkipLocked", w1.Recursive(children).SkipLocked()},
+			{"Recursive then ForUpdate NoWait", w1.Recursive(children).ForUpdate().NoWait()},
+			{"Recursive then ForUpdate SkipLocked", w1.Recursive(children).ForUpdate().SkipLocked()},
+			{"RecursiveOne then ForUpdate", w2.RecursiveOne(parent).ForUpdate()},
+			{"ForUpdate then Recursive", w1.ForUpdate().Recursive(children)},
+			{"ForShare then RecursiveOne", w2.ForShare().RecursiveOne(parent)},
+			{"FromCTE then ForUpdate", q.FromCTE("tree", w1).ForUpdate()},
+			{"ForUpdate then FromCTE", q.ForUpdate().FromCTE("tree", w1)},
+			{"FromCTE with locked sub", q.FromCTE("tree", w1.ForUpdate())},
+			{"From then ForUpdate", q.From(w1).ForUpdate()},
+			{"ForUpdate then From", q.ForUpdate().From(w1)},
+			{"From with locked sub", q.From(w1.ForUpdate())},
+			{"Union then ForUpdate", w1.Union(w2).ForUpdate()},
+			{"UnionAll then ForShare", w1.UnionAll(w2).ForShare()},
+			{"Intersect then NoWait", w1.Intersect(w2).NoWait()},
+			{"Except then SkipLocked", w1.Except(w2).SkipLocked()},
+			{"ForUpdate then Union", w1.ForUpdate().Union(w2)},
+			{"Union with locked other", w1.Union(w2.ForUpdate())},
+			{
+				"FromRaw then ForUpdate",
+				ant.FromRaw[fixture.Node](tx, "SELECT id, parent_id, name FROM conf_nodes").
+					ForUpdate(),
+			},
+			{"Values then ForUpdate", ant.Values(tx, fixture.Node{ID: 1, Name: "root"}).ForUpdate()},
+		}
+	}
+
+	for _, d := range []dialect.Dialect{postgres.Dialect, mysql.Dialect, mysql.MariaDB} {
+		t.Run(d.Name(), func(t *testing.T) {
+			conn := &lockTraceConnector{}
+
+			pool := sql.OpenDB(conn)
+			t.Cleanup(func() { _ = pool.Close() })
+
+			db, err := ant.Wrap[fixture.NodeDB](d, pool)
+			require.NoError(t, err)
+
+			err = db.Tx(ctx, func(tx *fixture.NodeDB) error {
+				for _, tc := range buildCases(tx) {
+					t.Run(tc.name, func(t *testing.T) {
+						conn.reset()
+
+						_, allErr := tc.q.All(ctx)
+						require.ErrorIs(t, allErr, ant.ErrUnsupported)
+						require.Empty(t, ant.SQLState(allErr))
+
+						_, firstErr := tc.q.First(ctx)
+						require.ErrorIs(t, firstErr, ant.ErrUnsupported)
+
+						_, countErr := tc.q.Count(ctx)
+						require.ErrorIs(t, countErr, ant.ErrUnsupported)
+
+						_, existsErr := tc.q.Exists(ctx)
+						require.ErrorIs(t, existsErr, ant.ErrUnsupported)
+
+						_, _, sqlErr := tc.q.ToSQL()
+						require.ErrorIs(t, sqlErr, ant.ErrUnsupported)
+
+						require.Empty(t, conn.queries(), "refused before sending SQL")
+					})
+				}
+
+				t.Run("plain table lock still works", func(t *testing.T) {
+					conn.reset()
+
+					_, err := tx.Nodes.Where(id1).ForUpdate().All(ctx)
+					require.NoError(t, err)
+
+					queries := conn.queries()
+					require.Len(t, queries, 1)
+					require.Contains(t, queries[0], d.Quote("conf_nodes"))
+					require.Contains(t, queries[0], "FOR UPDATE")
+				})
+
+				return nil
+			})
+			require.NoError(t, err)
+		})
+	}
+}
+
+// On live databases with row locks, Recursive, FromCTE and From with ForUpdate
+// must refuse derived-source locks with ant.ErrUnsupported rather than silently
+// locking nothing or failing with a database error (#855).
+func TestConformanceDerivedLocksHoldRows(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		if !fixture.Has(target, dialect.RowLocks) {
+			t.Skip("no row locks on " + target.Name)
+		}
+
+		ctx := t.Context()
+
+		_, err := target.DB.ExecContext(ctx, `CREATE TABLE conf_nodes (
+			id BIGINT PRIMARY KEY,
+			parent_id BIGINT NULL,
+			name VARCHAR(20) NOT NULL)`)
+		require.NoError(t, err)
+
+		t.Cleanup(func() {
+			_, _ = target.DB.ExecContext(context.Background(), "DROP TABLE conf_nodes")
+		})
+
+		db, err := ant.Open[fixture.NodeDB](ctx, target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Close() })
+
+		_, err = db.Nodes.InsertMany(ctx, []*fixture.Node{
+			{ID: 1, Name: "root"},
+			{ID: 2, ParentID: new(int64(1)), Name: "child"},
+		})
+		require.NoError(t, err)
+
+		id1 := ant.Eq(&fixture.Nodes.ID, int64(1))
+		id2 := ant.Eq(&fixture.Nodes.ID, int64(2))
+
+		cases := []struct {
+			name  string
+			build func(tx *fixture.NodeDB) *ant.Query[fixture.Node]
+		}{
+			{
+				name: "Recursive then ForUpdate",
+				build: func(tx *fixture.NodeDB) *ant.Query[fixture.Node] {
+					return tx.Nodes.Where(id1).Recursive(&fixture.Nodes.Children).ForUpdate()
+				},
+			},
+			{
+				name: "ForUpdate then Recursive",
+				build: func(tx *fixture.NodeDB) *ant.Query[fixture.Node] {
+					return tx.Nodes.Where(id1).ForUpdate().Recursive(&fixture.Nodes.Children)
+				},
+			},
+			{
+				name: "RecursiveOne then ForUpdate",
+				build: func(tx *fixture.NodeDB) *ant.Query[fixture.Node] {
+					return tx.Nodes.Where(id2).RecursiveOne(&fixture.Nodes.Parent).ForUpdate()
+				},
+			},
+			{
+				name: "FromCTE then ForUpdate",
+				build: func(tx *fixture.NodeDB) *ant.Query[fixture.Node] {
+					return tx.Nodes.Query().FromCTE("tree", tx.Nodes.Where(id1)).ForUpdate()
+				},
+			},
+			{
+				name: "From then ForUpdate",
+				build: func(tx *fixture.NodeDB) *ant.Query[fixture.Node] {
+					return tx.Nodes.Query().From(tx.Nodes.Where(id1)).ForUpdate()
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				err := db.Tx(ctx, func(tx *fixture.NodeDB) error {
+					_, err := tc.build(tx).All(ctx)
+
+					return err
+				})
+				require.ErrorIs(t, err, ant.ErrUnsupported)
+
+				require.Empty(
+					t,
+					ant.SQLState(err),
+					"expected ant to refuse unsupported lock rather than database error: %v",
+					err,
+				)
+			})
+		}
+	})
+}
+
+type lockTraceConnector struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (c *lockTraceConnector) Connect(context.Context) (driver.Conn, error) {
+	return &lockTraceConn{owner: c}, nil
+}
+
+func (*lockTraceConnector) Driver() driver.Driver { return lockTraceDriver{} }
+
+func (c *lockTraceConnector) reset() {
+	c.mu.Lock()
+	c.seen = nil
+	c.mu.Unlock()
+}
+
+func (c *lockTraceConnector) queries() []string {
+	c.mu.Lock()
+	out := append([]string(nil), c.seen...)
+	c.mu.Unlock()
+
+	return out
+}
+
+type lockTraceDriver struct{}
+
+func (lockTraceDriver) Open(string) (driver.Conn, error) { return nil, driver.ErrBadConn }
+
+type lockTraceConn struct{ owner *lockTraceConnector }
+
+func (*lockTraceConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+
+func (*lockTraceConn) Close() error { return nil }
+
+func (*lockTraceConn) Begin() (driver.Tx, error) { return lockTraceTx{}, nil }
+
+func (*lockTraceConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+	return lockTraceTx{}, nil
+}
+
+func (c *lockTraceConn) QueryContext(
+	_ context.Context,
+	query string,
+	_ []driver.NamedValue,
+) (driver.Rows, error) {
+	c.owner.mu.Lock()
+	c.owner.seen = append(c.owner.seen, query)
+	c.owner.mu.Unlock()
+
+	return &lockTraceRows{}, nil
+}
+
+type lockTraceTx struct{}
+
+func (lockTraceTx) Commit() error { return nil }
+
+func (lockTraceTx) Rollback() error { return nil }
+
+type lockTraceRows struct{ done bool }
+
+func (*lockTraceRows) Columns() []string { return []string{"id", "parent_id", "name"} }
+
+func (*lockTraceRows) Close() error { return nil }
+
+func (r *lockTraceRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+
+	r.done = true
+	dest[0] = int64(1)
+	dest[1] = nil
+	dest[2] = "root"
+
+	return nil
 }

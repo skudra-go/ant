@@ -1531,6 +1531,14 @@ func (r *renderer) selectStmt(s *qb.Select) {
 	r.paging(s)
 
 	if s.Lock != nil {
+		if s != r.top || s.Recursive || len(s.With) > 0 || len(s.Sets) > 0 ||
+			s.From.Sub != nil || s.From.Name != "" || s.From.Raw != nil ||
+			s.From.Values != nil || s.From.Joined != nil {
+			if r.err == nil {
+				r.err = fmt.Errorf("%w: row locks require a base table", errs.ErrUnsupported)
+			}
+		}
+
 		r.need(RowLocks)
 
 		if s.Lock.Mode == "SHARE" && r.s.LockInShareMode {

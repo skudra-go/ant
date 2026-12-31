@@ -2,11 +2,15 @@ package dialect_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/postgres"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -727,6 +731,135 @@ func TestMatchesAll(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := qb.MatchesAll(c.cond); got != c.want {
 				t.Errorf("got %v", got)
+			}
+		})
+	}
+}
+
+func TestRenderRowLocksRequireBaseTable(t *testing.T) {
+	users := &qb.TableRef{Name: "users"}
+	age := qb.Column{Table: users, Name: "age"}
+	cols := []qb.Selected{{Value: age}}
+	base := &qb.Select{Columns: cols, From: qb.Source{Table: users}}
+
+	locked := &qb.Select{
+		Columns: cols,
+		From:    qb.Source{Table: users},
+		Lock:    &qb.Lock{Mode: "UPDATE"},
+	}
+
+	cases := []struct {
+		name string
+		stmt *qb.Select
+	}{
+		{
+			name: "from subquery",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Sub: base, Alias: "u"},
+				Lock:    &qb.Lock{Mode: "UPDATE"},
+			},
+		},
+		{
+			name: "from CTE",
+			stmt: &qb.Select{
+				With:    []qb.CTE{{Name: "u", Select: base}},
+				Columns: cols,
+				From:    qb.Source{Name: "u"},
+				Lock:    &qb.Lock{Mode: "UPDATE"},
+			},
+		},
+		{
+			name: "recursive CTE",
+			stmt: &qb.Select{
+				With:      []qb.CTE{{Name: "u", Select: base}},
+				Recursive: true,
+				Columns:   cols,
+				From:      qb.Source{Name: "u"},
+				Lock:      &qb.Lock{Mode: "SHARE"},
+			},
+		},
+		{
+			name: "set operation",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Table: users},
+				Sets:    []qb.SetOp{{Kind: "UNION", Select: base}},
+				Lock:    &qb.Lock{Mode: "UPDATE", NoWait: true},
+			},
+		},
+		{
+			name: "from raw",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Raw: &qb.Fragment{SQL: "SELECT age FROM users"}, Alias: "u"},
+				Lock:    &qb.Lock{Mode: "UPDATE"},
+			},
+		},
+		{
+			name: "from values",
+			stmt: &qb.Select{
+				Columns: cols,
+				From: qb.Source{
+					Values: &qb.Values{
+						Columns: []string{"age"},
+						Rows:    [][]qb.Expr{{qb.Param{Value: 1}}},
+					},
+					Alias: "u",
+				},
+				Lock: &qb.Lock{Mode: "UPDATE"},
+			},
+		},
+		{
+			name: "lock inside CTE",
+			stmt: &qb.Select{
+				With:    []qb.CTE{{Name: "u", Select: locked}},
+				Columns: cols,
+				From:    qb.Source{Name: "u"},
+			},
+		},
+		{
+			name: "lock inside derived subquery",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Sub: locked, Alias: "u"},
+			},
+		},
+		{
+			name: "lock inside set arm",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Table: users},
+				Sets:    []qb.SetOp{{Kind: "UNION", Select: locked}},
+			},
+		},
+		{
+			name: "lock inside IN subquery",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Table: users},
+				Where:   []qb.Cond{qb.In{Left: age, Sub: locked}},
+			},
+		},
+		{
+			name: "lock inside EXISTS subquery",
+			stmt: &qb.Select{
+				Columns: cols,
+				From:    qb.Source{Table: users},
+				Where:   []qb.Cond{qb.Exists{Select: locked}},
+			},
+		},
+	}
+
+	for _, d := range []dialect.Dialect{postgres.Dialect, mysql.Dialect, mysql.MariaDB} {
+		t.Run(d.Name(), func(t *testing.T) {
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					_, _, err := d.Render(tc.stmt)
+					if !errors.Is(err, errs.ErrUnsupported) {
+						t.Fatalf("got %v, want ErrUnsupported", err)
+					}
+				})
 			}
 		})
 	}

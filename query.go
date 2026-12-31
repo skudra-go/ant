@@ -234,10 +234,13 @@ func (q *Query[T]) Hint(hint string) *Query[T] {
 // ForUpdate locks the selected rows until the transaction ends. The lock is on
 // the rows the query returns: Count, Exists, the aggregates, and the total of
 // Page take none, and with IncludeJoined the related rows are not locked,
-// except on MariaDB, which cannot lock one table of a join. SQLite has no row
-// locks: there it returns ErrUnsupported, except in a writable transaction on a
-// DSN with _txlock=immediate or exclusive, which holds the write lock already,
-// so the lock is left out of the SQL.
+// except on MariaDB, which cannot lock one table of a join. Row locks require a
+// base table query and return ErrUnsupported on a derived source, CTE, set
+// operation, or recursive query (read the keys first and lock with
+// Where(ant.In(...)).ForUpdate()). SQLite has no row locks: there it returns
+// ErrUnsupported, except in a writable transaction on a DSN with
+// _txlock=immediate or exclusive, which holds the write lock already, so the
+// lock is left out of the SQL.
 func (q *Query[T]) ForUpdate() *Query[T] { return q.locked(qb.Lock{Mode: "UPDATE"}) }
 
 // ForShare locks the selected rows against changes until the transaction ends,
@@ -269,9 +272,20 @@ func (q *untyped) currentLock() qb.Lock {
 	return qb.Lock{Mode: "UPDATE"}
 }
 
+var errDerivedRowLock = fmt.Errorf(
+	"%w: row locks cannot be used on a derived source, CTE, set operation, or recursive query; "+
+		"read the keys first and lock with Where(ant.In(...)).ForUpdate()",
+	ErrUnsupported,
+)
+
 func (q *Query[T]) locked(lock qb.Lock) *Query[T] {
 	n := q.next()
+	alreadyLocked := n.core.lock != nil
 	n.core.lock = &lock
+
+	if n.core.hasDerivedSource() && !alreadyLocked {
+		n.core.fail(errDerivedRowLock)
+	}
 
 	return n
 }
@@ -1660,6 +1674,12 @@ func (q *untyped) derived(sub *untyped, cte bool, name string) *untyped {
 		return n
 	}
 
+	if n.lock != nil && !n.hasDerivedSource() {
+		n.fail(errDerivedRowLock)
+
+		return n
+	}
+
 	read := sub.statement(sub.selection())
 	n.from = &qb.Source{Sub: read, Alias: n.model().Table.Name}
 
@@ -1690,6 +1710,10 @@ func (q *untyped) problems() error {
 	// silently left nil, which means not loaded.
 	if len(q.includes) > 0 || len(q.inJoin) > 0 {
 		return ErrIncludeInSubquery
+	}
+
+	if q.lock != nil {
+		return errDerivedRowLock
 	}
 
 	return nil
