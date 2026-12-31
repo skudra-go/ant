@@ -128,7 +128,7 @@ func (r *RawQuery[T]) All(ctx context.Context) ([]T, error) {
 		return nil, err
 	}
 
-	return collect[T](rows)
+	return collect[T](rows, r.handle.context().state.models)
 }
 
 // First runs the statement and returns the first row, or ErrNotFound.
@@ -139,7 +139,7 @@ func (r *RawQuery[T]) First(ctx context.Context) (*T, error) {
 		return nil, err
 	}
 
-	found, err := first[T](rows)
+	found, err := first[T](rows, r.handle.context().state.models)
 	if errors.Is(err, ErrNotFound) {
 		return nil, &NotFoundError{Model: typeName(reflect.TypeFor[T]())}
 	}

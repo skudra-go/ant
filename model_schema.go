@@ -91,13 +91,13 @@ func models(db any) ([]*meta.Model, error) {
 	return out, sameTable(out)
 }
 
-// checkModels checks every model of a context struct and every model its
-// relations reach, and resolves each relation, so that a model ant can't use
+// checkModels returns every checked model of a context struct and every model
+// its relations reach. It resolves each relation, so that a model ant can't use
 // fails when the context opens rather than on first use, as the docs promise.
 // A relation that found no foreign key, or a join table with no name, passed
 // Open and failed the first request that touched it (#203). It reports every
 // problem it finds, not only the first, so a large model set is fixed in one go.
-func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
+func checkModels(db any, d dialect.Dialect) ([]*meta.Model, pivotModels, error) {
 	var (
 		seen     []*meta.Model
 		problems []error
@@ -168,12 +168,14 @@ func checkModels(db any, d dialect.Dialect) (pivotModels, error) {
 	}
 
 	if err := errors.Join(problems...); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	shareKeys(seen)
 
-	return filteredPivotModels(seen)
+	pivots, err := filteredPivotModels(seen)
+
+	return seen, pivots, err
 }
 
 // shareKeys records which generated keys are also the foreign key to a parent, for

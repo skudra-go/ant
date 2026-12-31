@@ -195,10 +195,13 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
 - `time.Time`, `ant.UnixTime` and `ant.UnixMilli` fields named `CreatedAt` and
   `UpdatedAt` are maintained by ant unless `b.NoTimestamps()` opts out. `ant.Base`
   is just `ID`, `CreatedAt` and `UpdatedAt`. A zero `UpdatedAt`, as in a struct
-  decoded from a request body, is stamped on every save. For an existing table,
-  backfill NULL timestamps and make the columns `NOT NULL` before using these
-  fields. `*time.Time` and `sql.Null[time.Time]` can keep legacy NULLs, but the
-  application or database must fill those fields on writes.
+  decoded from a request body, is stamped on every save. Before mapping an
+  existing nullable column to `time.Time`, backfill NULL timestamps and make
+  the column `NOT NULL`. `*time.Time` and `sql.Null[time.Time]` can keep legacy
+  NULLs; ant does not stamp them. To let a database default supply an unset
+  value on insert, declare it on the model, for example
+  `ant:"default=CURRENT_TIMESTAMP"`. A default on the database column alone
+  does not take effect when ant sends an explicit NULL.
 - A nullable column is a pointer or `sql.Null[T]` field. A plain field can't read
   `NULL`. Zero values are always written, never skipped.
 - Tags: `ant:"-"` (not a column), `column=name`, `unique`, `default=expr` (a zero

@@ -46,7 +46,7 @@ func scalar[V any](ctx context.Context, b *builder, value Expr[V]) (V, error) {
 // exec.Rows seam so an observing wrapper can report an error arriving while
 // the aggregate rows are read (#423); *sql.Rows satisfies the interface.
 func readAggregate[V any](rows exec.Rows) (V, error) {
-	out, err := first[sql.Null[V]](rows)
+	out, err := first[sql.Null[V]](rows, nil)
 	if err != nil {
 		var zero V
 
@@ -121,7 +121,7 @@ func countRows(
 		return 0, err
 	}
 
-	n, err := first[int64](rows)
+	n, err := first[int64](rows, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -185,7 +185,7 @@ func existsRows(
 		return false, err
 	}
 
-	found, err := first[bool](rows)
+	found, err := first[bool](rows, nil)
 	if err != nil {
 		return false, err
 	}
@@ -325,5 +325,5 @@ func Pluck[T, V any](ctx context.Context, q *Query[T], field *V) ([]V, error) {
 		return nil, err
 	}
 
-	return collect[V](rows)
+	return collect[V](rows, nil)
 }

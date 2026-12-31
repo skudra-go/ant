@@ -328,10 +328,10 @@ func collectKeys(rows exec.Rows, fields ...*meta.Field) (out [][]any, err error)
 }
 
 // collect reads all rows and closes them.
-func collect[T any](rows exec.Rows) (out []T, err error) {
+func collect[T any](rows exec.Rows, models []*meta.Model) (out []T, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	into, err := scan.For(rows, reflect.TypeFor[T]())
+	into, err := scan.For(rows, reflect.TypeFor[T](), models)
 	if err != nil {
 		return nil, err
 	}
@@ -364,10 +364,14 @@ const entityBlock = 1024
 // blocks, which saves most of the per-row allocations. limit is the most rows
 // the statement can return, or 0 if it has no limit: the first block is no
 // larger, so that reading one row by its key does not allocate eight.
-func (s source) collect(rows exec.Rows, limit int) (out []unsafe.Pointer, err error) {
+func (s source) collect(
+	rows exec.Rows,
+	limit int,
+	models []*meta.Model,
+) (out []unsafe.Pointer, err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	into, err := scan.For(rows, s.model.Type)
+	into, err := scan.For(rows, s.model.Type, models)
 	if err != nil {
 		return nil, err
 	}
@@ -448,9 +452,9 @@ func copyEntity(model *meta.Model, e unsafe.Pointer) unsafe.Pointer {
 }
 
 // first reads one row and closes the rows, or returns ErrNotFound.
-func first[T any](rows exec.Rows) (*T, error) {
+func first[T any](rows exec.Rows, models []*meta.Model) (*T, error) {
 	v := new(T)
-	if err := readInto(rows, reflect.TypeFor[T](), unsafe.Pointer(v)); err != nil {
+	if err := readInto(rows, reflect.TypeFor[T](), unsafe.Pointer(v), models); err != nil {
 		return nil, err
 	}
 
@@ -459,10 +463,10 @@ func first[T any](rows exec.Rows) (*T, error) {
 
 // readInto scans one row into the t at v and closes the rows, or returns
 // ErrNotFound.
-func readInto(rows exec.Rows, t reflect.Type, v unsafe.Pointer) (err error) {
+func readInto(rows exec.Rows, t reflect.Type, v unsafe.Pointer, models []*meta.Model) (err error) {
 	defer func() { err = joinCleanup(err, rows.Close()) }()
 
-	into, err := scan.For(rows, t)
+	into, err := scan.For(rows, t, models)
 	if err != nil {
 		return err
 	}
@@ -551,12 +555,12 @@ func (g guarded) QueryContext(ctx context.Context, query string, args ...any) (e
 }
 
 // stream yields rows until the consumer stops or an error occurs.
-func stream[T any](rows exec.Rows, yield func(T, error) bool) {
+func stream[T any](rows exec.Rows, yield func(T, error) bool, models []*meta.Model) {
 	defer rows.Close()
 
 	var zero T
 
-	into, err := scan.For(rows, reflect.TypeFor[T]())
+	into, err := scan.For(rows, reflect.TypeFor[T](), models)
 	if err != nil {
 		yield(zero, err)
 

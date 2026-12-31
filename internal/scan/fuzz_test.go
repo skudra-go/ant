@@ -106,7 +106,7 @@ func FuzzScan(f *testing.F) {
 			nil, n, x, text, []byte(text), n%2 == 0, time.Unix(n%(1<<33), n&0xffff),
 		} {
 			for i, column := range columns {
-				read, err := scan.For(row{column, value}, reflect.TypeFor[everyField]())
+				read, err := scan.For(row{column, value}, reflect.TypeFor[everyField](), nil)
 				if err != nil {
 					t.Fatal(err)
 				}

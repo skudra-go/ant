@@ -572,7 +572,7 @@ func (s *state) upsert(
 
 			rows, err := s.upsertRows(ctx, to, model, stmt, e, checked)
 			if err == nil {
-				err = readInto(rows, model.Type, e)
+				err = readInto(rows, model.Type, e, s.models)
 			}
 
 			if err != nil {
@@ -1481,7 +1481,7 @@ func (s *state) keyStep(ctx context.Context, to exec.Executor, model *meta.Model
 		return 0, err
 	}
 
-	steps, err := collect[int64](rows)
+	steps, err := collect[int64](rows, nil)
 	if err != nil || len(steps) == 0 {
 		return 0, err
 	}
@@ -1540,7 +1540,7 @@ func (s *state) insertKeys(
 		return nil, err
 	}
 
-	keys, err := collect[int64](rows)
+	keys, err := collect[int64](rows, nil)
 	if err != nil {
 		return nil, err
 	}

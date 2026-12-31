@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"slices"
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/exec"
@@ -28,8 +29,9 @@ type Row interface {
 // from each table, and taking the last would give the row the other's id.
 // A time is held in UTC, whatever zone the driver decoded it in, and a type
 // database/sql cannot fill by itself is read as meta.ReaderFor says.
-func For(rows Row, t reflect.Type) (func(unsafe.Pointer) error, error) {
-	return reader(rows, t, nil)
+// Models are those registered in the context, used for scan diagnostics.
+func For(rows Row, t reflect.Type, models []*meta.Model) (func(unsafe.Pointer) error, error) {
+	return reader(rows, t, models, nil)
 }
 
 // Projected is For for a projection's result: a NULL into a field that zero
@@ -41,7 +43,7 @@ func Projected(
 	t reflect.Type,
 	zero func(*meta.Field) bool,
 ) (func(unsafe.Pointer) error, error) {
-	return reader(rows, t, zero)
+	return reader(rows, t, nil, zero)
 }
 
 // valueError is the error of scanning a row into t, which takes one column. For a
@@ -78,6 +80,7 @@ func arrayReader(rows Row, needed bool) Row {
 func reader(
 	source Row,
 	t reflect.Type,
+	models []*meta.Model,
 	zero func(*meta.Field) bool,
 ) (func(unsafe.Pointer) error, error) {
 	if meta.IsValue(t) {
@@ -210,7 +213,7 @@ func reader(
 		// Scanned first and moved after, so a NULL or a value no time comes
 		// from is refused by database/sql, as it is for any other field.
 		if err := rows.Scan(dest...); err != nil {
-			return scanError(rows, model, fields, err)
+			return scanError(rows, model, models, fields, err)
 		}
 
 		for _, f := range times {
@@ -254,7 +257,13 @@ func (z *zeroNull) Scan(src any) error {
 // plain values to check for NULL in that column.
 // Any other failure, such as text into an int, is returned as it is. The
 // original error stays wrapped, so errors.Is and errors.As still reach it.
-func scanError(rows Row, model *meta.Model, fields []*meta.Field, err error) error {
+func scanError(
+	rows Row,
+	model *meta.Model,
+	models []*meta.Model,
+	fields []*meta.Field,
+	err error,
+) error {
 	i := exec.ScanErrorIndex(err)
 	if i < 0 || i >= len(fields) {
 		return err
@@ -281,7 +290,7 @@ func scanError(rows Row, model *meta.Model, fields []*meta.Field, err error) err
 
 	fix := fmt.Sprintf("make it *%s or sql.Null[%s]", f.Type, f.Type)
 
-	if model.Configured() && !model.ReadOnly && !f.ReadOnly && !f.Computed &&
+	if slices.Contains(models, model) && !model.ReadOnly && !f.ReadOnly && !f.Computed &&
 		(f == model.Created || f == model.Updated) {
 		table := model.Table.Name
 

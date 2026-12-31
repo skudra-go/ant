@@ -93,6 +93,7 @@ type state struct {
 	saving    *sync.Mutex // serializes SaveChanges on a tracker
 	observed  *observers
 	self      any
+	models    []*meta.Model
 	pivots    pivotModels
 	tx        *txState        // nil outside a transaction
 	owner     bool            // Close closes the pool: the context is from Open or Wrap
@@ -310,12 +311,12 @@ func wrap[DB any](
 		)
 	}
 
-	pivots, err := checkModels(new(DB), d)
+	models, pivots, err := checkModels(new(DB), d)
 	if err != nil {
 		return nil, err
 	}
 
-	s.pivots = pivots
+	s.models, s.pivots = models, pivots
 
 	db, err := bindState[DB](s)
 	if err != nil {

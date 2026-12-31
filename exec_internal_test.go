@@ -30,7 +30,7 @@ func TestReadErrorIsNotJoinedToASucceededClose(t *testing.T) {
 	rows, err := pool.Query("SELECT 1")
 	require.NoError(t, err)
 
-	_, err = collect[refusing](rows)
+	_, err = collect[refusing](rows, nil)
 	require.ErrorIs(t, err, errRefused)
 
 	require.Equal(

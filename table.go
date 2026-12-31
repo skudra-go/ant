@@ -505,7 +505,7 @@ func (q *untyped) reload(ctx context.Context, model *meta.Model, e unsafe.Pointe
 	// Scanner that fills the map, slice, or pointee e holds leaves before as it
 	// was.
 	read := newEntity(model)
-	if err := readInto(rows, model.Type, read); err != nil {
+	if err := readInto(rows, model.Type, read, s.models); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return notFoundRow(model, e)
 		}
