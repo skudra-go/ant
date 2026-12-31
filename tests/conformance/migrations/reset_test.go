@@ -58,7 +58,10 @@ func TestResetReadsEveryFileFirst(t *testing.T) {
 				write := func(sub, name, sql string) {
 					fullDir := filepath.Join(dir, sub)
 					require.NoError(t, os.MkdirAll(fullDir, 0o755))
-					require.NoError(t, os.WriteFile(filepath.Join(fullDir, name), []byte(sql), 0o600))
+					require.NoError(
+						t,
+						os.WriteFile(filepath.Join(fullDir, name), []byte(sql), 0o600),
+					)
 				}
 
 				run := func(args ...string) error {
