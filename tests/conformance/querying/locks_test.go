@@ -412,7 +412,10 @@ func TestConformanceRowLocksOnDerivedSources(t *testing.T) {
 			{"Recursive then NoWait", w1.Recursive(children).NoWait()},
 			{"Recursive then SkipLocked", w1.Recursive(children).SkipLocked()},
 			{"Recursive then ForUpdate NoWait", w1.Recursive(children).ForUpdate().NoWait()},
-			{"Recursive then ForUpdate SkipLocked", w1.Recursive(children).ForUpdate().SkipLocked()},
+			{
+				"Recursive then ForUpdate SkipLocked",
+				w1.Recursive(children).ForUpdate().SkipLocked(),
+			},
 			{"RecursiveOne then ForUpdate", w2.RecursiveOne(parent).ForUpdate()},
 			{"ForUpdate then Recursive", w1.ForUpdate().Recursive(children)},
 			{"ForShare then RecursiveOne", w2.ForShare().RecursiveOne(parent)},
@@ -433,7 +436,10 @@ func TestConformanceRowLocksOnDerivedSources(t *testing.T) {
 				ant.FromRaw[fixture.Node](tx, "SELECT id, parent_id, name FROM conf_nodes").
 					ForUpdate(),
 			},
-			{"Values then ForUpdate", ant.Values(tx, fixture.Node{ID: 1, Name: "root"}).ForUpdate()},
+			{
+				"Values then ForUpdate",
+				ant.Values(tx, fixture.Node{ID: 1, Name: "root"}).ForUpdate(),
+			},
 		}
 	}
 
@@ -442,6 +448,7 @@ func TestConformanceRowLocksOnDerivedSources(t *testing.T) {
 			conn := &lockTraceConnector{}
 
 			pool := sql.OpenDB(conn)
+
 			t.Cleanup(func() { _ = pool.Close() })
 
 			db, err := ant.Wrap[fixture.NodeDB](d, pool)
