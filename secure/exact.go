@@ -42,6 +42,9 @@ type Exact[V any] struct {
 	// Key names the key to encrypt with, or "" for the active one. EachKey sets it, and a
 	// value that is read has none, so that a write moves it to the active key.
 	Key string
+
+	// placeholder is Value's, for a value decoded from "[encrypted]" onto a zero one.
+	placeholder bool
 }
 
 // NewExact returns an Exact holding v, for the active key.
@@ -102,6 +105,7 @@ func (s *Exact[V]) UnmarshalJSON(data []byte) error {
 	v := Value[V]{V: s.V}
 	err := v.UnmarshalJSON(data)
 	s.V = v.V
+	s.placeholder = v.placeholder
 
 	return err
 }
@@ -112,6 +116,10 @@ const exactMark = '='
 
 // Value implements driver.Valuer. The output is key:=base64(nonce+ciphertext).
 func (s Exact[V]) Value() (driver.Value, error) {
+	if s.placeholder {
+		return nil, errPlaceholder
+	}
+
 	keys := keyring.Load()
 	if keys == nil {
 		return nil, ErrNoKeys

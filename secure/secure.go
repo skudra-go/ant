@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"sync/atomic"
 
@@ -94,6 +95,11 @@ func SetKeys(active string, keys map[string][]byte) error {
 // ant.JSON, so an integer past 2^53 keeps its digits.
 type Value[V any] struct {
 	V V
+
+	// placeholder records that UnmarshalJSON saw the "[encrypted]" output and V
+	// was still zero, so the value names no plaintext. Writing it fails rather
+	// than storing an encrypted empty value (#854).
+	placeholder bool
 }
 
 // New returns a Value holding v.
@@ -135,19 +141,38 @@ func (Value[V]) MarshalJSON() ([]byte, error) { return []byte(hiddenJSON), nil }
 
 // UnmarshalJSON sets V from JSON, as a request body gives it. The "[encrypted]"
 // that MarshalJSON writes leaves V as it is, so a model sent back as it was
-// received keeps its value rather than storing the placeholder.
+// received keeps its value rather than storing the placeholder. Onto a zero
+// value it names nothing to keep, and a write of it fails with an error
+// rather than storing an encrypted empty value (#854).
 func (s *Value[V]) UnmarshalJSON(data []byte) error {
 	if string(bytes.TrimSpace(data)) == hiddenJSON {
+		if reflect.ValueOf(&s.V).Elem().IsZero() {
+			s.placeholder = true
+		}
+
 		return nil
 	}
 
+	s.placeholder = false
+
 	return jsontext.Unmarshal(data, &s.V)
 }
+
+// errPlaceholder is returned when a value decoded from the "[encrypted]"
+// placeholder, with nothing loaded under it, is written.
+var errPlaceholder = errors.New(
+	"ant: secure value holds only the \"[encrypted]\" placeholder; " +
+		"load the row and decode onto it, or set the value before writing",
+)
 
 // Value implements driver.Valuer. The output is key:base64(nonce+ciphertext).
 // Text that is not valid UTF-8 is refused, since the JSON that is sealed would
 // hold U+FFFD in its place.
 func (s Value[V]) Value() (driver.Value, error) {
+	if s.placeholder {
+		return nil, errPlaceholder
+	}
+
 	keys := keyring.Load()
 	if keys == nil {
 		return nil, ErrNoKeys
@@ -185,6 +210,7 @@ func (s *Value[V]) Scan(src any) error {
 	var zero V
 
 	s.V = zero
+	s.placeholder = false
 
 	var text string
 
