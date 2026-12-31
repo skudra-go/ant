@@ -652,3 +652,25 @@ func TestAnttestLoadPostgresArraysBesideOtherColumns(t *testing.T) {
 		require.Equal(t, []string{`example x y {go}`, `Go {go} ["x"] {abc} {k}`}, texts)
 	})
 }
+
+type bomDB struct{ ant.Context }
+
+// A JSON fixture saved as "UTF-8 with BOM" loads like one without (#865).
+func TestLoadSkipsAByteOrderMark(t *testing.T) {
+	testdb.ForOnly(t, []string{"sqlite"}, func(t *testing.T, target testdb.Target) {
+		db, err := ant.Open[bomDB](t.Context(), target.Dialect, target.DSN)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+
+		_, err = target.DB.ExecContext(t.Context(), "CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT)")
+		require.NoError(t, err)
+
+		anttest.Load(t, db, fstest.MapFS{
+			"plans.json": {Data: []byte("\ufeff[{\"id\": 1, \"name\": \"free\"}]")},
+		}, "plans.json")
+
+		name, err := ant.Raw[string](db, "SELECT name FROM plans WHERE id = 1").First(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, "free", *name)
+	})
+}

@@ -151,6 +151,9 @@ func Load[DB any](t testing.TB, db *DB, fsys fs.FS, files ...string) {
 	}
 }
 
+// utf8BOM is the byte order mark some editors write at the start of a UTF-8 file.
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
 func loadFile(
 	t testing.TB,
 	h ant.Handle,
@@ -164,7 +167,7 @@ func loadFile(
 		return err
 	}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder := json.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, utf8BOM)))
 	decoder.UseNumber()
 
 	var rows []map[string]any
