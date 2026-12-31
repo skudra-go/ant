@@ -24,6 +24,7 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 )
 
@@ -40,7 +41,8 @@ import (
 // ant.DefaultRepeatLimit times, which looks like N+1, or a query that joins
 // several one-to-many relations. An ant.Session taken from the context, as a
 // handler takes one per request, is a scope of its own. Diagnostics changes the
-// limits, and NoDiagnostics turns the check off for a test.
+// limits, and NoDiagnostics turns the check off for a test. What Load looks up for
+// itself does not count.
 func Isolate[DB any](t testing.TB, db *DB, options ...Option) *DB {
 	t.Helper()
 
@@ -179,7 +181,10 @@ func loadFile(
 	}
 
 	table := strings.TrimSuffix(file[strings.LastIndex(file, "/")+1:], ".json")
-	ctx := t.Context()
+
+	// What Load looks up for each file is not a read of the test, so Isolate's
+	// check for N+1 leaves it out (#857).
+	ctx := exec.WithOwnRead(t.Context(), true)
 
 	identity, err := identityColumn(ctx, h, d, table)
 	if err != nil {

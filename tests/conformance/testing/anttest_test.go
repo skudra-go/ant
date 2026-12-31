@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -330,6 +331,61 @@ func TestConformanceAnttestLoadKeylessRowAfterKeys(t *testing.T) {
 			First(t.Context())
 		require.NoError(t, err)
 		require.Greater(t, bob.ID, int64(1))
+	})
+}
+
+// Load looks up a table's columns and sequences for each file, and again for a row
+// without a key. Those are not reads of the test, so Isolate's check for N+1 does
+// not count them, and still counts what the test reads (#857).
+func TestConformanceAnttestLoadManyFiles(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		var alerts []ant.Alert
+
+		app := anttest.Isolate(
+			t,
+			fixture.OpenApp(t, target),
+			anttest.Diagnostics(ant.Diagnostics{
+				Alert: func(_ context.Context, a ant.Alert) { alerts = append(alerts, a) },
+			}),
+		)
+
+		const count = ant.DefaultRepeatLimit + 2
+
+		files := fstest.MapFS{}
+		names := make([]string, count)
+
+		for i := range count {
+			names[i] = fmt.Sprintf("%d/users.json", i)
+
+			files[names[i]] = &fstest.MapFile{
+				Data: fmt.Appendf(
+					nil,
+					`[
+				{"id": %[1]d, "name": "Ada", "email": "ada%[1]d@example.com", "age": 36,
+				 "created_at": "2026-01-01 00:00:00", "updated_at": "2026-01-01 00:00:00"},
+				{"name": "Bob", "email": "bob%[1]d@example.com", "age": 40,
+				 "created_at": "2026-01-01 00:00:00", "updated_at": "2026-01-01 00:00:00"}
+			]`,
+					100*(i+1),
+				),
+			}
+		}
+
+		anttest.Load(t, app, files, names...)
+		require.Empty(t, alerts)
+
+		loaded, err := app.Users.Count(t.Context())
+		require.NoError(t, err)
+		require.EqualValues(t, 2*count, loaded)
+
+		for range count {
+			_, err := app.Users.Where(ant.Eq(&fixture.Users.Email, "ada100@example.com")).
+				First(t.Context())
+			require.NoError(t, err)
+		}
+
+		require.Len(t, alerts, 1)
+		require.Equal(t, "repeated", alerts[0].Kind)
 	})
 }
 

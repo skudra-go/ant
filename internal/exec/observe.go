@@ -41,6 +41,22 @@ func takeTable(ctx context.Context) (context.Context, string) {
 	return context.WithValue(ctx, tableKey{}, ""), table
 }
 
+type ownReadKey struct{}
+
+// WithOwnRead returns ctx saying whether the reads on it are ant's own, such as a
+// read ant repeats for one call, and not ones the application wrote. The N+1
+// warning leaves ant's own reads out.
+func WithOwnRead(ctx context.Context, own bool) context.Context {
+	return context.WithValue(ctx, ownReadKey{}, own)
+}
+
+// IsOwnRead reports whether WithOwnRead marked ctx for ant's own reads.
+func IsOwnRead(ctx context.Context) bool {
+	own, _ := ctx.Value(ownReadKey{}).(bool)
+
+	return own
+}
+
 // Outcome is what happened to a statement. For a query, Duration is measured
 // until the database answers, but the final After is held until the returned
 // rows are closed, so Err also carries an error the driver reports while rows

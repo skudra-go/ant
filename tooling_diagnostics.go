@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/skudra-go/ant/internal/exec"
 )
 
 // Alert is a warning about how the database is being used.
@@ -122,8 +124,6 @@ func (s *settings) freshScopes() {
 
 type watchKey struct{}
 
-type ownReadKey struct{}
-
 // ownRead returns ctx for a read that ant repeats itself, such as the next group
 // of a walk, or that is part of a write, which the N+1 warning leaves out: the
 // caller wrote one call, and Include cannot help (#639).
@@ -132,23 +132,17 @@ func (s *state) ownRead(ctx context.Context) context.Context {
 		return ctx
 	}
 
-	return context.WithValue(ctx, ownReadKey{}, true)
+	return exec.WithOwnRead(ctx, true)
 }
 
 // callersRead undoes ownRead, for the ctx a hook gets: what it reads is the
 // application's.
 func callersRead(ctx context.Context) context.Context {
-	if !isOwnRead(ctx) {
+	if !exec.IsOwnRead(ctx) {
 		return ctx
 	}
 
-	return context.WithValue(ctx, ownReadKey{}, false)
-}
-
-func isOwnRead(ctx context.Context) bool {
-	own, _ := ctx.Value(ownReadKey{}).(bool)
-
-	return own
+	return exec.WithOwnRead(ctx, false)
 }
 
 // watch counts one scope's statements.
@@ -203,7 +197,7 @@ func (d *diagnostics) After(ctx context.Context, s *Statement, o Outcome) {
 	}
 
 	limit := d.config.repeatLimit()
-	read := readsRows(s.SQL) && !isOwnRead(ctx)
+	read := readsRows(s.SQL) && !exec.IsOwnRead(ctx)
 
 	w.mu.Lock()
 	w.total += o.Duration

@@ -846,7 +846,7 @@ containers.Migrate[AppDB](migrations.Files)))` in `TestMain`, and
 `anttest.Isolate(t, containers.Open[AppDB](t))` in a test.
 
 Isolate also fails the test on a read that repeats more than 10 times (N+1), not
-counting what one `Chunk` or a write repeats itself, or a join of several one-to-many relations: load relations with `Include`, or pass
+counting what `anttest.Load`, one `Chunk` or a write repeats itself, or a join of several one-to-many relations: load relations with `Include`, or pass
 `anttest.NoDiagnostics()` for a test that reads row by row on purpose. Each
 `ant.Session` counts by itself, so a test may send many requests.
 
