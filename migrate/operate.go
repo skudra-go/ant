@@ -227,8 +227,15 @@ func (e *engine) reset(
 	}
 
 	err = e.locked(ctx, func(conn *sql.Conn) error {
-		if _, err := e.catalog(ctx); err != nil {
+		c, err := e.catalog(ctx)
+		if err != nil {
 			return err
+		}
+
+		for _, m := range slices.Concat(c.versioned, c.repeatable) {
+			if err := m.checkBody(e.d); err != nil {
+				return err
+			}
 		}
 
 		wiped := slices.Concat([]string{""}, schemas)
