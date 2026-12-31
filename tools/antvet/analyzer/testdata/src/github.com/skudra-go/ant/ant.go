@@ -7,6 +7,12 @@ import (
 	"time"
 )
 
+// DeletedAt is the type of a soft delete field.
+type DeletedAt struct {
+	V     time.Time
+	Valid bool
+}
+
 type Cond struct{}
 
 func Fields[T any]() *T                                { return new(T) }

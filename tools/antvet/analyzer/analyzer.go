@@ -23,9 +23,9 @@ const antPath = "github.com/skudra-go/ant"
 
 // Analyzer reports field pointers that are not probes, probes of the wrong model,
 // Find keys of the wrong type, changes that a SaveChanges on another context
-// does not save, and names that ant has renamed. A comment //antvet:ignore at the end of a
-// report's line, or on a line of its own above it, silences it, for code that is
-// wrong on purpose.
+// does not save, a DeletedAt field that is not ant.DeletedAt, and names that
+// ant has renamed. A comment //antvet:ignore at the end of a report's line, or
+// on a line of its own above it, silences it, for code that is wrong on purpose.
 var Analyzer = &analysis.Analyzer{
 	Name:      "antvet",
 	Doc:       "check ant queries for what the compiler cannot see",
@@ -262,6 +262,7 @@ func run(pass *analysis.Pass) (any, error) {
 
 	checkSessions(pass, in)
 	checkRenames(pass, in)
+	checkDeletedAt(pass)
 
 	return nil, nil
 }
