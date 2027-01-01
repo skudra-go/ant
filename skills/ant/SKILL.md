@@ -605,7 +605,8 @@ err = session.SaveChanges(ctx)
   `ant.InSub(&Drawers.ID, ant.SubOf(drawers.Where(...), &Drawers.ID))`. One that leads back to the same relation is `ErrBadSchema` at `Open`.
 - `NoTracking()` on a query skips tracking for read-only work and is faster. `Each`,
   `Column`, `Omit`, `Raw`, `Select` and `Project` results are never tracked, so
-  changing them saves nothing. `With` rows are tracked; their computed fields are
+  changing them saves nothing. In an `Include` they are still the parent's rows: taking one
+  out of a tracked parent's relation deletes or unlinks it on save. `With` rows are tracked; their computed fields are
   never compared or written.
 - A context holds one instance per row: a second query for the same row returns the
   same pointer, unsaved changes included. `db.Users.Reload(ctx, e)` rereads it. A locking
@@ -634,7 +635,9 @@ err = session.SaveChanges(ctx)
   bound to the write's transaction, so a query or write through any context on
   the pool, even a global `db`, runs in it and rolls back with it. For a write
   that must stay, use `ant.InTx(ctx, db)` with `db` in no transaction. A `Tx` in
-  a hook is a savepoint: no `Isolation`, and `Attempts` does not retry.
+  a hook is a savepoint: no `Isolation`, and `Attempts` does not retry. A hook can't add
+  or drop a row in a relation of what is being saved (the save fails): write that row
+  with the hook's `ctx`.
 
 ## Transactions
 

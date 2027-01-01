@@ -25,6 +25,10 @@ import (
 // Before hooks get the ctx as it came. Upsert runs the insert hooks whichever
 // way the database goes. Bulk Update and Delete, Merge, and Raw load no entities
 // and do not run them. InsertMany and UpdateMany run Validate and no other.
+//
+// A save takes the rows that relations hold before its hooks run, so a hook that adds
+// a row to a relation being saved, or takes one out, fails it. Write that row in the
+// hook with its ctx instead.
 type (
 	// Validator checks an entity before Insert, Upsert, SaveChanges, InsertMany,
 	// or UpdateMany writes it, once the rules of its fields have passed. The bulk

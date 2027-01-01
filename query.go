@@ -404,7 +404,8 @@ func (q *Query[T]) Column[V any](field *V) *Query[T] {
 
 // Omit leaves a column out of the query. Its field keeps its zero value, so the
 // results are never tracked. A column that an Include matches rows by is read
-// all the same.
+// all the same. In an Include, a tracked parent still knows which rows it holds, so
+// one taken out of its relation is deleted or unlinked on save.
 func (q *Query[T]) Omit[V any](field *V) *Query[T] {
 	n := q.next()
 
