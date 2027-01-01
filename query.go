@@ -1499,6 +1499,8 @@ func (q *untyped) swept(n int64) {
 }
 
 // Restore undeletes matching soft-deleted rows and returns how many.
+// After Recursive or RecursiveOne it returns an error unless WithDeleted came
+// before them, since their steps leave deleted rows out.
 func (q *Query[T]) Restore(ctx context.Context) (int64, error) { return q.core.restore(ctx) }
 
 func (q *untyped) restore(ctx context.Context) (int64, error) {
@@ -1514,6 +1516,13 @@ func (q *untyped) restore(ctx context.Context) (int64, error) {
 
 	if err := n.writable(); err != nil {
 		return 0, err
+	}
+
+	if n.fromLive {
+		return 0, errors.New(
+			"ant: Restore cannot reach the deleted rows that Recursive or RecursiveOne left out: " +
+				"call WithDeleted before them",
+		)
 	}
 
 	where, err := n.bulkTarget()
@@ -1674,6 +1683,7 @@ func (q *untyped) derived(sub *untyped, cte bool, name string) *untyped {
 	n.inheritColumns(sub)
 	n.fromKey = sub.keyIndex() >= 0
 	n.fromFiltered = sub.narrowed()
+	n.fromLive = sub.fromLive
 
 	return n
 }
@@ -1730,6 +1740,9 @@ func (q *untyped) set(kind string, all bool, other *untyped) *untyped {
 	out.inheritColumns(q)
 	out.fromKey = q.keyIndex() >= 0 && q.keyIndex() == other.keyIndex()
 	out.fromFiltered = setFiltered(kind, q.narrowed(), other.narrowed())
+	// Deleted rows are missing from the result where the same rule holds: from
+	// both sides of a union, either of an intersection, and EXCEPT's first.
+	out.fromLive = setFiltered(kind, q.fromLive, other.fromLive)
 
 	return out
 }
@@ -1966,8 +1979,15 @@ func (q *untyped) follow(r *meta.Relation, link meta.Link, err error) *untyped {
 	out.inheritColumns(q)
 	out.fromKey = q.keyIndex() >= 0
 	out.fromFiltered = q.narrowed()
+	out.fromLive = q.fromLive || q.leavesOutDeleted()
 
 	return out
+}
+
+// leavesOutDeleted reports whether q's soft-delete filter is in force.
+func (q *untyped) leavesOutDeleted() bool {
+	return q.model().SoftDelete != nil && !q.ignoreAll &&
+		!slices.Contains(q.ignored, meta.SoftDeleteFilter)
 }
 
 // sourceComputed returns a computed field that q reads as a column of its source
