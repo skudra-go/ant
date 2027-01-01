@@ -55,6 +55,17 @@ func TestMissingVersionFolderSuggestsEmbeddedParent(t *testing.T) {
 	require.ErrorContains(t, err, `set Config.Dir to "migrations"`)
 }
 
+func TestMissingVersionFolderWithoutVersionedSQL(t *testing.T) {
+	files := fstest.MapFS{
+		"0001_init.down.sql": {Data: []byte("DROP TABLE example;")},
+		"notes.txt":          {Data: []byte("notes")},
+		"other/init.sql":     {Data: []byte("SELECT 1;")},
+	}
+	_, err := FS(files).List(t.Context())
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.EqualError(t, err, "ant: no migrations folder at versions in the file system")
+}
+
 func TestCompareVersions(t *testing.T) {
 	require.Negative(t, compareVersions("9", "10"), "numbers, not text")
 	require.Negative(t, compareVersions("0009", "10"), "whatever the padding")
