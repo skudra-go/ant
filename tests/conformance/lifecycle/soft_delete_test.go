@@ -124,12 +124,16 @@ func TestConformanceRestoreRecursive(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		require.NoError(t, db.EnsureCreated(ctx))
 
-		require.NoError(t, db.Folders.InsertOnly(
-			ctx,
-			&Folder{ID: 1},
-			&Folder{ID: 2, ParentID: new(int64(1))},
-			&Folder{ID: 3, ParentID: new(int64(2))},
-		))
+		// The keys are generated: SQL Server's identity column refuses an
+		// explicit value.
+		top := &Folder{}
+		require.NoError(t, db.Folders.Insert(ctx, top))
+
+		middle := &Folder{ParentID: &top.ID}
+		require.NoError(t, db.Folders.Insert(ctx, middle))
+
+		bottom := &Folder{ParentID: &middle.ID}
+		require.NoError(t, db.Folders.Insert(ctx, bottom))
 
 		all := func() *ant.Query[Folder] {
 			return db.Folders.Where(ant.Gt(&Folders.ID, int64(0)))
@@ -142,8 +146,8 @@ func TestConformanceRestoreRecursive(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		root := db.Folders.Where(ant.Eq(&Folders.ID, int64(1)))
-		leaf := db.Folders.Where(ant.Eq(&Folders.ID, int64(3)))
+		root := db.Folders.Where(ant.Eq(&Folders.ID, top.ID))
+		leaf := db.Folders.Where(ant.Eq(&Folders.ID, bottom.ID))
 		down := root.Recursive(&Folders.Children)
 
 		deleteAll()
@@ -151,7 +155,7 @@ func TestConformanceRestoreRecursive(t *testing.T) {
 		for name, q := range map[string]*ant.Query[Folder]{
 			"Recursive":         down,
 			"RecursiveOne":      leaf.RecursiveOne(&Folders.Parent),
-			"Where":             down.Where(ant.Gt(&Folders.ID, int64(1))),
+			"Where":             down.Where(ant.Gt(&Folders.ID, top.ID)),
 			"Recursive twice":   down.Recursive(&Folders.Children),
 			"From":              all().From(down),
 			"FromCTE":           all().FromCTE("tree", down),
