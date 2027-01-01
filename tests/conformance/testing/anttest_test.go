@@ -662,7 +662,10 @@ func TestLoadSkipsAByteOrderMark(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 
-		_, err = target.DB.ExecContext(t.Context(), "CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT)")
+		_, err = target.DB.ExecContext(
+			t.Context(),
+			"CREATE TABLE plans (id INTEGER PRIMARY KEY, name TEXT)",
+		)
 		require.NoError(t, err)
 
 		anttest.Load(
