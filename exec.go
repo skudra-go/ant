@@ -53,6 +53,14 @@ func (s *state) selectReader(ctx context.Context, locked bool) exec.Executor {
 	return s.replicas[s.shared.nextReplica.Add(1)%uint64(len(s.replicas))]
 }
 
+func init() {
+	exec.Wrote = func(db any) {
+		if h, ok := db.(Handle); ok && h.context().state != nil {
+			h.context().state.wrote()
+		}
+	}
+}
+
 // wrote records a write, for sticky reads.
 func (s *state) wrote() {
 	if s.settings.sticky > 0 {

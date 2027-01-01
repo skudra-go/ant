@@ -418,6 +418,17 @@ func wrongField(f *meta.Field, owner, with *meta.Model) error {
 	)
 }
 
+// columnOf returns the field of model for a column, for an error that names it. A field
+// named before Open has the column it had then, which WithNaming may have renamed, so
+// the column stands for a field that is not found.
+func columnOf(model *meta.Model, column string) *meta.Field {
+	if f := model.Column(column); f != nil {
+		return f
+	}
+
+	return &meta.Field{Name: column, Column: column}
+}
+
 // usedBy is ", so call cannot use it", or "" when the function called is not
 // known.
 func usedBy(call string) string {

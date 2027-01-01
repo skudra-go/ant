@@ -100,7 +100,7 @@ func (m *Merger[T]) assignments(set []Assignment) ([]qb.Assignment, error) {
 		out = append(out, a.node)
 
 		if a.model != nil {
-			err = errors.Join(err, m.foreign(a.model.Column(a.node.Column), a.model))
+			err = errors.Join(err, m.foreign(columnOf(a.model, a.node.Column), a.model))
 		}
 	}
 
@@ -181,7 +181,11 @@ func (m *Merger[T]) WhenNotMatched(insert ...Mapping) *Merger[T] {
 
 		err = errors.Join(err, m.foreign(mapping.dst, mapping.owner))
 		action.Columns = append(action.Columns, mapping.dst.Column)
-		action.Values = append(action.Values, caseInto(mapping.dst, mapping.node))
+
+		action.Values = append(
+			action.Values,
+			caseInto(mapping.dst, mapping.node),
+		)
 	}
 
 	n := m.add(action)

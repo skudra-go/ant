@@ -42,6 +42,9 @@ var (
 	ErrInTx = errors.New("ant: pgxext cannot run inside a transaction")
 )
 
+// withConn runs use on a connection of h's pool. Each use may write, a batch of plain
+// SELECTs too, as a function in one can, so the next reads stay on the primary
+// (WithStickyWrites). That holds after an error as well, which can hide a commit.
 func withConn(ctx context.Context, h Database, use func(*pgx.Conn) error) error {
 	if ant.CurrentTx(h) != nil {
 		return ErrInTx
@@ -52,6 +55,7 @@ func withConn(ctx context.Context, h Database, use func(*pgx.Conn) error) error 
 		return err
 	}
 	defer conn.Close()
+	defer exec.Wrote(h)
 
 	return conn.Raw(func(raw any) error {
 		c, ok := raw.(*stdlib.Conn)

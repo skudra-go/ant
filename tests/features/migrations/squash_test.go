@@ -136,10 +136,12 @@ func TestSquashKeepAfterARoutine(t *testing.T) {
 		must[V1DB](p, "diff", "--empty", "routine")
 		p.write("versions/0002_routine.up.sql", first)
 		must[V1DB](p, "diff", "--empty", "tables")
+
 		p.write(
 			"versions/0003_tables.up.sql",
 			"CREATE TABLE first_hand (id int);\nCREATE TABLE second_hand (id int);",
 		)
+
 		must[V1DB](p, "squash", "everything", "--keep")
 		must[V1DB](p, "up")
 		require.NotEmpty(t, p.columns("first_hand"))

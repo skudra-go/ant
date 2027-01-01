@@ -12,6 +12,7 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/postgres/pgxext"
 	"github.com/skudra-go/ant/tests/features/fixture"
 )
 
@@ -263,6 +264,29 @@ func TestStickyWritesCoverRawAndCommits(t *testing.T) {
 			sticks(t, func(string) (*AppDB, time.Time) {
 				session, before := ant.Session(db), time.Now()
 				_, err := ant.Raw[int](session, "UPDATE users SET age = 5").Exec(ctx)
+				require.NoError(t, err)
+
+				return session, before
+			})
+		})
+
+		t.Run("COPY and a batch of pgx", func(t *testing.T) {
+			if target.Name != "postgres" {
+				t.Skip("pgxext is for PostgreSQL")
+			}
+
+			sticks(t, func(attempt string) (*AppDB, time.Time) {
+				session, before := ant.Session(db), time.Now()
+				_, err := pgxext.Copy(ctx, session, []*User{user("copied" + attempt)})
+				require.NoError(t, err)
+
+				return session, before
+			})
+
+			sticks(t, func(string) (*AppDB, time.Time) {
+				session, before := ant.Session(db), time.Now()
+				batch := (&pgxext.Batch{}).Exec("UPDATE users SET age = $1", 7)
+				_, err := batch.Send(ctx, session)
 				require.NoError(t, err)
 
 				return session, before

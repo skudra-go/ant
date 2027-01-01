@@ -154,3 +154,36 @@ func TestGuardLast(t *testing.T) {
 		})
 	}
 }
+
+// Foreigner and Native are two models, one of which a write of the other names.
+type (
+	Foreigner struct {
+		ID   int64
+		Name string
+	}
+	Native struct {
+		ID   int64
+		Name string
+	}
+)
+
+// A conflict and a merge keep the column of a field, and WithNaming can rename it
+// after they are made. The error that the field is of another model looked the column up
+// again, and panicked when it was gone.
+func TestAFieldOfAnotherModelWithARenamedColumn(t *testing.T) {
+	foreigner, native := configure[Foreigner](), configure[Native]()
+
+	conflict := (&Conflict{}).add(FieldRef{field: foreigner.Fields[1], model: foreigner})
+	conflict.first.column = "old_name"
+
+	err := conflict.foreign(native)
+	require.ErrorIs(t, err, ErrWrongModel)
+	require.ErrorContains(t, err, "Foreigner.old_name is not a field of Native")
+
+	set := Set(&Fields[Foreigner]().Name, "x")
+	set.node.Column = "old_name"
+
+	_, err = (&Merger[Native]{model: native}).assignments([]Assignment{set})
+	require.ErrorIs(t, err, ErrWrongModel)
+	require.ErrorContains(t, err, "Foreigner.old_name is not a field of Native")
+}

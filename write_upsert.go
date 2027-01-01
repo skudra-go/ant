@@ -115,7 +115,7 @@ func (c *Conflict) name(model *meta.Model, column string) {
 func (c *Conflict) foreign(model *meta.Model) error {
 	for _, n := range [...]namedColumn{c.first, c.other} {
 		if n.model != nil && n.model != model {
-			return wrongField(n.model.Column(n.column), n.model, model)
+			return wrongField(columnOf(n.model, n.column), n.model, model)
 		}
 	}
 

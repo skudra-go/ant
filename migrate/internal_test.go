@@ -918,6 +918,7 @@ func TestJoinedBody(t *testing.T) {
 	t.Run("a count in the next file", func(t *testing.T) {
 		d, err := schema.Of(sqlserver.Dialect)
 		require.NoError(t, err)
+
 		require.Equal(
 			t,
 			[]string{"SELECT 1", "SELECT 2", "SELECT 2"},
