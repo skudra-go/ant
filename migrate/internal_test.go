@@ -748,6 +748,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 		{"postgres", postgres.Dialect, 2},
 		{"mysql", mysql.Dialect, 2},
 		{"sqlite", sqlite.Dialect, 2},
+		{"sqlserver", sqlserver.Dialect, 2},
 	}
 
 	migrations := []Migration{
@@ -779,6 +780,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 			}
 
 			var out bytes.Buffer
+
 			cfg := Config{Source: store, Out: &out}.resolve(d.Name)
 			tl := &tool{
 				d:      d,
@@ -801,7 +803,14 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 			d, err := schema.Of(tc.d)
 			require.NoError(t, err)
 
-			text, err := script(d, history{}, &catalog{versioned: migrations}, true, "", func(string) {})
+			text, err := script(
+				d,
+				history{},
+				&catalog{versioned: migrations},
+				true,
+				"",
+				func(string) {},
+			)
 			require.NoError(t, err)
 			require.Contains(t, text, "-- first\n;")
 			require.Len(t, d.Runner.Split(d, text), tc.want)
@@ -830,15 +839,6 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 		}
 
 		text, err := script(d, history{}, &catalog{versioned: closed}, true, "", func(string) {})
-		require.NoError(t, err)
-		require.NotContains(t, text, "\n;")
-	})
-
-	t.Run("sqlserver leaves files without trailing semicolon", func(t *testing.T) {
-		d, err := schema.Of(sqlserver.Dialect)
-		require.NoError(t, err)
-
-		text, err := script(d, history{}, &catalog{versioned: migrations}, true, "", func(string) {})
 		require.NoError(t, err)
 		require.NotContains(t, text, "\n;")
 	})

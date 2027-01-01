@@ -1117,12 +1117,10 @@ func countFiles(c *catalog) int {
 
 // joinedBody trims a migration body and, when its last statement has no closing
 // semicolon, appends one on its own line so a trailing comment cannot swallow it
-// and joined files stay separate (#858). SQL Server batches need no semicolon.
+// and joined files stay separate (#858). SQL Server needs it too, before a file
+// that starts with WITH.
 func joinedBody(d *schema.Dialect, body string) string {
 	trimmed := strings.TrimSpace(body)
-	if d.Name == "sqlserver" || trimmed == "" {
-		return trimmed
-	}
 
 	orig := d.Runner.Split(d, trimmed)
 	if len(orig) == 0 {

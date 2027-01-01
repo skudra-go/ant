@@ -88,6 +88,35 @@ func TestSquashKeep(t *testing.T) {
 	})
 }
 
+// A file may leave its last statement without a semicolon, or end in a comment.
+// Joined with the next file, it still runs (#858).
+func TestSquashKeepClosesStatements(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		insert := "INSERT INTO by_hand (id) VALUES (1)"
+
+		if p.target.Name == "sqlserver" {
+			insert = "WITH one AS (SELECT 1 AS id) INSERT INTO by_hand (id) SELECT id FROM one"
+		}
+
+		must[V1DB](p, "diff", "create_accounts")
+		must[V1DB](p, "diff", "--empty", "by_hand")
+		p.write("versions/0002_by_hand.up.sql", "CREATE TABLE by_hand (id int) -- first")
+		must[V1DB](p, "diff", "--empty", "fill")
+		p.write("versions/0003_fill.up.sql", insert)
+		must[V1DB](p, "squash", "everything", "--keep")
+		must[V1DB](p, "up")
+
+		var rows int
+
+		require.NoError(
+			t,
+			p.target.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM by_hand").Scan(&rows),
+		)
+
+		require.Equal(t, 1, rows)
+	})
+}
+
 // squash refuses while models are ahead, so nothing is lost silently.
 func TestSquashNeedsACleanState(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
