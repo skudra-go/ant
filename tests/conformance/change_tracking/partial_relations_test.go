@@ -497,3 +497,102 @@ func TestConformanceRowCutFromAPartlyLoadedRelationStays(t *testing.T) {
 		})
 	})
 }
+
+// A row that the context tracks, and that an include loads with some of its columns as
+// well, keeps the others: the struct with the missing ones doesn't stand for the row.
+func TestConformanceTrackedRowNextToAPartlyLoadedOne(t *testing.T) {
+	withTheses(t, func(t *testing.T, root *ThesisDB) {
+		omit := func(q *ant.Query[Abstract]) *ant.Query[Abstract] { return q.Omit(&Abstracts.Body) }
+
+		partly := func(t *testing.T, s *ThesisDB, id int64) *Thesis {
+			t.Helper()
+
+			e, err := s.Theses.IncludeOne(&Theses.Abstract, omit).Find(t.Context(), id)
+			require.NoError(t, err)
+
+			return e
+		}
+
+		stored := func(t *testing.T, id int64) *Abstract {
+			t.Helper()
+
+			a, err := root.Abstracts.Where(ant.Eq(&Abstracts.ThesisID, id)).Single(t.Context())
+			require.NoError(t, err)
+
+			return a
+		}
+
+		for name, load := range map[string]func(*testing.T, *ThesisDB, int64, int64) (*Thesis, *Abstract){
+			"found before": func(t *testing.T, s *ThesisDB, id, abstract int64) (*Thesis, *Abstract) {
+				a, err := s.Abstracts.Find(t.Context(), abstract)
+				require.NoError(t, err)
+
+				return partly(t, s, id), a
+			},
+			"found after": func(t *testing.T, s *ThesisDB, id, abstract int64) (*Thesis, *Abstract) {
+				e := partly(t, s, id)
+
+				a, err := s.Abstracts.Find(t.Context(), abstract)
+				require.NoError(t, err)
+
+				return e, a
+			},
+			"included whole before": func(t *testing.T, s *ThesisDB, id, _ int64) (*Thesis, *Abstract) {
+				e, err := s.Theses.IncludeOne(&Theses.Abstract).Find(t.Context(), id)
+				require.NoError(t, err)
+
+				a := e.Abstract
+
+				return partly(t, s, id), a
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				ctx := t.Context()
+				id := newThesis(t, root)
+				s := ant.Session(root)
+				e, a := load(t, s, id, stored(t, id).ID)
+
+				e.Title = "x"
+
+				require.NoError(t, s.SaveChanges(ctx))
+				require.Equal(t, "b", stored(t, id).Body)
+
+				// An edit of the tracked instance leaves the other struct with a value that
+				// the row has no longer. That is refused, and saved once the struct is out
+				// of the way or has the value too.
+				a.Text = "edited"
+
+				require.ErrorIs(t, s.SaveChanges(ctx), ant.ErrNotTracked)
+
+				e.Abstract.Text = a.Text
+
+				require.NoError(t, s.SaveChanges(ctx))
+
+				got := stored(t, id)
+				require.Equal(t, "edited", got.Text)
+				require.Equal(t, "b", got.Body)
+
+				// Moved to another parent, the row keeps its columns too.
+				other := &Thesis{Title: "other"}
+				require.NoError(t, s.Theses.Insert(ctx, other))
+
+				other.Abstract, e.Abstract = e.Abstract, nil
+
+				require.NoError(t, s.SaveChanges(ctx))
+
+				got = stored(t, other.ID)
+				require.Equal(t, "edited", got.Text)
+				require.Equal(t, "b", got.Body)
+
+				// Taken out, it goes.
+				other.Abstract = nil
+
+				require.NoError(t, s.SaveChanges(ctx))
+
+				n, err := root.Abstracts.Where(ant.Eq(&Abstracts.ID, got.ID)).Count(ctx)
+				require.NoError(t, err)
+				require.Zero(t, n)
+			})
+		}
+	})
+}

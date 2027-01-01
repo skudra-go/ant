@@ -82,6 +82,18 @@ func TestUntracked(t *testing.T) {
 		t.Errorf("not held after the load, with members %v", members)
 	}
 
+	if !tr.LoadedPartly(m, unsafe.Pointer(child)) || tr.LoadedPartly(m, unsafe.Pointer(parent)) {
+		t.Error("the row loaded without being tracked is not told from the tracked one")
+	}
+
+	child.ID = 3
+
+	if tr.LoadedPartly(m, unsafe.Pointer(child)) {
+		t.Error("another row in the memory of one loaded partly is taken for it")
+	}
+
+	child.ID = 2
+
 	tr.Remove(m, unsafe.Pointer(child))
 
 	if known() {

@@ -344,11 +344,17 @@ func (t *Tracker) HoldUntracked(
 		}
 	}
 
+	if t.partial == nil {
+		t.partial = map[heldRelation]map[any][]any{}
+		t.partly = map[unsafe.Pointer]any{}
+	}
+
 	members := make(map[any]*Entry, len(rows))
 	held := make(map[any][]any, len(rows))
 
 	for _, row := range rows {
 		key, _ := m.KeyOf(row)
+		t.partly[row] = key
 		values := []any{key}
 
 		// The key of several columns is text, for a map.
@@ -373,10 +379,6 @@ func (t *Tracker) HoldUntracked(
 		e.SetMembers(r, members)
 	}
 
-	if t.partial == nil {
-		t.partial = map[heldRelation]map[any][]any{}
-	}
-
 	t.partial[heldRelation{e, r}] = held
 }
 
@@ -391,6 +393,22 @@ func (t *Tracker) Untracked(e *Entry, r *meta.Relation, m *meta.Model, key any) 
 	_, let := t.let[identityOf(m, key)]
 
 	return values, held && !let
+}
+
+// LoadedPartly reports whether the row of m at entity was loaded there without being
+// tracked, so that a zero value in it can be a column that was not read.
+func (t *Tracker) LoadedPartly(m *meta.Model, entity unsafe.Pointer) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	loaded, partly := t.partly[entity]
+	if !partly {
+		return false
+	}
+
+	key, ok := m.KeyOf(entity)
+
+	return ok && key == loaded
 }
 
 // LetGo records that the tracker has no say over the row of m with the key any longer.
@@ -788,6 +806,8 @@ type Tracker struct {
 	// that were found missing, since the first of those: Untracked.
 	partial map[heldRelation]map[any][]any
 	let     map[identity]struct{}
+	// partly holds the key of each of those rows by where it was loaded: LoadedPartly.
+	partly map[unsafe.Pointer]any
 	// pending holds the loads whose rows have no entries yet, oldest first. Every
 	// method that needs entries makes them first, with wake.
 	pending []*batch
@@ -1771,6 +1791,7 @@ func (t *Tracker) Clear() {
 	clear(t.first)
 	clear(t.partial)
 	clear(t.let)
+	clear(t.partly)
 
 	t.order, t.sorted, t.pending = nil, true, nil
 }

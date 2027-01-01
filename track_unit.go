@@ -1492,12 +1492,23 @@ func (u *unit) letGoUntracked(n *node, r *meta.Relation, link meta.Link, key any
 // It runs before the unit is put in order.
 func (u *unit) readLetGo(ctx context.Context) error {
 	for _, row := range u.unread {
-		entity, err := u.readRow(ctx, u.s.exec, row.link.Target, row.values)
-		if err != nil {
-			return err
+		var (
+			entity unsafe.Pointer
+			err    error
+		)
+
+		if parent, ok := row.parentKey(); ok {
+			// The database says whether two texts are the same key, as it did for the
+			// include: one of another case can be.
+			foreign := keyEquals(row.link.Target, row.link.Foreign, parent)
+
+			entity, err = u.readRow(ctx, u.s.exec, row.link.Target, row.values, foreign...)
+			if err != nil {
+				return err
+			}
 		}
 
-		if entity == nil || !row.stays(entity) {
+		if entity == nil || !row.ofKind(entity) {
 			u.s.tracker.LetGo(row.link.Target, row.key)
 
 			continue
@@ -1513,31 +1524,32 @@ func (u *unit) readLetGo(ctx context.Context) error {
 	return nil
 }
 
-// stays reports whether entity, the row as the database has it, still belongs to the
+// parentKey returns what the foreign key of the row holds if it still belongs to the
 // parent: another session may have given it to another one.
-func (r unreadRow) stays(entity unsafe.Pointer) bool {
-	parent, ok := r.parent.entry.OriginalKeyOf(r.link.Local)
-	if !ok {
-		parent, ok = r.link.Local.Key(r.parent.entity)
+func (r unreadRow) parentKey() (any, bool) {
+	if key, ok := r.parent.entry.OriginalKeyOf(r.link.Local); ok {
+		return key, true
 	}
 
-	held, has := r.link.Foreign.Key(entity)
-	if !ok || !has || parent != held {
-		return false
-	}
+	return r.link.Local.Key(r.parent.entity)
+}
 
+// ofKind reports whether the row at entity refers to the parent's table, if its foreign
+// key can refer to several.
+func (r unreadRow) ofKind(entity unsafe.Pointer) bool {
 	f := r.r.MorphField
 
 	return f == nil || !r.link.Target.Has(f) || f.Value(entity).Interface() == r.r.MorphValue
 }
 
 // readRow reads the row of model whose key has the values, or returns nil if the
-// database has none that a write of the model would find.
+// database has none that a write of the model would find and that matches conds.
 func (u *unit) readRow(
 	ctx context.Context,
 	to exec.Executor,
 	model *meta.Model,
 	values []any,
+	conds ...qb.Cond,
 ) (unsafe.Pointer, error) {
 	fields := slices.DeleteFunc(slices.Clone(model.Stored()), func(f *meta.Field) bool {
 		return f.WriteOnly || f.Computed
@@ -1548,11 +1560,13 @@ func (u *unit) readRow(
 		columns[i] = qb.Selected{Value: qb.Column{Name: f.Column}}
 	}
 
-	where := make([]qb.Cond, 0, len(values)+len(model.Filters))
+	where := make([]qb.Cond, 0, len(values)+len(conds)+len(model.Filters))
 
 	for i, f := range model.Keys {
 		where = append(where, keyEquals(model, f, values[i])...)
 	}
+
+	where = append(where, conds...)
 
 	rows, err := u.s.queryOn(ctx, to, &qb.Select{
 		Columns: columns,
@@ -1733,7 +1747,14 @@ func (u *unit) tracksRelation(n *node, r *meta.Relation) bool {
 // relocate points an entry at the entity's new address, after a slice moved. What
 // the application asked for goes with the entry: the node found at the address may
 // be one of a row removed from there, whose removal is that row's own.
+//
+// An entry of a row that was loaded whole doesn't go to where an include loaded it with
+// some of its columns: the others would be taken for edits, and written as zero.
 func (u *unit) relocate(entry *track.Entry, entity unsafe.Pointer) {
+	if u.s.tracker.LoadedPartly(entry.Model, entity) {
+		return
+	}
+
 	stale := u.drop(entry)
 
 	removed := u.s.tracker.Move(entry, entity)
