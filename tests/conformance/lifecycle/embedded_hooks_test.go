@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/testdb"
+	"github.com/skudra-go/ant/tests/conformance/fixture"
 )
 
 // hookLog is the context key of the names of the hooks that ran.
@@ -200,7 +202,7 @@ func TestConformanceHooksOfTwoEmbeddedStructs(t *testing.T) {
 			ran(t, "BeforeDelete", "AfterDelete")
 		})
 
-		t.Run("bulk insert and upsert", func(t *testing.T) {
+		t.Run("bulk insert", func(t *testing.T) {
 			_, err := db.Deeds.InsertMany(ctx, []*Deed{{Title: "c", Clerked: Clerked{Clerk: "-"}}})
 			require.ErrorIs(t, err, errNoClerk)
 
@@ -209,10 +211,17 @@ func TestConformanceHooksOfTwoEmbeddedStructs(t *testing.T) {
 			_, err = db.Deeds.InsertMany(ctx, []*Deed{{Title: "c"}})
 			require.NoError(t, err)
 			ran(t, "Validate")
+		})
 
+		t.Run("upsert", func(t *testing.T) {
+			if !fixture.Has(target, dialect.OnConflict) {
+				t.Skip("no upsert on " + target.Name)
+			}
+
+			log = nil
 			deed := &Deed{Title: "d"}
 
-			_, err = db.Deeds.Upsert(
+			_, err := db.Deeds.Upsert(
 				ctx,
 				deed,
 				ant.OnConflict(&Deeds.Title).DoUpdate(ant.F(&Deeds.Title)),
