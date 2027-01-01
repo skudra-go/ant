@@ -19,6 +19,19 @@ type modelRef struct {
 	anchor token.Pos
 }
 
+// deletedAtReport is one plain DeletedAt found on a model, held until every
+// model has been walked: the same field is reached through each table that
+// can reach its model, and is reported once, at its own model's Table where
+// there is one, else at the nearest table that reaches it. depth is how many
+// relations the walk crossed to reach the model, so the model's own Table,
+// at depth zero, wins over a table that reaches it through a relation.
+type deletedAtReport struct {
+	at    token.Pos
+	owner types.Type
+	field types.Type
+	depth int
+}
+
 // checkDeletedAt reports a model field named DeletedAt whose type is not
 // ant.DeletedAt: ant stores it as a plain column, so a delete removes the row
 // for good where the name promises a soft delete (#845). Only a struct named
@@ -26,8 +39,10 @@ type modelRef struct {
 // named by ant.Fields or ant.Query, and a plain struct that happens to carry
 // such a field, are left alone. A field in a struct the model embeds, or in
 // one an ant:"embedded" field holds, counts as the model's, and so does a
-// model reached through a relation. A field tagged ant:"-", and everything
-// under an embedded struct tagged so, is not mapped and is left alone.
+// model reached through a relation, a named slice of models included. A
+// field tagged ant:"-", and everything under an embedded struct tagged so,
+// is not mapped and is left alone, and neither is a field that is not
+// exported and not embedded, which ant does not map either.
 func checkDeletedAt(pass *analysis.Pass) {
 	here := map[string]bool{}
 
@@ -35,18 +50,58 @@ func checkDeletedAt(pass *analysis.Pass) {
 		here[pass.Fset.File(file.Pos()).Name()] = true
 	}
 
-	reported := map[string]bool{}
+	found := map[string]deletedAtReport{}
+	order := []string{}
 
 	for _, model := range models(pass) {
 		checkDeletedAtIn(
 			pass,
 			model.typ,
+			model.typ,
 			here,
-			reported,
+			found,
+			&order,
 			map[string]bool{},
 			model.anchor,
+			0,
 		)
 	}
+
+	for _, key := range order {
+		report := found[key]
+
+		owner := ownerName(pass, report.owner)
+		if owner != "" {
+			owner += "."
+		}
+
+		pass.Reportf(
+			report.at,
+			"%sDeletedAt is %s, a plain column ant does not soft-delete: "+
+				"use ant.DeletedAt for a soft delete",
+			owner,
+			types.TypeString(report.field, func(p *types.Package) string {
+				return p.Name()
+			}),
+		)
+	}
+}
+
+// ownerName writes the model a DeletedAt belongs to as a report names it:
+// its package too when it is declared in another package, where the report
+// lands on a Table that may name some other model first, as in
+// models.Draft.DeletedAt.
+func ownerName(pass *analysis.Pass, t types.Type) string {
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return ""
+	}
+
+	if pkg := named.Obj().Pkg(); pkg != nil && pkg != pass.Pkg {
+		return pkg.Name() + "." + named.Obj().Name()
+	}
+
+	return named.Obj().Name()
 }
 
 // models returns the structs this package names as ant models.
@@ -140,17 +195,24 @@ func tableAnchors(pass *analysis.Pass) map[*ast.Ident]token.Pos {
 }
 
 // checkDeletedAtIn judges the fields of t, a model or a struct it embeds.
-// fallback is where a DeletedAt declared in another package is reported:
-// the embedding field when that is written here, else where the model was
-// named. seen holds the structs already judged on this walk, so a relation
-// back to a model already seen does not go round again.
+// owner is the model those fields belong to: t itself at a Table, the model
+// a relation reaches, or the model embedding t, so a DeletedAt in a base two
+// models embed is each model's own, while one in a model three tables reach
+// is that model's, reported once. fallback is where a DeletedAt declared in
+// another package is reported: the embedding field when that is written
+// here, else where the model was named. seen holds the structs already
+// judged on this walk, so a relation back to a model already seen does not
+// go round again.
 func checkDeletedAtIn(
 	pass *analysis.Pass,
 	t types.Type,
+	owner types.Type,
 	here map[string]bool,
-	reported map[string]bool,
+	found map[string]deletedAtReport,
+	order *[]string,
 	seen map[string]bool,
 	fallback token.Pos,
+	depth int,
 ) {
 	t = types.Unalias(t)
 	if pointer, ok := t.(*types.Pointer); ok {
@@ -186,25 +248,21 @@ func checkDeletedAtIn(
 				at = fallback
 			}
 
-			// One report per field at one place: the same model named by
-			// two Tables, or a base embedded in two models and reported
-			// at its own field, is one mistake, while two models that
-			// each embed gorm.Model are two, at their embedding fields.
-			key := pass.Fset.Position(field.Pos()).String() + "@" +
-				pass.Fset.Position(at).String()
+			key := types.TypeString(owner, func(p *types.Package) string {
+				return p.Path()
+			}) + "@" +
+				pass.Fset.Position(field.Pos()).String()
 
-			if !reported[key] {
-				reported[key] = true
-
-				pass.Reportf(
-					at,
-					"DeletedAt is %s, a plain column ant does not soft-delete: "+
-						"use ant.DeletedAt for a soft delete",
-					types.TypeString(field.Type(), func(p *types.Package) string {
-						return p.Name()
-					}),
-				)
+			if prior, ok := found[key]; !ok {
+				found[key] = deletedAtReport{at, owner, field.Type(), depth}
+				*order = append(*order, key)
+			} else if depth < prior.depth {
+				found[key] = deletedAtReport{at, owner, field.Type(), depth}
 			}
+		}
+
+		if !field.Exported() && !field.Embedded() {
+			continue
 		}
 
 		under := fallback
@@ -216,10 +274,14 @@ func checkDeletedAtIn(
 		switch {
 		case field.Embedded() && isStruct(field.Type()),
 			tag["embedded"] && isStruct(field.Type()):
-			checkDeletedAtIn(pass, field.Type(), here, reported, seen, under)
+			checkDeletedAtIn(
+				pass, field.Type(), owner, here, found, order, seen, under, depth,
+			)
 		default:
 			if target, ok := relationTarget(field.Type()); ok {
-				checkDeletedAtIn(pass, target, here, reported, seen, under)
+				checkDeletedAtIn(
+					pass, target, target, here, found, order, seen, under, depth+1,
+				)
 			}
 		}
 	}
@@ -266,7 +328,15 @@ func antTag(tag string) map[string]bool {
 // value. A type that converts itself, with a Scan or a Value method, is a
 // value, as are time.Time and the types ant reads itself.
 func relationTarget(t types.Type) (types.Type, bool) {
+	// A named slice of models, as type Kids []Kid, is a relation as the
+	// slice it is made from is, and so is a named pointer to one.
 	t = types.Unalias(t)
+	if _, named := t.(*types.Named); named {
+		switch t.Underlying().(type) {
+		case *types.Slice, *types.Pointer:
+			t = t.Underlying()
+		}
+	}
 
 	switch u := t.(type) {
 	case *types.Slice:
@@ -275,6 +345,12 @@ func relationTarget(t types.Type) (types.Type, bool) {
 		t = types.Unalias(u.Elem())
 	default:
 		return nil, false
+	}
+
+	if _, named := t.(*types.Named); named {
+		if pointer, ok := t.Underlying().(*types.Pointer); ok {
+			t = types.Unalias(pointer.Elem())
+		}
 	}
 
 	st, ok := t.Underlying().(*types.Struct)
@@ -318,7 +394,8 @@ func plainDeletedAt(t types.Type) bool {
 	t = types.Unalias(t)
 
 	if pointer, ok := t.(*types.Pointer); ok {
-		return named(pointer.Elem(), "time", "Time")
+		return named(pointer.Elem(), "time", "Time") ||
+			named(pointer.Elem(), antPath, "DeletedAt")
 	}
 
 	switch {

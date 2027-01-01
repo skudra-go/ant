@@ -43,3 +43,22 @@ type SubIgnored struct {
 	ID        int64
 	DeletedAt *time.Time `ant:"-"`
 }
+
+// ChainAuthor, ChainPost and ChainDraft are models in this package whose
+// Tables another package writes, each reaching the next through a relation.
+// Only ChainDraft's DeletedAt is plain, and it is reported once, at its own
+// Table, not at each Table that can reach it.
+type ChainAuthor struct {
+	ID    int64
+	Posts []ChainPost
+}
+
+type ChainPost struct {
+	ID     int64
+	Drafts []ChainDraft
+}
+
+type ChainDraft struct {
+	ID        int64
+	DeletedAt *time.Time
+}
