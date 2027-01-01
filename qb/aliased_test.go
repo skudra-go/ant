@@ -405,3 +405,53 @@ func TestAliasedRelationSubqueryOrder(t *testing.T) {
 		pick("ant_related_f1", moved),
 		qb.Aliased(pick("ant_related", outer), table, "ant_related"))
 }
+
+// TestMovedNamesTheOtherTable checks that a condition on one table becomes one on
+// another, with its columns, also where a subquery reads that other table itself.
+func TestMovedNamesTheOtherTable(t *testing.T) {
+	base := &qb.TableRef{Name: "bases"}
+	model := &qb.TableRef{Name: "models"}
+	from := qb.Column{Table: base, Name: "code"}
+	own := qb.Column{Table: model, Name: "code"}
+	to := qb.Column{Table: model, Name: "model_code"}
+
+	moved := func(c qb.Cond) qb.Cond {
+		return qb.Moved(c, base, model, func(qb.Column) qb.Column { return to })
+	}
+
+	require.Equal(
+		t,
+		qb.And{
+			Children: []qb.Cond{
+				qb.Compare{Left: to, Op: qb.OpEq, Right: own},
+				qb.IsNull{Left: qb.JSONValue{Doc: to, Path: []string{"a"}}},
+			},
+		},
+		moved(qb.And{
+			Children: []qb.Cond{
+				qb.Compare{Left: from, Op: qb.OpEq, Right: own},
+				qb.IsNull{Left: qb.JSONValue{Doc: from, Path: []string{"a"}}},
+			},
+		}),
+	)
+
+	exists := moved(qb.Exists{
+		Select: &qb.Select{
+			From:  qb.Source{Table: model},
+			Where: []qb.Cond{qb.Compare{Left: own, Op: qb.OpEq, Right: from}},
+		},
+	}).(qb.Exists)
+
+	inner := exists.Select.From.Alias
+	require.NotEmpty(t, inner, "the inner table hides the outer one")
+
+	require.Equal(
+		t,
+		[]qb.Cond{qb.Compare{
+			Left:  qb.Column{Table: model, Alias: inner, Name: "code"},
+			Op:    qb.OpEq,
+			Right: to,
+		}},
+		exists.Select.Where,
+	)
+}

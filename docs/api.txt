@@ -972,6 +972,7 @@ qb: func CompareOf(c Cond) (Compare, bool)
 qb: func CompareValue(left Expr, op Op, v any) *Compare
 qb: func DeferredIn(conds []Cond) []*Deferred
 qb: func MatchesAll(c Cond) bool
+qb: func Moved(c Cond, table, to *TableRef, column func(Column) Column) Cond
 qb: func ParamOf(e Expr) (Param, bool)
 qb: type And
 qb: type Assignment

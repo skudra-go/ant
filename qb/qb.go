@@ -384,15 +384,24 @@ func Aliased(c Cond, table *TableRef, alias string) Cond {
 	return requalify{table: table, to: alias}.cond(c)
 }
 
+// Moved returns c with its references to table, including correlations inside its
+// subqueries, as references to the table to, whose column for each one column returns.
+func Moved(c Cond, table, to *TableRef, column func(Column) Column) Cond {
+	return requalify{table: table, to: to.Name, column: column}.cond(c)
+}
+
 // requalify moves columns to the qualifier to: those of table that have no alias
 // yet, or with no table, those qualified by from.
 type requalify struct {
 	table *TableRef
 	from  string
 	to    string
-	found *[]*Deferred // if set, gets each deferred subquery met
-	names map[string]bool
-	probe *bool
+	// column, if set, returns the column of another table that one stands for, in place
+	// of giving it the alias to.
+	column func(Column) Column
+	found  *[]*Deferred // if set, gets each deferred subquery met
+	names  map[string]bool
+	probe  *bool
 }
 
 func (q requalify) matches(c Column) bool {
@@ -955,6 +964,10 @@ func (q requalify) expr(e Expr) Expr {
 		if q.matches(e) {
 			if q.probe != nil {
 				*q.probe = true
+			}
+
+			if q.column != nil {
+				return q.column(e)
 			}
 
 			e.Alias = q.to
