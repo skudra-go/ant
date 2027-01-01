@@ -2048,11 +2048,16 @@ func (u *unit) orphan(link meta.Link, entry *track.Entry) *node {
 // clearing it unlinks a row. A pointer is, and so is a driver.Valuer whose zero
 // value is NULL, such as sql.Null. A Valuer whose zero value is a real value,
 // such as uuid.UUID, is not, and neither is a column configured NotNull.
-// zeroerType is the IsZero interface isZeroValue asks a struct for.
-var zeroerType = reflect.TypeFor[interface{ IsZero() bool }]()
+// secureZeroer is the marker interface only secure.Value and secure.Exact
+// implement. Their zero is the zero of V, ignoring the flags that keep a loaded
+// empty value or a decoded placeholder (#854); no other type's IsZero is asked.
+type secureZeroer interface{ SecureZero() bool }
 
-// isZeroValue reports whether v is zero, letting a type name its own zero
-// through IsZero, as secure.Value ignores its placeholder flag (#854).
+var secureZeroerType = reflect.TypeFor[secureZeroer]()
+
+// isZeroValue reports whether v is zero. A secure value names its own zero
+// through SecureZero, so an empty or zero secret is treated like any other zero
+// value, and the type check avoids boxing other structs such as time.Time.
 func isZeroValue(v reflect.Value) bool {
 	if !v.IsValid() {
 		return true
@@ -2065,9 +2070,8 @@ func isZeroValue(v reflect.Value) bool {
 		}
 	}
 
-	if v.Kind() == reflect.Struct && zeroerType != nil &&
-		v.Type().Implements(zeroerType) && v.CanInterface() {
-		return v.Interface().(interface{ IsZero() bool }).IsZero()
+	if v.Kind() == reflect.Struct && v.Type().Implements(secureZeroerType) && v.CanInterface() {
+		return v.Interface().(secureZeroer).SecureZero()
 	}
 
 	return v.IsZero()
@@ -3681,7 +3685,7 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 	)
 
 	for i, f := range writable {
-		if f.FromDatabase() && f.Value(n.entity).IsZero() {
+		if f.FromDatabase() && isZeroValue(f.Value(n.entity)) {
 			filled.set(i, len(writable))
 
 			returning = append(returning, f)

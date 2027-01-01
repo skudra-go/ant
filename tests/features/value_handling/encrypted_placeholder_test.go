@@ -245,7 +245,7 @@ func TestEncryptedPlaceholderOnLoadedNullOrEmpty(t *testing.T) {
 			db, "SELECT COUNT(*) FROM secure_patients WHERE id = ? AND opt IS NULL", row.ID,
 		).First(ctx)
 		require.NoError(t, err)
-		require.Equal(t, 1, nulls)
+		require.Equal(t, 1, *nulls)
 	})
 }
 

@@ -1,9 +1,12 @@
 package validate
 
 import (
+	"encoding/json"
 	"math"
 	"regexp"
 	"testing"
+
+	"github.com/skudra-go/ant/secure"
 )
 
 func check[V any](t *testing.T, rule func(V) error, good, bad V) {
@@ -21,6 +24,24 @@ func check[V any](t *testing.T, rule func(V) error, good, bad V) {
 func TestRules(t *testing.T) {
 	check(t, Required[string](), "x", "")
 	check(t, Required[int](), 1, 0)
+	check(t, Required[secure.Value[string]](), secure.New("x"), secure.New(""))
+	check(t, Required[secure.Exact[string]](), secure.NewExact("x"), secure.NewExact(""))
+
+	var empty secure.Value[string]
+	if err := json.Unmarshal([]byte(`""`), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if err := Required[secure.Value[string]]()(empty); err == nil {
+		t.Error("JSON empty string was accepted")
+	}
+
+	var body struct{ SSN secure.Value[string] }
+	if err := json.Unmarshal([]byte(`{"SSN": ""}`), &body); err != nil {
+		t.Fatal(err)
+	}
+	if err := Required[secure.Value[string]]()(body.SSN); err == nil {
+		t.Error("JSON SSN empty string was accepted")
+	}
 	check(t, MinLength(2), "ab", "a")
 	check(t, MaxLength(2), "ää", "äää")
 	check(t, Range(1, 3), 3, 4)

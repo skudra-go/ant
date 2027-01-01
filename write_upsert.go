@@ -263,7 +263,7 @@ func (c *Conflict) clause(
 	for _, name := range names {
 		var value qb.Expr = qb.Column{Alias: "excluded", Name: name}
 
-		if f := model.Column(name); e != nil && f != nil && f.Default && f.Value(e).IsZero() {
+		if f := model.Column(name); e != nil && f != nil && f.Default && isZeroValue(f.Value(e)) {
 			value = fieldParam(f, f.Value(e).Interface())
 		}
 
@@ -426,7 +426,7 @@ func insertStatement(model *meta.Model, e unsafe.Pointer) *qb.Insert {
 	var row []qb.Expr
 
 	for _, f := range model.Writable() {
-		if f.FromDatabase() && f.Value(e).IsZero() {
+		if f.FromDatabase() && isZeroValue(f.Value(e)) {
 			continue
 		}
 
@@ -538,7 +538,7 @@ func (s *state) upsert(
 
 			// The keys the database fills in, taken back if the write is.
 			for _, f := range model.Keys {
-				if f.FromDatabase() && f.Value(n.entity).IsZero() {
+				if f.FromDatabase() && isZeroValue(f.Value(n.entity)) {
 					n.generated = append(n.generated, f)
 				}
 			}
@@ -684,7 +684,7 @@ func versionCheck(model *meta.Model, e unsafe.Pointer, c *qb.Conflict) bool {
 	v := model.Version
 
 	switch {
-	case v == nil, len(c.Set) == 0, v.Value(e).IsZero():
+	case v == nil, len(c.Set) == 0, isZeroValue(v.Value(e)):
 		return false
 	}
 
@@ -1229,7 +1229,7 @@ func (s *state) insertMany(
 				// needs its old copy kept.
 				old := reflect.Zero(field.Type)
 
-				if current := field.Value(e); !current.IsZero() {
+				if current := field.Value(e); !isZeroValue(current) {
 					old = copyOf(field, e)
 				}
 
@@ -1268,7 +1268,7 @@ func (s *state) insertMany(
 		step, asked := int64(0), false
 
 		for _, group := range groups {
-			generated := key != nil && key.Generated && key.Value(group[0]).IsZero()
+			generated := key != nil && key.Generated && isZeroValue(key.Value(group[0]))
 			columns := insertColumns(model, generated)
 
 			if generated && o.conflict == nil && !asked && len(group) >= keyStepRows &&
@@ -1436,7 +1436,7 @@ func (s *state) oneStatement(model *meta.Model, groups [][]unsafe.Pointer, o ins
 
 	group := groups[0]
 	key := model.Key()
-	generated := key != nil && key.Generated && key.Value(group[0]).IsZero()
+	generated := key != nil && key.Generated && isZeroValue(key.Value(group[0]))
 
 	if o.conflict == nil && (generated || len(databaseFills(model, group[0])) > 0) {
 		return false
@@ -1567,7 +1567,7 @@ func databaseFills(model *meta.Model, entity unsafe.Pointer) []*meta.Field {
 	var out []*meta.Field
 
 	for _, f := range model.Writable() {
-		if f.FromDatabase() && f.Value(entity).IsZero() {
+		if f.FromDatabase() && isZeroValue(f.Value(entity)) {
 			out = append(out, f)
 		}
 	}
@@ -1858,7 +1858,7 @@ func keyGroups(model *meta.Model, entities []unsafe.Pointer) [][]unsafe.Pointer 
 	var generated, supplied []unsafe.Pointer
 
 	for _, e := range entities {
-		if key.Value(e).IsZero() {
+		if isZeroValue(key.Value(e)) {
 			generated = append(generated, e)
 		} else {
 			supplied = append(supplied, e)
@@ -1904,7 +1904,7 @@ func defaultGroups(model *meta.Model, groups [][]unsafe.Pointer) [][]unsafe.Poin
 			for i, f := range defaulted {
 				pattern[i] = '0'
 
-				if f.Value(e).IsZero() {
+				if isZeroValue(f.Value(e)) {
 					pattern[i] = '1'
 				}
 			}
@@ -1928,7 +1928,7 @@ func defaultGroups(model *meta.Model, groups [][]unsafe.Pointer) [][]unsafe.Poin
 // entity leaves zero, which the database then fills, as Insert leaves them out.
 func withoutZeroDefaults(columns []*meta.Field, entity unsafe.Pointer) []*meta.Field {
 	return slices.DeleteFunc(slices.Clone(columns), func(f *meta.Field) bool {
-		return f.Default && f.Value(entity).IsZero()
+		return f.Default && isZeroValue(f.Value(entity))
 	})
 }
 
@@ -2563,7 +2563,7 @@ func Clone[T any](entity *T) *T {
 // entity has a key, or when the conflict has no columns to name.
 func conflictNames(model *meta.Model, conflict *Conflict, e unsafe.Pointer) string {
 	for _, f := range model.Keys {
-		if !f.Value(e).IsZero() {
+		if !isZeroValue(f.Value(e)) {
 			return ""
 		}
 	}

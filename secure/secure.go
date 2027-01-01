@@ -108,13 +108,17 @@ type Value[V any] struct {
 	placeholder bool
 }
 
-// New returns a Value holding v.
-func New[V any](v V) Value[V] { return Value[V]{V: v, known: true} }
+// New returns a Value holding v. known is set only when v is zero, the only
+// time it changes behaviour.
+func New[V any](v V) Value[V] { return Value[V]{V: v, known: isZero(v)} }
 
 // IsZero reports whether V is zero, ignoring the known and placeholder flags.
 // ant uses it so a writeonly secure field whose V is empty is still treated as
 // unset, as for any other field type (#854).
 func (s Value[V]) IsZero() bool { return isZero(s.V) }
+
+// SecureZero is the marker ant uses to ask a secure value whether V is zero.
+func (s Value[V]) SecureZero() bool { return isZero(s.V) }
 
 func isZero[V any](v V) bool { return reflect.ValueOf(&v).Elem().IsZero() }
 
@@ -164,10 +168,15 @@ func (s *Value[V]) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	s.known = true
 	s.placeholder = false
 
-	return jsontext.Unmarshal(data, &s.V)
+	if err := jsontext.Unmarshal(data, &s.V); err != nil {
+		return err
+	}
+
+	s.known = isZero(s.V)
+
+	return nil
 }
 
 // errPlaceholder is returned when a value decoded from the "[encrypted]"
@@ -243,7 +252,13 @@ func (s *Value[V]) Scan(src any) error {
 		return err
 	}
 
-	return jsontext.Unmarshal(plain, &s.V)
+	if err := jsontext.Unmarshal(plain, &s.V); err != nil {
+		return err
+	}
+
+	s.known = isZero(s.V)
+
+	return nil
 }
 
 func open(text string) ([]byte, error) {

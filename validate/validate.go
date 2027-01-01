@@ -23,10 +23,25 @@ import (
 // ErrRequired reports a zero value in a required field.
 var ErrRequired = errors.New("is required")
 
+// secureZeroer is the marker interface secure.Value and secure.Exact implement,
+// so Required sees an empty or zero encrypted value as zero (#854).
+type secureZeroer interface{ SecureZero() bool }
+
+var secureZeroerType = reflect.TypeFor[secureZeroer]()
+
 // Required rejects the zero value.
 func Required[V any]() func(V) error {
 	return func(v V) error {
-		if reflect.ValueOf(&v).Elem().IsZero() {
+		rv := reflect.ValueOf(&v).Elem()
+		if rv.Kind() == reflect.Struct && rv.Type().Implements(secureZeroerType) {
+			if rv.Interface().(secureZeroer).SecureZero() {
+				return ErrRequired
+			}
+
+			return nil
+		}
+
+		if rv.IsZero() {
 			return ErrRequired
 		}
 

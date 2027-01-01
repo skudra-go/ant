@@ -48,11 +48,15 @@ type Exact[V any] struct {
 	placeholder bool
 }
 
-// NewExact returns an Exact holding v, for the active key.
-func NewExact[V any](v V) Exact[V] { return Exact[V]{V: v, known: true} }
+// NewExact returns an Exact holding v, for the active key. known is set only
+// when v is zero, the only time it changes behaviour.
+func NewExact[V any](v V) Exact[V] { return Exact[V]{V: v, known: isZero(v)} }
 
 // IsZero reports whether V is zero, ignoring the known and placeholder flags.
 func (s Exact[V]) IsZero() bool { return s.Key == "" && isZero(s.V) }
+
+// SecureZero is the marker ant uses to ask a secure value whether V is zero.
+func (s Exact[V]) SecureZero() bool { return s.Key == "" && isZero(s.V) }
 
 // EachKey returns v under each key that SetKeys was given, the active one first, to find
 // rows that a rotation has not reached:
