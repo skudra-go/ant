@@ -66,33 +66,33 @@ ant: field ValidationError.Err error
 ant: field ValidationError.Field string
 ant: field ValidationError.Model string
 ant: func (b *ModelBuilder[E]) BelongsTo[R any](rel **R) *RelationBuilder
-ant: func (b *ModelBuilder[E]) Check(name, expr string)
+ant: func (b *ModelBuilder[E]) Check[S string](name, expr S)
 ant: func (b *ModelBuilder[E]) Column[V any](field *V) *ColumnBuilder
-ant: func (b *ModelBuilder[E]) Comment(text string)
+ant: func (b *ModelBuilder[E]) Comment[S string](text S)
 ant: func (b *ModelBuilder[E]) Comparer[V any](field *V, equal func(a, b V) bool)
-ant: func (b *ModelBuilder[E]) CompositeKey(fields ...FieldRef)
+ant: func (b *ModelBuilder[E]) CompositeKey[F FieldRef](fields ...F)
 ant: func (b *ModelBuilder[E]) Discriminator[V comparable](field *V, value V)
-ant: func (b *ModelBuilder[E]) ExcludeFromMigrations()
-ant: func (b *ModelBuilder[E]) Filter(name string, filter func(context.Context) Cond)
-ant: func (b *ModelBuilder[E]) ForeignKey(fields ...FieldRef) *ForeignKeyBuilder
+ant: func (b *ModelBuilder[E]) ExcludeFromMigrations[L Lazy](_ ...L)
+ant: func (b *ModelBuilder[E]) Filter[S string](name S, filter func(context.Context) Cond)
+ant: func (b *ModelBuilder[E]) ForeignKey[F FieldRef](fields ...F) *ForeignKeyBuilder
 ant: func (b *ModelBuilder[E]) HasManyThrough[R, A, C any](rel *[]R, parentKey *A, throughKey *C) *RelationBuilder
 ant: func (b *ModelBuilder[E]) HasMany[R any](rel *[]R) *RelationBuilder
 ant: func (b *ModelBuilder[E]) HasOneThrough[R, A, C any](rel **R, parentKey *A, throughKey *C) *RelationBuilder
 ant: func (b *ModelBuilder[E]) HasOne[R any](rel **R) *RelationBuilder
-ant: func (b *ModelBuilder[E]) IndexExpr(expr string) *IndexBuilder
+ant: func (b *ModelBuilder[E]) IndexExpr[S string](expr S) *IndexBuilder
 ant: func (b *ModelBuilder[E]) Index[V any](field *V) *IndexBuilder
-ant: func (b *ModelBuilder[E]) KeyName(name string)
+ant: func (b *ModelBuilder[E]) KeyName[S string](name S)
 ant: func (b *ModelBuilder[E]) Key[V any](field *V) *KeyBuilder
 ant: func (b *ModelBuilder[E]) ManyToMany[R any](rel *[]R) *RelationBuilder
-ant: func (b *ModelBuilder[E]) NoKey()
-ant: func (b *ModelBuilder[E]) NoTimestamps()
-ant: func (b *ModelBuilder[E]) PartitionByHash(fields ...FieldRef)
-ant: func (b *ModelBuilder[E]) PartitionByList(fields ...FieldRef)
-ant: func (b *ModelBuilder[E]) PartitionByRange(fields ...FieldRef)
-ant: func (b *ModelBuilder[E]) Schema(name string)
-ant: func (b *ModelBuilder[E]) Table(name string)
+ant: func (b *ModelBuilder[E]) NoKey[L Lazy](_ ...L)
+ant: func (b *ModelBuilder[E]) NoTimestamps[L Lazy](_ ...L)
+ant: func (b *ModelBuilder[E]) PartitionByHash[F FieldRef](fields ...F)
+ant: func (b *ModelBuilder[E]) PartitionByList[F FieldRef](fields ...F)
+ant: func (b *ModelBuilder[E]) PartitionByRange[F FieldRef](fields ...F)
+ant: func (b *ModelBuilder[E]) Schema[S string](name S)
+ant: func (b *ModelBuilder[E]) Table[S string](name S)
 ant: func (b *ModelBuilder[E]) Validate[V any](field *V, rule func(V) error)
-ant: func (b *ModelBuilder[E]) View(name string)
+ant: func (b *ModelBuilder[E]) View[S string](name S)
 ant: func (c *ColumnBuilder) Collation(name string) *ColumnBuilder
 ant: func (c *ColumnBuilder) Comment(text string) *ColumnBuilder
 ant: func (c *ColumnBuilder) Default(expr string) *ColumnBuilder
@@ -379,63 +379,63 @@ ant: func (r FieldRef) Desc() Sort
 ant: func (s Sort) NullsFirst() Sort
 ant: func (s Sort) NullsLast() Sort
 ant: func (s Sub[V]) Expr() Expr[V]
-ant: func (t *Table[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error)
-ant: func (t *Table[T]) All(ctx context.Context) ([]*T, error)
-ant: func (t *Table[T]) AllRows() *Query[T]
+ant: func (t *Table[T]) After[Ctx context.Context](ctx Ctx, cursor string, size int) (*CursorPage[T], error)
+ant: func (t *Table[T]) AllRows[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error)
 ant: func (t *Table[T]) Column[V any](field *V) *Query[T]
-ant: func (t *Table[T]) Count(ctx context.Context) (int64, error)
+ant: func (t *Table[T]) Count[Ctx context.Context](ctx Ctx) (int64, error)
 ant: func (t *Table[T]) CrossJoin[J any]() *Join2[T, J]
 ant: func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error
-ant: func (t *Table[T]) Distinct() *Query[T]
-ant: func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error]
-ant: func (t *Table[T]) Exists(ctx context.Context) (bool, error)
-ant: func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error)
+ant: func (t *Table[T]) Distinct[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error]
+ant: func (t *Table[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error)
+ant: func (t *Table[T]) FindKey[Ctx context.Context](ctx Ctx, parts ...any) (*T, error)
 ant: func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error)
-ant: func (t *Table[T]) First(ctx context.Context) (*T, error)
-ant: func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, bool, error)
-ant: func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, bool, error)
+ant: func (t *Table[T]) FirstOrCreate[Ctx context.Context](ctx Ctx, e *T, conds ...Cond) (*T, bool, error)
+ant: func (t *Table[T]) FirstOrNew[Ctx context.Context](ctx Ctx, e *T, conds ...Cond) (*T, bool, error)
+ant: func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error)
 ant: func (t *Table[T]) FullJoinOn[J any](on ...Cond) *Join2[T, J]
 ant: func (t *Table[T]) GroupByExpr[V any](e Expr[V]) *Grouped
 ant: func (t *Table[T]) GroupBy[V any](field *V) *Grouped
-ant: func (t *Table[T]) IgnoreFilters(names ...string) *Query[T]
+ant: func (t *Table[T]) IgnoreFilters[S string](names ...S) *Query[T]
 ant: func (t *Table[T]) IncludeJoined[R any](rel **R) *Query[T]
 ant: func (t *Table[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T]
 ant: func (t *Table[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T]
-ant: func (t *Table[T]) Insert(ctx context.Context, entities ...*T) error
-ant: func (t *Table[T]) InsertFrom(ctx context.Context, rows *Projection[T], options ...InsertOption) (int64, error)
-ant: func (t *Table[T]) InsertMany(ctx context.Context, entities []*T, options ...InsertOption) (int64, error)
-ant: func (t *Table[T]) InsertOnly(ctx context.Context, entities ...*T) error
+ant: func (t *Table[T]) InsertFrom[Ctx context.Context](ctx Ctx, rows *Projection[T], options ...InsertOption) (int64, error)
+ant: func (t *Table[T]) InsertMany[Ctx context.Context](ctx Ctx, entities []*T, options ...InsertOption) (int64, error)
+ant: func (t *Table[T]) InsertOnly[Ctx context.Context](ctx Ctx, entities ...*T) error
+ant: func (t *Table[T]) Insert[Ctx context.Context](ctx Ctx, entities ...*T) error
 ant: func (t *Table[T]) JoinMany[J any](rel *[]J) *Join2[T, J]
 ant: func (t *Table[T]) JoinOn[J any](on ...Cond) *Join2[T, J]
 ant: func (t *Table[T]) Join[J any](rel **J) *Join2[T, J]
 ant: func (t *Table[T]) LeftJoinMany[J any](rel *[]J) *Join2[T, J]
 ant: func (t *Table[T]) LeftJoinOn[J any](on ...Cond) *Join2[T, J]
 ant: func (t *Table[T]) LeftJoin[J any](rel **J) *Join2[T, J]
-ant: func (t *Table[T]) Limit(n int) *Query[T]
+ant: func (t *Table[T]) Limit[N int](n N) *Query[T]
 ant: func (t *Table[T]) LoadMissing[R any](ctx context.Context, rel *[]R, entities ...*T) error
 ant: func (t *Table[T]) LoadOne[R any](ctx context.Context, rel **R, entities ...*T) error
 ant: func (t *Table[T]) Load[R any](ctx context.Context, rel *[]R, entities ...*T) error
-ant: func (t *Table[T]) NoTracking() *Query[T]
-ant: func (t *Table[T]) Offset(n int) *Query[T]
+ant: func (t *Table[T]) NoTracking[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) Offset[N int](n N) *Query[T]
 ant: func (t *Table[T]) Omit[V any](field *V) *Query[T]
-ant: func (t *Table[T]) OnlyDeleted() *Query[T]
-ant: func (t *Table[T]) Order(terms ...Sort) *Query[T]
+ant: func (t *Table[T]) OnlyDeleted[L Lazy](_ ...L) *Query[T]
 ant: func (t *Table[T]) OrderByDesc[V any](field *V) *Query[T]
 ant: func (t *Table[T]) OrderBy[V any](field *V) *Query[T]
-ant: func (t *Table[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
-ant: func (t *Table[T]) Prune(ctx context.Context, conds ...Cond) (int64, error)
-ant: func (t *Table[T]) Query() *Query[T]
-ant: func (t *Table[T]) Reload(ctx context.Context, e *T) error
+ant: func (t *Table[T]) Order[S Sort](terms ...S) *Query[T]
+ant: func (t *Table[T]) Page[Ctx context.Context](ctx Ctx, number, size int) (*Page[T], error)
+ant: func (t *Table[T]) Prune[Ctx context.Context](ctx Ctx, conds ...Cond) (int64, error)
+ant: func (t *Table[T]) Query[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) Reload[Ctx context.Context](ctx Ctx, e *T) error
 ant: func (t *Table[T]) RightJoinOn[J any](on ...Cond) *Join2[T, J]
-ant: func (t *Table[T]) Scope(scopes ...func(*Query[T]) *Query[T]) *Query[T]
-ant: func (t *Table[T]) Single(ctx context.Context) (*T, error)
-ant: func (t *Table[T]) Truncate(ctx context.Context) error
-ant: func (t *Table[T]) Unfiltered() *Query[T]
-ant: func (t *Table[T]) Update(ctx context.Context, entities ...*T) error
-ant: func (t *Table[T]) UpdateMany(ctx context.Context, entities []*T, fields ...FieldRef) (int64, error)
-ant: func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error)
-ant: func (t *Table[T]) Where(c ...Cond) *Query[T]
-ant: func (t *Table[T]) WithDeleted() *Query[T]
+ant: func (t *Table[T]) Scope[Q Query[T]](scopes ...func(*Q) *Q) *Query[T]
+ant: func (t *Table[T]) Single[Ctx context.Context](ctx Ctx) (*T, error)
+ant: func (t *Table[T]) Truncate[Ctx context.Context](ctx Ctx) error
+ant: func (t *Table[T]) Unfiltered[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) UpdateMany[Ctx context.Context](ctx Ctx, entities []*T, fields ...FieldRef) (int64, error)
+ant: func (t *Table[T]) Update[Ctx context.Context](ctx Ctx, entities ...*T) error
+ant: func (t *Table[T]) Upsert[Ctx context.Context](ctx Ctx, e *T, conflict *Conflict) (bool, error)
+ant: func (t *Table[T]) Where[C Cond](c ...C) *Query[T]
+ant: func (t *Table[T]) WithDeleted[L Lazy](_ ...L) *Query[T]
 ant: func (t *Table[T]) With[V any](field *V, value Expr[V]) *Query[T]
 ant: func (w Window) OrderBy(terms ...Sort) Window
 ant: func (w Window) PartitionBy(exprs ...exprNode) Window
@@ -674,6 +674,7 @@ ant: type Join2
 ant: type Join3
 ant: type Join4
 ant: type KeyBuilder
+ant: type Lazy
 ant: type LogOption
 ant: type Mapping
 ant: type Merger

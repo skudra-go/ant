@@ -26,7 +26,7 @@ func uses(ctx context.Context, db *AppDB, repo Repo) {
 	_, _ = db.Users.Where().Unfiltered().Unfiltered().All(ctx) // want `Query.Unfiltered is the old name of AllRows` `Query.Unfiltered is the old name of AllRows`
 	_ = repo.Unfiltered()                                      // want `Query.Unfiltered is the old name of AllRows`
 
-	all := db.Users.Unfiltered // want `Table.Unfiltered is the old name of AllRows`
+	all := db.Users.Unfiltered[struct{}] // want `Table.Unfiltered is the old name of AllRows`
 	_ = all()
 
 	//antvet:ignore

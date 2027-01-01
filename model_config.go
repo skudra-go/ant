@@ -287,38 +287,40 @@ func (b *ModelBuilder[E]) result() error { return b.err }
 
 func (b *ModelBuilder[E]) entity() reflect.Type { return reflect.TypeFor[E]() }
 
-func (b *ModelBuilder[E]) fail(err error) {
+func (b *ModelBuilder[E]) fail[_ Lazy](err error) {
 	b.err = errors.Join(b.err, fmt.Errorf("ant: configure %s: %w", b.model.Type.Name(), err))
 }
 
 // Table sets the table name.
-func (b *ModelBuilder[E]) Table(name string) {
+func (b *ModelBuilder[E]) Table[S string](name S) {
 	if name == "" {
 		b.fail(errors.New("empty table name"))
 
 		return
 	}
 
-	b.model.Table.Name, b.model.Named = name, true
+	b.model.Table.Name, b.model.Named = string(name), true
 }
 
 // Schema sets the database schema.
-func (b *ModelBuilder[E]) Schema(name string) { b.model.Table.Schema = name }
+func (b *ModelBuilder[E]) Schema[S string](name S) { b.model.Table.Schema = string(name) }
 
 // View maps the model to a view, which can be queried but not written.
-func (b *ModelBuilder[E]) View(name string) {
+func (b *ModelBuilder[E]) View[S string](name S) {
 	b.Table(name)
 	b.model.ReadOnly = true
 }
 
 // NoKey removes the primary key, for rows with no identity.
-func (b *ModelBuilder[E]) NoKey() {
+func (b *ModelBuilder[E]) NoKey[L Lazy](_ ...L) {
 	b.model.SetKey()
 	b.model.Keyless = true
 }
 
 // NoTimestamps stops CreatedAt and UpdatedAt being maintained.
-func (b *ModelBuilder[E]) NoTimestamps() { b.model.Created, b.model.Updated = nil, nil }
+func (b *ModelBuilder[E]) NoTimestamps[L Lazy](_ ...L) {
+	b.model.Created, b.model.Updated = nil, nil
+}
 
 // Filter adds a global filter, applied to every query of this model, including
 // joins and subqueries, and to writes by key: SaveChanges' updates and deletes,
@@ -328,9 +330,9 @@ func (b *ModelBuilder[E]) NoTimestamps() { b.model.Created, b.model.Updated = ni
 // (InsertMany runs no hooks). It receives the call's context, which suits
 // tenancy. A filter that returns a Cond with an error fails the query.
 // Query.IgnoreFilters switches it off for a query.
-func (b *ModelBuilder[E]) Filter(name string, filter func(context.Context) Cond) {
+func (b *ModelBuilder[E]) Filter[S string](name S, filter func(context.Context) Cond) {
 	b.model.Filters = append(b.model.Filters, meta.Filter{
-		Name: name,
+		Name: string(name),
 		Build: func(ctx context.Context) (qb.Cond, error) {
 			c := filter(ctx)
 
@@ -339,7 +341,7 @@ func (b *ModelBuilder[E]) Filter(name string, filter func(context.Context) Cond)
 	})
 }
 
-func (b *ModelBuilder[E]) keyField(ref FieldRef) *meta.Field {
+func (b *ModelBuilder[E]) keyField[_ Lazy](ref FieldRef) *meta.Field {
 	if err := ref.fault(); err != nil {
 		b.fail(err)
 
@@ -361,7 +363,7 @@ func (b *ModelBuilder[E]) keyField(ref FieldRef) *meta.Field {
 
 // embedded resolves a probe field of the struct E, when E's Configure runs for
 // a model that embeds it, to the model's own field at the same path.
-func (b *ModelBuilder[E]) embedded(ref FieldRef) *meta.Field {
+func (b *ModelBuilder[E]) embedded[_ Lazy](ref FieldRef) *meta.Field {
 	if b.at == "" || ref.model.Type != reflect.TypeFor[E]() {
 		return nil
 	}
@@ -392,11 +394,11 @@ func (b *ModelBuilder[E]) Key[V any](field *V) *KeyBuilder {
 }
 
 // CompositeKey sets a primary key of several columns. Rows are read with FindKey.
-func (b *ModelBuilder[E]) CompositeKey(fields ...FieldRef) {
+func (b *ModelBuilder[E]) CompositeKey[F FieldRef](fields ...F) {
 	var keys []*meta.Field
 
 	for _, ref := range fields {
-		if f := b.keyField(ref); f != nil {
+		if f := b.keyField(FieldRef(ref)); f != nil {
 			keys = append(keys, f)
 		}
 	}
@@ -421,7 +423,7 @@ func GenerateKey[E, V any](b *ModelBuilder[E], field *V, fn func() V) {
 }
 
 // Comment describes the table in the database.
-func (b *ModelBuilder[E]) Comment(text string) { b.model.Comment = text }
+func (b *ModelBuilder[E]) Comment[S string](text S) { b.model.Comment = string(text) }
 
 // Discriminator shares a table between several models: rows of this one hold
 // value in field. Queries see only those rows, and inserts set it. It is
@@ -480,18 +482,18 @@ func (b *ModelBuilder[E]) Validate[V any](field *V, rule func(V) error) {
 // relations and queries do not know about it.
 //
 //	b.ForeignKey(ant.F(&Lines.OrderID), ant.F(&Lines.Region)).References(ant.F(&Orders.ID), ant.F(&Orders.Region))
-func (b *ModelBuilder[E]) ForeignKey(fields ...FieldRef) *ForeignKeyBuilder {
+func (b *ModelBuilder[E]) ForeignKey[F FieldRef](fields ...F) *ForeignKeyBuilder {
 	key := &meta.ForeignKey{}
 
 	for _, ref := range fields {
-		if f := b.keyField(ref); f != nil {
+		if f := b.keyField(FieldRef(ref)); f != nil {
 			key.Columns = append(key.Columns, f)
 		}
 	}
 
 	b.model.Constraints = append(b.model.Constraints, key)
 
-	return &ForeignKeyBuilder{key: key, fail: b.fail}
+	return &ForeignKeyBuilder{key: key, fail: b.fail[struct{}]}
 }
 
 // PartitionByRange declares the table partitioned by ranges of the columns. A
@@ -499,15 +501,21 @@ func (b *ModelBuilder[E]) ForeignKey(fields ...FieldRef) *ForeignKeyBuilder {
 // time-partitioned table usually has CompositeKey(id, time). Migrations create the
 // parent, and package postgres manages the partitions themselves. See
 // postgres.Partitions.
-func (b *ModelBuilder[E]) PartitionByRange(fields ...FieldRef) { b.partition("RANGE", fields) }
+func (b *ModelBuilder[E]) PartitionByRange[F FieldRef](fields ...F) {
+	b.partition("RANGE", any(fields).([]FieldRef))
+}
 
 // PartitionByList declares the table partitioned by lists of column values.
-func (b *ModelBuilder[E]) PartitionByList(fields ...FieldRef) { b.partition("LIST", fields) }
+func (b *ModelBuilder[E]) PartitionByList[F FieldRef](fields ...F) {
+	b.partition("LIST", any(fields).([]FieldRef))
+}
 
 // PartitionByHash declares the table partitioned by a hash of the columns.
-func (b *ModelBuilder[E]) PartitionByHash(fields ...FieldRef) { b.partition("HASH", fields) }
+func (b *ModelBuilder[E]) PartitionByHash[F FieldRef](fields ...F) {
+	b.partition("HASH", any(fields).([]FieldRef))
+}
 
-func (b *ModelBuilder[E]) partition(method string, fields []FieldRef) {
+func (b *ModelBuilder[E]) partition[_ Lazy](method string, fields []FieldRef) {
 	p := &meta.Partition{Method: method}
 
 	for _, ref := range fields {
@@ -521,15 +529,15 @@ func (b *ModelBuilder[E]) partition(method string, fields []FieldRef) {
 
 // KeyName names the primary key constraint, in place of table_pkey. It is for
 // matching an existing database.
-func (b *ModelBuilder[E]) KeyName(name string) { b.model.KeyName = name }
+func (b *ModelBuilder[E]) KeyName[S string](name S) { b.model.KeyName = string(name) }
 
 // ExcludeFromMigrations means migrations leave this model's table alone, because
 // something else owns it. Queries still work.
-func (b *ModelBuilder[E]) ExcludeFromMigrations() { b.model.Unmanaged = true }
+func (b *ModelBuilder[E]) ExcludeFromMigrations[L Lazy](_ ...L) { b.model.Unmanaged = true }
 
 // Check adds a check constraint. expr is SQL, as in age >= 0.
-func (b *ModelBuilder[E]) Check(name, expr string) {
-	b.model.Checks = append(b.model.Checks, meta.Check{Name: name, Expr: expr})
+func (b *ModelBuilder[E]) Check[S string](name, expr S) {
+	b.model.Checks = append(b.model.Checks, meta.Check{Name: string(name), Expr: string(expr)})
 }
 
 // Comparer sets how change tracking compares a field, in place of a deep
@@ -560,18 +568,18 @@ func (b *ModelBuilder[E]) Index[V any](field *V) *IndexBuilder {
 
 // IndexExpr declares an index on a SQL expression, such as lower(email). Name it
 // with Name.
-func (b *ModelBuilder[E]) IndexExpr(expr string) *IndexBuilder {
+func (b *ModelBuilder[E]) IndexExpr[S string](expr S) *IndexBuilder {
 	index := b.addIndex()
-	index.index.Parts = []meta.IndexPart{{Expr: expr}}
+	index.index.Parts = []meta.IndexPart{{Expr: string(expr)}}
 
 	return index
 }
 
-func (b *ModelBuilder[E]) addIndex() *IndexBuilder {
+func (b *ModelBuilder[E]) addIndex[_ Lazy]() *IndexBuilder {
 	index := new(meta.Index)
 	b.model.Indexes = append(b.model.Indexes, index)
 
-	return &IndexBuilder{index: index, resolve: b.keyField}
+	return &IndexBuilder{index: index, resolve: b.keyField[struct{}]}
 }
 
 // HasManyThrough configures a read-only relation that crosses a table in between:
@@ -692,7 +700,7 @@ func configureRelation[E, V any](b *ModelBuilder[E], rel *V) *RelationBuilder {
 		b.fail(wrongRelation(r, b.model))
 	}
 
-	return &RelationBuilder{relation: r, fail: b.fail}
+	return &RelationBuilder{relation: r, fail: b.fail[struct{}]}
 }
 
 // KeyBuilder configures a primary key.

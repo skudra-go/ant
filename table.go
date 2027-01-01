@@ -15,15 +15,31 @@ import (
 	"github.com/skudra-go/ant/qb"
 )
 
+// Lazy is the constraint of a type parameter that Go infers by itself, because only
+// one type meets it. Never write it out: db.Users.AllRows() is the whole call.
+//
+// It is there for the time a build takes. Go compiles a method of Table again for each
+// model, in every package that names the struct of tables, called or not. A method with
+// a type parameter of its own is compiled only by a package that calls it, so each
+// method of Table has one. Where a method takes arguments, the type parameter is the
+// type of one of them, as in Where[C Cond](c ...C), which takes conditions and nothing
+// else. Lazy is for the methods that take none. See https://antorm.dev/reference/lazy-methods
+type Lazy interface{ struct{} }
+
 // Table is a typed entry point to one model. Declare Table fields on a struct
 // that embeds Context, and Open populates them.
+//
+// Its methods have a type parameter that Go infers in a call, which keeps builds fast:
+// Lazy says how. So a Table doesn't implement an interface with those methods, and the
+// Query that its Query method starts does. A method used as a value needs its type
+// argument: db.Users.All[context.Context].
 type Table[T any] struct {
 	state *state
 }
 
 // in returns t as a table of the transaction ctx binds its context to, or t,
 // for a write whose tracking that transaction's end settles (#146).
-func (t *Table[T]) in(ctx context.Context) *Table[T] {
+func (t *Table[T]) in[_ Lazy](ctx context.Context) *Table[T] {
 	if j := t.state.joined(ctx); j != t.state {
 		return &Table[T]{state: j}
 	}
@@ -40,38 +56,36 @@ func (t *Table[T]) bind(s *state) error {
 // query starts a query of the table. It is small enough to be inlined, which keeps
 // the query that every other one starts from off the heap: TestAllocationBudgets
 // fails if it grows.
-func (t *Table[T]) query() *Query[T] {
+func (t *Table[T]) query[_ Lazy]() *Query[T] {
 	return &Query[T]{untyped{state: t.state, sources: []source{t.source()}}}
 }
 
 // source is not inlined, as query would then cost too much to be.
 //
 //go:noinline
-func (t *Table[T]) source() source { return sourceOf[T](t.state) }
+func (t *Table[T]) source[_ Lazy]() source { return sourceOf[T](t.state) }
 
 // WithDeleted starts a query that includes soft-deleted rows.
-func (t *Table[T]) WithDeleted() *Query[T] { return t.query().WithDeleted() }
+func (t *Table[T]) WithDeleted[L Lazy](_ ...L) *Query[T] { return t.query().WithDeleted() }
 
 // OnlyDeleted starts a query for soft-deleted rows.
-func (t *Table[T]) OnlyDeleted() *Query[T] { return t.query().OnlyDeleted() }
+func (t *Table[T]) OnlyDeleted[L Lazy](_ ...L) *Query[T] { return t.query().OnlyDeleted() }
 
 // IgnoreFilters starts a query with the named global filters off.
-func (t *Table[T]) IgnoreFilters(
-	names ...string,
-) *Query[T] {
-	return t.query().IgnoreFilters(names...)
+func (t *Table[T]) IgnoreFilters[S string](names ...S) *Query[T] {
+	return t.query().IgnoreFilters(any(names).([]string)...)
 }
 
 // Scope starts a query from reusable logic. See Query.Scope.
-func (t *Table[T]) Scope(scopes ...func(*Query[T]) *Query[T]) *Query[T] {
-	return t.query().Scope(scopes...)
+func (t *Table[T]) Scope[Q Query[T]](scopes ...func(*Q) *Q) *Query[T] {
+	return t.query().Scope(any(scopes).([]func(*Query[T]) *Query[T])...)
 }
 
 // Query starts a query with nothing added yet.
-func (t *Table[T]) Query() *Query[T] { return t.query() }
+func (t *Table[T]) Query[L Lazy](_ ...L) *Query[T] { return t.query() }
 
 // model returns T's metadata, or the error that stops T from being used.
-func (t *Table[T]) model() (*meta.Model, error) {
+func (t *Table[T]) model[_ Lazy]() (*meta.Model, error) {
 	model := configure[T]()
 
 	if t.state == nil {
@@ -82,7 +96,7 @@ func (t *Table[T]) model() (*meta.Model, error) {
 }
 
 // keyed returns T's metadata and primary key.
-func (t *Table[T]) keyed() (*meta.Model, *meta.Field, error) {
+func (t *Table[T]) keyed[_ Lazy]() (*meta.Model, *meta.Field, error) {
 	model, err := t.model()
 	if err != nil {
 		return nil, nil, err
@@ -168,16 +182,16 @@ func keyEquals(model *meta.Model, key *meta.Field, v any) []qb.Cond {
 // foreign keys are filled in. A zero value in a generated key means the database
 // assigns it, and every other field is written as it is, zero or not. A related
 // entity that already has a generated key is linked, not inserted.
-func (t *Table[T]) Insert(ctx context.Context, entities ...*T) error {
+func (t *Table[T]) Insert[Ctx context.Context](ctx Ctx, entities ...*T) error {
 	return t.insert(ctx, entities, true)
 }
 
 // InsertOnly writes entities and ignores their relation fields.
-func (t *Table[T]) InsertOnly(ctx context.Context, entities ...*T) error {
+func (t *Table[T]) InsertOnly[Ctx context.Context](ctx Ctx, entities ...*T) error {
 	return t.insert(ctx, entities, false)
 }
 
-func (t *Table[T]) insert(ctx context.Context, entities []*T, related bool) error {
+func (t *Table[T]) insert[_ Lazy](ctx context.Context, entities []*T, related bool) error {
 	model, err := t.model()
 	if err != nil {
 		return err
@@ -241,7 +255,7 @@ func (s *state) insert(
 // An entity that carries a version is checked against the row's, and a stale one
 // returns ErrConcurrency. Soft-deleted rows, and those the model's other filters leave
 // out, are not found. Rules, hooks and observers run as they do for SaveChanges.
-func (t *Table[T]) Update(ctx context.Context, entities ...*T) error {
+func (t *Table[T]) Update[Ctx context.Context](ctx Ctx, entities ...*T) error {
 	model, err := t.model()
 	if err != nil {
 		return err
@@ -339,7 +353,7 @@ func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 
 // FindKey returns the entity with a composite primary key, given its parts in
 // key order, or ErrNotFound.
-func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error) {
+func (t *Table[T]) FindKey[Ctx context.Context](ctx Ctx, parts ...any) (*T, error) {
 	model, err := t.model()
 	if err != nil {
 		return nil, err
@@ -428,7 +442,7 @@ const pruneBatch = 1000
 // Prune removes rows that meet conds for good, soft-deleted or not, in batches, so
 // that clearing out old rows does not hold one long transaction. It returns how
 // many went, and stops at the first error.
-func (t *Table[T]) Prune(ctx context.Context, conds ...Cond) (int64, error) {
+func (t *Table[T]) Prune[Ctx context.Context](ctx Ctx, conds ...Cond) (int64, error) {
 	q := t.WithDeleted().Where(conds...).Limit(pruneBatch)
 
 	var total int64
@@ -447,7 +461,7 @@ func (t *Table[T]) Prune(ctx context.Context, conds ...Cond) (int64, error) {
 // Reload overwrites the columns of e with the stored row, found by e's primary
 // key, or returns ErrNotFound. Relations are left alone. The row is read from the
 // primary, never from a replica, which may still hold the older row.
-func (t *Table[T]) Reload(ctx context.Context, e *T) error {
+func (t *Table[T]) Reload[Ctx context.Context](ctx Ctx, e *T) error {
 	model, err := t.model()
 	if err != nil {
 		return err
@@ -515,16 +529,16 @@ func (q *untyped) reload(ctx context.Context, model *meta.Model, e unsafe.Pointe
 }
 
 // Where starts a query with conditions.
-func (t *Table[T]) Where(c ...Cond) *Query[T] { return t.query().Where(c...) }
+func (t *Table[T]) Where[C Cond](c ...C) *Query[T] { return t.query().Where(any(c).([]Cond)...) }
 
 // AllRows starts a query whose Update or Delete affects every row the model's
 // filters let it see.
-func (t *Table[T]) AllRows() *Query[T] { return t.query().AllRows() }
+func (t *Table[T]) AllRows[L Lazy](_ ...L) *Query[T] { return t.query().AllRows() }
 
 // Unfiltered is AllRows. It never lifted the model's filters.
 //
 // Deprecated: Use AllRows, or IgnoreFilters to lift the model's filters.
-func (t *Table[T]) Unfiltered() *Query[T] { return t.query().AllRows() }
+func (t *Table[T]) Unfiltered[L Lazy](_ ...L) *Query[T] { return t.query().AllRows() }
 
 // OrderBy starts a query ordered by field, ascending.
 func (t *Table[T]) OrderBy[V any](field *V) *Query[T] { return t.query().OrderBy(field) }
@@ -537,16 +551,18 @@ func (t *Table[T]) OrderByDesc[V any](
 }
 
 // Order starts a query ordered by terms from Asc and Desc.
-func (t *Table[T]) Order(terms ...Sort) *Query[T] { return t.query().Order(terms...) }
+func (t *Table[T]) Order[S Sort](terms ...S) *Query[T] {
+	return t.query().Order(any(terms).([]Sort)...)
+}
 
 // GroupByExpr starts a query grouped by an expression.
 func (t *Table[T]) GroupByExpr[V any](e Expr[V]) *Grouped { return t.query().GroupByExpr(e) }
 
 // Limit starts a query capped at n rows.
-func (t *Table[T]) Limit(n int) *Query[T] { return t.query().Limit(n) }
+func (t *Table[T]) Limit[N int](n N) *Query[T] { return t.query().Limit(int(n)) }
 
 // Offset starts a query that skips n rows.
-func (t *Table[T]) Offset(n int) *Query[T] { return t.query().Offset(n) }
+func (t *Table[T]) Offset[N int](n N) *Query[T] { return t.query().Offset(int(n)) }
 
 // Include starts a query that loads a one-to-many relation. See Query.Include.
 func (t *Table[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T] {
@@ -600,19 +616,23 @@ func (t *Table[T]) CrossJoin[J any]() *Join2[T, J] {
 }
 
 // NoTracking starts a query whose results are not tracked.
-func (t *Table[T]) NoTracking() *Query[T] { return t.query().NoTracking() }
+func (t *Table[T]) NoTracking[L Lazy](_ ...L) *Query[T] { return t.query().NoTracking() }
 
 // Count returns the number of rows.
-func (t *Table[T]) Count(ctx context.Context) (int64, error) { return t.query().Count(ctx) }
+func (t *Table[T]) Count[Ctx context.Context](ctx Ctx) (int64, error) {
+	return t.query().Count(ctx)
+}
 
 // Exists reports whether the table has any rows.
-func (t *Table[T]) Exists(ctx context.Context) (bool, error) { return t.query().Exists(ctx) }
+func (t *Table[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error) {
+	return t.query().Exists(ctx)
+}
 
 // GroupBy starts a query grouped by a column. See Query.GroupBy.
 func (t *Table[T]) GroupBy[V any](field *V) *Grouped { return t.query().GroupBy(field) }
 
 // Distinct starts a query that removes duplicate rows.
-func (t *Table[T]) Distinct() *Query[T] { return t.query().Distinct() }
+func (t *Table[T]) Distinct[L Lazy](_ ...L) *Query[T] { return t.query().Distinct() }
 
 // Column starts a query limited to the named column. See Query.Column.
 func (t *Table[T]) Column[V any](field *V) *Query[T] { return t.query().Column(field) }
@@ -626,23 +646,25 @@ func (t *Table[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 }
 
 // All returns every row.
-func (t *Table[T]) All(ctx context.Context) ([]*T, error) { return t.query().All(ctx) }
+func (t *Table[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error) { return t.query().All(ctx) }
 
 // First returns the first row, or ErrNotFound.
-func (t *Table[T]) First(ctx context.Context) (*T, error) { return t.query().First(ctx) }
+func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error) { return t.query().First(ctx) }
 
 // Single returns the only row. See Query.Single.
-func (t *Table[T]) Single(ctx context.Context) (*T, error) { return t.query().Single(ctx) }
+func (t *Table[T]) Single[Ctx context.Context](ctx Ctx) (*T, error) { return t.query().Single(ctx) }
 
 // Each streams every row.
-func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error] { return t.query().Each(ctx) }
+func (t *Table[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error] {
+	return t.query().Each(ctx)
+}
 
 // Page returns one page of the table in the order of its key, counted from 1, with
 // the total row count. For another order, or some of the rows, start with OrderBy
 // or Where. A model without a key returns ErrNoKey. See Query.Page.
 //
 //	page, err := db.Users.Page(ctx, 1, 20)
-func (t *Table[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
+func (t *Table[T]) Page[Ctx context.Context](ctx Ctx, number, size int) (*Page[T], error) {
 	q := t.query()
 	if err := q.core.orderByKey(); err != nil {
 		return nil, err
@@ -667,6 +689,10 @@ func (q *untyped) orderByKey() error {
 
 // After returns the page of the table that follows cursor, in the order of its
 // key. The cursor is empty for the first page. See Query.After.
-func (t *Table[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error) {
+func (t *Table[T]) After[Ctx context.Context](
+	ctx Ctx,
+	cursor string,
+	size int,
+) (*CursorPage[T], error) {
 	return t.query().After(ctx, cursor, size)
 }

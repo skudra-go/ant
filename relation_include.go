@@ -1560,7 +1560,7 @@ func Pointers[T any](values []T) []*T {
 	return out
 }
 
-func (t *Table[T]) run(ctx context.Context, inc include, entities []*T) error {
+func (t *Table[T]) run[_ Lazy](ctx context.Context, inc include, entities []*T) error {
 	if _, err := t.model(); err != nil {
 		return err
 	}

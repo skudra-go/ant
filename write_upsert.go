@@ -419,7 +419,7 @@ func storedColumns(model *meta.Model) []qb.Selected {
 // AfterInsert whichever way the database goes, as GORM runs its create hooks.
 // It ignores relations, as InsertMany does, and does not invoke SaveInterceptor
 // or Observer callbacks.
-func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error) {
+func (t *Table[T]) Upsert[Ctx context.Context](ctx Ctx, e *T, conflict *Conflict) (bool, error) {
 	model, err := t.model()
 	if err != nil {
 		return false, err
@@ -1058,8 +1058,8 @@ func WithConflict(c *Conflict) InsertOption { return func(o *insertOptions) { o.
 // RETURNING refuses them, as Insert does. With WithConflict, where rows may be
 // skipped, nothing is read back, keys and versions included. If it fails, the
 // structs are as they were.
-func (t *Table[T]) InsertMany(
-	ctx context.Context,
+func (t *Table[T]) InsertMany[Ctx context.Context](
+	ctx Ctx,
 	entities []*T,
 	options ...InsertOption,
 ) (int64, error) {
@@ -1998,8 +1998,8 @@ func (s *state) insertBatch(
 // name, sets UpdatedAt and moves the version on. SQL Server has no such clause,
 // so there WithConflict returns ErrUnsupported. BatchSize has no effect, since
 // InsertFrom runs one statement.
-func (t *Table[T]) InsertFrom(
-	ctx context.Context,
+func (t *Table[T]) InsertFrom[Ctx context.Context](
+	ctx Ctx,
 	rows *Projection[T],
 	options ...InsertOption,
 ) (int64, error) {
@@ -2099,17 +2099,21 @@ func (s *state) insertFrom(
 // race, so run it with Attempts. Its reads go to the primary, never to a
 // replica, which may not hold the row yet. The bool reports whether e was
 // created.
-func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, bool, error) {
+func (t *Table[T]) FirstOrCreate[Ctx context.Context](
+	ctx Ctx,
+	e *T,
+	conds ...Cond,
+) (*T, bool, error) {
 	if e == nil {
 		return nil, false, ErrNilEntity
 	}
 
 	t = t.in(ctx)
-	ctx = OnPrimary(ctx)
+	primary := OnPrimary(ctx)
 
 	q := t.query().Where(conds...)
 
-	found, err := q.First(ctx)
+	found, err := q.First(primary)
 	if err == nil {
 		return found, false, nil
 	}
@@ -2121,9 +2125,9 @@ func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, 
 	created := error(nil)
 
 	if t.state.tx != nil {
-		created = t.state.savepoint(ctx, func() error { return t.Insert(ctx, e) })
+		created = t.state.savepoint(primary, func() error { return t.Insert(primary, e) })
 	} else {
-		created = t.Insert(ctx, e)
+		created = t.Insert(primary, e)
 	}
 
 	if created == nil {
@@ -2152,7 +2156,7 @@ func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, 
 	// A row that is still not there, as when the conflict was on another
 	// unique column, leaves the insert's error. Any other failure of the read
 	// is its own, such as a deadlock that a retry can get past.
-	found, err = q.First(ctx)
+	found, err = q.First(primary)
 	if errors.Is(err, ErrNotFound) {
 		return nil, false, created
 	}
@@ -2167,7 +2171,7 @@ func (t *Table[T]) FirstOrCreate(ctx context.Context, e *T, conds ...Cond) (*T, 
 // FirstOrNew returns the first row that meets conds, or e, not saved. The bool
 // reports whether a row was found. Since the row is to be saved next, it is read
 // from the primary, never from a replica, which may not hold it yet.
-func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, bool, error) {
+func (t *Table[T]) FirstOrNew[Ctx context.Context](ctx Ctx, e *T, conds ...Cond) (*T, bool, error) {
 	found, err := t.query().Where(conds...).First(OnPrimary(ctx))
 
 	switch {
@@ -2191,8 +2195,8 @@ func (t *Table[T]) FirstOrNew(ctx context.Context, e *T, conds ...Cond) (*T, boo
 // Every entity is checked before any is written: the rules of the named columns,
 // then its Validate method, which sees the whole entity, so give it whole ones or
 // skip the checks with WithoutValidation. One bad entity stops them all.
-func (t *Table[T]) UpdateMany(
-	ctx context.Context,
+func (t *Table[T]) UpdateMany[Ctx context.Context](
+	ctx Ctx,
 	entities []*T,
 	fields ...FieldRef,
 ) (int64, error) {
@@ -2449,7 +2453,7 @@ func plainText(s string) (string, bool) {
 // rows instead of refusing, and AUTOINCREMENT is not reset (like PostgreSQL,
 // unlike MySQL and SQL Server). It stops tracking nothing, so call ClearTracked
 // if the context holds these rows.
-func (t *Table[T]) Truncate(ctx context.Context) error {
+func (t *Table[T]) Truncate[Ctx context.Context](ctx Ctx) error {
 	model, err := t.model()
 	if err != nil {
 		return err

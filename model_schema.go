@@ -28,6 +28,8 @@ type modelTable interface {
 
 func (t *Table[T]) tableModel() *meta.Model { return configure[T]() }
 
+func init() { meta.OfContext = models }
+
 // SchemaOf returns the schema DB's models describe: its Table fields, and models
 // reached through their relations. It needs no connection. Views and models
 // excluded from migrations have no table in the result. Options are those the

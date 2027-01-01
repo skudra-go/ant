@@ -1,6 +1,7 @@
 # The core API of ant, frozen from v0.9.0 by decision 230, with the names decision 242 added before it.
 # Lines are copied from docs/api.txt. The core test never rewrites this file.
-# Changing it after v0.9.0 is a reviewed decision for a major version.
+# Changing it after v0.9.0 is a reviewed decision for a major version. Decision 355 made one exception,
+# in v0.18.3: methods of Table have a type parameter, which a call never writes.
 ant: const KindCanceled
 ant: const KindConflict
 ant: const KindInternal
@@ -45,29 +46,29 @@ ant: func (q *Query[T]) ThenByDesc[V any](field *V) *Query[T]
 ant: func (q *Query[T]) ThenBy[V any](field *V) *Query[T]
 ant: func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error)
 ant: func (q *Query[T]) Where(c ...Cond) *Query[T]
-ant: func (t *Table[T]) All(ctx context.Context) ([]*T, error)
-ant: func (t *Table[T]) Count(ctx context.Context) (int64, error)
+ant: func (t *Table[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error)
+ant: func (t *Table[T]) Count[Ctx context.Context](ctx Ctx) (int64, error)
 ant: func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error
-ant: func (t *Table[T]) Each(ctx context.Context) iter.Seq2[T, error]
-ant: func (t *Table[T]) Exists(ctx context.Context) (bool, error)
-ant: func (t *Table[T]) FindKey(ctx context.Context, parts ...any) (*T, error)
+ant: func (t *Table[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error]
+ant: func (t *Table[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error)
+ant: func (t *Table[T]) FindKey[Ctx context.Context](ctx Ctx, parts ...any) (*T, error)
 ant: func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error)
-ant: func (t *Table[T]) First(ctx context.Context) (*T, error)
+ant: func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error)
 ant: func (t *Table[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T]
 ant: func (t *Table[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T]
-ant: func (t *Table[T]) Insert(ctx context.Context, entities ...*T) error
-ant: func (t *Table[T]) InsertMany(ctx context.Context, entities []*T, options ...InsertOption) (int64, error)
-ant: func (t *Table[T]) Limit(n int) *Query[T]
+ant: func (t *Table[T]) InsertMany[Ctx context.Context](ctx Ctx, entities []*T, options ...InsertOption) (int64, error)
+ant: func (t *Table[T]) Insert[Ctx context.Context](ctx Ctx, entities ...*T) error
+ant: func (t *Table[T]) Limit[N int](n N) *Query[T]
 ant: func (t *Table[T]) Load[R any](ctx context.Context, rel *[]R, entities ...*T) error
-ant: func (t *Table[T]) NoTracking() *Query[T]
-ant: func (t *Table[T]) Offset(n int) *Query[T]
+ant: func (t *Table[T]) NoTracking[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) Offset[N int](n N) *Query[T]
 ant: func (t *Table[T]) OrderByDesc[V any](field *V) *Query[T]
 ant: func (t *Table[T]) OrderBy[V any](field *V) *Query[T]
-ant: func (t *Table[T]) Query() *Query[T]
-ant: func (t *Table[T]) Single(ctx context.Context) (*T, error)
-ant: func (t *Table[T]) UpdateMany(ctx context.Context, entities []*T, fields ...FieldRef) (int64, error)
-ant: func (t *Table[T]) Upsert(ctx context.Context, e *T, conflict *Conflict) (bool, error)
-ant: func (t *Table[T]) Where(c ...Cond) *Query[T]
+ant: func (t *Table[T]) Query[L Lazy](_ ...L) *Query[T]
+ant: func (t *Table[T]) Single[Ctx context.Context](ctx Ctx) (*T, error)
+ant: func (t *Table[T]) UpdateMany[Ctx context.Context](ctx Ctx, entities []*T, fields ...FieldRef) (int64, error)
+ant: func (t *Table[T]) Upsert[Ctx context.Context](ctx Ctx, e *T, conflict *Conflict) (bool, error)
+ant: func (t *Table[T]) Where[C Cond](c ...C) *Query[T]
 ant: func AllOf[V comparable](v V, fields ...*V) Cond
 ant: func And(conds ...Cond) Cond
 ant: func AnyOf[V comparable](v V, fields ...*V) Cond
@@ -125,6 +126,7 @@ ant: type Expr
 ant: type FieldRef
 ant: type Handle
 ant: type InsertOption
+ant: type Lazy
 ant: type Option
 ant: type Page
 ant: type Query

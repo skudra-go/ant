@@ -16,7 +16,7 @@ func (q *Query[T]) All(ctx context.Context) ([]*T, error) { return nil, nil }
 
 type Table[T any] struct{}
 
-func (t *Table[T]) Where(c ...Cond) *Query[T] { return nil }
+func (t *Table[T]) Where[C Cond](c ...C) *Query[T] { return nil }
 func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 	return nil, nil
 }

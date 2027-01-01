@@ -10,6 +10,9 @@ type Counted struct {
 	CountedField string
 }
 
+// Configure brings in the ModelBuilder of Counted, as it does in an application.
+func (Counted) Configure(b *ant.ModelBuilder[Counted]) { b.Table("counted") }
+
 // DB is the application's context.
 type DB struct {
 	ant.Context

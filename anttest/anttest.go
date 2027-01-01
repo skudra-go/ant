@@ -142,7 +142,10 @@ func Load[DB any](t testing.TB, db *DB, fsys fs.FS, files ...string) {
 		t.Fatalf("anttest: %T does not embed ant.Context", db)
 	}
 
-	tables := contextModels(db)
+	tables, err := meta.OfContext(db)
+	if err != nil {
+		t.Fatalf("anttest: read the models of %T: %v", db, err)
+	}
 
 	for _, file := range files {
 		if err := loadFile(t, h, h.Dialect(), tables, fsys, file); err != nil {
@@ -615,91 +618,6 @@ func holdsTime(t reflect.Type) bool {
 	}
 
 	return t.Kind() == reflect.Struct && t.ConvertibleTo(reflect.TypeFor[time.Time]())
-}
-
-// contextModels returns the configured models of a context struct and those its
-// relations reach. It follows the same path as ant's own model discovery, which
-// Load needs to know whether a column's Go field holds a time.
-func contextModels(db any) []*meta.Model {
-	var tables []reflect.Type
-
-	var walk func(t reflect.Type)
-
-	walk = func(t reflect.Type) {
-		for i := range t.NumField() {
-			f := t.Field(i)
-
-			if mt, ok := tableModelType(f.Type); ok {
-				if !slices.Contains(tables, mt) {
-					tables = append(tables, mt)
-				}
-
-				continue
-			}
-
-			if f.Type == reflect.TypeFor[ant.Context]() {
-				continue
-			}
-
-			if f.Type.Kind() == reflect.Struct {
-				walk(f.Type)
-			}
-		}
-	}
-
-	walk(reflect.TypeOf(db).Elem())
-
-	var out []*meta.Model
-
-	add := func(t reflect.Type) {
-		if t == nil {
-			return
-		}
-
-		m := meta.OfType(t)
-		if slices.Contains(out, m) {
-			return
-		}
-
-		out = append(out, m)
-	}
-
-	for _, t := range tables {
-		add(t)
-	}
-
-	for i := 0; i < len(out); i++ {
-		for _, r := range out[i].Relations {
-			add(r.Target)
-		}
-	}
-
-	return out
-}
-
-// tableModelType returns the model type of an ant.Table[T] field type.
-func tableModelType(t reflect.Type) (reflect.Type, bool) {
-	if t.PkgPath() != "github.com/skudra-go/ant" ||
-		!strings.HasPrefix(t.Name(), "Table[") {
-		return nil, false
-	}
-
-	query, ok := reflect.PointerTo(t).MethodByName("Query")
-	if !ok || query.Type.NumOut() != 1 {
-		return nil, false
-	}
-
-	all, ok := query.Type.Out(0).MethodByName("All")
-	if !ok || all.Type.NumOut() != 2 || all.Type.Out(0).Kind() != reflect.Slice {
-		return nil, false
-	}
-
-	elem := all.Type.Out(0).Elem()
-	if elem.Kind() != reflect.Pointer {
-		return nil, false
-	}
-
-	return elem.Elem(), true
 }
 
 // sqliteTimeLayouts are the forms a fixture may write a time in. SQLite keeps

@@ -2,11 +2,11 @@
 id: 354
 title: "A package that names the context compiles little for each model"
 area: performance
-status: active
+status: amended
 tags: [compile-time, build-time, generics, untyped, state, embedding, wrappers]
 issues: []
 related: [344, 283]
-changed_by: []
+changed_by: [355]
 code: [query.go, query_paging.go, query_projection.go, table.go, write_upsert.go, model_config.go]
 tests: [tests/benchmarks/size_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/benchmarks/size_test.go]
 # 354. A package that names the context compiles little for each model
 
 **In short:** `Query[T]` holds its `untyped` as a named field, not an embedded one, and what `Table[T]` does for a write is a method of `state`. A package that only holds the context compiles half the functions for each model that it did.
+
+> **Amended.** Decision 355: the methods of `Table` and `ModelBuilder` are no longer compiled in such a package at all, only where they are called.
 
 ## Decision
 

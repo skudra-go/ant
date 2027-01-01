@@ -73,13 +73,14 @@ func TestCodeForEachModelIsSmall(t *testing.T) {
 	require.Greater(t, checked, 20, "the program has functions made for its models")
 }
 
-// A package that names the context compiles every method of Table and Query for each
-// model in it, whether it calls them or not, and so does the next package that names
-// it. The linker drops the copies, so the program's size hides them, and only the time
-// a build takes shows them (decision 354). Functions are counted, as seconds and bytes
-// depend on the machine and on Go's version.
+// A package that names the context compiles every method of Table and ModelBuilder that
+// has no type parameter of its own, for each model in it, whether it calls them or not,
+// and so does the next package that names it. One whose signature or body has a Query[T]
+// brings every method of Query with it. The linker drops the copies, so the program's
+// size hides them, and only the time a build takes shows them (decisions 354 and 355).
+// Functions are counted, as seconds and bytes depend on the machine and on Go's version.
 func TestCodeOfAPackageThatHoldsTheContext(t *testing.T) {
-	const most = 300
+	const most = 24
 
 	archive, err := exec.CommandContext(
 		t.Context(),
@@ -109,15 +110,15 @@ func TestCodeOfAPackageThatHoldsTheContext(t *testing.T) {
 		}
 	}
 
-	require.Greater(t, functions, 100, "the package has functions made for its model")
+	require.NotZero(t, functions, "the package has functions made for its model")
 
 	require.LessOrEqual(
 		t,
 		functions,
 		most,
 		"%d functions are compiled for each model, in every package that names the context. A "+
-			"method that doesn't return a T belongs on untyped or state, and a struct in Query, "+
-			"Table or Projection is a named field, as an embedded one's methods are all wrapped",
+			"method of Table or ModelBuilder needs a type parameter of its own, and a helper that "+
+			"has none must not reach Query[T]. go tool nm of the package lists them",
 		functions,
 	)
 }

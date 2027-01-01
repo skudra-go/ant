@@ -87,12 +87,14 @@ type Grouped struct{}
 
 func (g *Grouped) Having(c ...Cond) *Grouped { return g }
 
+type Lazy interface{ struct{} }
+
 type Table[T any] struct{}
 
-func (t *Table[T]) Where(c ...Cond) *Query[T]         { return nil }
-func (t *Table[T]) AllRows() *Query[T]                { return nil }
-func (t *Table[T]) Unfiltered() *Query[T]             { return nil }
-func (t *Table[T]) OrderBy[V any](field *V) *Query[T] { return nil }
+func (t *Table[T]) Where[C Cond](c ...C) *Query[T]      { return nil }
+func (t *Table[T]) AllRows[L Lazy](_ ...L) *Query[T]    { return nil }
+func (t *Table[T]) Unfiltered[L Lazy](_ ...L) *Query[T] { return nil }
+func (t *Table[T]) OrderBy[V any](field *V) *Query[T]   { return nil }
 func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 	return nil, nil
 }
@@ -160,10 +162,10 @@ func F[V any](field *V) FieldRef { return FieldRef{} }
 
 type ModelBuilder[T any] struct{}
 
-func (b *ModelBuilder[T]) Table(name string)               {}
-func (b *ModelBuilder[T]) Key[V any](field *V) *KeyBuilder { return nil }
-func (b *ModelBuilder[T]) CompositeKey(fields ...FieldRef) {}
-func (b *ModelBuilder[T]) NoKey()                          {}
+func (b *ModelBuilder[T]) Table[S string](name S)               {}
+func (b *ModelBuilder[T]) Key[V any](field *V) *KeyBuilder      { return nil }
+func (b *ModelBuilder[T]) CompositeKey[F FieldRef](fields ...F) {}
+func (b *ModelBuilder[T]) NoKey[L Lazy](_ ...L)                 {}
 
 type KeyBuilder struct{}
 
@@ -176,11 +178,11 @@ type Context struct{}
 
 func (c *Context) SaveChanges(ctx context.Context) error { return nil }
 
-func Session[DB any](db *DB, options ...any) *DB                { return db }
-func Begin[DB any](ctx context.Context, db *DB) (*DB, error)    { return db, nil }
-func Attach[T any](ctx context.Context, h any, entity *T) error { return nil }
-func (q *Query[T]) First(ctx context.Context) (*T, error)       { return nil, nil }
-func (t *Table[T]) First(ctx context.Context) (*T, error)       { return nil, nil }
+func Session[DB any](db *DB, options ...any) *DB                   { return db }
+func Begin[DB any](ctx context.Context, db *DB) (*DB, error)       { return db, nil }
+func Attach[T any](ctx context.Context, h any, entity *T) error    { return nil }
+func (q *Query[T]) First(ctx context.Context) (*T, error)          { return nil, nil }
+func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error) { return nil, nil }
 
 // JSON is a JSON column; a probe reaches inside it through V.
 type JSON[V any] struct{ V V }
