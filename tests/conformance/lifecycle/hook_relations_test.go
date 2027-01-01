@@ -164,41 +164,59 @@ func TestConformanceHookThatChangesARelationIsRefused(t *testing.T) {
 
 	inserts := map[string]parcelHooks{
 		"BeforeInsert adds to a slice": {beforeInsert: editing(addItem)},
-		"BeforeInsert sets a has-one": {beforeInsert: editing(func(p *Parcel) {
-			p.Label = &ParcelLabel{Text: "fragile"}
-		})},
-		"BeforeInsert sets a new parent": {beforeInsert: editing(func(p *Parcel) {
-			p.Sender = &Sender{Name: "late"}
-		})},
-		"BeforeInsert links a new row": {beforeInsert: editing(func(p *Parcel) {
-			p.Stamps = append(p.Stamps, ParcelStamp{Name: "late"})
-		})},
+		"BeforeInsert sets a has-one": {
+			beforeInsert: editing(func(p *Parcel) {
+				p.Label = &ParcelLabel{Text: "fragile"}
+			}),
+		},
+		"BeforeInsert sets a new parent": {
+			beforeInsert: editing(func(p *Parcel) {
+				p.Sender = &Sender{Name: "late"}
+			}),
+		},
+		"BeforeInsert links a new row": {
+			beforeInsert: editing(func(p *Parcel) {
+				p.Stamps = append(p.Stamps, ParcelStamp{Name: "late"})
+			}),
+		},
 		"BeforeInsert empties a slice": {beforeInsert: editing(func(p *Parcel) { p.Items = nil })},
-		"BeforeInsert takes one out in place": {beforeInsert: editing(func(p *Parcel) {
-			p.Items = slices.Delete(p.Items, 0, 1)
-		})},
-		"BeforeInsert copies a slice": {beforeInsert: editing(func(p *Parcel) {
-			p.Items = slices.Clone(p.Items)
-		})},
+		"BeforeInsert takes one out in place": {
+			beforeInsert: editing(func(p *Parcel) {
+				p.Items = slices.Delete(p.Items, 0, 1)
+			}),
+		},
+		"BeforeInsert copies a slice": {
+			beforeInsert: editing(func(p *Parcel) {
+				p.Items = slices.Clone(p.Items)
+			}),
+		},
 		"AfterInsert moves a slice": {afterInsert: editing(addItem)},
-		"a child's hook adds to its parent": {item: func(i *ParcelItem) {
-			if i.Parcel != nil {
-				i.Parcel.Items = append(i.Parcel.Items, ParcelItem{SKU: "shipping"})
-			}
-		}},
+		"a child's hook adds to its parent": {
+			item: func(i *ParcelItem) {
+				if i.Parcel != nil {
+					i.Parcel.Items = append(i.Parcel.Items, ParcelItem{SKU: "shipping"})
+				}
+			},
+		},
 	}
 
 	updates := map[string]parcelHooks{
 		"BeforeUpdate adds to a slice": {beforeUpdate: editing(addItem)},
 		"BeforeUpdate empties a slice": {beforeUpdate: editing(func(p *Parcel) { p.Items = nil })},
-		"BeforeUpdate sorts a slice": {beforeUpdate: editing(func(p *Parcel) {
-			slices.Reverse(p.Items)
-		})},
+		"BeforeUpdate sorts a slice": {
+			beforeUpdate: editing(func(p *Parcel) {
+				slices.Reverse(p.Items)
+			}),
+		},
 		"BeforeUpdate clears a has-one": {beforeUpdate: editing(func(p *Parcel) { p.Label = nil })},
-		"BeforeUpdate unlinks a row":    {beforeUpdate: editing(func(p *Parcel) { p.Stamps = nil })},
-		"BeforeUpdate sets another parent": {beforeUpdate: editing(func(p *Parcel) {
-			p.Sender = &Sender{ID: p.Sender.ID + 1, Name: "other"}
-		})},
+		"BeforeUpdate unlinks a row": {
+			beforeUpdate: editing(func(p *Parcel) { p.Stamps = nil }),
+		},
+		"BeforeUpdate sets another parent": {
+			beforeUpdate: editing(func(p *Parcel) {
+				p.Sender = &Sender{ID: p.Sender.ID + 1, Name: "other"}
+			}),
+		},
 		"AfterUpdate empties a slice": {afterUpdate: editing(func(p *Parcel) { p.Items = nil })},
 	}
 
@@ -229,7 +247,9 @@ func TestConformanceHookThatChangesARelationIsRefused(t *testing.T) {
 					return s.SaveChanges(hooked)
 				},
 				"Tx": func(p *Parcel) error {
-					return root.Tx(ctx, func(tx *ParcelDB) error { return tx.Parcels.Insert(hooked, p) })
+					return root.Tx(ctx, func(tx *ParcelDB) error {
+						return tx.Parcels.Insert(hooked, p)
+					})
 				},
 			} {
 				t.Run(name+"/"+path, func(t *testing.T) {
@@ -298,11 +318,15 @@ func TestConformanceHookMayReadAndWriteRelatedRows(t *testing.T) {
 		t.Run("write a row of its own", func(t *testing.T) {
 			p := &Parcel{Name: "a", Items: []ParcelItem{{SKU: "book"}}}
 
-			require.NoError(t, root.Parcels.Insert(hooked(parcelHooks{
-				afterInsert: func(ctx context.Context, p *Parcel) error {
-					return root.Items.Insert(ctx, &ParcelItem{ParcelID: p.ID, SKU: "shipping"})
-				},
-			}), p))
+			require.NoError(t, root.Parcels.Insert(
+				hooked(parcelHooks{
+					afterInsert: func(ctx context.Context, p *Parcel) error {
+						return root.Items.Insert(ctx, &ParcelItem{ParcelID: p.ID, SKU: "shipping"})
+					},
+				}),
+				p,
+			))
+
 			require.NotZero(t, p.Items[0].ID)
 			require.ElementsMatch(t, []string{"book", "shipping"}, parcelSKUs(t, root, p.ID))
 		})
@@ -330,6 +354,7 @@ func TestConformanceHookMayReadAndWriteRelatedRows(t *testing.T) {
 					return root.Parcels.LoadOne(ctx, &parcels.Sender, p)
 				},
 			})))
+
 			require.Len(t, p.Items, 2)
 			require.Equal(t, "ann", p.Sender.Name)
 
@@ -342,13 +367,17 @@ func TestConformanceHookMayReadAndWriteRelatedRows(t *testing.T) {
 		t.Run("change the rows a relation holds", func(t *testing.T) {
 			p := &Parcel{Name: "d", Items: []ParcelItem{{SKU: "book"}, {SKU: "pen"}}}
 
-			require.NoError(t, root.Parcels.Insert(hooked(parcelHooks{
-				beforeInsert: editing(func(p *Parcel) {
-					for i := range p.Items {
-						p.Items[i].SKU += "!"
-					}
+			require.NoError(t, root.Parcels.Insert(
+				hooked(parcelHooks{
+					beforeInsert: editing(func(p *Parcel) {
+						for i := range p.Items {
+							p.Items[i].SKU += "!"
+						}
+					}),
 				}),
-			}), p))
+				p,
+			))
+
 			require.Equal(t, []string{"book!", "pen!"}, parcelSKUs(t, root, p.ID))
 		})
 
@@ -356,11 +385,13 @@ func TestConformanceHookMayReadAndWriteRelatedRows(t *testing.T) {
 			s := ant.Session(root)
 			p := &Parcel{Name: "e"}
 			require.NoError(t, ant.Add(ctx, s, p))
+
 			require.NoError(t, s.SaveChanges(hooked(parcelHooks{
 				afterInsert: editing(func(p *Parcel) {
 					p.Items = append(p.Items, ParcelItem{SKU: "shipping"})
 				}),
 			})))
+
 			require.NoError(t, s.SaveChanges(ctx))
 			require.Equal(t, []string{"shipping"}, parcelSKUs(t, root, p.ID))
 		})
@@ -368,11 +399,15 @@ func TestConformanceHookMayReadAndWriteRelatedRows(t *testing.T) {
 		t.Run("InsertOnly leaves relations alone", func(t *testing.T) {
 			p := &Parcel{Name: "f"}
 
-			require.NoError(t, root.Parcels.InsertOnly(hooked(parcelHooks{
-				beforeInsert: editing(func(p *Parcel) {
-					p.Items = append(p.Items, ParcelItem{SKU: "shipping"})
+			require.NoError(t, root.Parcels.InsertOnly(
+				hooked(parcelHooks{
+					beforeInsert: editing(func(p *Parcel) {
+						p.Items = append(p.Items, ParcelItem{SKU: "shipping"})
+					}),
 				}),
-			}), p))
+				p,
+			))
+
 			require.Empty(t, parcelSKUs(t, root, p.ID))
 		})
 	})
@@ -501,6 +536,7 @@ func TestConformanceHookThatGivesARowKeyedByItsParent(t *testing.T) {
 		require.NoError(t, db.EnsureCreated(ctx))
 
 		license := func(d *Driver) { d.License = &License{DriverID: d.ID, Number: "1"} }
+
 		badge := func(d *Driver) {
 			d.Badges = append(d.Badges, Badge{DriverID: d.ID, Number: 2, Text: "late"})
 		}
@@ -521,6 +557,7 @@ func TestConformanceHookThatGivesARowKeyedByItsParent(t *testing.T) {
 		require.NoError(t, err)
 
 		d.Name = "bob"
+
 		require.NoError(t, s.SaveChanges(context.WithValue(ctx, parcelHooksKey{}, license)))
 		require.NoError(t, s.SaveChanges(ctx))
 

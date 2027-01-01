@@ -108,9 +108,17 @@ func TestConformanceTouchedParentIsSavedNext(t *testing.T) {
 
 			row, err := root.Stories.Find(ctx, story.ID)
 			require.NoError(t, err)
-			require.True(t, row.UpdatedAt.Equal(story.UpdatedAt), "%v %v", row.UpdatedAt, story.UpdatedAt)
+
+			require.True(
+				t,
+				row.UpdatedAt.Equal(story.UpdatedAt),
+				"%v %v",
+				row.UpdatedAt,
+				story.UpdatedAt,
+			)
 
 			story.Title = "new"
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			row, err = root.Stories.Find(ctx, story.ID)
@@ -182,15 +190,20 @@ func TestConformanceTouchedParentIsSavedNext(t *testing.T) {
 
 			story.Notes[0].Body = "edited"
 
-			require.ErrorIs(t, s.Tx(ctx, func(tx *StoryDB) error {
-				if err := tx.SaveChanges(ctx); err != nil {
-					return err
-				}
+			require.ErrorIs(
+				t,
+				s.Tx(ctx, func(tx *StoryDB) error {
+					if err := tx.SaveChanges(ctx); err != nil {
+						return err
+					}
 
-				require.False(t, story.UpdatedAt.Equal(before))
+					require.False(t, story.UpdatedAt.Equal(before))
 
-				return undo
-			}), undo)
+					return undo
+				}),
+				undo,
+			)
+
 			require.True(t, story.UpdatedAt.Equal(before))
 
 			require.NoError(t, s.SaveChanges(ctx), "the note is still to save")
@@ -207,10 +220,12 @@ func TestConformanceTouchedParentIsSavedNext(t *testing.T) {
 			theirs := reread(t, root, story.ID).UpdatedAt
 
 			story.Notes[0].Body = "edited"
+
 			require.NoError(t, s.SaveChanges(ctx))
 			require.True(t, reread(t, root, story.ID).UpdatedAt.After(theirs), "it is touched")
 
 			story.Title = "mine"
+
 			require.ErrorIs(t, s.SaveChanges(ctx), ant.ErrConcurrency)
 		})
 
@@ -223,6 +238,7 @@ func TestConformanceTouchedParentIsSavedNext(t *testing.T) {
 			require.NoError(t, err)
 
 			saga.Parts[0].Body = "edited"
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			row, err := root.Sagas.Find(ctx, saga.ID)

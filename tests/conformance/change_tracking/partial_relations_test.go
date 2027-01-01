@@ -142,7 +142,11 @@ func newThesis(t *testing.T, db *ThesisDB) int64 {
 	e := &Thesis{
 		Title: "thesis",
 		Remarks: []Remark{
-			{Text: "r0", Body: "b0", Replies: []RemarkReply{{Text: "a", Body: "b"}, {Text: "c", Body: "d"}}},
+			{
+				Text:    "r0",
+				Body:    "b0",
+				Replies: []RemarkReply{{Text: "a", Body: "b"}, {Text: "c", Body: "d"}},
+			},
 			{Text: "r1", Body: "b1"},
 		},
 		Cites:    []Cite{{Text: "c0", Body: "b0"}, {Text: "c1", Body: "b1"}},
@@ -226,6 +230,7 @@ func TestConformanceRowCutFromAPartlyLoadedRelation(t *testing.T) {
 
 			cut := e.Cites[0].ID
 			e.Cites = e.Cites[1:]
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			c, err := root.Cites.Find(ctx, cut)
@@ -241,18 +246,22 @@ func TestConformanceRowCutFromAPartlyLoadedRelation(t *testing.T) {
 
 			e, err := s.Theses.Include(&Theses.Pages, func(q *ant.Query[ThesisPage]) *ant.Query[ThesisPage] {
 				return q.OrderBy(&ThesisPages.Number).Omit(&ThesisPages.Body)
-			}).Find(ctx, id)
+			}).
+				Find(ctx, id)
 			require.NoError(t, err)
 
 			e.Title = "new"
+
 			require.NoError(t, s.SaveChanges(ctx), "the rows it holds are no new ones")
 
 			e.Pages[0].Body = "lost"
 			e.Title = "newer"
+
 			require.ErrorIs(t, s.SaveChanges(ctx), ant.ErrNotTracked)
 
 			e.Pages[0].Body = ""
 			e.Pages = e.Pages[:1]
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			left, err := root.Pages.Where(ant.Eq(&ThesisPages.ThesisID, id)).All(ctx)
@@ -280,6 +289,7 @@ func TestConformanceRowCutFromAPartlyLoadedRelation(t *testing.T) {
 
 			abstract := e.Abstract.ID
 			e.Abstract, e.Editor, e.Topics = nil, nil, e.Topics[:1]
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			_, err = root.Abstracts.Find(ctx, abstract)
@@ -308,6 +318,7 @@ func TestConformanceRowCutFromAPartlyLoadedRelation(t *testing.T) {
 			require.NoError(t, err)
 
 			e.Abstract = &Abstract{Text: "second"}
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			left, err := root.Abstracts.Where(ant.Eq(&Abstracts.ThesisID, id)).All(ctx)
@@ -325,10 +336,12 @@ func TestConformanceRowCutFromAPartlyLoadedRelation(t *testing.T) {
 					Include(&Remarks.Replies, func(q *ant.Query[RemarkReply]) *ant.Query[RemarkReply] {
 						return q.OrderBy(&Replies.ID).Omit(&Replies.Body)
 					})
-			}).Find(ctx, id)
+			}).
+				Find(ctx, id)
 			require.NoError(t, err)
 
 			e.Remarks[0].Replies = e.Remarks[0].Replies[:1]
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			left, err := root.Replies.Where(ant.Eq(&Replies.RemarkID, e.Remarks[0].ID)).All(ctx)
@@ -389,6 +402,7 @@ func TestConformanceRowCutFromAPartlyLoadedRelationStays(t *testing.T) {
 				c.before(t, s, e)
 
 				e.Remarks = e.Remarks[:1]
+
 				require.NoError(t, s.SaveChanges(ctx))
 
 				left, err := root.Remarks.Where(ant.Eq(&Remarks.ThesisID, id)).Count(ctx)
@@ -419,6 +433,7 @@ func TestConformanceRowCutFromAPartlyLoadedRelationStays(t *testing.T) {
 			moved := Remark{ID: theses[0].Remarks[1].ID}
 			theses[0].Remarks = theses[0].Remarks[:1]
 			theses[1].Remarks = append(theses[1].Remarks, moved)
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			r, err := root.Remarks.Find(ctx, moved.ID)
@@ -436,13 +451,17 @@ func TestConformanceRowCutFromAPartlyLoadedRelationStays(t *testing.T) {
 
 			e.Remarks = e.Remarks[:1]
 
-			require.ErrorIs(t, s.Tx(ctx, func(tx *ThesisDB) error {
-				if err := tx.SaveChanges(ctx); err != nil {
-					return err
-				}
+			require.ErrorIs(
+				t,
+				s.Tx(ctx, func(tx *ThesisDB) error {
+					if err := tx.SaveChanges(ctx); err != nil {
+						return err
+					}
 
-				return context.Canceled
-			}), context.Canceled)
+					return context.Canceled
+				}),
+				context.Canceled,
+			)
 
 			n, err := root.Remarks.Where(ant.Eq(&Remarks.ThesisID, id)).Count(ctx)
 			require.NoError(t, err)
@@ -467,6 +486,7 @@ func TestConformanceRowCutFromAPartlyLoadedRelationStays(t *testing.T) {
 			require.Same(t, e, again)
 
 			e.Title = "new"
+
 			require.NoError(t, s.SaveChanges(ctx))
 
 			n, err := root.Remarks.

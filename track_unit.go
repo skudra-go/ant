@@ -1786,7 +1786,8 @@ func (u *unit) follow(n *node, r *meta.Relation, link meta.Link, entity unsafe.P
 	// A target that was linked when last seen is a row, also with a key the
 	// application chose, and so is one that was loaded without being tracked. One whose
 	// key the unit filled in came without, so it is new.
-	if !seen && other.entry == nil && !(unmoved && (r.Pivot != nil || u.loaded(n, r, link, entity))) &&
+	if !seen && other.entry == nil &&
+		!(unmoved && (r.Pivot != nil || u.loaded(n, r, link, entity))) &&
 		(isNew(link.Target, entity) || len(u.keyed[entity]) > 0) {
 		other.insert = true
 	}
@@ -3188,7 +3189,9 @@ func (u *unit) touchRow(ctx context.Context, to exec.Executor, link meta.Link, k
 	set := func(where []qb.Cond) (bool, error) {
 		result, err := u.s.runOn(ctx, to, &qb.Update{
 			Table: link.Target.Table,
-			Set:   []qb.Assignment{{Column: updated.Column, Value: qb.Param{Value: now.Interface()}}},
+			Set: []qb.Assignment{
+				{Column: updated.Column, Value: qb.Param{Value: now.Interface()}},
+			},
 			Where: where,
 		})
 
@@ -3208,6 +3211,7 @@ func (u *unit) touchRow(ctx context.Context, to exec.Executor, link meta.Link, k
 		column := link.Target.ColumnOf(updated)
 
 		var same qb.Cond = qb.IsNull{Left: column}
+
 		if value := known.Interface(); !isNull(value) {
 			same = qb.CompareValue(column, qb.OpEq, value)
 		}
