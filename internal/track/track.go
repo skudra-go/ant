@@ -783,9 +783,9 @@ type Tracker struct {
 	// swept holds the seq at each model's last bulk delete. An entry begun by
 	// then may be of a row that delete removed, which ant cannot name.
 	swept map[*meta.Model]uint64
-	// partial holds the relations whose rows were loaded without being tracked, as with
-	// some of their columns, with the values of each row's key, and let the rows the tracker knows nothing of, or that the
-	// application let go of, since the first of those: Untracked.
+	// partial holds the relations whose rows were loaded without being tracked, with the
+	// values of each row's key. let holds the rows that the application let go of, or
+	// that were found missing, since the first of those: Untracked.
 	partial map[heldRelation]map[any][]any
 	let     map[identity]struct{}
 	// pending holds the loads whose rows have no entries yet, oldest first. Every
