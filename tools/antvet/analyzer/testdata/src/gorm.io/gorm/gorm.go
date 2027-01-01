@@ -8,3 +8,11 @@ type DeletedAt struct {
 	Time  time.Time
 	Valid bool
 }
+
+// Model is the base struct GORM models embed, DeletedAt and all.
+type Model struct {
+	ID        uint
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	DeletedAt DeletedAt
+}

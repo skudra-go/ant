@@ -6,6 +6,8 @@ import (
 
 	"github.com/skudra-go/ant"
 
+	"models"
+
 	"gorm.io/gorm"
 )
 
@@ -76,5 +78,90 @@ func deletedAtModels(
 	e *ant.Table[SubGorm],
 	f *ant.Table[SubEmbedded],
 	g *ant.Table[SubSoft],
+) {
+}
+
+// A DeletedAt ant does not map is no column at all, so it is not reported,
+// on the field itself or on an embedded struct holding it.
+type SubIgnored struct {
+	ID        int64
+	DeletedAt *time.Time `ant:"-"`
+}
+
+type ignoredBase struct {
+	DeletedAt *time.Time
+}
+
+type SubIgnoredEmbed struct {
+	ignoredBase `ant:"-"`
+
+	ID int64
+}
+
+// A projection is not a model: Fields and Query alone do not make one, so a
+// DTO carrying a DeletedAt is left alone.
+type SubDTO struct {
+	ID        int64
+	DeletedAt *time.Time
+}
+
+func deletedAtDTO(q *ant.Query[SubDTO]) {
+	_ = ant.Fields[SubDTO]()
+}
+
+// A model in another package is reported where this package names it, at
+// the Table's type argument, since the models run does not know it is one.
+func deletedAtCrossPackage(a *ant.Table[models.Sub]) { // want `DeletedAt is \*time\.Time.*ant\.DeletedAt`
+}
+
+// An embedded base from another package, gorm.Model above all, is reported
+// at the embedding field.
+type SubGormModel struct {
+	gorm.Model // want `DeletedAt is gorm\.DeletedAt.*ant\.DeletedAt`
+
+	ID int64
+}
+
+type SubCrossEmbed struct {
+	models.Base // want `DeletedAt is \*time\.Time.*ant\.DeletedAt`
+
+	ID int64
+}
+
+// The mark may sit in a struct an ant:"embedded" field holds.
+type namedBase struct {
+	DeletedAt *time.Time // want `DeletedAt is \*time\.Time.*ant\.DeletedAt`
+}
+
+type SubNamedEmbedded struct {
+	ID    int64
+	Stamp namedBase `ant:"embedded"`
+}
+
+// A model reached only through a relation is a model all the same.
+type SubRelationChild struct {
+	ID        int64
+	DeletedAt *time.Time // want `DeletedAt is \*time\.Time.*ant\.DeletedAt`
+}
+
+type SubRelationOne struct {
+	ID        int64
+	DeletedAt *time.Time // want `DeletedAt is \*time\.Time.*ant\.DeletedAt`
+}
+
+type SubRelationParent struct {
+	ID       int64
+	Children []SubRelationChild
+	Main     *SubRelationOne
+}
+
+func deletedAtMoreModels(
+	a *ant.Table[SubIgnored],
+	b *ant.Table[SubIgnoredEmbed],
+	c *ant.Table[models.SubIgnored],
+	d *ant.Table[SubGormModel],
+	e *ant.Table[SubCrossEmbed],
+	f *ant.Table[SubNamedEmbedded],
+	g *ant.Table[SubRelationParent],
 ) {
 }

@@ -2,7 +2,11 @@
 // analyzer as facts.
 package models
 
-import "github.com/skudra-go/ant"
+import (
+	"time"
+
+	"github.com/skudra-go/ant"
+)
 
 // Country's key is its code, not its ID.
 type Country struct { // want Country:"key Code"
@@ -19,3 +23,23 @@ var Co = ant.Fields[Country]() // want Co:"probe of models.Country"
 // Code is a type of this package that another package's model takes as a type
 // argument.
 type Code string
+
+// Sub is a model another package names with its Table. Its DeletedAt is a
+// plain column, reported where that Table is written, not here.
+type Sub struct {
+	ID        int64
+	DeletedAt *time.Time
+}
+
+// Base is embedded by a model in another package, which is where its plain
+// DeletedAt is reported.
+type Base struct {
+	DeletedAt *time.Time
+}
+
+// SubIgnored is named by another package's Table too, but its DeletedAt is
+// not mapped, so nothing is reported.
+type SubIgnored struct {
+	ID        int64
+	DeletedAt *time.Time `ant:"-"`
+}
