@@ -288,6 +288,7 @@ func TestEncryptedPlaceholderWriteOnlyKeepsSecret(t *testing.T) {
 
 		// A plain writeonly value still writes.
 		next := fmt.Sprintf(`{"ID":%d,"Name":"Annette","Secret":"newpass"}`, login.ID)
+
 		var changed SecureLogin
 		require.NoError(t, json.Unmarshal([]byte(next), &changed))
 		require.NoError(t, db.Logins.Update(ctx, &changed))

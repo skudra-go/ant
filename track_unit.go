@@ -2048,6 +2048,9 @@ func (u *unit) orphan(link meta.Link, entry *track.Entry) *node {
 // clearing it unlinks a row. A pointer is, and so is a driver.Valuer whose zero
 // value is NULL, such as sql.Null. A Valuer whose zero value is a real value,
 // such as uuid.UUID, is not, and neither is a column configured NotNull.
+// zeroerType is the IsZero interface isZeroValue asks a struct for.
+var zeroerType = reflect.TypeFor[interface{ IsZero() bool }]()
+
 // isZeroValue reports whether v is zero, letting a type name its own zero
 // through IsZero, as secure.Value ignores its placeholder flag (#854).
 func isZeroValue(v reflect.Value) bool {
@@ -2062,10 +2065,9 @@ func isZeroValue(v reflect.Value) bool {
 		}
 	}
 
-	if v.Kind() == reflect.Struct && v.CanInterface() {
-		if z, ok := v.Interface().(interface{ IsZero() bool }); ok {
-			return z.IsZero()
-		}
+	if v.Kind() == reflect.Struct && zeroerType != nil &&
+		v.Type().Implements(zeroerType) && v.CanInterface() {
+		return v.Interface().(interface{ IsZero() bool }).IsZero()
 	}
 
 	return v.IsZero()
