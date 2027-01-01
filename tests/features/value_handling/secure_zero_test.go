@@ -148,6 +148,7 @@ func TestSecureEmptyUsesDefaultOnEveryPath(t *testing.T) {
 			require.NoError(t, target.DB.QueryRowContext(
 				ctx, "SELECT COUNT(*) FROM secure_defaults WHERE id = ? AND code IS NULL", row.ID,
 			).Scan(&nulls))
+
 			require.Equal(t, 1, nulls, "row %s took the default", row.Name)
 		}
 	})
