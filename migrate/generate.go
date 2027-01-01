@@ -1015,9 +1015,11 @@ func (t *tool) squash(ctx context.Context, name string, keep bool) error {
 			body.WriteString(schema.DeferForeignKeys + "\n\n")
 		}
 
-		for _, m := range c.versioned {
+		bodies := joinedBodies(t.d, c.versioned)
+
+		for i, m := range c.versioned {
 			if m.run == nil {
-				fmt.Fprintf(&body, "-- From %s\n%s\n\n", m.ID(), joinedBody(t.d, m.body()))
+				fmt.Fprintf(&body, "-- From %s\n%s\n\n", m.ID(), bodies[i])
 			} else {
 				fmt.Fprintf(
 					&body,
@@ -1119,46 +1121,72 @@ func countFiles(c *catalog) int {
 // delimiterLine is the line of MySQL's client that sets what ends a statement.
 var delimiterLine = regexp.MustCompile(`(?im)^[ \t]*DELIMITER[ \t]+(\S+)[ \t\r]*$`)
 
-// goEnd is a GO line of SQL Server's tools at the end of a file.
+// goLine is a GO line of SQL Server's tools.
+var goLine = regexp.MustCompile(`(?im)^[ \t]*GO([ \t]+\d+)?[ \t]*(--.*)?\r?$`)
+
+// goEnd is a goLine at the end of a file.
 var goEnd = regexp.MustCompile(`(?i)(^|\n)[ \t]*GO([ \t]+\d+)?[ \t]*(--[^\n]*)?$`)
 
-// joinedBody trims a migration body and ends it so that the file joined after it runs as
-// it does by itself. A last statement with no closing semicolon gets one, on its own
-// line so that a trailing comment cannot swallow it (#858). On SQL Server the file ends
-// in GO, as a procedure or view runs to there (#896), and a GO 3 in the next file
-// repeats what came since the last one. A DELIMITER that MySQL's client was left with is
-// set back (#897).
-func joinedBody(d *schema.Dialect, body string) string {
-	trimmed := strings.TrimSpace(body)
-	count := len(d.Runner.Split(d, trimmed))
+// joinedBodies returns the body of each migration, or "" for one in Go, ended so that the
+// one joined after it runs as it does by itself.
+//
+// On SQL Server they end in GO if one of them needs it: a procedure or view runs to
+// there and has to start after one (#896), and a GO 3 repeats what came since the last.
+// Others don't get it, and the last never does, since GO is no SQL, and the output of
+// script --plain can go to a tool that sends it to the server as it is.
+func joinedBodies(d *schema.Dialect, migrations []Migration) []string {
+	out := make([]string, len(migrations))
+	last, batches := -1, false
 
-	// The splitter says what each ending does in this database: with the right one, two
-	// statements after it are two more.
-	closes := func(end string) bool {
-		after := d.Runner.Split(d, trimmed+end+"\nSELECT 1;\nSELECT 2")
+	for i, m := range migrations {
+		if m.run != nil {
+			continue
+		}
 
-		return len(after) == count+2 && after[len(after)-1] == "SELECT 2"
+		last = i
+		out[i] = strings.TrimSpace(m.body())
+		batches = batches || goLine.MatchString(out[i]) || !closes(d, out[i], "\n;")
 	}
 
+	batches = batches && len(d.Runner.Split(d, "SELECT 1\nGO\nSELECT 2")) == 2
+
+	for i, m := range migrations {
+		switch {
+		case m.run != nil:
+		case !batches:
+			out[i] = closedBody(d, out[i])
+		case i != last && !goEnd.MatchString(out[i]):
+			out[i] += "\nGO"
+		}
+	}
+
+	return out
+}
+
+// closes reports whether body ends at end, so that what is joined after it is read by
+// itself. The splitter says what an ending does in this database: with the right one, two
+// statements after it are two more.
+func closes(d *schema.Dialect, body, end string) bool {
+	after := d.Runner.Split(d, body+end+"\nSELECT 1;\nSELECT 2")
+
+	return len(after) == len(d.Runner.Split(d, body))+2 && after[len(after)-1] == "SELECT 2"
+}
+
+// closedBody returns a trimmed body with what it lacks to end it. A last statement with
+// no closing semicolon gets one, on its own line so that a trailing comment cannot
+// swallow it (#858), and a DELIMITER that MySQL's client was left with is set back (#897).
+func closedBody(d *schema.Dialect, body string) string {
 	ends := []string{"", "\n;"}
 
-	switch {
-	case len(d.Runner.Split(d, "SELECT 1\nGO\nSELECT 2")) != 2:
-	case goEnd.MatchString(trimmed):
-		return trimmed
-	default:
-		ends = []string{"\nGO"}
-	}
-
-	if set := delimiterLine.FindAllStringSubmatch(trimmed, -1); set != nil {
+	if set := delimiterLine.FindAllStringSubmatch(body, -1); set != nil {
 		ends = append(ends, "\nDELIMITER ;", "\n"+set[len(set)-1][1]+"\nDELIMITER ;")
 	}
 
 	for _, end := range ends {
-		if closes(end) {
-			return trimmed + end
+		if closes(d, body, end) {
+			return body + end
 		}
 	}
 
-	return trimmed
+	return body
 }

@@ -748,20 +748,19 @@ func TestResolveSearchPath(t *testing.T) {
 	require.False(t, ok)
 }
 
-// squash --keep and script --plain add a semicolon on its own line, or GO on SQL
-// Server, when a joined file's last statement is unclosed, so statements stay
-// separated even if the file ends in a line comment (#858).
+// squash --keep and script --plain add a semicolon on its own line when a
+// joined file's last statement is unclosed, so statements stay separated even
+// if the file ends in a line comment (#858).
 func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 	dialects := []struct {
 		name string
 		d    dialect.Dialect
-		end  string
 		want int
 	}{
-		{"postgres", postgres.Dialect, ";", 2},
-		{"mysql", mysql.Dialect, ";", 2},
-		{"sqlite", sqlite.Dialect, ";", 2},
-		{"sqlserver", sqlserver.Dialect, "GO", 2},
+		{"postgres", postgres.Dialect, 2},
+		{"mysql", mysql.Dialect, 2},
+		{"sqlite", sqlite.Dialect, 2},
+		{"sqlserver", sqlserver.Dialect, 2},
 	}
 
 	migrations := []Migration{
@@ -808,7 +807,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 			list, err := store.List(t.Context())
 			require.NoError(t, err)
 			require.Len(t, list, 1)
-			require.Contains(t, list[0].SQL, "-- first\n"+tc.end)
+			require.Contains(t, list[0].SQL, "-- first\n;")
 			require.Len(t, d.Runner.Split(d, list[0].SQL), tc.want)
 		})
 
@@ -825,7 +824,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 				func(string) {},
 			)
 			require.NoError(t, err)
-			require.Contains(t, text, "-- first\n"+tc.end)
+			require.Contains(t, text, "-- first\n;")
 			require.Len(t, d.Runner.Split(d, text), tc.want)
 		})
 	}
@@ -877,7 +876,7 @@ func TestJoinedBody(t *testing.T) {
 		{"a column named go", postgres.Dialect, "SELECT 1 AS\ngo", "SELECT 1 AS\ngo\n;"},
 		{"a procedure", sqlserver.Dialect, procedure, procedure + "\nGO"},
 		{"a procedure and ;", sqlserver.Dialect, procedure + ";", procedure + ";\nGO"},
-		{"a view after a table", sqlserver.Dialect, "CREATE TABLE a (id int);", "CREATE TABLE a (id int);\nGO"},
+		{"a table", sqlserver.Dialect, "CREATE TABLE a (id int)", "CREATE TABLE a (id int)\n;"},
 		{"GO", sqlserver.Dialect, procedure + "\ngo -- x\n", procedure + "\ngo -- x"},
 		{"GO and a count", sqlserver.Dialect, "SELECT 1\nGO 3", "SELECT 1\nGO 3"},
 		{
@@ -905,24 +904,40 @@ func TestJoinedBody(t *testing.T) {
 			d, err := schema.Of(test.dialect)
 			require.NoError(t, err)
 
-			joined := joinedBody(d, test.body)
-			require.Equal(t, test.want, joined)
+			next := "INSERT INTO a VALUES (1);\nINSERT INTO a VALUES (2);"
+			joined := joinedBodies(d, []Migration{
+				{Version: "0001", SQL: test.body},
+				{Version: "0002", SQL: next},
+			})
+			require.Equal(t, []string{test.want, next}, joined)
 
-			next := "INSERT INTO a VALUES (1);\nINSERT INTO a VALUES (2)"
-			both := d.Runner.Split(d, joined+"\n\n"+next)
+			both := d.Runner.Split(d, joined[0]+"\n\n"+joined[1])
 			require.Len(t, both, len(d.Runner.Split(d, test.body))+2)
 			require.Equal(t, "INSERT INTO a VALUES (2)", both[len(both)-1])
 		})
 	}
 
-	t.Run("a count in the next file", func(t *testing.T) {
+	t.Run("what a later file needs", func(t *testing.T) {
 		d, err := schema.Of(sqlserver.Dialect)
 		require.NoError(t, err)
+
+		inGo := func(context.Context, any, *sql.Tx) error { return nil }
+
+		for _, last := range []string{"SELECT 2\nGO 2", "CREATE VIEW v AS SELECT 2 AS n"} {
+			// A Go migration has no body, and the last one takes no ending.
+			joined := joinedBodies(d, []Migration{
+				{Version: "0001", SQL: "SELECT 1;"},
+				{Version: "0002", run: inGo},
+				{Version: "0003", SQL: last},
+				{Version: "0004", run: inGo},
+			})
+			require.Equal(t, []string{"SELECT 1;\nGO", "", last, ""}, joined)
+		}
 
 		require.Equal(
 			t,
 			[]string{"SELECT 1", "SELECT 2", "SELECT 2"},
-			d.Runner.Split(d, joinedBody(d, "SELECT 1;")+"\n"+joinedBody(d, "SELECT 2\nGO 2")),
+			d.Runner.Split(d, "SELECT 1;\nGO\nSELECT 2\nGO 2"),
 		)
 	})
 }

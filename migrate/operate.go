@@ -835,7 +835,10 @@ func script(
 	}
 
 	if plain {
-		for _, m := range slices.Concat(versioned, c.repeatable) {
+		all := slices.Concat(versioned, c.repeatable)
+		bodies := joinedBodies(d, all)
+
+		for i, m := range all {
 			if m.run != nil {
 				warn("left out " + m.ID() + ", which is a Go migration")
 				fmt.Fprintf(&b, "-- %s is a Go migration, and is not in this file.\n\n", m.ID())
@@ -843,7 +846,7 @@ func script(
 				continue
 			}
 
-			fmt.Fprintf(&b, "-- %s\n%s\n\n", m.ID(), joinedBody(d, m.body()))
+			fmt.Fprintf(&b, "-- %s\n%s\n\n", m.ID(), bodies[i])
 		}
 
 		return b.String(), nil
