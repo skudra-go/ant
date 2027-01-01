@@ -1,5 +1,5 @@
 ---
-id: 349
+id: 358
 title: "A placeholder-only secure value is refused when written"
 area: security
 status: active
@@ -11,7 +11,7 @@ code: [secure/secure.go, secure/exact.go, track_unit.go]
 tests: [tests/features/value_handling/encrypted_placeholder_test.go]
 ---
 
-# 349. A placeholder-only secure value is refused when written
+# 358. A placeholder-only secure value is refused when written
 
 **In short:** a `secure.Value` or `secure.Exact` that decoded the `"[encrypted]"` placeholder onto an unknown zero value refuses to be written while its `V` is still zero; a loaded or set value, including an empty string, zero or NULL, is real data and is kept.
 

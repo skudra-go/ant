@@ -241,11 +241,10 @@ func TestEncryptedPlaceholderOnLoadedNullOrEmpty(t *testing.T) {
 		require.Equal(t, 0, got.Count.V)
 		require.Equal(t, "", got.Opt.V)
 
-		var nulls int
-		require.NoError(t, target.DB.QueryRowContext(
-			ctx, "SELECT COUNT(*) FROM secure_patients WHERE id = ? AND opt IS NULL", row.ID,
-		).Scan(&nulls))
-
+		nulls, err := ant.Raw[int](
+			db, "SELECT COUNT(*) FROM secure_patients WHERE id = ? AND opt IS NULL", row.ID,
+		).First(ctx)
+		require.NoError(t, err)
 		require.Equal(t, 1, nulls)
 	})
 }
