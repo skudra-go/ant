@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -711,11 +710,6 @@ func (q *untyped) read(
 	return n.fetch(ctx, stmt)
 }
 
-// entityAt returns the entity at p, a *T, as an interface to look for its hooks.
-func entityAt(model *meta.Model, p unsafe.Pointer) any {
-	return reflect.NewAt(model.Type, p).Interface()
-}
-
 // fetchWith claims the tracker, runs the query that query makes, and returns
 // its entities with their includes loaded. limit is the statement's row count,
 // or nil.
@@ -766,12 +760,13 @@ func (q *untyped) fetchWith(
 
 	model := q.model()
 
-	if _, hooked := entityAt(model, nil).(AfterLoader); hooked {
+	if hooksOf(model).afterLoad {
 		// In a transaction, what the hook runs with its ctx runs there (#144).
 		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
-			if err := entityAt(model, item).(AfterLoader).AfterLoad(ctx); err != nil {
+			err := runHook(model, item, func(e AfterLoader) error { return e.AfterLoad(ctx) })
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -801,11 +796,12 @@ func (q *untyped) fetchWith(
 		return nil, err
 	}
 
-	if _, hooked := entityAt(model, nil).(AfterIncluder); hooked && ctx.Value(skipHooks{}) == nil {
+	if hooksOf(model).afterInclude && ctx.Value(skipHooks{}) == nil {
 		ctx := callersRead(q.state.bound(ctx))
 
 		for _, item := range items {
-			if err := entityAt(model, item).(AfterIncluder).AfterInclude(ctx); err != nil {
+			err := runHook(model, item, func(e AfterIncluder) error { return e.AfterInclude(ctx) })
+			if err != nil {
 				return nil, err
 			}
 		}

@@ -29,6 +29,11 @@ import (
 // A save takes the rows that relations hold before its hooks run, so a hook that adds
 // a row to a relation being saved, or takes one out, fails it. Write that row in the
 // hook with its ctx instead.
+//
+// A model gets the hooks of the structs it embeds, as Go promotes their methods. Go
+// promotes none if two embedded structs have the same one: then each of them runs, in
+// the order the model embeds them, and the first error ends the write. A hook of the
+// model's own hides those of its embedded structs, so call them in it.
 type (
 	// Validator checks an entity before Insert, Upsert, SaveChanges, InsertMany,
 	// or UpdateMany writes it, once the rules of its fields have passed. The bulk
@@ -105,6 +110,16 @@ func validates(ctx context.Context) bool {
 // hookKinds records which hooks a model has, so that models with none pay nothing.
 type hookKinds struct {
 	validate, beforeInsert, afterInsert, beforeUpdate, afterUpdate, beforeDelete, afterDelete bool
+	afterLoad, afterInclude                                                                   bool
+	// parts holds, by hook, the embedded structs that have it where the model has none,
+	// because Go promotes no method that two of them have.
+	parts map[reflect.Type][]hookPart
+}
+
+// hookPart is a struct that a model embeds, at any depth, with its place in the model.
+type hookPart struct {
+	t      reflect.Type
+	offset uintptr
 }
 
 // writes reports whether the model has a hook that runs around a write.
@@ -120,20 +135,89 @@ func hooksOf(m *meta.Model) hookKinds {
 		return h.(hookKinds)
 	}
 
-	p := reflect.PointerTo(m.Type)
-	is := func(t reflect.Type) bool { return p.Implements(t) }
-	h := hookKinds{
-		validate:     is(reflect.TypeFor[Validator]()),
-		beforeInsert: is(reflect.TypeFor[BeforeInserter]()),
-		afterInsert:  is(reflect.TypeFor[AfterInserter]()),
-		beforeUpdate: is(reflect.TypeFor[BeforeUpdater]()),
-		afterUpdate:  is(reflect.TypeFor[AfterUpdater]()),
-		beforeDelete: is(reflect.TypeFor[BeforeDeleter]()),
-		afterDelete:  is(reflect.TypeFor[AfterDeleter]()),
+	h := hookKinds{}
+
+	is := func(hook reflect.Type, find findMethod) bool {
+		if reflect.PointerTo(m.Type).Implements(hook) {
+			return true
+		}
+
+		parts := hookParts(m.Type, hook, find, 0)
+		if len(parts) == 0 {
+			return false
+		}
+
+		if h.parts == nil {
+			h.parts = map[reflect.Type][]hookPart{}
+		}
+
+		h.parts[hook] = parts
+
+		return true
 	}
+
+	h.validate = is(
+		reflect.TypeFor[Validator](),
+		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("Validate") },
+	)
+
+	for _, hook := range hookMethods {
+		*hook.kind(&h) = is(hook.hook, hook.find)
+	}
+
 	hookCache.Store(m.Type, h)
 
 	return h
+}
+
+// findMethod looks up the method of one hook, by a constant name: hookMethods.
+type findMethod func(reflect.Type) (reflect.Method, bool)
+
+// hookParts returns the structs that t, at offset in a model, embeds and that have hook,
+// for a t that has no method of that name. One that has the hook from a struct it embeds
+// itself counts for it, as it runs that one.
+func hookParts(t, hook reflect.Type, find findMethod, offset uintptr) []hookPart {
+	// A method of another signature hides those of the structs t embeds.
+	if _, ok := find(reflect.PointerTo(t)); ok {
+		return nil
+	}
+
+	var out []hookPart
+
+	for sf := range t.Fields() {
+		if !sf.Anonymous || sf.Type.Kind() != reflect.Struct {
+			continue
+		}
+
+		at := offset + sf.Offset
+
+		if reflect.PointerTo(sf.Type).Implements(hook) {
+			out = append(out, hookPart{sf.Type, at})
+		} else {
+			out = append(out, hookParts(sf.Type, hook, find, at)...)
+		}
+	}
+
+	return out
+}
+
+// runHook calls run with the entity at entity as the hook H, or with each struct it
+// embeds that has the hook, if the model itself has not. It stops at the first error.
+func runHook[H any](model *meta.Model, entity unsafe.Pointer, run func(H) error) error {
+	parts := hooksOf(model).parts[reflect.TypeFor[H]()]
+	if parts == nil {
+		return run(reflect.NewAt(model.Type, entity).Interface().(H))
+	}
+
+	for _, part := range parts {
+		at := unsafe.Add(entity, part.offset)
+
+		if err := run(reflect.NewAt(part.t, at).Interface().(H)); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // hookMethods names every hook by its method. Validate is not one of them: an
@@ -147,47 +231,56 @@ func hooksOf(m *meta.Model) hookKinds {
 var hookMethods = [...]struct {
 	name string
 	hook reflect.Type
-	find func(reflect.Type) (reflect.Method, bool)
+	find findMethod
+	kind func(*hookKinds) *bool
 }{
 	{
 		"BeforeInsert",
 		reflect.TypeFor[BeforeInserter](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeInsert") },
+		func(h *hookKinds) *bool { return &h.beforeInsert },
 	},
 	{
 		"AfterInsert",
 		reflect.TypeFor[AfterInserter](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterInsert") },
+		func(h *hookKinds) *bool { return &h.afterInsert },
 	},
 	{
 		"BeforeUpdate",
 		reflect.TypeFor[BeforeUpdater](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeUpdate") },
+		func(h *hookKinds) *bool { return &h.beforeUpdate },
 	},
 	{
 		"AfterUpdate",
 		reflect.TypeFor[AfterUpdater](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterUpdate") },
+		func(h *hookKinds) *bool { return &h.afterUpdate },
 	},
 	{
 		"BeforeDelete",
 		reflect.TypeFor[BeforeDeleter](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("BeforeDelete") },
+		func(h *hookKinds) *bool { return &h.beforeDelete },
 	},
 	{
 		"AfterDelete",
 		reflect.TypeFor[AfterDeleter](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterDelete") },
+		func(h *hookKinds) *bool { return &h.afterDelete },
 	},
 	{
 		"AfterLoad",
 		reflect.TypeFor[AfterLoader](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterLoad") },
+		func(h *hookKinds) *bool { return &h.afterLoad },
 	},
 	{
 		"AfterInclude",
 		reflect.TypeFor[AfterIncluder](),
 		func(t reflect.Type) (reflect.Method, bool) { return t.MethodByName("AfterInclude") },
+		func(h *hookKinds) *bool { return &h.afterInclude },
 	},
 }
 
@@ -197,19 +290,36 @@ var hookMethods = [...]struct {
 func hookSignatures(t reflect.Type) error {
 	var problems []error
 
+	for _, h := range hookMethods {
+		problems = append(problems, hookSignature(t, h.name, h.hook, h.find))
+	}
+
+	return errors.Join(problems...)
+}
+
+// hookSignature is hookSignatures for one hook. Where t has no such method, those of the
+// structs it embeds run, so they are looked at instead.
+func hookSignature(t reflect.Type, name string, hook reflect.Type, find findMethod) error {
 	p := reflect.PointerTo(t)
 
-	for _, h := range hookMethods {
-		method, ok := h.find(p)
-		if !ok || p.Implements(h.hook) || anotherLibrarys(method.Type) {
-			continue
+	if method, ok := find(p); ok {
+		if p.Implements(hook) || anotherLibrarys(method.Type) {
+			return nil
 		}
 
-		problems = append(problems, fmt.Errorf(
+		return fmt.Errorf(
 			"ant: %[1]s.%[2]s is never called: declare it as func (*%[1]s) %[2]s(ctx context.Context) error",
 			t.Name(),
-			h.name,
-		))
+			name,
+		)
+	}
+
+	var problems []error
+
+	for sf := range t.Fields() {
+		if sf.Anonymous && sf.Type.Kind() == reflect.Struct {
+			problems = append(problems, hookSignature(sf.Type, name, hook, find))
+		}
 	}
 
 	return errors.Join(problems...)
@@ -237,12 +347,12 @@ func anotherLibrarys(method reflect.Type) bool {
 	return false
 }
 
-func (n *node) hook(ctx context.Context, run func(any) error) error {
+func (n *node) hook[H any](ctx context.Context, run func(H) error) error {
 	if ctx.Value(skipHooks{}) != nil {
 		return nil
 	}
 
-	if err := run(reflect.NewAt(n.model.Type, n.entity).Interface()); err != nil {
+	if err := runHook(n.model, n.entity, run); err != nil {
 		return fmt.Errorf("%s: %w", n.model.Type.Name(), err)
 	}
 
@@ -314,7 +424,7 @@ func (n *node) validate(ctx context.Context) error {
 	}
 
 	if hooksOf(n.model).validate {
-		return n.hook(ctx, func(e any) error { return e.(Validator).Validate(ctx) })
+		return n.hook(ctx, func(e Validator) error { return e.Validate(ctx) })
 	}
 
 	return nil
@@ -326,7 +436,7 @@ func (n *node) beforeInsert(ctx context.Context) error {
 	}
 
 	if hooksOf(n.model).beforeInsert {
-		return n.hook(ctx, func(e any) error { return e.(BeforeInserter).BeforeInsert(ctx) })
+		return n.hook(ctx, func(e BeforeInserter) error { return e.BeforeInsert(ctx) })
 	}
 
 	return nil
@@ -334,7 +444,7 @@ func (n *node) beforeInsert(ctx context.Context) error {
 
 func (n *node) afterInsert(ctx context.Context) error {
 	if hooksOf(n.model).afterInsert {
-		return n.after(ctx, func(e any) error { return e.(AfterInserter).AfterInsert(ctx) })
+		return n.after(ctx, func(e AfterInserter) error { return e.AfterInsert(ctx) })
 	}
 
 	return nil
@@ -344,7 +454,7 @@ func (n *node) afterInsert(ctx context.Context) error {
 // first, for the tracker to take as stored: a change the hook makes to its
 // entity, such as a slug built from the new key, is one still to save, where
 // taking the entity as stored after the hook lost it (#108).
-func (n *node) after(ctx context.Context, run func(any) error) error {
+func (n *node) after[H any](ctx context.Context, run func(H) error) error {
 	if ctx.Value(skipHooks{}) != nil {
 		return nil
 	}
@@ -360,7 +470,7 @@ func (n *node) beforeUpdate(ctx context.Context) error {
 	}
 
 	if hooksOf(n.model).beforeUpdate {
-		return n.hook(ctx, func(e any) error { return e.(BeforeUpdater).BeforeUpdate(ctx) })
+		return n.hook(ctx, func(e BeforeUpdater) error { return e.BeforeUpdate(ctx) })
 	}
 
 	return nil
@@ -368,7 +478,7 @@ func (n *node) beforeUpdate(ctx context.Context) error {
 
 func (n *node) afterUpdate(ctx context.Context) error {
 	if hooksOf(n.model).afterUpdate {
-		return n.after(ctx, func(e any) error { return e.(AfterUpdater).AfterUpdate(ctx) })
+		return n.after(ctx, func(e AfterUpdater) error { return e.AfterUpdate(ctx) })
 	}
 
 	return nil
@@ -376,7 +486,7 @@ func (n *node) afterUpdate(ctx context.Context) error {
 
 func (n *node) beforeDelete(ctx context.Context) error {
 	if hooksOf(n.model).beforeDelete {
-		return n.hook(ctx, func(e any) error { return e.(BeforeDeleter).BeforeDelete(ctx) })
+		return n.hook(ctx, func(e BeforeDeleter) error { return e.BeforeDelete(ctx) })
 	}
 
 	return nil
@@ -384,7 +494,7 @@ func (n *node) beforeDelete(ctx context.Context) error {
 
 func (n *node) afterDelete(ctx context.Context) error {
 	if hooksOf(n.model).afterDelete {
-		return n.hook(ctx, func(e any) error { return e.(AfterDeleter).AfterDelete(ctx) })
+		return n.hook(ctx, func(e AfterDeleter) error { return e.AfterDelete(ctx) })
 	}
 
 	return nil

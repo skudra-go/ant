@@ -89,7 +89,7 @@ func validateMany(
 		err := checkFields(model, e, insert, rules, ranged)
 		if err == nil && hooked {
 			n := node{model: model, entity: e}
-			err = n.hook(ctx, func(e any) error { return e.(Validator).Validate(ctx) })
+			err = n.hook(ctx, func(e Validator) error { return e.Validate(ctx) })
 		}
 
 		if err != nil {

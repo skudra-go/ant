@@ -630,7 +630,9 @@ err = session.SaveChanges(ctx)
 - Hooks are methods on the model: `BeforeInsert(ctx context.Context) error`,
   `AfterLoad`, `BeforeUpdate`, `BeforeDelete` and the rest. `Open` refuses a model
   with one of another signature, and only `Validate() error` is quietly never
-  called: give it the `ctx` too. A query made in a hook
+  called: give it the `ctx` too. Embedded structs bring their hooks: if several have the
+  same one, each runs, in order, but a hook on the model itself hides them, so call them in
+  it. A query made in a hook
   must use the hook's `ctx`, or it fails with `ErrConcurrentUse`. That `ctx` is
   bound to the write's transaction, so a query or write through any context on
   the pool, even a global `db`, runs in it and rolls back with it. For a write

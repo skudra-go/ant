@@ -110,3 +110,25 @@ func TestMethodsThatAreNotHooks(t *testing.T) {
 	_, _, err = ant.TableOf[Mixed]()
 	require.NoError(t, err)
 }
+
+// Misnamed has a hook ant would never call, as Guest does.
+type Misnamed struct{}
+
+func (Misnamed) BeforeInsert() error { return nil }
+
+// Twofold embeds two structs with a BeforeInsert. Go promotes neither, and ant runs each.
+type Twofold struct {
+	ID int64
+	Audited
+	Misnamed
+}
+
+// Where the hooks of several embedded structs run, each is checked.
+func TestEmbeddedHookWithAnotherSignature(t *testing.T) {
+	_, _, err := ant.TableOf[Twofold]()
+	require.ErrorContains(
+		t,
+		err,
+		"Misnamed.BeforeInsert is never called: declare it as func (*Misnamed) BeforeInsert(ctx context.Context) error",
+	)
+}
