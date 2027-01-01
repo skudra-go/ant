@@ -59,6 +59,11 @@ func (Landlorded) Configure(b *ant.ModelBuilder[Landlorded]) {
 		return ant.And(
 			ant.Gte(&Landlordeds.Until, time.Date(2026, 3, 1, 1, 0, 0, 0, zone)),
 			ant.Ne(&Landlordeds.Secret, "burnt"),
+			// So do values beside an expression over the field.
+			ant.Lower(&Landlordeds.Secret).Ne("burnt too"),
+			ant.Coalesce(&Landlordeds.Secret, "burnt as well").Ne("burnt again"),
+			ant.Coalesce(&Landlordeds.Until, time.Date(2026, 3, 1, 1, 0, 0, 0, zone)).
+				Gte(time.Date(2026, 3, 1, 1, 0, 0, 0, zone)),
 		)
 	})
 }
@@ -85,17 +90,21 @@ var (
 )
 
 // Paired is a base whose filter reads the model that embeds it, in a subquery.
+// The value it compares its own field with there stays out of logs too.
 type Paired struct{ Code string }
 
 var Paireds = ant.Fields[Paired]()
 
 func (Paired) Configure(b *ant.ModelBuilder[Paired]) {
+	b.Column(&Paireds.Code).Length(40).Sensitive()
+
 	b.Filter("paired", func(context.Context) ant.Cond {
 		var gloves ant.Table[Glove]
 
 		left := gloves.IgnoreFilters().Where(ant.And(
 			ant.Eq(&Gloves.Side, "left"),
 			ant.EqCol(&Gloves.Code, &Paireds.Code),
+			ant.Ne(&Paireds.Code, "burnt"),
 		))
 
 		return ant.Exists(left)
@@ -217,8 +226,12 @@ func TestConformanceBaseStructFilter(t *testing.T) {
 				&Glove{Paired: Paired{Code: "b"}, Side: "right"},
 			))
 
+			bound.shown = ""
+
 			codes, err := ant.Pluck(ctx, db.Gloves.OrderBy(&Gloves.ID), &Gloves.Code)
 			require.NoError(t, err)
+			require.Contains(t, bound.shown, "redacted")
+			require.NotContains(t, bound.shown, "burnt")
 			require.Equal(t, []string{"a", "a"}, codes)
 		})
 	})

@@ -367,6 +367,14 @@ func baseFilter(
 		return fieldAt(model, at+"."+base.Fields[i].Name)
 	}
 
+	of := func(c qb.Column) *meta.Field {
+		if c.Table != base.Table {
+			return nil
+		}
+
+		return own(c.Name)
+	}
+
 	return func(ctx context.Context) (qb.Cond, error) {
 		c, err := build(ctx)
 		if err != nil || c == nil {
@@ -374,7 +382,7 @@ func baseFilter(
 		}
 
 		return qb.Moved(
-			boundFor(c, base.Table, own),
+			c,
 			base.Table,
 			model.Table,
 			func(c qb.Column) qb.Column {
@@ -384,68 +392,52 @@ func baseFilter(
 
 				return c
 			},
+			func(beside qb.Expr, p qb.Param) qb.Param { return boundBeside(beside, p, of) },
 		), nil
 	}
 }
 
-// boundFor returns c with the values compared with columns of table bound as they are
-// for the field that fieldOf returns for the column: as a day, or hidden from logs. What
-// the model's configuration says of a field is not known to the base's own.
-func boundFor(c qb.Cond, table *qb.TableRef, fieldOf func(string) *meta.Field) qb.Cond {
-	conds := func(in []qb.Cond) []qb.Cond {
-		out := make([]qb.Cond, len(in))
-
-		for i, c := range in {
-			out[i] = boundFor(c, table, fieldOf)
-		}
-
-		return out
+// boundBeside returns p, a value bound beside an expression, as it is bound for the
+// fields that fieldOf returns for the columns there: as a day, or hidden from logs. What
+// the model's configuration says of a field is not known where the base names its own.
+func boundBeside(
+	beside qb.Expr,
+	p qb.Param,
+	fieldOf func(qb.Column) *meta.Field,
+) qb.Param {
+	if _, secret := p.Value.(qb.Secret); secret {
+		return p
 	}
 
-	value := func(column, value qb.Expr) qb.Expr {
-		at, isColumn := column.(qb.Column)
-		p, bound := qb.ParamOf(value)
+	value := p.Value
 
-		if !isColumn || !bound || at.Table != table {
-			return value
-		}
-
-		f := fieldOf(at.Name)
-		if _, secret := p.Value.(qb.Secret); secret || f == nil {
-			return value
-		}
-
-		return hidden(asDay(f, p.Value), f.Sensitive)
+	if f := givenBy(beside, fieldOf); f != nil {
+		value = asDay(f, value)
 	}
 
-	switch c := c.(type) {
-	case *qb.Compare:
-		return boundFor(*c, table, fieldOf)
-	case qb.Compare:
-		c.Right = value(c.Left, c.Right)
+	return hidden(value, reads(beside, func(c qb.Column) bool {
+		f := fieldOf(c)
 
-		return c
-	case qb.In:
-		c.Values = slices.Clone(c.Values)
+		return f != nil && f.Sensitive
+	}))
+}
 
-		for i, v := range c.Values {
-			c.Values[i] = value(c.Left, v)
+// givenBy returns the field whose values e gives, or nil: that of a column, or of a
+// function that returns one of its values, as Expr.of says of it.
+func givenBy(e qb.Expr, fieldOf func(qb.Column) *meta.Field) *meta.Field {
+	switch e := e.(type) {
+	case qb.Column:
+		return fieldOf(e)
+	case qb.Func:
+		switch e.Name {
+		case "COALESCE", "MIN", "MAX", "LAG", "LEAD":
+			if len(e.Args) > 0 {
+				return givenBy(e.Args[0], fieldOf)
+			}
 		}
-
-		return c
-	case qb.Between:
-		c.Low, c.High = value(c.Left, c.Low), value(c.Left, c.High)
-
-		return c
-	case qb.And:
-		return qb.And{Children: conds(c.Children)}
-	case qb.Or:
-		return qb.Or{Children: conds(c.Children)}
-	case qb.Not:
-		return qb.Not{Child: boundFor(c.Child, table, fieldOf)}
 	}
 
-	return c
+	return nil
 }
 
 func (b *ModelBuilder[E]) keyField[_ Lazy](ref FieldRef) *meta.Field {

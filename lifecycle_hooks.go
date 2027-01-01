@@ -33,7 +33,9 @@ import (
 // A model gets the hooks of the structs it embeds, as Go promotes their methods. Go
 // promotes none if two embedded structs have the same one: then each of them runs, in
 // the order the model embeds them, and the first error ends the write. A hook of the
-// model's own hides those of its embedded structs, so call them in it.
+// model's own hides those of its embedded structs, so call them in it. As in Go, the hook
+// of a struct the model embeds also hides that of one embedded deeper, such as a mixin
+// inside a base struct.
 type (
 	// Validator checks an entity before Insert, Upsert, SaveChanges, InsertMany,
 	// or UpdateMany writes it, once the rules of its fields have passed. The bulk
