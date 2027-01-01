@@ -178,10 +178,14 @@ type prior struct {
 
 // copyOf returns a copy of f's value in entity.
 func copyOf(f *meta.Field, entity unsafe.Pointer) reflect.Value {
-	v := reflect.New(f.Type).Elem()
-	v.Set(f.Value(entity))
+	return copyOfValue(f.Value(entity))
+}
 
-	return v
+func copyOfValue(v reflect.Value) reflect.Value {
+	out := reflect.New(v.Type()).Elem()
+	out.Set(v)
+
+	return out
 }
 
 // undoing returns how a rollback takes back what the unit wrote into n's entity
@@ -349,6 +353,10 @@ type unit struct {
 	// placed holds the addresses of the elements that the slices of tracked entities
 	// hold: adopt.
 	placed map[unsafe.Pointer]bool
+	// byKey finds the entities of the parents that children touch, by the field the
+	// children refer to, and touched holds those the unit did not write: touchRow.
+	byKey   map[*meta.Field]map[any][]holder
+	touched []touchedEntry
 	// unread holds the rows that left relations whose rows are not tracked: readLetGo.
 	unread []unreadRow
 	// taken holds what relations held when the save was planned, by entity, if hooks
@@ -3141,27 +3149,151 @@ func (n *node) parents(link meta.Link) []any {
 	return keys
 }
 
-// touchRow sets UpdatedAt of the row of link's target with the given key.
+// holder is an entity of a row that a child's write touches: a node the unit wrote, or
+// a tracked entity it did not.
+type holder struct {
+	n     *node
+	entry *track.Entry
+}
+
+// time returns the time the row had when the holder last saw it.
+func (h holder) time() reflect.Value {
+	if h.n != nil {
+		return h.n.model.Updated.Value(h.n.entity)
+	}
+
+	return h.entry.OriginalValue(h.entry.Model.Updated)
+}
+
+// touchRow sets UpdatedAt of the row of link's target with the given key, and tells the
+// entities this context holds of it: a parent that kept the time from before would fail
+// its next save, if UpdatedAt is its token, over a write no one else made (#840). If
+// it is, and the row has another time than they know, someone else did write it, and
+// they are left to fail as they would have.
 func (u *unit) touchRow(ctx context.Context, to exec.Executor, link meta.Link, key any) error {
 	updated := link.Target.Updated
-	now := timeValue(updated, u.s.settings.timestamp()).Interface()
+	now := timeValue(updated, u.s.settings.timestamp())
 
-	_, err := u.s.runOn(ctx, to, &qb.Update{
-		Table: link.Target.Table,
-		Set:   []qb.Assignment{{Column: updated.Column, Value: qb.Param{Value: now}}},
-		Where: append(
-			[]qb.Cond{
-				qb.Compare{
-					Left:  link.Target.Col(link.Foreign),
-					Op:    qb.OpEq,
-					Right: hidden(key, link.Sensitive()),
-				},
+	where := append(
+		[]qb.Cond{
+			qb.Compare{
+				Left:  link.Target.Col(link.Foreign),
+				Op:    qb.OpEq,
+				Right: hidden(key, link.Sensitive()),
 			},
-			writeFilters(link.Target)...,
-		),
-	})
+		},
+		writeFilters(link.Target)...,
+	)
 
-	return err
+	set := func(where []qb.Cond) (bool, error) {
+		result, err := u.s.runOn(ctx, to, &qb.Update{
+			Table: link.Target.Table,
+			Set:   []qb.Assignment{{Column: updated.Column, Value: qb.Param{Value: now.Interface()}}},
+			Where: where,
+		})
+
+		return result > 0, err
+	}
+
+	holders := u.holders(link, key)
+	if len(holders) == 0 {
+		_, err := set(where)
+
+		return err
+	}
+
+	known := copyOfValue(holders[0].time())
+
+	if slices.Contains(link.Target.Tokens(), updated) {
+		column := link.Target.ColumnOf(updated)
+
+		var same qb.Cond = qb.IsNull{Left: column}
+		if value := known.Interface(); !isNull(value) {
+			same = qb.CompareValue(column, qb.OpEq, value)
+		}
+
+		if touched, err := set(append(slices.Clone(where), same)); err != nil {
+			return err
+		} else if !touched {
+			_, err := set(where)
+
+			return err
+		}
+	} else if touched, err := set(where); err != nil || !touched {
+		return err
+	}
+
+	for _, h := range holders {
+		switch {
+		case !reflect.DeepEqual(h.time().Interface(), known.Interface()):
+		case h.n == nil:
+			u.touched = append(u.touched, touchedEntry{h.entry, now})
+		default:
+			h.n.replacing(updated)
+			updated.Value(h.n.entity).Set(now)
+
+			if h.n.written.Taken() {
+				h.n.written = h.n.written.With(h.n.model, updated, now)
+			}
+		}
+	}
+
+	return nil
+}
+
+// touchedEntry is a tracked entity whose row got a new UpdatedAt from the write of a
+// child, which the tracker is told once the unit is done.
+type touchedEntry struct {
+	entry *track.Entry
+	time  reflect.Value
+}
+
+// holders returns the entities of the row of link's target whose field Foreign is key,
+// those the unit wrote first, as they know its latest time.
+func (u *unit) holders(link meta.Link, key any) []holder {
+	if u.byKey == nil {
+		u.byKey = map[*meta.Field]map[any][]holder{}
+	}
+
+	index, built := u.byKey[link.Foreign]
+	if !built {
+		index = map[any][]holder{}
+		u.byKey[link.Foreign] = index
+
+		var unwritten []*track.Entry
+
+		for _, n := range u.order {
+			if n.model != link.Target || n.remove || n.scratch {
+				continue
+			}
+
+			if n.insert || n.wrote && len(n.changed) > 0 {
+				if k, ok := link.Foreign.Key(n.entity); ok {
+					index[k] = append(index[k], holder{n: n})
+				}
+			} else if n.entry != nil {
+				unwritten = append(unwritten, n.entry)
+			}
+		}
+
+		for _, entry := range unwritten {
+			if k, ok := entry.OriginalKeyOf(link.Foreign); ok && entry.State != track.Deleted {
+				index[k] = append(index[k], holder{entry: entry})
+			}
+		}
+	}
+
+	held := index[key]
+
+	// Insert and Update know only what they write, not what else is tracked.
+	if len(held) == 0 && link.Foreign == link.Target.Key() && u.s.settings.tracking {
+		entry := u.s.tracker.Find(link.Target, key)
+		if entry != nil && entry.HasOriginal() && entry.State != track.Deleted {
+			held = []holder{{entry: entry}}
+		}
+	}
+
+	return held
 }
 
 // hooked reports whether a hook will run, which a transaction must cover, since
@@ -4738,6 +4870,10 @@ func (u *unit) commit(ctx context.Context) {
 				undo = append(undo, change)
 			}
 		}
+	}
+
+	for _, t := range u.touched {
+		undo = append(undo, t.entry.Wrote(t.entry.Model.Updated, t.time))
 	}
 
 	u.s.record(ctx, undo...)

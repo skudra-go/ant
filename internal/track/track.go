@@ -106,6 +106,50 @@ func (e *Entry) Stored(c Copy) {
 	}
 }
 
+// With returns c with v for field f of model m.
+func (c Copy) With(m *meta.Model, f *meta.Field, v reflect.Value) Copy {
+	return Copy{snapshotWith(m, c.snapshot, f, v)}
+}
+
+// snapshotWith returns a copy of snapshot with v for f.
+func snapshotWith(
+	m *meta.Model,
+	snapshot unsafe.Pointer,
+	f *meta.Field,
+	v reflect.Value,
+) unsafe.Pointer {
+	entity := entityOf(m, snapshot)
+	f.Value(entity).Set(v)
+
+	return snapshotOf(m, entity)
+}
+
+// Wrote records that a statement other than the entity's own gave f of its row the
+// value v, as the touch of a parent does, and returns the change. The entity gets v as
+// well, unless the application gave f another value, which is still to save.
+func (e *Entry) Wrote(f *meta.Field, v reflect.Value) Change {
+	before := e.snapshot
+	follows := e.Holds(e.Entity) && unchanged(e.Model, f, e.Entity, before)
+
+	e.snapshot = snapshotWith(e.Model, before, f, v)
+	wrote := e.snapshot
+
+	if follows {
+		f.Value(e.Entity).Set(v)
+	}
+
+	return e.writes().columns.record(
+		func() {
+			if follows && e.Holds(e.Entity) && unchanged(e.Model, f, e.Entity, wrote) {
+				f.Value(e.Entity).Set(f.Value(entityOf(e.Model, before)))
+			}
+
+			e.snapshot = before
+		},
+		e.stale,
+	)
+}
+
 // Changed returns the stored fields that differ from the snapshot. The key is
 // never included.
 func (e *Entry) Changed() []*meta.Field {
