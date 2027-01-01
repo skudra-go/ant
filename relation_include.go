@@ -1379,9 +1379,44 @@ func loadMany(
 		if !put {
 			trackMany(sub.state, r, link, parents, sub.includes)
 		}
+
+		return nil
+	}
+
+	for _, p := range parents {
+		holdUntracked(sub.state, r, link, p)
 	}
 
 	return nil
+}
+
+// holdUntracked records what relation r of a tracked parent holds after a load that
+// tracks no rows, as one of some of their columns: a row taken out of r is then let go
+// of, as one that was loaded whole is (#837).
+func holdUntracked(s *state, r *meta.Relation, link meta.Link, parent unsafe.Pointer) {
+	if s == nil || !s.settings.tracking || r.Pivot != nil && r.Pivot.ReadOnly {
+		return
+	}
+
+	e := s.tracker.Get(parent)
+	if e == nil {
+		return
+	}
+
+	related := r.Related(parent)
+
+	// Of a row whose key was not loaded nothing is known.
+	if slices.ContainsFunc(related, func(entity unsafe.Pointer) bool {
+		_, ok := link.Target.KeyOf(entity)
+
+		return !ok || awaitsKey(link.Target, entity)
+	}) {
+		return
+	}
+
+	if r.Kind == meta.Many || len(related) > 0 {
+		s.tracker.HoldUntracked(e, r, link.Target, related)
+	}
 }
 
 // trackMany tracks each loaded element where it finally lives, and records the
@@ -1454,9 +1489,19 @@ func recordLoaded(s *state, entry *track.Entry, r *meta.Relation) {
 		return
 	}
 
+	related := r.Related(entry.Entity)
+
+	if slices.ContainsFunc(related, func(entity unsafe.Pointer) bool {
+		return s.tracker.Get(entity) == nil
+	}) {
+		holdUntracked(s, r, link, entry.Entity)
+
+		return
+	}
+
 	if r.Kind == meta.One {
-		for _, related := range r.Related(entry.Entity) {
-			if key, ok := link.Target.KeyOf(related); ok {
+		for _, entity := range related {
+			if key, ok := link.Target.KeyOf(entity); ok {
 				entry.SetParent(r, key)
 			}
 		}
@@ -1466,9 +1511,9 @@ func recordLoaded(s *state, entry *track.Entry, r *meta.Relation) {
 
 	members := map[any]*track.Entry{}
 
-	for _, related := range r.Related(entry.Entity) {
-		if key, ok := link.Target.KeyOf(related); ok {
-			members[key] = s.tracker.Get(related)
+	for _, entity := range related {
+		if key, ok := link.Target.KeyOf(entity); ok {
+			members[key] = s.tracker.Get(entity)
 		}
 	}
 
@@ -1543,6 +1588,12 @@ func loadOne(
 			key, _ := link.Target.KeyOf(*slot[unsafe.Pointer](p, r))
 			e.SetParent(r, key)
 		}
+
+		return nil
+	}
+
+	for _, p := range parents {
+		holdUntracked(sub.state, r, link, p)
 	}
 
 	return nil
