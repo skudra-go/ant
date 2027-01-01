@@ -3,8 +3,8 @@ id: 365
 title: "A many-to-many relation refuses the options of a foreign key"
 area: relations
 status: active
-tags: [ManyToMany, join-table, OnDelete, OnUpdate, ConstraintName, NoForeignKey, NoIndex, ErrBadSchema, breaking]
-issues: [856]
+tags: [ManyToMany, HasManyThrough, HasOneThrough, join-table, OnDelete, OnUpdate, ConstraintName, NoForeignKey, NoIndex, ForeignKey, References, ErrBadSchema, breaking]
+issues: [856, 902]
 related: [44, 125, 182, 238]
 changed_by: []
 code: [model_config.go, internal/meta/meta.go]
@@ -13,7 +13,7 @@ tests: [tests/features/model_definition/refused_test.go, tests/features/relation
 
 # 365. A many-to-many relation refuses the options of a foreign key
 
-**In short:** `OnDelete`, `OnUpdate`, `ConstraintName`, `NoForeignKey` and `NoIndex` on a `ManyToMany` are `ErrBadSchema`, and the error says to make the join table a model, where each of its two keys takes them.
+**In short:** `OnDelete`, `OnUpdate`, `ConstraintName`, `NoForeignKey` and `NoIndex` on a `ManyToMany` are `ErrBadSchema`, and the error says to make the join table a model, where each of its two keys takes them. So are `ForeignKey` and `References`, and all seven on a `HasManyThrough` or `HasOneThrough`.
 
 ## Context
 
@@ -22,6 +22,10 @@ The five options are methods of every relation, so they compiled on a `ManyToMan
 ## Decision
 
 `Open`, `SchemaOf` and every use of the relation return `ErrBadSchema`, which names the relation and each option it was given. It holds for a join table that is a model too: there the model's own relations describe the keys, and the options on the `ManyToMany` were as silent.
+
+`ForeignKey` and `References` were ignored in the same way (#902). `PivotColumns` is what names the columns of a join table, and its keys refer to the primary keys of the two models.
+
+A `HasManyThrough` or `HasOneThrough` reads through a model that has keys of its own, so it has none that an option could be for. It refuses the same seven, and the error names the models whose relations take them.
 
 The builder records which options were called, because their values don't tell: `NoAction` is the zero `Action`, and a relation that asked for it got `CASCADE`.
 

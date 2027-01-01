@@ -828,6 +828,18 @@ func (r *Relation) resolve() (Link, error) {
 		// "", and a model linked to itself took one column for both sides, so
 		// only its links to itself matched (#203).
 		switch {
+		case p.ReadOnly && len(r.KeyOptions) > 0:
+			return Link{}, fmt.Errorf(
+				"%w: %s.%s reads through %s and can't take %s: it has no foreign key of its own; "+
+					"set the options on the relations of %s and %s, which have the keys",
+				errs.ErrBadSchema,
+				r.Owner.Type.Name(),
+				r.Name,
+				p.Middle.Type.Name(),
+				strings.Join(r.KeyOptions, ", "),
+				r.Owner.Type.Name(),
+				p.Middle.Type.Name(),
+			)
 		case p.ReadOnly: // a through relation's table, a model of its own
 		case p.Table.Name == "":
 			return Link{}, fmt.Errorf(
@@ -847,8 +859,9 @@ func (r *Relation) resolve() (Link, error) {
 		case len(r.KeyOptions) > 0:
 			return Link{}, fmt.Errorf(
 				"%w: %s.%s is many-to-many and can't take %s: its join table %s has two foreign "+
-					"keys; make the join table a model with a Table in the context and a "+
-					"BelongsTo to each side, and set the options there",
+					"keys; name their columns with PivotColumns, and for anything else make the "+
+					"join table a model with a Table in the context and a BelongsTo to each side, "+
+					"and set the options there",
 				errs.ErrBadSchema,
 				r.Owner.Type.Name(),
 				r.Name,

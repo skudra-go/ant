@@ -690,6 +690,10 @@ func (b *ModelBuilder[E]) addIndex[_ Lazy]() *IndexBuilder {
 // refers to the middle model's key.
 //
 //	b.HasManyThrough(&Countries.Posts, &Users.CountryID, &Posts.UserID)
+//
+// The relation has no foreign key of its own, so ForeignKey, References, OnDelete,
+// OnUpdate, ConstraintName, NoForeignKey and NoIndex are ErrBadSchema: set them on the
+// relations that have the keys, such as Countries.Users and Users.Posts.
 func (b *ModelBuilder[E]) HasManyThrough[R, A, C any](
 	rel *[]R,
 	parentKey *A,
@@ -773,9 +777,10 @@ func (b *ModelBuilder[E]) HasOne[R any](
 // use two one-to-many relations.
 //
 // The two foreign keys of a join table that migrations make are ON DELETE CASCADE.
-// OnDelete, OnUpdate, ConstraintName, NoForeignKey and NoIndex would not say which
-// key they are for, so they are ErrBadSchema: make the join table a model, whose own
-// BelongsTo relations set them for each key.
+// OnDelete, OnUpdate, ConstraintName, NoForeignKey, NoIndex, ForeignKey and References
+// would not say which key they are for, so they are ErrBadSchema. PivotColumns names the
+// columns. For the rest, make the join table a model, whose own BelongsTo relations set
+// them for each key.
 func (b *ModelBuilder[E]) ManyToMany[R any](rel *[]R) *RelationBuilder {
 	out := configureRelation(b, rel)
 	if out.relation != nil {
@@ -1101,7 +1106,8 @@ type RelationBuilder struct {
 	fail     func(error)
 }
 
-// keyOption records that name was set, for a many-to-many relation to refuse.
+// keyOption records that name was set, for a many-to-many or a through relation to
+// refuse.
 func (r *RelationBuilder) keyOption(name string) {
 	if !slices.Contains(r.relation.KeyOptions, name) {
 		r.relation.KeyOptions = append(r.relation.KeyOptions, name)
@@ -1133,6 +1139,7 @@ func (r *RelationBuilder) ForeignKey[V any](field *V) *RelationBuilder {
 		r.fail(err)
 	} else if r.relation != nil {
 		r.relation.ForeignKey = f
+		r.keyOption("ForeignKey")
 	}
 
 	return r
@@ -1146,6 +1153,7 @@ func (r *RelationBuilder) References[V any](field *V) *RelationBuilder {
 		r.fail(err)
 	} else if r.relation != nil {
 		r.relation.References = f
+		r.keyOption("References")
 	}
 
 	return r

@@ -154,7 +154,66 @@ type Track struct {
 	SongID  int64
 }
 
+// Radio names the columns of its join table as those of a one-to-many.
+type Radio struct {
+	ID    int64
+	Code  string
+	Songs []Song
+}
+
+func (Radio) Configure(b *ant.ModelBuilder[Radio]) {
+	b.ManyToMany(&Radios.Songs).
+		Through("radio_songs").
+		ForeignKey(&Plays.RadioID).
+		References(&Radios.Code)
+}
+
+type Play struct {
+	ID      int64
+	RadioID int64
+}
+
+// Label reads the masters of its releases through them, and the key to a release is
+// Master's own (#902).
+type Label struct {
+	ID       int64
+	Releases []Release
+	Masters  []Master
+}
+
+func (Label) Configure(b *ant.ModelBuilder[Label]) {
+	b.HasManyThrough(&Labels.Masters, &Releases.LabelID, &Masters.ReleaseID).
+		OnDelete(ant.Restrict).
+		ForeignKey(&Masters.ReleaseID)
+}
+
+type Release struct {
+	ID      int64
+	LabelID int64
+}
+
+type Master struct {
+	ID        int64
+	ReleaseID int64
+}
+
+// Studio is Label with one related row.
+type Studio struct {
+	ID     int64
+	Newest *Master
+}
+
+func (Studio) Configure(b *ant.ModelBuilder[Studio]) {
+	b.HasOneThrough(&Studios.Newest, &Releases.LabelID, &Masters.ReleaseID).NoIndex()
+}
+
 var (
+	Radios    = ant.Fields[Radio]()
+	Plays     = ant.Fields[Play]()
+	Labels    = ant.Fields[Label]()
+	Releases  = ant.Fields[Release]()
+	Masters   = ant.Fields[Master]()
+	Studios   = ant.Fields[Studio]()
 	Groups    = ant.Fields[Group]()
 	Persons   = ant.Fields[Person]()
 	Playlists = ant.Fields[Playlist]()
@@ -344,6 +403,37 @@ func TestMisreadModelsAreRefused(t *testing.T) {
 			}],
 			ant.ErrBadSchema,
 			"Album.Songs is many-to-many and can't take NoIndex",
+		},
+		{
+			"a many-to-many with the key of a one-to-many",
+			open[struct {
+				ant.Context
+				T ant.Table[Radio]
+			}],
+			ant.ErrBadSchema,
+			"Radio.Songs is many-to-many and can't take ForeignKey, References",
+		},
+		{
+			"a has-many-through with options of a foreign key",
+			open[struct {
+				ant.Context
+				T ant.Table[Label]
+				R ant.Table[Release]
+				M ant.Table[Master]
+			}],
+			ant.ErrBadSchema,
+			"Label.Masters reads through Release and can't take OnDelete, ForeignKey",
+		},
+		{
+			"a has-one-through with one",
+			open[struct {
+				ant.Context
+				T ant.Table[Studio]
+				R ant.Table[Release]
+				M ant.Table[Master]
+			}],
+			ant.ErrBadSchema,
+			"Studio.Newest reads through Release and can't take NoIndex",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
