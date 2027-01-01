@@ -349,6 +349,11 @@ type unit struct {
 	// placed holds the addresses of the elements that the slices of tracked entities
 	// hold: adopt.
 	placed map[unsafe.Pointer]bool
+	// taken holds what relations held when the save was planned, by entity, if hooks
+	// run that could change it: watch. single says the unit is one statement outside a
+	// transaction.
+	taken  map[*node]taken
+	single bool
 	// steps holds what keyStep said of each table, where the database has one.
 	steps map[*meta.Model]int64
 	// spare and given are where writing takes the write parts of nodes from:
@@ -2327,13 +2332,25 @@ func (u *unit) run(ctx context.Context) error {
 		return nil
 	}
 
+	u.watch(ctx)
+
 	if !u.resumed {
 		if err := u.saving(ctx); err != nil {
+			u.failed(ctx, false)
+
 			return err
 		}
 
 		if f := u.s.settings.events.Saving; f != nil {
 			f(ctx, u.changes())
+		}
+
+		if u.reports() {
+			if err := u.allUnchanged(true); err != nil {
+				u.failed(ctx, false)
+
+				return err
+			}
 		}
 	}
 
@@ -2348,6 +2365,8 @@ func (u *unit) run(ctx context.Context) error {
 
 	// With no transaction, each statement stands once it runs.
 	standing := u.s.tx == nil && (!several || !u.s.settings.autoTx)
+
+	u.single = standing && count == 1
 
 	// transact opens a transaction for this unit when it is not already in one,
 	// so the caller's state says nothing about what these statements run on. The
@@ -2430,7 +2449,16 @@ func (u *unit) run(ctx context.Context) error {
 				return err
 			}
 
-			return u.touch(ctx, to)
+			if err := u.touch(ctx, to); err != nil {
+				return err
+			}
+
+			// A single statement was checked before it ran, and stands.
+			if u.single {
+				return nil
+			}
+
+			return u.allUnchanged(false)
 		},
 		func(ctx context.Context) {
 			settled = true
@@ -2970,6 +2998,10 @@ func (u *unit) write(ctx context.Context, to exec.Executor, n *node, assigned []
 			return err
 		}
 
+		if err := u.unchanged(n); err != nil {
+			return err
+		}
+
 		if err := u.create(ctx, to, n); err != nil {
 			return err
 		}
@@ -2992,6 +3024,10 @@ func (u *unit) write(ctx context.Context, to exec.Executor, n *node, assigned []
 	}
 
 	if err := n.beforeUpdate(ctx); err != nil {
+		return err
+	}
+
+	if err := u.unchanged(n); err != nil {
 		return err
 	}
 
@@ -4553,6 +4589,12 @@ func (u *unit) remember(n *node) track.Change {
 				continue
 			}
 
+			// One a hook put there, whose key is that of n, can be new: the next save
+			// looks for its row.
+			if !known && !link.BelongsTo && link.Foreign.Primary && !u.follows(r, n.entity) {
+				continue
+			}
+
 			var key any
 
 			for _, entity := range r.Related(n.entity) {
@@ -4610,6 +4652,13 @@ func (u *unit) remember(n *node) track.Change {
 	}
 
 	return entry.SetLinks(members, parents)
+}
+
+// follows reports whether the unit has a node for what the has-one r of entity holds.
+func (u *unit) follows(r *meta.Relation, entity unsafe.Pointer) bool {
+	return !slices.ContainsFunc(r.Related(entity), func(related unsafe.Pointer) bool {
+		return u.nodes[related] == nil
+	})
 }
 
 // SaveChanges writes every change to tracked entities in one transaction:

@@ -611,6 +611,14 @@ func (r *Relation) header(entity unsafe.Pointer) []struct{} {
 	return *(*[]struct{})(r.Slot(entity))
 }
 
+// HoldsAt reports whether the has-many relation holds, on the model value at entity, the
+// slice of the n elements at first.
+func (r *Relation) HoldsAt(entity, first unsafe.Pointer, n int) bool {
+	held := r.header(entity)
+
+	return len(held) == n && (n == 0 || unsafe.Pointer(unsafe.SliceData(held)) == first)
+}
+
 // Spare reports whether p lies in the memory of the slice that entity's relation
 // r holds, past the slice's end.
 func (r *Relation) Spare(entity, p unsafe.Pointer) bool {
