@@ -359,13 +359,22 @@ func (h history) writeAlone(ctx context.Context, conn *sql.Conn, r record) error
 
 // insertScript returns the statement that records m as applied, as plain SQL.
 func (h history) insertScript(m Migration) string {
+	now := "CURRENT_TIMESTAMP"
+
+	// up records UTC, and the two are compared. On SQL Server this is the clock of the
+	// server's zone, and the column has no zone (#898).
+	if h.d.Name == "sqlserver" {
+		now = "SYSUTCDATETIME()"
+	}
+
 	return fmt.Sprintf(
-		"INSERT INTO %s (kind, version, name, checksum, applied_at, duration_ms, success) VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP, 0, %s)",
+		"INSERT INTO %s (kind, version, name, checksum, applied_at, duration_ms, success) VALUES (%s, %s, %s, %s, %s, 0, %s)",
 		h.name(),
 		h.d.Literal(string(m.Kind)),
 		h.d.Literal(m.key()),
 		h.d.Literal(m.Name),
 		h.d.Literal(m.Checksum()),
+		now,
 		h.d.Literal(true),
 	)
 }

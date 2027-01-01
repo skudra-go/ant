@@ -748,19 +748,20 @@ func TestResolveSearchPath(t *testing.T) {
 	require.False(t, ok)
 }
 
-// squash --keep and script --plain add a semicolon on its own line when a
-// joined file's last statement is unclosed, so statements stay separated even
-// if the file ends in a line comment (#858).
+// squash --keep and script --plain add a semicolon on its own line, or GO on SQL
+// Server, when a joined file's last statement is unclosed, so statements stay
+// separated even if the file ends in a line comment (#858).
 func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 	dialects := []struct {
 		name string
 		d    dialect.Dialect
+		end  string
 		want int
 	}{
-		{"postgres", postgres.Dialect, 2},
-		{"mysql", mysql.Dialect, 2},
-		{"sqlite", sqlite.Dialect, 2},
-		{"sqlserver", sqlserver.Dialect, 2},
+		{"postgres", postgres.Dialect, ";", 2},
+		{"mysql", mysql.Dialect, ";", 2},
+		{"sqlite", sqlite.Dialect, ";", 2},
+		{"sqlserver", sqlserver.Dialect, "GO", 2},
 	}
 
 	migrations := []Migration{
@@ -807,7 +808,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 			list, err := store.List(t.Context())
 			require.NoError(t, err)
 			require.Len(t, list, 1)
-			require.Contains(t, list[0].SQL, "-- first\n;")
+			require.Contains(t, list[0].SQL, "-- first\n"+tc.end)
 			require.Len(t, d.Runner.Split(d, list[0].SQL), tc.want)
 		})
 
@@ -824,7 +825,7 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 				func(string) {},
 			)
 			require.NoError(t, err)
-			require.Contains(t, text, "-- first\n;")
+			require.Contains(t, text, "-- first\n"+tc.end)
 			require.Len(t, d.Runner.Split(d, text), tc.want)
 		})
 	}
@@ -854,4 +855,91 @@ func TestJoinedMigrationsTerminateStatements(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, text, "\n;")
 	})
+}
+
+// A joined file runs each of its statements as the separate files did: what a client's
+// own line does in one doesn't reach the next, nor does a body with no end.
+func TestJoinedBody(t *testing.T) {
+	const (
+		procedure = "CREATE PROCEDURE p AS SELECT 1"
+		trigger   = "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.id = 1; END"
+	)
+
+	for _, test := range []struct {
+		name    string
+		dialect dialect.Dialect
+		body    string
+		want    string
+	}{
+		{"closed", postgres.Dialect, "SELECT 1;", "SELECT 1;"},
+		{"closed, then a comment", postgres.Dialect, "SELECT 1; -- x", "SELECT 1; -- x"},
+		{"open", sqlite.Dialect, "SELECT 1", "SELECT 1\n;"},
+		{"a column named go", postgres.Dialect, "SELECT 1 AS\ngo", "SELECT 1 AS\ngo\n;"},
+		{"a procedure", sqlserver.Dialect, procedure, procedure + "\nGO"},
+		{"a procedure and ;", sqlserver.Dialect, procedure + ";", procedure + ";\nGO"},
+		{"a view after a table", sqlserver.Dialect, "CREATE TABLE a (id int);", "CREATE TABLE a (id int);\nGO"},
+		{"GO", sqlserver.Dialect, procedure + "\ngo -- x\n", procedure + "\ngo -- x"},
+		{"GO and a count", sqlserver.Dialect, "SELECT 1\nGO 3", "SELECT 1\nGO 3"},
+		{
+			"a delimiter",
+			mysql.Dialect,
+			"DELIMITER ;;\n" + trigger + ";;",
+			"DELIMITER ;;\n" + trigger + ";;\nDELIMITER ;",
+		},
+		{
+			"a delimiter and an open statement",
+			mysql.MariaDB,
+			"DELIMITER $$\nSELECT 1$$\n" + trigger + " -- x",
+			"DELIMITER $$\nSELECT 1$$\n" + trigger + " -- x\n$$\nDELIMITER ;",
+		},
+		{
+			"a delimiter set back",
+			mysql.Dialect,
+			"DELIMITER $$\n" + trigger + "$$\ndelimiter ;",
+			"DELIMITER $$\n" + trigger + "$$\ndelimiter ;",
+		},
+		{"a delimiter in text", mysql.Dialect, "SELECT '\nDELIMITER $$\n'", "SELECT '\nDELIMITER $$\n'\n;"},
+		{"a delimiter alone", mysql.Dialect, "DELIMITER $$", "DELIMITER $$\nDELIMITER ;"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d, err := schema.Of(test.dialect)
+			require.NoError(t, err)
+
+			joined := joinedBody(d, test.body)
+			require.Equal(t, test.want, joined)
+
+			next := "INSERT INTO a VALUES (1);\nINSERT INTO a VALUES (2)"
+			both := d.Runner.Split(d, joined+"\n\n"+next)
+			require.Len(t, both, len(d.Runner.Split(d, test.body))+2)
+			require.Equal(t, "INSERT INTO a VALUES (2)", both[len(both)-1])
+		})
+	}
+
+	t.Run("a count in the next file", func(t *testing.T) {
+		d, err := schema.Of(sqlserver.Dialect)
+		require.NoError(t, err)
+		require.Equal(
+			t,
+			[]string{"SELECT 1", "SELECT 2", "SELECT 2"},
+			d.Runner.Split(d, joinedBody(d, "SELECT 1;")+"\n"+joinedBody(d, "SELECT 2\nGO 2")),
+		)
+	})
+}
+
+// up records when a migration ran in UTC, and so does the file of script, as the two are
+// compared. CURRENT_TIMESTAMP is the clock of the server's zone on SQL Server (#898).
+func TestScriptRecordsUTC(t *testing.T) {
+	for _, test := range []struct {
+		dialect dialect.Dialect
+		now     string
+	}{
+		{postgres.Dialect, "CURRENT_TIMESTAMP"},
+		{sqlserver.Dialect, "SYSUTCDATETIME()"},
+	} {
+		d, err := schema.Of(test.dialect)
+		require.NoError(t, err)
+
+		insert := history{d: d, table: "ant_migrations"}.insertScript(Migration{Version: "0001"})
+		require.Contains(t, insert, ", "+test.now+", 0, ")
+	}
 }

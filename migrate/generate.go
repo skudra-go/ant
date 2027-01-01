@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -1115,21 +1116,48 @@ func countFiles(c *catalog) int {
 	)
 }
 
-// joinedBody trims a migration body and, when its last statement has no closing
-// semicolon, appends one on its own line so a trailing comment cannot swallow it
-// and joined files stay separate (#858). SQL Server needs it too, before a file
-// that starts with WITH.
+// delimiterLine is the line of MySQL's client that sets what ends a statement.
+var delimiterLine = regexp.MustCompile(`(?im)^[ \t]*DELIMITER[ \t]+(\S+)[ \t\r]*$`)
+
+// goEnd is a GO line of SQL Server's tools at the end of a file.
+var goEnd = regexp.MustCompile(`(?i)(^|\n)[ \t]*GO([ \t]+\d+)?[ \t]*(--[^\n]*)?$`)
+
+// joinedBody trims a migration body and ends it so that the file joined after it runs as
+// it does by itself. A last statement with no closing semicolon gets one, on its own
+// line so that a trailing comment cannot swallow it (#858). On SQL Server the file ends
+// in GO, as a procedure or view runs to there (#896), and a GO 3 in the next file
+// repeats what came since the last one. A DELIMITER that MySQL's client was left with is
+// set back (#897).
 func joinedBody(d *schema.Dialect, body string) string {
 	trimmed := strings.TrimSpace(body)
+	count := len(d.Runner.Split(d, trimmed))
 
-	orig := d.Runner.Split(d, trimmed)
-	if len(orig) == 0 {
-		return trimmed
+	// The splitter says what each ending does in this database: with the right one, two
+	// statements after it are two more.
+	closes := func(end string) bool {
+		after := d.Runner.Split(d, trimmed+end+"\nSELECT 1;\nSELECT 2")
+
+		return len(after) == count+2 && after[len(after)-1] == "SELECT 2"
 	}
 
-	if len(d.Runner.Split(d, trimmed+"\nSELECT 1")) == len(orig) &&
-		len(d.Runner.Split(d, trimmed+"\n;\nSELECT 1")) > len(orig) {
-		return trimmed + "\n;"
+	ends := []string{"", "\n;"}
+
+	switch {
+	case len(d.Runner.Split(d, "SELECT 1\nGO\nSELECT 2")) != 2:
+	case goEnd.MatchString(trimmed):
+		return trimmed
+	default:
+		ends = []string{"\nGO"}
+	}
+
+	if set := delimiterLine.FindAllStringSubmatch(trimmed, -1); set != nil {
+		ends = append(ends, "\nDELIMITER ;", "\n"+set[len(set)-1][1]+"\nDELIMITER ;")
+	}
+
+	for _, end := range ends {
+		if closes(end) {
+			return trimmed + end
+		}
 	}
 
 	return trimmed

@@ -117,6 +117,36 @@ func TestSquashKeepClosesStatements(t *testing.T) {
 	})
 }
 
+// A procedure on SQL Server runs to the end of its file, and a DELIMITER of MySQL's client
+// holds to the end of its own. Joined, neither reaches the next file (#896, #897).
+func TestSquashKeepAfterARoutine(t *testing.T) {
+	each(t, func(t *testing.T, p *project) {
+		routine := map[string]string{
+			"sqlserver": "CREATE PROCEDURE hand AS SELECT 1",
+			"mysql":     "DELIMITER ;;\nCREATE PROCEDURE hand() BEGIN SELECT 1; SELECT 2; END;;",
+		}
+		routine["mariadb"] = routine["mysql"]
+
+		first, ok := routine[p.target.Name]
+		if !ok {
+			first = "CREATE TABLE hand (id int)"
+		}
+
+		must[V1DB](p, "diff", "create_accounts")
+		must[V1DB](p, "diff", "--empty", "routine")
+		p.write("versions/0002_routine.up.sql", first)
+		must[V1DB](p, "diff", "--empty", "tables")
+		p.write(
+			"versions/0003_tables.up.sql",
+			"CREATE TABLE first_hand (id int);\nCREATE TABLE second_hand (id int);",
+		)
+		must[V1DB](p, "squash", "everything", "--keep")
+		must[V1DB](p, "up")
+		require.NotEmpty(t, p.columns("first_hand"))
+		require.NotEmpty(t, p.columns("second_hand"))
+	})
+}
+
 // squash refuses while models are ahead, so nothing is lost silently.
 func TestSquashNeedsACleanState(t *testing.T) {
 	each(t, func(t *testing.T, p *project) {
