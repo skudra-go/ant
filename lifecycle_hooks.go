@@ -399,7 +399,7 @@ func checkFields(
 	var failures []error
 
 	for _, rule := range rules {
-		if insert && rule.Field.Default && rule.Field.Value(entity).IsZero() {
+		if insert && rule.Field.Default && isZeroValue(rule.Field.Value(entity)) {
 			continue
 		}
 

@@ -401,7 +401,7 @@ func (n *node) replacing(f *meta.Field) {
 
 	// Most of them are empty, as a new child's foreign key is, and an empty value
 	// needs no copy.
-	if f.Value(n.entity).IsZero() {
+	if isZeroValue(f.Value(n.entity)) {
 		n.stamped = append(n.stamped, f)
 
 		return
@@ -895,8 +895,8 @@ func completeKey(
 	link meta.Link,
 	parent, child unsafe.Pointer,
 ) ([]*meta.Field, error) {
-	if !link.Foreign.Primary || !link.Foreign.Value(child).IsZero() ||
-		link.Local.Value(parent).IsZero() {
+	if !link.Foreign.Primary || !isZeroValue(link.Foreign.Value(child)) ||
+		isZeroValue(link.Local.Value(parent)) {
 		return nil, nil
 	}
 
@@ -911,7 +911,7 @@ func completeKey(
 
 	given := []*meta.Field{link.Foreign}
 
-	if f := r.MorphField; f != nil && f.Primary && f.Value(child).IsZero() {
+	if f := r.MorphField; f != nil && f.Primary && isZeroValue(f.Value(child)) {
 		f.Value(child).Set(reflect.ValueOf(r.MorphValue))
 
 		given = append(given, f)
@@ -1104,7 +1104,7 @@ type newChild struct {
 func awaitsKey(model *meta.Model, entity unsafe.Pointer) bool {
 	key := model.Key()
 
-	return key != nil && (key.Generated || key.Generator != nil) && key.Value(entity).IsZero()
+	return key != nil && (key.Generated || key.Generator != nil) && isZeroValue(key.Value(entity))
 }
 
 // addedAlone returns the entities given to Add that have no key yet, by model.
@@ -1221,7 +1221,7 @@ func copies(link meta.Link, added, element unsafe.Pointer) bool {
 			continue
 		}
 
-		if f != link.Foreign || !f.Value(added).IsZero() && !f.Value(element).IsZero() {
+		if f != link.Foreign || !isZeroValue(f.Value(added)) && !isZeroValue(f.Value(element)) {
 			return false
 		}
 	}
@@ -1657,7 +1657,7 @@ func (u *unit) vacate(entry *track.Entry) {
 // keyOnly reports whether entity holds its key and nothing else.
 func keyOnly(model *meta.Model, entity unsafe.Pointer) bool {
 	for _, f := range model.Fields {
-		if !f.Primary && !f.Value(entity).IsZero() {
+		if !f.Primary && !isZeroValue(f.Value(entity)) {
 			return false
 		}
 	}
@@ -1670,7 +1670,7 @@ func keyOnly(model *meta.Model, entity unsafe.Pointer) bool {
 func isNew(model *meta.Model, entity unsafe.Pointer) bool {
 	key := model.Key()
 
-	return key == nil || !(key.Generated || key.Generator != nil) || key.Value(entity).IsZero()
+	return key == nil || !(key.Generated || key.Generator != nil) || isZeroValue(key.Value(entity))
 }
 
 // walk follows a node's relations, scheduling new entities and foreign keys.
@@ -1966,7 +1966,7 @@ func keyless(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) b
 		holder, f = n.entity, link.Local
 	}
 
-	return !nullable(f) && f.Value(holder).IsZero()
+	return !nullable(f) && isZeroValue(f.Value(holder))
 }
 
 // unmoved reports whether entity is where the tracker last saw it in r.
@@ -2048,6 +2048,29 @@ func (u *unit) orphan(link meta.Link, entry *track.Entry) *node {
 // clearing it unlinks a row. A pointer is, and so is a driver.Valuer whose zero
 // value is NULL, such as sql.Null. A Valuer whose zero value is a real value,
 // such as uuid.UUID, is not, and neither is a column configured NotNull.
+// isZeroValue reports whether v is zero, letting a type name its own zero
+// through IsZero, as secure.Value ignores its placeholder flag (#854).
+func isZeroValue(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
+
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return true
+		}
+	}
+
+	if v.Kind() == reflect.Struct && v.CanInterface() {
+		if z, ok := v.Interface().(interface{ IsZero() bool }); ok {
+			return z.IsZero()
+		}
+	}
+
+	return v.IsZero()
+}
+
 func nullable(f *meta.Field) bool {
 	if declared := f.Storage.Nullable; declared != nil && !*declared {
 		return false
@@ -2392,7 +2415,7 @@ func (n *node) wholeFields() []*meta.Field {
 // unknown reports whether f is a WriteOnly field that n's update leaves alone, as
 // the entity holds no value for it: no read fills one, so its zero is not the row's.
 func (n *node) unknown(f *meta.Field) bool {
-	if !f.WriteOnly || n.insert || !f.Value(n.entity).IsZero() {
+	if !f.WriteOnly || n.insert || !isZeroValue(f.Value(n.entity)) {
 		return false
 	}
 
@@ -2722,7 +2745,7 @@ func (n *node) lacksKey(key *meta.Field) (bool, error) {
 		}
 	}
 
-	return key.Value(n.entity).IsZero(), nil
+	return isZeroValue(key.Value(n.entity)), nil
 }
 
 // failed takes back what a save that did not finish put in the entities: the
@@ -2905,7 +2928,7 @@ func (n *node) given() []*meta.Field {
 		case f == n.model.Version || f == n.model.Created || f == n.model.Updated:
 		case slices.Contains(n.linked(), f) || slices.Contains(n.scoped(), f):
 		case n.linksTo(f):
-		case f.Value(n.entity).IsZero():
+		case isZeroValue(f.Value(n.entity)):
 		default:
 			out = append(out, f)
 		}

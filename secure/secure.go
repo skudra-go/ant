@@ -96,14 +96,27 @@ func SetKeys(active string, keys map[string][]byte) error {
 type Value[V any] struct {
 	V V
 
-	// placeholder records that UnmarshalJSON saw the "[encrypted]" output and V
-	// was still zero, so the value names no plaintext. Writing it fails rather
-	// than storing an encrypted empty value (#854).
+	// known records that V is real data: it came from New, from Scan (which a
+	// NULL column sets to zero), or from JSON that was not the placeholder. An
+	// empty string, zero or NULL is real data once known is set.
+	known bool
+
+	// placeholder records that UnmarshalJSON saw the "[encrypted]" output while
+	// known was false and V was zero, so the value names no plaintext. Writing it
+	// fails while V is still zero rather than storing an encrypted empty value
+	// (#854).
 	placeholder bool
 }
 
 // New returns a Value holding v.
-func New[V any](v V) Value[V] { return Value[V]{V: v} }
+func New[V any](v V) Value[V] { return Value[V]{V: v, known: true} }
+
+// IsZero reports whether V is zero, ignoring the known and placeholder flags.
+// ant uses it so a writeonly secure field whose V is empty is still treated as
+// unset, as for any other field type (#854).
+func (s Value[V]) IsZero() bool { return isZero(s.V) }
+
+func isZero[V any](v V) bool { return reflect.ValueOf(&v).Elem().IsZero() }
 
 // ColumnType implements schema.Typed: text, or nvarchar(max) on SQL Server,
 // where text is a deprecated type that cannot be compared.
@@ -146,13 +159,12 @@ func (Value[V]) MarshalJSON() ([]byte, error) { return []byte(hiddenJSON), nil }
 // rather than storing an encrypted empty value (#854).
 func (s *Value[V]) UnmarshalJSON(data []byte) error {
 	if string(bytes.TrimSpace(data)) == hiddenJSON {
-		if reflect.ValueOf(&s.V).Elem().IsZero() {
-			s.placeholder = true
-		}
+		s.placeholder = !s.known && isZero(s.V)
 
 		return nil
 	}
 
+	s.known = true
 	s.placeholder = false
 
 	return jsontext.Unmarshal(data, &s.V)
@@ -169,7 +181,7 @@ var errPlaceholder = errors.New(
 // Text that is not valid UTF-8 is refused, since the JSON that is sealed would
 // hold U+FFFD in its place.
 func (s Value[V]) Value() (driver.Value, error) {
-	if s.placeholder {
+	if s.placeholder && s.IsZero() {
 		return nil, errPlaceholder
 	}
 
@@ -210,6 +222,7 @@ func (s *Value[V]) Scan(src any) error {
 	var zero V
 
 	s.V = zero
+	s.known = true
 	s.placeholder = false
 
 	var text string

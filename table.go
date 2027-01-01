@@ -306,7 +306,7 @@ func unsetKey(model *meta.Model, entity unsafe.Pointer) error {
 
 	f := model.Keys[0]
 
-	if !f.Value(entity).IsZero() || !f.Generated && f.Generator == nil && meta.IsInteger(f.Type) {
+	if !isZeroValue(f.Value(entity)) || !f.Generated && f.Generator == nil && meta.IsInteger(f.Type) {
 		return nil
 	}
 
