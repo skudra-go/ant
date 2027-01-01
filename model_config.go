@@ -1234,9 +1234,12 @@ func (r *RelationBuilder) pick(by Sort) *RelationBuilder {
 	return r
 }
 
-// Touch updates the parent's UpdatedAt whenever SaveChanges writes this child, as
-// a comment makes its post look recently active. Set it on the child's relation to
-// the parent.
+// Touch makes a write of this child an edit of its parent: whenever SaveChanges, Insert
+// or Update on a table writes the child, or it leaves its parent, the parent's UpdatedAt
+// is set and its version moves on, as a comment makes its post look recently active and
+// changes the post's ETag. So a save of a parent loaded before the child was written
+// fails with ErrConcurrency if the parent has a version. Set it on the child's relation
+// to the parent.
 func (r *RelationBuilder) Touch() *RelationBuilder {
 	if r.relation != nil {
 		r.relation.Touch = true

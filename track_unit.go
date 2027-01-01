@@ -353,9 +353,9 @@ type unit struct {
 	// placed holds the addresses of the elements that the slices of tracked entities
 	// hold: adopt.
 	placed map[unsafe.Pointer]bool
-	// byKey finds the entities of the parents that children touch, by the field the
-	// children refer to, and touched holds those the unit did not write: touchRow.
-	byKey   map[*meta.Field]map[any][]holder
+	// byKey finds the parents that children touch, by the field the children refer to,
+	// and touched holds what the entities the unit did not write are to be told: touchRow.
+	byKey   map[*meta.Field]parents
 	touched []touchedEntry
 	// unread holds the rows that left relations whose rows are not tracked: readLetGo.
 	unread []unreadRow
@@ -3132,7 +3132,7 @@ func (u *unit) touch(ctx context.Context, to exec.Executor) error {
 				return err
 			}
 
-			if link.Target.Updated == nil || !link.BelongsTo {
+			if link.Target.Updated == nil && link.Target.Version == nil || !link.BelongsTo {
 				continue
 			}
 
@@ -3178,147 +3178,278 @@ type holder struct {
 	entry *track.Entry
 }
 
-// time returns the time the row had when the holder last saw it.
-func (h holder) time() reflect.Value {
+// value returns what f of the row was when the holder last saw it.
+func (h holder) value(f *meta.Field) reflect.Value {
 	if h.n != nil {
-		return h.n.model.Updated.Value(h.n.entity)
+		return f.Value(h.n.entity)
 	}
 
-	return h.entry.OriginalValue(h.entry.Model.Updated)
+	return h.entry.OriginalValue(f)
 }
 
-// touchRow sets UpdatedAt of the row of link's target with the given key, and tells the
-// entities this context holds of it: a parent that kept the time from before would fail
-// its next save, if UpdatedAt is its token, over a write no one else made (#840). If
-// it is, and the row has another time than they know, someone else did write it, and
-// they are left to fail as they would have.
+// sees reports whether the holder last saw the row with the given values of fields.
+func (h holder) sees(fields []*meta.Field, known []reflect.Value) bool {
+	for i, f := range fields {
+		if !reflect.DeepEqual(h.value(f).Interface(), known[i].Interface()) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// touchRow sets UpdatedAt of the row of link's target with the given key and moves its
+// version on, as an edit of the row does (#904), and tells the entities this context
+// holds of it: a parent that kept the time or the version from before would fail its
+// next save over a write no one else made (#840). If the row has another version or
+// token than they know, someone else did write it, and they are left to fail as they
+// would have.
 func (u *unit) touchRow(ctx context.Context, to exec.Executor, link meta.Link, key any) error {
-	updated := link.Target.Updated
-	now := timeValue(updated, u.s.settings.timestamp())
+	model := link.Target
+	rows := u.parentsBy(link)
+
+	var (
+		fields []*meta.Field
+		set    []qb.Assignment
+		now    reflect.Value
+	)
+
+	if f := model.Updated; f != nil {
+		now = timeValue(f, u.s.settings.timestamp())
+		fields = append(fields, f)
+		set = append(set, qb.Assignment{Column: f.Column, Value: qb.Param{Value: now.Interface()}})
+	}
+
+	// A write of the parent in the same save has moved its version on already.
+	if f := model.Version; f != nil && !rows.wrote[key] {
+		fields = append(fields, f)
+		set = append(set, nextVersion(model))
+	}
+
+	if len(set) == 0 {
+		return nil
+	}
 
 	where := append(
 		[]qb.Cond{
 			qb.Compare{
-				Left:  link.Target.Col(link.Foreign),
+				Left:  model.Col(link.Foreign),
 				Op:    qb.OpEq,
 				Right: hidden(key, link.Sensitive()),
 			},
 		},
-		writeFilters(link.Target)...,
+		writeFilters(model)...,
 	)
 
-	set := func(where []qb.Cond) (bool, error) {
-		result, err := u.s.runOn(ctx, to, &qb.Update{
-			Table: link.Target.Table,
-			Set: []qb.Assignment{
-				{Column: updated.Column, Value: qb.Param{Value: now.Interface()}},
-			},
-			Where: where,
-		})
+	write := func(where []qb.Cond) (bool, error) {
+		result, err := u.s.runOn(ctx, to, &qb.Update{Table: model.Table, Set: set, Where: where})
 
 		return result > 0, err
 	}
 
 	holders := u.holders(link, key)
 	if len(holders) == 0 {
-		_, err := set(where)
+		_, err := write(where)
 
 		return err
 	}
 
-	known := copyOfValue(holders[0].time())
+	// The tokens tell whether the row is the one the holders know.
+	checks := slices.DeleteFunc(slices.Clone(fields), func(f *meta.Field) bool {
+		return !slices.Contains(model.Tokens(), f)
+	})
 
-	if slices.Contains(link.Target.Tokens(), updated) {
-		column := link.Target.ColumnOf(updated)
+	same := slices.Clone(where)
 
-		var same qb.Cond = qb.IsNull{Left: column}
+	for _, f := range checks {
+		column := model.ColumnOf(f)
 
-		if value := known.Interface(); !isNull(value) {
-			same = qb.CompareValue(column, qb.OpEq, value)
+		if value := holders[0].value(f).Interface(); isNull(value) {
+			same = append(same, qb.IsNull{Left: column})
+		} else {
+			same = append(same, qb.CompareValue(column, qb.OpEq, value))
 		}
+	}
 
-		if touched, err := set(append(slices.Clone(where), same)); err != nil {
-			return err
-		} else if !touched {
-			_, err := set(where)
-
-			return err
-		}
-	} else if touched, err := set(where); err != nil || !touched {
+	touched, err := write(same)
+	if err != nil {
 		return err
+	}
+
+	if !touched {
+		if len(checks) > 0 {
+			_, err = write(where)
+		}
+
+		return err
+	}
+
+	if len(checks) == 0 {
+		checks = fields
+	}
+
+	known := make([]reflect.Value, len(checks))
+
+	for i, f := range checks {
+		known[i] = copyOfValue(holders[0].value(f))
 	}
 
 	for _, h := range holders {
-		switch {
-		case !reflect.DeepEqual(h.time().Interface(), known.Interface()):
-		case h.n == nil:
-			u.touched = append(u.touched, touchedEntry{h.entry, now})
-		default:
-			h.n.replacing(updated)
-			updated.Value(h.n.entity).Set(now)
+		if !h.sees(checks, known) {
+			continue
+		}
 
-			if h.n.written.Taken() {
-				h.n.written = h.n.written.With(h.n.model, updated, now)
+		for _, f := range fields {
+			v := now
+
+			if f == model.Version {
+				v = copyOfValue(h.value(f))
+				v.SetInt(v.Int() + 1)
 			}
+
+			u.tell(h, f, v)
 		}
 	}
 
 	return nil
 }
 
-// touchedEntry is a tracked entity whose row got a new UpdatedAt from the write of a
-// child, which the tracker is told once the unit is done.
+// tell gives a holder the value v that a touch gave f of its row.
+func (u *unit) tell(h holder, f *meta.Field, v reflect.Value) {
+	if h.n == nil {
+		u.touched = append(u.touched, touchedEntry{h.entry, f, v})
+
+		return
+	}
+
+	h.n.replacing(f)
+	f.Value(h.n.entity).Set(v)
+
+	if h.n.written.Taken() {
+		h.n.written = h.n.written.With(h.n.model, f, v)
+	}
+}
+
+// touchedEntry is a tracked entity whose row got another value of a field from the write
+// of a child, which the tracker is told once the unit is done.
 type touchedEntry struct {
 	entry *track.Entry
-	time  reflect.Value
+	field *meta.Field
+	value reflect.Value
+}
+
+// parents are the rows of a model that children may touch, by the value of the field the
+// children refer to: the entities that hold each, and whether the unit wrote it.
+type parents struct {
+	held  map[any][]holder
+	wrote map[any]bool
+}
+
+// parentsBy returns the rows of link's target that the unit knows, by its field Foreign.
+func (u *unit) parentsBy(link meta.Link) parents {
+	if rows, built := u.byKey[link.Foreign]; built {
+		return rows
+	}
+
+	rows := parents{held: map[any][]holder{}, wrote: map[any]bool{}}
+
+	if u.byKey == nil {
+		u.byKey = map[*meta.Field]parents{}
+	}
+
+	u.byKey[link.Foreign] = rows
+
+	var (
+		unwritten []*track.Entry
+		untracked []*node
+	)
+
+	for _, n := range u.order {
+		if n.model != link.Target {
+			continue
+		}
+
+		wrote := n.insert || n.wrote && (n.remove || len(n.changed) > 0)
+
+		if k, ok := link.Foreign.Key(n.entity); ok && wrote {
+			rows.wrote[k] = true
+
+			if !n.remove && !n.scratch {
+				rows.held[k] = append(rows.held[k], holder{n: n})
+			}
+		}
+
+		switch {
+		case wrote || n.remove || n.scratch:
+		case n.entry != nil:
+			unwritten = append(unwritten, n.entry)
+		case n.knowsRow():
+			untracked = append(untracked, n)
+		}
+	}
+
+	// Insert and Update know only what they write, not what else is tracked. A parent
+	// by its key is looked up by it: holders.
+	if link.Foreign != link.Target.Key() && u.s.settings.tracking {
+		known := make(map[*track.Entry]bool, len(unwritten))
+
+		for _, entry := range unwritten {
+			known[entry] = true
+		}
+
+		for _, entry := range u.s.tracker.Entries() {
+			if entry.Model == link.Target && entry.HasOriginal() && !known[entry] {
+				unwritten = append(unwritten, entry)
+			}
+		}
+	}
+
+	for _, entry := range unwritten {
+		k, ok := entry.OriginalKeyOf(link.Foreign)
+		if ok && entry.State != track.Deleted && !rows.wrote[k] {
+			rows.held[k] = append(rows.held[k], holder{entry: entry})
+		}
+	}
+
+	for _, n := range untracked {
+		if k, ok := link.Foreign.Key(n.entity); ok && !rows.wrote[k] {
+			rows.held[k] = append(rows.held[k], holder{n: n})
+		}
+	}
+
+	return rows
+}
+
+// knowsRow reports whether n's entity holds the version and the time of its row, which
+// one built from a key alone does not.
+func (n *node) knowsRow() bool {
+	for _, f := range [...]*meta.Field{n.model.Version, n.model.Updated} {
+		if f != nil && f.Value(n.entity).IsZero() {
+			return false
+		}
+	}
+
+	return true
 }
 
 // holders returns the entities of the row of link's target whose field Foreign is key,
-// those the unit wrote first, as they know its latest time.
+// the tracked one before one that only a child's pointer holds.
 func (u *unit) holders(link meta.Link, key any) []holder {
-	if u.byKey == nil {
-		u.byKey = map[*meta.Field]map[any][]holder{}
+	rows := u.parentsBy(link)
+	held := rows.held[key]
+
+	if rows.wrote[key] || link.Foreign != link.Target.Key() || !u.s.settings.tracking ||
+		slices.ContainsFunc(held, func(h holder) bool { return h.entry != nil }) {
+		return held
 	}
-
-	index, built := u.byKey[link.Foreign]
-	if !built {
-		index = map[any][]holder{}
-		u.byKey[link.Foreign] = index
-
-		var unwritten []*track.Entry
-
-		for _, n := range u.order {
-			if n.model != link.Target || n.remove || n.scratch {
-				continue
-			}
-
-			if n.insert || n.wrote && len(n.changed) > 0 {
-				if k, ok := link.Foreign.Key(n.entity); ok {
-					index[k] = append(index[k], holder{n: n})
-				}
-			} else if n.entry != nil {
-				unwritten = append(unwritten, n.entry)
-			}
-		}
-
-		for _, entry := range unwritten {
-			if k, ok := entry.OriginalKeyOf(link.Foreign); ok && entry.State != track.Deleted {
-				index[k] = append(index[k], holder{entry: entry})
-			}
-		}
-	}
-
-	held := index[key]
 
 	// Insert and Update know only what they write, not what else is tracked.
-	if len(held) == 0 && link.Foreign == link.Target.Key() && u.s.settings.tracking {
-		entry := u.s.tracker.Find(link.Target, key)
-		if entry != nil && entry.HasOriginal() && entry.State != track.Deleted {
-			held = []holder{{entry: entry}}
-		}
+	entry := u.s.tracker.Find(link.Target, key)
+	if entry == nil || !entry.HasOriginal() || entry.State == track.Deleted {
+		return held
 	}
 
-	return held
+	return append([]holder{{entry: entry}}, held...)
 }
 
 // hooked reports whether a hook will run, which a transaction must cover, since
@@ -4878,9 +5009,9 @@ func (u *unit) commit(ctx context.Context) {
 			if added != nil {
 				n.entry = added
 			}
-		case entry == nil && wrote && !u.s.settings.tracking:
-			// Without tracking no entry carries the undo, but a transaction that
-			// rolls back still has to take back the values the write filled in.
+		case entry == nil && (!wrote || !u.s.settings.tracking):
+			// No entry carries the undo, but a transaction that rolls back still has to
+			// take back the values the write filled in, or the touch of a child.
 			if restore := u.undoing(n); restore != nil {
 				undo = append(undo, track.Restore(func() { restore(n.entity) }))
 			}
@@ -4898,7 +5029,7 @@ func (u *unit) commit(ctx context.Context) {
 	}
 
 	for _, t := range u.touched {
-		undo = append(undo, t.entry.Wrote(t.entry.Model.Updated, t.time))
+		undo = append(undo, t.entry.Wrote(t.field, t.value))
 	}
 
 	u.s.record(ctx, undo...)

@@ -188,7 +188,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Morph type map
   - The value given to `.Morph`, so renaming a Go type cannot change what is stored.
 - [x] Latest or oldest of many: `.Latest`, `.Oldest`
-- [x] Touch parent timestamps: `.Touch()`
+- [x] Touch a parent's timestamp and version: `.Touch()`
 - [x] Scoped relations: `.Where`
 - [x] Relations without navigation on one side
 - [x] Automatic parent population on children: `.Inverse`

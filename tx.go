@@ -422,6 +422,9 @@ func ReadOnly() TxOption { return func(o *txOptions) { o.sql.ReadOnly = true } }
 // those savepoints, which are two round trips each, for the usual f that returns
 // the first error it gets.
 //
+// A failed read fails nothing, and Raw(...).All and First are reads, even of SQL that
+// writes and returns its rows. Return their errors from f, as without the option.
+//
 // A Tx inside f is still a savepoint, so a write that fails in it fails only that
 // one, if f does not return its error. Given to a Tx inside a transaction, the
 // option holds until that Tx ends.

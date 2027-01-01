@@ -622,6 +622,9 @@ err = session.SaveChanges(ctx)
   as the one a client sent back, is the one checked. Global filters hold for its
   updates and deletes too, so a key for a row the filter hides, such as another
   tenant's, also gives `ErrConcurrency`, and an upsert's update skips that row.
+- `b.BelongsTo(&Comments.Article).Touch()` makes a write of a comment an edit of its
+  article: `UpdatedAt` is set and the version moves on, once for each save. An article
+  loaded before someone else's comment is then stale, and saving it is `ErrConcurrency`.
 - A filter does not reach raw SQL. For PostgreSQL's row-level security, open with
   `ant.WithTxSetting("app.tenant_id", func(ctx context.Context) (string, error) {...})`:
   each transaction gets the setting, which a policy reads with `current_setting`. A
