@@ -31,17 +31,21 @@ func TestRules(t *testing.T) {
 	if err := json.Unmarshal([]byte(`""`), &empty); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := Required[secure.Value[string]]()(empty); err == nil {
 		t.Error("JSON empty string was accepted")
 	}
 
 	var body struct{ SSN secure.Value[string] }
+
 	if err := json.Unmarshal([]byte(`{"SSN": ""}`), &body); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := Required[secure.Value[string]]()(body.SSN); err == nil {
 		t.Error("JSON SSN empty string was accepted")
 	}
+
 	check(t, MinLength(2), "ab", "a")
 	check(t, MaxLength(2), "ää", "äää")
 	check(t, Range(1, 3), 3, 4)

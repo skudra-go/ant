@@ -2059,17 +2059,6 @@ var secureZeroerType = reflect.TypeFor[secureZeroer]()
 // through SecureZero, so an empty or zero secret is treated like any other zero
 // value, and the type check avoids boxing other structs such as time.Time.
 func isZeroValue(v reflect.Value) bool {
-	if !v.IsValid() {
-		return true
-	}
-
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		if v.IsNil() {
-			return true
-		}
-	}
-
 	if v.Kind() == reflect.Struct && v.Type().Implements(secureZeroerType) && v.CanInterface() {
 		return v.Interface().(secureZeroer).SecureZero()
 	}

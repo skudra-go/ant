@@ -1232,8 +1232,10 @@ secure: func (s *Exact[V]) UnmarshalJSON(data []byte) error
 secure: func (s *Value[V]) Scan(src any) error
 secure: func (s *Value[V]) UnmarshalJSON(data []byte) error
 secure: func (s Exact[V]) IsZero() bool
+secure: func (s Exact[V]) SecureZero() bool
 secure: func (s Exact[V]) Value() (driver.Value, error)
 secure: func (s Value[V]) IsZero() bool
+secure: func (s Value[V]) SecureZero() bool
 secure: func (s Value[V]) Value() (driver.Value, error)
 secure: func EachKey[V any](v V) []Exact[V]
 secure: func NeedsRotation(stored string) bool
