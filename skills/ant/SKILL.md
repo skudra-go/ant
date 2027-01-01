@@ -720,7 +720,7 @@ session := ant.Session(db,
 
 PostgreSQL has everything. MySQL, MariaDB, SQLite and SQL Server have queries,
 writes, relations, tracking, transactions and migrations. Some features vary:
-SQL Server has no upsert (use `ant.Merge`), `MERGE` needs PostgreSQL 15 or SQL Server,
+SQL Server has no upsert (use `ant.Merge`), `MERGE` needs PostgreSQL or SQL Server,
 `UpdateReturning` is not on MySQL or MariaDB. When unsure, fetch
 <https://antorm.dev/reference/databases.md>.
 

@@ -322,18 +322,6 @@ func TestMergeRace(t *testing.T) {
 		db := shared(t, target)
 		ctx := t.Context()
 
-		if target.Name == "postgres" {
-			version, err := ant.Raw[int](
-				db,
-				"SELECT current_setting('server_version_num')::int",
-			).First(ctx)
-			require.NoError(t, err)
-
-			if *version < 150000 {
-				t.Skip("MERGE needs PostgreSQL 15")
-			}
-		}
-
 		const n, rounds = 12, 5
 
 		var violations atomic.Int64

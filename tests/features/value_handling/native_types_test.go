@@ -473,11 +473,26 @@ func TestIntervalStyles(t *testing.T) {
 						}
 					}
 
-					_, err := ant.Raw[time.Duration](
+					version, err := ant.Raw[int](
 						db,
-						"SELECT 'infinity'::interval",
-					).All(t.Context())
-					require.ErrorContains(t, err, "does not fit a time.Duration")
+						"SELECT current_setting('server_version_num')::int",
+					).First(t.Context())
+					require.NoError(t, err)
+
+					tooLong := []string{"300 years"}
+
+					// An interval can be infinite since PostgreSQL 17.
+					if *version >= 170000 {
+						tooLong = append(tooLong, "infinity")
+					}
+
+					for _, v := range tooLong {
+						_, err := ant.Raw[time.Duration](
+							db,
+							"SELECT '"+v+"'::interval",
+						).All(t.Context())
+						require.ErrorContains(t, err, "does not fit a time.Duration", v)
+					}
 				})
 			}
 		},

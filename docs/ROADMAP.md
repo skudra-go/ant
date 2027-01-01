@@ -325,7 +325,6 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Upsert selected columns: `.DoUpdate(ant.F(&Users.Name))`, `.Set(...)`
 - [x] Upsert returning rows: the entity receives the stored row
 - [x] `MERGE` where supported: `ant.Merge`
-  - Needs PostgreSQL 15 or later. `OnConflict` does most of this on older versions.
 - [x] Find or create: `db.Users.FirstOrCreate(ctx, v, conds...)`
 - [x] Find or initialize without saving: `db.Users.FirstOrNew(ctx, v, conds...)`
 - [x] Update or create: `db.Users.Upsert`

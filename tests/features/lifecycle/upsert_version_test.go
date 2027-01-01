@@ -452,18 +452,6 @@ func TestUpsertKeepsVersions(t *testing.T) {
 		t.Run("Merge counts as a write", func(t *testing.T) {
 			fixture.Lacks(t, target, dialect.Merge)
 
-			if target.Name == "postgres" {
-				version, err := ant.Raw[int](
-					db,
-					"SELECT current_setting('server_version_num')::int",
-				).First(ctx)
-				require.NoError(t, err)
-
-				if *version < 150000 {
-					t.Skip("MERGE needs PostgreSQL 15")
-				}
-			}
-
 			seed(t, "merged")
 
 			holder := ant.Session(db, ant.WithTracking(true))

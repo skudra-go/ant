@@ -26,18 +26,6 @@ func TestConformanceMerge(t *testing.T) {
 			return
 		}
 
-		if target.Name == "postgres" {
-			version, err := ant.Raw[int](
-				app,
-				"SELECT current_setting('server_version_num')::int",
-			).First(ctx)
-			require.NoError(t, err)
-
-			if *version < 150000 {
-				t.Skip("MERGE needs PostgreSQL 15")
-			}
-		}
-
 		require.NoError(t, err)
 		require.EqualValues(t, 1, changed)
 
@@ -189,18 +177,6 @@ func openMergeFilters(t *testing.T, target testdb.Target) *MergeFiltersDB {
 	db, err := ant.Open[MergeFiltersDB](ctx, target.Dialect, target.DSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Close() })
-
-	if target.Name == "postgres" {
-		version, err := ant.Raw[int](
-			db,
-			"SELECT current_setting('server_version_num')::int",
-		).First(ctx)
-		require.NoError(t, err)
-
-		if *version < 150000 {
-			t.Skip("MERGE needs PostgreSQL 15")
-		}
-	}
 
 	return db
 }

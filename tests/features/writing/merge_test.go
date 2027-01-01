@@ -52,18 +52,6 @@ func TestMerge(t *testing.T) {
 		db := fixture.OpenWith[MergeDB](t, target, mergeDDL)
 		ctx := t.Context()
 
-		if target.Name == "postgres" {
-			version, err := ant.Raw[int](
-				db,
-				"SELECT current_setting('server_version_num')::int",
-			).First(ctx)
-			require.NoError(t, err)
-
-			if *version < 150000 {
-				t.Skip("MERGE needs PostgreSQL 15")
-			}
-		}
-
 		require.NoError(
 			t,
 			db.Stock.Insert(ctx, &Stock{SKU: "kept", Count: 1}, &Stock{SKU: "sold-out", Count: 5}),

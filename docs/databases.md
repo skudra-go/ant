@@ -4,7 +4,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 
 | | PostgreSQL | MySQL | MariaDB | SQLite | SQL Server |
 | --- | --- | --- | --- | --- | --- |
-| Tested on | 13 to 18 | 8.4 | 11.8 | modernc 1.64 | 2022 |
+| Tested on | 15 to 18 | 8.4 | 11.8 | modernc 1.64 | 2022 |
 | Dialect | `postgres.Dialect` | `mysql.Dialect` | `mysql.MariaDB` | `sqlite.Dialect` | `sqlserver.Dialect` |
 | Driver name | `pgx` | `mysql` | `mysql` | `sqlite` | `sqlserver` |
 | Queries, relations, tracking, transactions | Yes | Yes | Yes | Yes | Yes |
@@ -15,7 +15,7 @@ ant runs on five databases. PostgreSQL has everything. The others run queries, w
 | Conformance suite (`tests/conformance`) | Yes | Yes | Yes | Yes | Yes |
 | Concurrency suite (`tests/concurrency`) | Yes | Yes | Yes | Yes | Yes |
 | Upsert | Yes | Yes | Yes | Yes | No |
-| `MERGE` | From 15 | No | No | No | Yes |
+| `MERGE` | Yes | No | No | No | Yes |
 | Row locks | Yes | Yes | `ForUpdate`, `ForShare` (as `LOCK IN SHARE MODE`), `NoWait`, `SkipLocked` (InnoDB, 10.6+) | Held by the transaction with `_txlock=immediate` | No |
 | `FULL JOIN` | Yes | No | No | Yes | Yes |
 | Lateral joins | Yes | Yes | No | No | No |

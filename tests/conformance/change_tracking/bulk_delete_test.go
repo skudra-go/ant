@@ -63,18 +63,6 @@ func TestConformanceFindAfterBulkDelete(t *testing.T) {
 				t.Skip("no MERGE on " + target.Name)
 			}
 
-			if target.Name == "postgres" {
-				version, err := ant.Raw[int](
-					app,
-					"SELECT current_setting('server_version_num')::int",
-				).First(t.Context())
-				require.NoError(t, err)
-
-				if *version < 150000 {
-					t.Skip("MERGE needs PostgreSQL 15")
-				}
-			}
-
 			require.NoError(t, err)
 			require.EqualValues(t, 1, n)
 		},
