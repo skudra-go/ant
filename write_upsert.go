@@ -1229,7 +1229,7 @@ func (s *state) insertMany(
 				// needs its old copy kept.
 				old := reflect.Zero(field.Type)
 
-				if current := field.Value(e); !isZeroValue(current) {
+				if current := field.Value(e); !current.IsZero() {
 					old = copyOf(field, e)
 				}
 
@@ -1292,7 +1292,7 @@ func (s *state) insertMany(
 				slices.ContainsFunc(fills, func(f *meta.Field) bool {
 					return f != key || !generated
 				}) {
-				filled = append(filled, filledRows{fields: fills})
+				filled = append(filled, filledRows{fields: fills, given: givenZeros(group, fills)})
 
 				n, err := s.insertReadingBack(
 					ctx,
@@ -1378,6 +1378,10 @@ func (s *state) insertMany(
 					field.Value(e).SetZero()
 				}
 			}
+
+			for _, given := range f.given {
+				given.field.Value(given.entity).Set(given.old)
+			}
 		}
 
 		return 0, err
@@ -1410,9 +1414,31 @@ type stampedRows struct {
 }
 
 // filledRows are the rows a group wrote and what the database filled in them.
+// Given are the encrypted zeros the application gave them, to go back to.
 type filledRows struct {
 	fields []*meta.Field
 	rows   []unsafe.Pointer
+	given  []bulkInsertUndo
+}
+
+// givenZeros returns the encrypted values of zero that rows hold in fields, which are
+// not the zero of their type.
+func givenZeros(rows []unsafe.Pointer, fields []*meta.Field) []bulkInsertUndo {
+	var out []bulkInsertUndo
+
+	for _, f := range fields {
+		if !valuer.IsSecure(f.Type) {
+			continue
+		}
+
+		for _, e := range rows {
+			if !f.Value(e).IsZero() {
+				out = append(out, bulkInsertUndo{entity: e, field: f, old: copyOf(f, e)})
+			}
+		}
+	}
+
+	return out
 }
 
 // bulkInsertUndo is a value InsertMany filled on one row. old is its value

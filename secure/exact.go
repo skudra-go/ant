@@ -55,8 +55,9 @@ func NewExact[V any](v V) Exact[V] { return Exact[V]{V: v, known: isZero(v)} }
 // IsZero reports whether V is zero, ignoring the known and placeholder flags.
 func (s Exact[V]) IsZero() bool { return s.Key == "" && isZero(s.V) }
 
-// SecureZero is the marker ant uses to ask a secure value whether V is zero.
-func (s Exact[V]) SecureZero() bool { return s.Key == "" && isZero(s.V) }
+// HoldsPlaceholder is Value's. A Key names no value, so s can have one and still hold
+// only the placeholder.
+func (s Exact[V]) HoldsPlaceholder() bool { return s.placeholder && isZero(s.V) }
 
 // EachKey returns v under each key that SetKeys was given, the active one first, to find
 // rows that a rotation has not reached:
@@ -66,7 +67,7 @@ func (s Exact[V]) SecureZero() bool { return s.Key == "" && isZero(s.V) }
 // Before SetKeys is called, it returns v for the active key, whose use then fails with
 // ErrNoKeys.
 func EachKey[V any](v V) []Exact[V] {
-	out := []Exact[V]{{V: v}}
+	out := []Exact[V]{NewExact(v)}
 
 	keys := keyring.Load()
 	if keys == nil {
@@ -75,7 +76,9 @@ func EachKey[V any](v V) []Exact[V] {
 
 	for _, name := range slices.Sorted(maps.Keys(keys.aeads)) {
 		if name != keys.active {
-			out = append(out, Exact[V]{V: v, Key: name})
+			under := NewExact(v)
+			under.Key = name
+			out = append(out, under)
 		}
 	}
 
@@ -125,8 +128,8 @@ const exactMark = '='
 
 // Value implements driver.Valuer. The output is key:=base64(nonce+ciphertext).
 func (s Exact[V]) Value() (driver.Value, error) {
-	if s.placeholder && s.IsZero() {
-		return nil, errPlaceholder
+	if s.HoldsPlaceholder() {
+		return nil, ErrPlaceholder
 	}
 
 	keys := keyring.Load()

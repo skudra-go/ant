@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/internal/exec"
 )
 
@@ -158,7 +159,8 @@ func KindOf(err error) ErrorKind {
 		return KindConflict
 	}
 
-	if errors.Is(err, ErrCursor) || errors.Is(err, ErrPaging) || errors.Is(err, ErrNoAssignment) {
+	if errors.Is(err, ErrCursor) || errors.Is(err, ErrPaging) || errors.Is(err, ErrNoAssignment) ||
+		errors.Is(err, errs.ErrPlaceholder) {
 		return KindInvalid
 	}
 

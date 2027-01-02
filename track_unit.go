@@ -17,6 +17,7 @@ import (
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -401,13 +402,27 @@ func (n *node) replacing(f *meta.Field) {
 
 	// Most of them are empty, as a new child's foreign key is, and an empty value
 	// needs no copy.
-	if isZeroValue(f.Value(n.entity)) {
+	if f.Value(n.entity).IsZero() {
 		n.stamped = append(n.stamped, f)
 
 		return
 	}
 
 	n.restore = append(n.restore, prior{f, copyOf(f, n.entity)})
+}
+
+// filled records fields, which the database filled, to go back to zero if the unit
+// fails or is rolled back. Those that replacing kept go back to that value instead.
+func (n *node) filled(fields []*meta.Field) {
+	if len(n.restore) == 0 {
+		n.generated = fields
+
+		return
+	}
+
+	n.generated = slices.DeleteFunc(slices.Clone(fields), func(f *meta.Field) bool {
+		return slices.ContainsFunc(n.restore, func(p prior) bool { return p.field == f })
+	})
 }
 
 // pivotChange adds or removes one join table row.
@@ -1657,7 +1672,7 @@ func (u *unit) vacate(entry *track.Entry) {
 // keyOnly reports whether entity holds its key and nothing else.
 func keyOnly(model *meta.Model, entity unsafe.Pointer) bool {
 	for _, f := range model.Fields {
-		if !f.Primary && !isZeroValue(f.Value(entity)) {
+		if !f.Primary && !namesNothing(f.Value(entity)) {
 			return false
 		}
 	}
@@ -2044,28 +2059,18 @@ func (u *unit) orphan(link meta.Link, entry *track.Entry) *node {
 	return n
 }
 
+// isZeroValue reports whether v is a zero that leaves its column to the database. A
+// placeholder is not one: it names no value, so a write has to refuse it.
+func isZeroValue(v reflect.Value) bool { return valuer.IsZero(v) && !valuer.HoldsPlaceholder(v) }
+
+// namesNothing reports whether v is zero or only a placeholder, so that the entity says
+// nothing of what the row holds.
+func namesNothing(v reflect.Value) bool { return valuer.IsZero(v) || valuer.HoldsPlaceholder(v) }
+
 // nullable reports whether a field's zero value is written as NULL, so that
 // clearing it unlinks a row. A pointer is, and so is a driver.Valuer whose zero
 // value is NULL, such as sql.Null. A Valuer whose zero value is a real value,
 // such as uuid.UUID, is not, and neither is a column configured NotNull.
-// secureZeroer is the marker interface only secure.Value and secure.Exact
-// implement. Their zero is the zero of V, ignoring the flags that keep a loaded
-// empty value or a decoded placeholder (#854); no other type's IsZero is asked.
-type secureZeroer interface{ SecureZero() bool }
-
-var secureZeroerType = reflect.TypeFor[secureZeroer]()
-
-// isZeroValue reports whether v is zero. A secure value names its own zero
-// through SecureZero, so an empty or zero secret is treated like any other zero
-// value, and the type check avoids boxing other structs such as time.Time.
-func isZeroValue(v reflect.Value) bool {
-	if v.Kind() == reflect.Struct && v.Type().Implements(secureZeroerType) && v.CanInterface() {
-		return v.Interface().(secureZeroer).SecureZero()
-	}
-
-	return v.IsZero()
-}
-
 func nullable(f *meta.Field) bool {
 	if declared := f.Storage.Nullable; declared != nil && !*declared {
 		return false
@@ -2410,7 +2415,7 @@ func (n *node) wholeFields() []*meta.Field {
 // unknown reports whether f is a WriteOnly field that n's update leaves alone, as
 // the entity holds no value for it: no read fills one, so its zero is not the row's.
 func (n *node) unknown(f *meta.Field) bool {
-	if !f.WriteOnly || n.insert || !isZeroValue(f.Value(n.entity)) {
+	if !f.WriteOnly || n.insert || !namesNothing(f.Value(n.entity)) {
 		return false
 	}
 
@@ -2923,7 +2928,7 @@ func (n *node) given() []*meta.Field {
 		case f == n.model.Version || f == n.model.Created || f == n.model.Updated:
 		case slices.Contains(n.linked(), f) || slices.Contains(n.scoped(), f):
 		case n.linksTo(f):
-		case isZeroValue(f.Value(n.entity)):
+		case namesNothing(f.Value(n.entity)):
 		default:
 			out = append(out, f)
 		}
@@ -3678,6 +3683,10 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 			filled.set(i, len(writable))
 
 			returning = append(returning, f)
+
+			if valuer.IsSecure(f.Type) && !f.Value(n.entity).IsZero() {
+				n.replacing(f)
+			}
 		}
 	}
 
@@ -3746,7 +3755,7 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 		f.InUTC(n.entity)
 	}
 
-	n.generated = returning
+	n.filled(returning)
 
 	return rows.Close()
 }
@@ -3812,7 +3821,7 @@ func (u *unit) createThenRead(
 		return nil
 	}
 
-	n.generated = returning
+	n.filled(returning)
 
 	if len(rest) == 0 {
 		return nil
@@ -4611,7 +4620,7 @@ func filledOnWrite(n *node) []*meta.Field {
 func (n *node) keeps(f *meta.Field) bool {
 	return n.whole() && !f.WriteOnly && !f.Computed &&
 		(f == n.model.Created || f == n.model.Version || f.Immutable) &&
-		f.Value(n.entity).IsZero()
+		namesNothing(f.Value(n.entity))
 }
 
 // readBack reads back what the database filled in an update, as an insert

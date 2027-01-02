@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/internal/jsontext"
 )
 
@@ -39,6 +40,10 @@ import (
 var (
 	ErrNoKeys     = errors.New("ant: secure.SetKeys has not been called")
 	ErrUnknownKey = errors.New("ant: value was encrypted with an unknown key")
+
+	// ErrPlaceholder reports a write of a value that holds only the "[encrypted]" of
+	// a request body. ant.KindOf gives it KindInvalid.
+	ErrPlaceholder = errs.ErrPlaceholder
 )
 
 // keyring holds the keys SetKeys set, or nil before it is called. Every value
@@ -117,8 +122,9 @@ func New[V any](v V) Value[V] { return Value[V]{V: v, known: isZero(v)} }
 // unset, as for any other field type (#854).
 func (s Value[V]) IsZero() bool { return isZero(s.V) }
 
-// SecureZero is the marker ant uses to ask a secure value whether V is zero.
-func (s Value[V]) SecureZero() bool { return isZero(s.V) }
+// HoldsPlaceholder reports whether s holds only the "[encrypted]" of a request body,
+// and no value. Writing it fails with ErrPlaceholder.
+func (s Value[V]) HoldsPlaceholder() bool { return s.placeholder && isZero(s.V) }
 
 func isZero[V any](v V) bool { return reflect.ValueOf(&v).Elem().IsZero() }
 
@@ -150,11 +156,26 @@ func (Value[V]) Format(s fmt.State, verb rune) {
 }
 
 // hiddenJSON is what MarshalJSON writes in place of the value.
-const hiddenJSON = `"[encrypted]"`
+const (
+	hiddenText = "[encrypted]"
+	hiddenJSON = `"` + hiddenText + `"`
+)
 
 // MarshalJSON hides the value, so that returning a model from an API cannot leak
 // it. Read V to use it.
 func (Value[V]) MarshalJSON() ([]byte, error) { return []byte(hiddenJSON), nil }
+
+// isHidden reports whether data is the string MarshalJSON writes, however it is escaped.
+func isHidden(data []byte) bool {
+	data = bytes.TrimSpace(data)
+	if !bytes.HasPrefix(data, []byte(`"`)) || !bytes.Contains(data, []byte(`\`)) {
+		return string(data) == hiddenJSON
+	}
+
+	var text string
+
+	return json.Unmarshal(data, &text) == nil && text == hiddenText
+}
 
 // UnmarshalJSON sets V from JSON, as a request body gives it. The "[encrypted]"
 // that MarshalJSON writes leaves V as it is, so a model sent back as it was
@@ -162,7 +183,7 @@ func (Value[V]) MarshalJSON() ([]byte, error) { return []byte(hiddenJSON), nil }
 // value it names nothing to keep, and a write of it fails with an error
 // rather than storing an encrypted empty value (#854).
 func (s *Value[V]) UnmarshalJSON(data []byte) error {
-	if string(bytes.TrimSpace(data)) == hiddenJSON {
+	if isHidden(data) {
 		s.placeholder = !s.known && isZero(s.V)
 
 		return nil
@@ -179,19 +200,12 @@ func (s *Value[V]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// errPlaceholder is returned when a value decoded from the "[encrypted]"
-// placeholder, with nothing loaded under it, is written.
-var errPlaceholder = errors.New(
-	"ant: secure value holds only the \"[encrypted]\" placeholder; " +
-		"load the row and decode onto it, or set the value before writing",
-)
-
 // Value implements driver.Valuer. The output is key:base64(nonce+ciphertext).
 // Text that is not valid UTF-8 is refused, since the JSON that is sealed would
 // hold U+FFFD in its place.
 func (s Value[V]) Value() (driver.Value, error) {
-	if s.placeholder && s.IsZero() {
-		return nil, errPlaceholder
+	if s.HoldsPlaceholder() {
+		return nil, ErrPlaceholder
 	}
 
 	keys := keyring.Load()

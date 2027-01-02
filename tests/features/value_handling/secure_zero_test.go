@@ -32,12 +32,15 @@ func (m *Money) Scan(src any) error {
 	switch v := src.(type) {
 	case string:
 		_, err := fmt.Sscanf(v, "%d %s", &m.Amount, &m.Currency)
+
 		return err
 	case []byte:
 		_, err := fmt.Sscanf(string(v), "%d %s", &m.Amount, &m.Currency)
+
 		return err
 	case nil:
 		*m = Money{}
+
 		return nil
 	default:
 		return fmt.Errorf("cannot scan %T into Money", src)
@@ -81,8 +84,11 @@ func TestIsZeroIgnoresOtherTypesIsZero(t *testing.T) {
 			t.Helper()
 
 			var raw string
+
 			require.NoError(t, target.DB.QueryRowContext(
-				ctx, "SELECT "+column+" FROM zero_struct_rows WHERE id = ?", id,
+				ctx,
+				"SELECT "+column+" FROM zero_struct_rows WHERE id = "+target.Dialect.Placeholder(1),
+				id,
 			).Scan(&raw))
 
 			return raw
@@ -95,8 +101,13 @@ func TestIsZeroIgnoresOtherTypesIsZero(t *testing.T) {
 		require.NoError(t, err)
 
 		loaded.Secret = Money{0, "EUR"}
+
 		require.NoError(t, db.SaveChanges(ctx))
 		require.Equal(t, "0 EUR", rawText(rows[0].ID, "secret"))
+
+		loaded.Secret = Money{0, "USD"}
+		require.NoError(t, db.Rows.Update(ctx, loaded))
+		require.Equal(t, "0 USD", rawText(rows[0].ID, "secret"))
 	})
 }
 
@@ -137,23 +148,31 @@ func TestSecureEmptyUsesDefaultOnEveryPath(t *testing.T) {
 		_, err := db.Defaults.InsertMany(ctx, []*SecureDefault{two})
 		require.NoError(t, err)
 
-		fixture.Lacks(t, target, dialect.OnConflict)
+		tookDefault := func(row *SecureDefault) {
+			t.Helper()
 
-		three := &SecureDefault{Name: "three", Code: secure.New("")}
-		_, err = db.Defaults.Upsert(ctx, three, ant.OnConflict(&SecureDefaults.Name))
-		require.NoError(t, err)
-
-		for _, row := range []*SecureDefault{one, two, three} {
 			var nulls int
 
 			require.NoError(t, target.DB.QueryRowContext(
 				ctx,
-				"SELECT COUNT(*) FROM secure_defaults WHERE id = "+target.Dialect.Placeholder(1)+" AND code IS NULL",
+				"SELECT COUNT(*) FROM secure_defaults WHERE id = "+target.Dialect.Placeholder(
+					1,
+				)+" AND code IS NULL",
 				row.ID,
 			).Scan(&nulls))
 
 			require.Equal(t, 1, nulls, "row %s took the default", row.Name)
 		}
+
+		tookDefault(one)
+		tookDefault(two)
+
+		fixture.Lacks(t, target, dialect.OnConflict)
+
+		three := &SecureDefault{Name: "three", Code: secure.New("")}
+		_, err = db.Defaults.Upsert(ctx, three, ant.OnConflict(&SecureDefaults.Name))
+		require.NoError(t, err)
+		tookDefault(three)
 	})
 }
 
@@ -178,7 +197,8 @@ func TestSameSecretDoesNotWrite(t *testing.T) {
 		}
 		require.NoError(t, db.Patients.Insert(ctx, ann))
 
-		loaded, err := db.Patients.Find(ctx, ann.ID)
+		session := ant.Session(db)
+		loaded, err := session.Patients.Find(ctx, ann.ID)
 		require.NoError(t, err)
 
 		loaded.SSN = secure.New("123-45-6789")
@@ -186,7 +206,7 @@ func TestSameSecretDoesNotWrite(t *testing.T) {
 		loaded.Count = secure.New(7)
 		loaded.Opt = secure.New("opt")
 
-		changed, err := db.HasChanges(ctx)
+		changed, err := session.HasChanges(ctx)
 		require.NoError(t, err)
 		require.False(t, changed, "the same secrets are no change")
 	})

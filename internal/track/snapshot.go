@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 )
 
 // snapshotOf copies the columns of entity into a snapshot of the model's
@@ -402,7 +403,7 @@ func sameValue(a, b reflect.Value) bool {
 		return sameFloat(real(x), real(y)) && sameFloat(imag(x), imag(y))
 	case reflect.Pointer:
 		if a.IsNil() || b.IsNil() || a.UnsafePointer() == b.UnsafePointer() {
-			return a.IsNil() == b.IsNil()
+			return a.IsNil() == b.IsNil() || valuer.HoldsPlaceholder(a)
 		}
 
 		if a.Type() == bigIntType {
@@ -471,8 +472,16 @@ func sameValue(a, b reflect.Value) bool {
 	return false
 }
 
+// sameFields compares the fields of two structs. Those an encrypted value does not
+// export say where its value came from, and are no part of it.
 func sameFields(a, b reflect.Value) bool {
+	secure := a.CanInterface() && valuer.IsSecure(a.Type())
+
 	for i := range a.NumField() {
+		if secure && !a.Field(i).CanInterface() {
+			continue
+		}
+
 		if !sameValue(a.Field(i), b.Field(i)) {
 			return false
 		}
