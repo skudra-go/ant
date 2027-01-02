@@ -460,6 +460,10 @@ func (w *walker) step(s step) error {
 		o.Name, o.Score = fmt.Sprintf("edit%d", w.made), s.B
 		w.wanted.owners[o.Code] = ownerRow{o.Name, o.Score}
 	case removeOwner:
+		if w.holdsOnlyEdit(o) {
+			return nil
+		}
+
 		w.owners = slices.Delete(slices.Clone(w.owners), at, at+1)
 		w.wanted.drop(o.Code, w.stored)
 
@@ -515,6 +519,21 @@ func (w *walker) step(s step) error {
 	}
 
 	return nil
+}
+
+// holdsOnlyEdit reports whether an owner never saved holds a stored note with an edit
+// not saved yet. Removing such an owner cancels its insert and forgets it, and with it
+// the edit, which no memory ant still reads holds (decision 93).
+func (w *walker) holdsOnlyEdit(o *Owner) bool {
+	if _, saved := w.stored.owners[o.Code]; saved {
+		return false
+	}
+
+	return slices.ContainsFunc(o.Notes, func(n Note) bool {
+		row, saved := w.stored.notes[n.Code]
+
+		return saved && row.text != n.Text
+	})
 }
 
 func (w *walker) item(s step, o *Owner, i int) {

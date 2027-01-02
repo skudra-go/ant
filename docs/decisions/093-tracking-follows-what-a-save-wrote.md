@@ -25,7 +25,7 @@ Several gaps in change tracking came from relations being remembered only when l
 - An element of a many-to-many slice set to another target unlinks the old one and lets go of its entry, as the element's memory now holds the new one.
 - Relations loaded below a slice element, by a nested `Include`, are recorded on the element's entry.
 - A row put back into a loaded relation after this context deleted it is written, so the save fails rather than doing nothing, since only the database knows the row is gone.
-- `Remove` of an entity that was added and never saved cancels its insert.
+- `Remove` of an entity that was added and never saved cancels its insert. ant forgets the entity, so an edit to a stored child that had been moved into its slice is forgotten too: the child is only unlinked from where it was.
 - Two instances of one versioned row written in one save carry the version forward from one to the other.
 
 A later `Include` reads a tracked parent's relation afresh, as `Load` does, and lets go of the entries of the elements it replaced, so what the slice shows is what a save writes. Keeping pending relation changes through a query was tried, and rejected: it skipped the query's nested includes, and hid rows other writers added. Save first to keep a pending change. Replacing children with new ones under the same unique values still fails with a unique violation and changes nothing: inserts run before deletes, so a child can move to a parent saved in the same unit, and a constraint the model does not declare is not ant's to see. Saving the removal first works.
