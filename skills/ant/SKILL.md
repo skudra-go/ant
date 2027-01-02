@@ -291,7 +291,9 @@ The methods of a table have a type parameter that Go infers, as in
 `All[Ctx context.Context](ctx Ctx)` and `AllRows[L ant.Lazy](_ ...L)`. Never write it in a
 call: `db.Users.AllRows()` is the whole call. Two uses need more than the name. A table
 doesn't implement an interface, so pass `db.Users.Query()` where one is wanted. A method
-used as a value is `db.Users.All[context.Context]`, or a func that calls it.
+used as a value is `db.Users.All[context.Context]`, or a func that calls it. A nil `ctx`
+doesn't compile: use `context.TODO()`. A `text/template` can't call a table's methods, so
+run the query first and give the template its rows.
 
 | Call | Returns |
 | --- | --- |
@@ -438,6 +440,9 @@ rows, err := ant.Raw[User](db, `SELECT * FROM users WHERE age > ?`, 18).All(ctx)
 countPtr, err := ant.Raw[int](db, `SELECT count(*) FROM users`).First(ctx)       // *int
 ```
 
+A slice fills `IN (?)`, one placeholder for each element. `sql.Named("ages", ages)` is
+`@ages` in the text, and may appear more than once.
+
 ## Writes
 
 On MySQL and MariaDB, an `Upsert` that inserts a row with a NULL or defaulted
@@ -466,6 +471,11 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
 - An upsert leaves a soft-deleted row deleted; name `DeletedAt` in `DoUpdate` to bring
   it back. `Merge` sees only the rows the model's queries see, and its `Delete` is a
   soft delete for a model with `DeletedAt`.
+- On a model with `DeletedAt`, `Delete` sets the time and queries leave the row out.
+  `WithDeleted()` on a query includes such rows, `Restore(ctx)` brings back the ones it
+  matches, and `ForceDelete(ctx)` removes rows for good; after `WithDeleted()`, the
+  soft-deleted ones too. For a tree, `WithDeleted()` goes before `Recursive`, or
+  `Restore` returns an error.
 - `InsertFrom` and `Merge` need a `GenerateKey` key mapped, since one statement
   inserts every row.
 
@@ -517,7 +527,8 @@ wrote, err := db.Users.Upsert(ctx, alice, ant.OnConflict(&Users.Email))
   says which constraint, such as `users_email_key`, so a handler can answer "email
   already taken"; SQLite names no unique constraint, and `ant.ConstraintColumns(err)`
   gives its columns there. Never show the driver's message to a client: it quotes
-  the row's values.
+  the row's values. For a log or a trace, `ant.SafeErrorText(err)` describes the error
+  without them.
 - For a handler that maps errors to statuses, `ant.KindOf(err)` returns one of
   `ant.KindNotFound`, `ant.KindInvalid`, `ant.KindConflict`, `ant.KindRetry`,
   `ant.KindUnavailable`, `ant.KindCanceled` or `ant.KindInternal`, from the
@@ -533,6 +544,11 @@ case ant.KindCanceled: // the client stopped waiting
 default: // ant.KindInternal: log it as a server bug, 500
 }
 ```
+
+ant reads the errors of the drivers above, and of `ncruces/go-sqlite3` and `lib/pq`. An
+error of any other driver is `ant.KindInternal`, and no constraint check knows it, until
+an `init` function calls `dialect.RegisterErrors` with a func that returns the SQLSTATE for
+it, such as `"23505"` for a duplicate key, and `""` for an error it doesn't know.
 
 On MySQL and MariaDB, a lock wait timeout (1205) gives `ant.KindRetry`.
 `ant.IsRetryable` stays false, so `ant.Attempts` leaves the retry to the caller.
@@ -615,7 +631,9 @@ err = session.SaveChanges(ctx)
 - `NoTracking()` on a query skips tracking for read-only work and is faster. `Each`,
   `Column`, `Omit`, `Raw`, `Select` and `Project` results are never tracked, so
   changing them saves nothing. In an `Include` they are still the parent's rows: taking one
-  out of a tracked parent's relation deletes or unlinks it on save. `With` rows are tracked; their computed fields are
+  out of a tracked parent's relation deletes or unlinks it on save. If such an `Include`
+  reads only some columns of a row that is tracked itself, saving an edit of the tracked one is
+  `ErrNotTracked`: include the row whole. `With` rows are tracked; their computed fields are
   never compared or written.
 - A context holds one instance per row: a second query for the same row returns the
   same pointer, unsaved changes included. `db.Users.Reload(ctx, e)` rereads it. A locking
@@ -681,7 +699,8 @@ err := db.Tx(ctx, func(tx *AppDB) error {
   failure. Before a rerun, an entity loaded before the transaction gets back the
   values it had. `ant.AllOrNothing()` suits a function that returns the first error
   it gets: saves take no savepoint, which spares two round trips each, and a write
-  that fails fails the whole transaction, even if the function returns nil.
+  that fails, `ant.Raw(...).Exec` and `Truncate` included, fails the whole transaction,
+  even if the function returns nil.
 - `ForUpdate()` on a query locks the rows it reads. SQL Server returns
   `ant.ErrUnsupported`, and so does SQLite, except in a writable transaction on a
   DSN with `_txlock=immediate`, which already holds the write lock. `Count`,
@@ -809,7 +828,9 @@ context; their errors list what differs.
 run it again, or pass `--lock-timeout 1m` (`0` for no limit). `diff` writes an index with
 `.Concurrently()` in a second file, and a new enum value the same change uses in a first
 one, so review every file it lists. A nullable column that becomes required needs a
-`.Default(...)` for its NULL rows, or the migration fails on them. Removing a value from
+`.Default(...)` for its NULL rows, or the migration fails on them. On SQL Server a unique
+column that can be NULL takes one NULL: `diff` warns, and names the index to declare in
+place of the `unique` tag. Removing a value from
 a PostgreSQL enum rebuilds its type, and fails while a row holds the value: add an
 `UPDATE` above the rebuild.
 
