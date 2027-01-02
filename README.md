@@ -84,9 +84,20 @@ Each cell was tested by compiling the mistake. GORM also has an optional [CLI](h
 
 Not every mistake is one the compiler can see. ant refuses a model it would misread when the program starts, fails a test that runs N+1 queries, stops an `UPDATE` with no condition, and fails CI when a struct changed with no migration. [Mistakes ant catches](https://antorm.dev/mistakes-ant-catches) lists them all.
 
-## See it
+## Built with ant
 
-https://github.com/user-attachments/assets/718a63de-dfe2-4749-a923-51e79dd53a2a
+One app in production, and two projects in active development. The code of all three is public, so you can read how they use ant.
+
+<p>
+  <a href="https://maroonrides.app"><picture><source media="(max-width: 600px)" srcset="docs/assets/built-with/maroon-rides-narrow.svg"><img src="docs/assets/built-with/maroon-rides.svg" width="812" alt="Maroon Rides, in production. Texas A&amp;M University, 5K+ downloads on Google Play, iOS, Android and web. The bus app for Texas A&amp;M students and staff, with live bus maps, arrival times and route planning. Its API runs on ant."></picture></a>
+  <a href="https://github.com/bwees/magpie"><img src="docs/assets/built-with/magpie.svg" width="404" alt="Magpie. Self-hosted, amd64 and arm64. One self-hosted server for a Jellyfin library. It finds, imports, subtitles and transcodes movies and TV."></a>
+  <a href="https://darts.init-io.net"><img src="docs/assets/built-with/darts-o-mat.svg" width="404" alt="darts-o-mat. Web, macOS, Windows and Linux. An open source darts scorer with tournaments, statistics and cameras that detect your throws."></a>
+</p>
+
+Source and newest release:
+<a href="https://github.com/Maroon-Rides/api"><img src="https://img.shields.io/github/v/release/Maroon-Rides/api?label=Maroon%20Rides%20API&color=79242a" alt="Maroon Rides API on GitHub"></a>
+<a href="https://github.com/bwees/magpie"><img src="https://img.shields.io/github/v/release/bwees/magpie?label=Magpie&color=1d5c63" alt="Magpie on GitHub"></a>
+<a href="https://github.com/darts-o-mat/darts-o-mat"><img src="https://img.shields.io/github/v/release/darts-o-mat/darts-o-mat?label=darts-o-mat&color=1a7a3c" alt="darts-o-mat on GitHub"></a>
 
 ## What people said
 
