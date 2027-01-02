@@ -101,6 +101,23 @@ func TestSyntax(t *testing.T) {
 
 	empty := &qb.Insert{Table: users}
 
+	except := &qb.Select{
+		Columns: ages,
+		From: qb.Source{
+			Alias: "users",
+			Sub: &qb.Select{
+				Columns: ages,
+				From:    qb.Source{Table: users},
+				Sets: []qb.SetOp{
+					{
+						Kind:   "EXCEPT",
+						Select: &qb.Select{Columns: ages, From: qb.Source{Table: users}},
+					},
+				},
+			},
+		},
+	}
+
 	merge := &qb.Merge{
 		Table: users,
 		Using: qb.Source{Table: users},
@@ -127,9 +144,11 @@ func TestSyntax(t *testing.T) {
 		{"mysql do nothing", mysql.Dialect, nothing, "INSERT INTO `users` (`age`) VALUES (?) ON DUPLICATE KEY UPDATE `age` = `age`"},
 		{"mysql filter", mysql.Dialect, filtered, "SELECT COUNT(CASE WHEN `age` IS NULL THEN 1 END) FROM `users`"},
 		{"mysql nulls", mysql.Dialect, nulls, "SELECT `age` FROM `users` ORDER BY CASE WHEN `age` IS NULL THEN 1 ELSE 0 END, `age`"},
+		{"mysql except", mysql.Dialect, except, "SELECT `age` FROM (SELECT * FROM (SELECT `age` FROM `users` EXCEPT (SELECT `age` FROM `users`)) AS `ant_except` LIMIT 18446744073709551615) AS `users`"},
 		{"mysql empty insert", mysql.Dialect, empty, "INSERT INTO `users` VALUES ()"},
 
 		{"mariadb returning", mysql.MariaDB, insert, "INSERT INTO `users` (`age`) VALUES (?) RETURNING `id`"},
+		{"mariadb except", mysql.MariaDB, except, "SELECT `age` FROM (SELECT `age` FROM `users` EXCEPT (SELECT `age` FROM `users`)) AS `users`"},
 		{"mariadb in paged", mysql.MariaDB, inPage(page), "SELECT `age` FROM `users` WHERE `age` IN (SELECT * FROM (SELECT `age` FROM `users` LIMIT ? OFFSET ?) AS limited)"},
 		{"mariadb in offset alone", mysql.MariaDB, inPage(onlyOffset), "SELECT `age` FROM `users` WHERE `age` IN (SELECT * FROM (SELECT `age` FROM `users` LIMIT 18446744073709551615 OFFSET ?) AS limited)"},
 		{"mysql in offset alone", mysql.Dialect, inPage(onlyOffset), "SELECT `age` FROM `users` WHERE `age` IN (SELECT * FROM (SELECT `age` FROM `users` LIMIT 18446744073709551615 OFFSET ?) AS limited)"},

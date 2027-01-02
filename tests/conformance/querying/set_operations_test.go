@@ -25,6 +25,77 @@ func TestConformanceSets(t *testing.T) {
 	})
 }
 
+// Except finds the rows of a first side that holds one row, wherever its result is
+// read. MySQL lost that row when it looked a value up in the result, so a write
+// changed nothing and said so without an error (decision 370).
+func TestExceptFromOneRow(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenAndSeed(t, target)
+		ctx := t.Context()
+		users := fixture.Users
+
+		alice, err := app.Users.Where(ant.Eq(&users.Name, "alice")).Single(ctx)
+		require.NoError(t, err)
+
+		post := &fixture.Post{UserID: alice.ID, Title: "Hello"}
+		require.NoError(t, app.Posts.Insert(ctx, post))
+
+		none := app.Users.Where(ant.Eq(&users.Name, "nobody"))
+		bob := app.Users.Where(ant.Eq(&users.Name, "bob"))
+
+		one := app.Users.Where(ant.Eq(&users.ID, alice.ID))
+
+		queries := map[string]*ant.Query[fixture.User]{
+			"key":        one.Except(none),
+			"limit":      app.Users.Query().OrderBy(&users.Name).Limit(1).Except(none),
+			"twice":      one.Except(none).Except(bob),
+			"then union": one.Except(none).Union(none),
+			"derived":    app.Users.Query().From(one.Except(none)),
+		}
+
+		// SQL Server has no WITH inside a subquery.
+		if target.Dialect.Name() != "sqlserver" {
+			queries["CTE"] = app.Users.Query().FromCTE("kept", one.Except(none))
+		}
+
+		for name, query := range queries {
+			t.Run(name, func(t *testing.T) {
+				found, err := query.All(ctx)
+				require.NoError(t, err)
+				require.Equal(t, []string{"alice"}, fixture.Names(found))
+
+				keys := ant.SubOf(query, &users.ID)
+
+				found, err = app.Users.Where(ant.InSub(&users.ID, keys)).All(ctx)
+				require.NoError(t, err)
+				require.Equal(t, []string{"alice"}, fixture.Names(found))
+
+				others, err := app.Users.Where(ant.NotInSub(&users.ID, keys)).All(ctx)
+				require.NoError(t, err)
+				require.NotContains(t, fixture.Names(others), "alice")
+
+				pairs, err := ant.LeftJoinSub(
+					app.Posts.Query(),
+					query,
+					ant.EqCol(&fixture.Posts.UserID, &users.ID),
+				).
+					Select(func(p *fixture.Post, u *fixture.User) bool { return u != nil }).
+					All(ctx)
+				require.NoError(t, err)
+				require.Equal(t, []bool{true}, pairs)
+
+				changed, err := query.AllRows().Update(ctx, ant.Set(&users.Age, 41))
+				require.NoError(t, err)
+				require.EqualValues(t, 1, changed)
+			})
+		}
+
+		removed, err := one.Except(none).Delete(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, removed)
+	})
+}
+
 // A derived query reads only the columns its source returns. As in SQL, the
 // first member names the columns and the others contribute by position (#734).
 func TestDerivedColumns(t *testing.T) {

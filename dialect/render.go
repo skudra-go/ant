@@ -1184,6 +1184,11 @@ func (r *renderer) part(conds []qb.Cond) []qb.Cond {
 	return out
 }
 
+// exceptAlias names the derived table that CopyExcept adds.
+const exceptAlias = "ant_except"
+
+func isExcept(s qb.SetOp) bool { return s.Kind == "EXCEPT" }
+
 func (r *renderer) source(s qb.Source) {
 	if s.Sub != nil && s.Table != nil {
 		where := r.part(s.Sub.Where)
@@ -1211,7 +1216,17 @@ func (r *renderer) source(s qb.Source) {
 		read := r.read
 
 		r.write("(")
-		r.selectStmt(s.Sub)
+
+		if r.s.CopyExcept && slices.ContainsFunc(s.Sub.Sets, isExcept) {
+			r.write("SELECT * FROM (")
+			r.selectStmt(s.Sub)
+			r.write(") AS ")
+			r.quote(exceptAlias)
+			r.write(" LIMIT " + r.s.Unlimited)
+		} else {
+			r.selectStmt(s.Sub)
+		}
+
 		r.write(")")
 		r.derived(read)
 	case s.Name != "":

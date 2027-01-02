@@ -144,6 +144,10 @@ type Syntax struct {
 	// WrapLimitedIn puts a derived table around a subquery with a LIMIT or an
 	// OFFSET inside IN, for a database that refuses it directly.
 	WrapLimitedIn bool
+	// CopyExcept reads the result of an EXCEPT through one more derived table, for
+	// MySQL, which loses the row of a first side it knows to hold one row when it
+	// looks a value up in the result. Unlimited keeps it from merging the two.
+	CopyExcept bool
 	// WrapSelfReads puts a derived table around a subquery of an UPDATE or DELETE
 	// that reads the table being written, for a database that refuses such a read
 	// but reads a derived table, which it materializes first.

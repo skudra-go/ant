@@ -51,9 +51,10 @@ func noLockOf(s dialect.Syntax) dialect.Syntax {
 // text, as PostgreSQL's does, from MySQL 8.0.16. It takes a bare ? beside a
 // DECIMAL as DECIMAL(65,30), where MariaDB takes the value's own type. Its
 // default sql_mode refuses the 0000-00-00 the driver writes for a zero time,
-// which MariaDB stores (decision 260).
+// which MariaDB stores (decision 260). It loses rows of an EXCEPT (decision 370).
 func selfReads(s dialect.Syntax) dialect.Syntax {
 	s.WrapSelfReads = true
+	s.CopyExcept = true
 	s.Explain = "EXPLAIN FORMAT=TREE"
 	s.CastIntegers = true
 	s.ZeroTime = "0001-01-01 00:00:00"
