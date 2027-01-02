@@ -297,6 +297,10 @@ func (e Expr[V]) DivExpr[N any](other Expr[N]) Expr[V] { return e.binaryExpr("/"
 
 // Over makes an aggregate or ranking function a window function.
 func (e Expr[V]) Over(w Window) Expr[V] {
+	if e.err != nil {
+		return e
+	}
+
 	f, ok := e.node.(qb.Func)
 	if !ok {
 		return Expr[V]{err: errors.New("ant: Over needs a function")}
@@ -310,8 +314,7 @@ func (e Expr[V]) Over(w Window) Expr[V] {
 
 	return Expr[V]{
 		node:     f,
-		refs:     append(e.refs, w.refs...),
-		err:      e.err,
+		refs:     slices.Concat(e.refs, w.refs),
 		nullable: e.nullable,
 		column:   e.column,
 	}
@@ -319,12 +322,18 @@ func (e Expr[V]) Over(w Window) Expr[V] {
 
 // Filter limits an aggregate to rows that meet conds.
 func (e Expr[V]) Filter(conds ...Cond) Expr[V] {
+	if e.err != nil {
+		return e
+	}
+
 	f, ok := e.node.(qb.Func)
 	if !ok {
 		return Expr[V]{err: errors.New("ant: Filter needs a function")}
 	}
 
-	refs := e.refs
+	// Others can be made from e too, so what it holds is not appended to.
+	refs := slices.Clone(e.refs)
+	f.Filter = slices.Clone(f.Filter)
 
 	for _, c := range conds {
 		if c.err != nil {
@@ -338,7 +347,6 @@ func (e Expr[V]) Filter(conds ...Cond) Expr[V] {
 	return Expr[V]{
 		node:     f,
 		refs:     refs,
-		err:      e.err,
 		nullable: e.nullable,
 		column:   e.column,
 	}

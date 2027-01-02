@@ -171,3 +171,62 @@ func TestConformanceAggregatesOverPage(t *testing.T) {
 		require.Equal(t, 120, all, "SumOf without paging")
 	})
 }
+
+// An expression is a value, so one is safely the base of several others. Filter appended
+// to the conditions and models of its base, and a base with three of them has room for a
+// fourth: the second aggregate made from it put its condition over the first one's.
+func TestConformanceAggregatesShareABase(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenAndSeed(t, target) // alice 30, bob 25, carol 35
+
+		type row struct {
+			Young, Old int64
+		}
+
+		R := ant.Fields[row]()
+
+		named := ant.Count().Filter(
+			ant.Ne(&fixture.Users.Name, "dave"),
+			ant.Ne(&fixture.Users.Name, "erin"),
+			ant.Ne(&fixture.Users.Name, "frank"),
+		)
+		young := named.Filter(ant.Lt(&fixture.Users.Age, 30))
+		old := named.Filter(ant.Gte(&fixture.Users.Age, 30))
+
+		got, err := ant.Project[row](
+			app.Users.Query(),
+			ant.IntoExpr(&R.Young, young),
+			ant.IntoExpr(&R.Old, old),
+		).All(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, []row{{Young: 1, Old: 2}}, got)
+	})
+}
+
+// A mistake in an aggregate is the error, whatever is added to the aggregate after it.
+// Filter and Over said that they need a function.
+func TestConformanceAggregateKeepsItsMistake(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		app := fixture.OpenApp(t, target)
+
+		type row struct{ Total int64 }
+
+		var local int64
+
+		R := ant.Fields[row]()
+		//antvet:ignore not a probe, on purpose: the test checks the error
+		sum := ant.Sum(&local)
+
+		for name, e := range map[string]ant.Expr[int64]{
+			"Filter": sum.Filter(ant.Gte(&fixture.Users.Age, 30)),
+			"Over":   sum.Over(ant.OrderedBy(ant.Col(&fixture.Users.Age).Asc())),
+		} {
+			_, err := ant.Project[row](
+				app.Users.Query(),
+				ant.IntoExpr(&R.Total, e),
+			).All(t.Context())
+			require.ErrorIs(t, err, ant.ErrNotProbe, name)
+			require.NotContains(t, err.Error(), "needs a function", name)
+		}
+	})
+}
