@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/skudra-go/ant/internal/valuer"
 )
 
 // The decimal type Values casts to keeps every digit the database has, and moves
@@ -30,13 +32,13 @@ func TestDecimalHolding(t *testing.T) {
 		{"sqlserver", 3, 35, "decimal(38,35)"},
 		{"sqlserver", 21, 18, ""},
 	} {
-		got, err := decimalHolding(c.database, c.whole, c.fraction)
+		got, err := valuer.DecimalType(c.database, c.whole, c.fraction)
 		require.Equal(t, c.want, got, "%+v", c)
 		require.Equal(t, c.want == "", err != nil, "%+v", c)
 	}
 
 	// A dialect of somebody else's is left as it was.
-	got, err := decimalHolding("other", 3, 1)
+	got, err := valuer.DecimalType("other", 3, 1)
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
@@ -49,13 +51,13 @@ func TestDecimalDigits(t *testing.T) {
 		"007":    {1, 0},
 		".5":     {0, 1},
 	} {
-		whole, fraction, ok := decimalDigits(text)
+		whole, fraction, ok := valuer.DecimalDigits(text)
 		require.True(t, ok, text)
 		require.Equal(t, want, [2]int{whole, fraction}, text)
 	}
 
 	for _, text := range []string{"", "-", ".", "1e5", "NaN", "$1", "1.2.3"} {
-		_, _, ok := decimalDigits(text)
+		_, _, ok := valuer.DecimalDigits(text)
 		require.False(t, ok, text)
 	}
 }

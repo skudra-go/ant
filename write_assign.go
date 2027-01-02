@@ -159,7 +159,7 @@ func setExpr(field fieldPointer, value expression) Assignment {
 		node: qb.Assignment{
 			Column: f.Column,
 			Value:  caseInto(f, value.node),
-			Whole:  isInteger(heldType(field.valueType())) && fractional(value.node),
+			Whole:  isInteger(valuer.Held(field.valueType())) && fractional(value.node),
 		},
 		model: model,
 		refs:  value.refs,
@@ -228,8 +228,12 @@ func castCase(node qb.Expr, enum *meta.Enum, typ string) qb.Expr {
 
 	untyped := valuer.OnlyParams(c)
 
+	// A column that holds the text of a decimal takes it as it is: as a number of the
+	// database it would come with zeros after the point.
+	inText := holdsText(typ)
+
 	cast := func(e qb.Expr) qb.Expr {
-		if _, isParam := qb.ParamOf(e); isParam && untyped {
+		if _, isParam := qb.ParamOf(e); isParam && (untyped || inText) {
 			return qb.Cast{Value: e, Type: typ, Untyped: true}
 		}
 
@@ -335,7 +339,7 @@ func step(field fieldPointer, op string, n any) Assignment {
 
 	// An integer column would round a fraction away, where Inc[V Number] did
 	// not compile. It took a whole constant such as 2.0, which is a float64 here.
-	if held := heldType(field.valueType()); isInteger(held) && !whole(n) {
+	if held := valuer.Held(field.valueType()); isInteger(held) && !whole(n) {
 		return Assignment{
 			err: fmt.Errorf(
 				"ant: %s holds %s, so a step must be an integer or a whole float, not %v of type %T",
@@ -360,23 +364,6 @@ func step(field fieldPointer, op string, n any) Assignment {
 		node: qb.Binary{Left: left, Op: op, Right: hidden(n, readsSensitive(col, refs))},
 		refs: refs,
 	})
-}
-
-// heldType is the value a field of type t holds: a pointer's element, or the
-// value of an sql.Null and the other nullable structs with a Valid flag.
-func heldType(t reflect.Type) reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-
-	if t.Kind() == reflect.Struct && t.NumField() == 2 {
-		if valid, ok := t.FieldByName("Valid"); ok && valid.Type.Kind() == reflect.Bool &&
-			valid.Index[0] == 1 {
-			return t.Field(0).Type
-		}
-	}
-
-	return t
 }
 
 // whole reports whether n is a whole number: an integer, or a float with no

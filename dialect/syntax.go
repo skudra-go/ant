@@ -112,6 +112,9 @@ type Syntax struct {
 	// a bare ? beside a DECIMAL, such as a sum, as DECIMAL(65,30): the result
 	// would come back with thirty zeros after the point.
 	CastIntegers bool
+	// FloatText says arithmetic reads text as a float, with the 15 digits that one
+	// keeps, so a decimal bound as text is cast to a decimal there (MariaDB).
+	FloatText bool
 	// CastNumeric writes a bound decimal compared with an expression (a sum, a
 	// max, arithmetic) as CAST(? AS NUMERIC), for a database that binds the
 	// decimal's string Value as TEXT: a column's NUMERIC affinity converts the

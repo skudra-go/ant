@@ -38,6 +38,8 @@ func noLockOf(s dialect.Syntax) dialect.Syntax {
 	s.LockInShareMode = true
 	s.Explain = "EXPLAIN FORMAT=JSON"
 	s.JSON = dialect.JSONMariaDB
+	// MySQL takes the text of a decimal beside one as a decimal, and MariaDB doesn't.
+	s.FloatText = true
 	// RETURNING reports a failed insert while its rows are read.
 	s.LateErrors = true
 

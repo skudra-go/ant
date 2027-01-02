@@ -3,13 +3,13 @@ package ant
 import (
 	"database/sql"
 	"errors"
-	"math/big"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -135,7 +135,7 @@ func (e expression) compare(op qb.Op, v any, t reflect.Type) Cond {
 	}
 
 	node := qb.CompareValue(e.node, op, hidden(v, readsSensitive(e.node, e.refs)).Value)
-	node.Decimal = isDecimal(t)
+	node.Decimal = valuer.IsDecimal(t)
 
 	return Cond{node: node, refs: e.refs, err: e.err}
 }
@@ -200,7 +200,7 @@ func (e expression) binary(op string, v any, t reflect.Type) expression {
 			Left:    e.node,
 			Op:      op,
 			Right:   hidden(v, readsSensitive(e.node, e.refs)),
-			Integer: isInteger(heldType(t)),
+			Integer: isInteger(valuer.Held(t)),
 		},
 		refs:     e.refs,
 		err:      e.err,
@@ -215,7 +215,7 @@ func (e expression) binaryExpr(op string, other expression, t, u reflect.Type) e
 			Left:    e.node,
 			Op:      op,
 			Right:   other.node,
-			Integer: isInteger(heldType(t)) && isInteger(heldType(u)),
+			Integer: isInteger(valuer.Held(t)) && isInteger(valuer.Held(u)),
 		},
 		refs:     slices.Concat(e.refs, other.refs),
 		err:      errors.Join(e.err, other.err),
@@ -916,42 +916,4 @@ func (c CaseExpr[V]) hide[_ Lazy]() qb.Case {
 	}
 
 	return out
-}
-
-// isDecimal reports whether t holds a shopspring decimal: the Decimal itself,
-// a pointer to one, a NullDecimal or sql.Null[Decimal], a type that embeds one,
-// or a named type defined over one. The driver binds such a value as its string, so the type decides, not
-// the value. Named by package path, as the DDL writers name it, so the
-// dependency stays optional.
-func isDecimal(t reflect.Type) bool {
-	t = heldType(t)
-
-	if t.PkgPath() == "github.com/shopspring/decimal" && t.Name() == "Decimal" {
-		return true
-	}
-
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-
-	// A named type defined over Decimal (type Money decimal.Decimal) has the
-	// same two fields, whatever its package: a value and an exponent.
-	if t.NumField() == 2 {
-		value := t.Field(0)
-		exp := t.Field(1)
-
-		if value.Name == "value" && value.Type == reflect.TypeFor[*big.Int]() &&
-			exp.Name == "exp" &&
-			exp.Type.Kind() == reflect.Int32 {
-			return true
-		}
-	}
-
-	for f := range t.Fields() {
-		if f.Anonymous && isDecimal(f.Type) {
-			return true
-		}
-	}
-
-	return false
 }

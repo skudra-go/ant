@@ -367,7 +367,7 @@ func decimalCast(
 	values iter.Seq[any],
 ) (string, error) {
 	valueType, _ := columnValue(f.Type)
-	if !isDecimal(valueType) || holdsText(columnTypeFor(d, valueType, f.Storage)) {
+	if !valuer.IsDecimal(valueType) || holdsText(columnTypeFor(d, valueType, f.Storage)) {
 		return "", nil
 	}
 
@@ -385,7 +385,7 @@ func decimalCast(
 			return "", nil // a type with a Value of its own, such as cents
 		}
 
-		before, after, ok := decimalDigits(text)
+		before, after, ok := valuer.DecimalDigits(text)
 		if !ok {
 			return "", nil
 		}
@@ -402,61 +402,7 @@ func decimalCast(
 		whole, fraction = max(whole, before), max(fraction, after)
 	}
 
-	return decimalHolding(to.Name(), whole, fraction)
-}
-
-// decimalHolding returns the decimal type of a database for values with up to
-// whole digits before the point and fraction after it, "" for a database it
-// does not know, or an error if none holds them.
-//
-// It is the type a decimal column gets with no precision declared, with the point
-// moved only as far as the values need. It keeps every digit the database allows,
-// as a value compared with the column can be longer than the rows' own.
-func decimalHolding(database string, whole, fraction int) (string, error) {
-	var digits, scale, maxScale int
-
-	switch database {
-	case "sqlite":
-		return "numeric", nil
-	case "mysql":
-		digits, scale, maxScale = 65, 30, 30
-	case "mariadb":
-		digits, scale, maxScale = 65, 30, 38
-	case "sqlserver":
-		digits, scale, maxScale = 38, 18, 38
-	default:
-		return "", nil
-	}
-
-	if whole+fraction > digits || fraction > maxScale {
-		return "", fmt.Errorf(
-			"the rows have decimals with up to %d digits before the point and %d after it, "+
-				"and a decimal on %s has at most %d digits, %d of them after the point",
-			whole,
-			fraction,
-			database,
-			digits,
-			maxScale,
-		)
-	}
-
-	scale = min(max(scale, fraction), digits-whole)
-
-	return fmt.Sprintf("decimal(%d,%d)", digits, scale), nil
-}
-
-// decimalDigits returns how many digits the decimal text has before the point
-// and after it, without the zeros that change nothing. It reports false for
-// text that is no plain decimal.
-func decimalDigits(text string) (whole, fraction int, ok bool) {
-	text = strings.TrimPrefix(text, "-")
-	before, after, _ := strings.Cut(text, ".")
-
-	if before+after == "" || strings.Trim(before+after, "0123456789") != "" {
-		return 0, 0, false
-	}
-
-	return len(strings.TrimLeft(before, "0")), len(strings.TrimRight(after, "0")), true
+	return valuer.DecimalType(to.Name(), whole, fraction)
 }
 
 // holdsText reports whether a column of the declared type keeps a decimal's text

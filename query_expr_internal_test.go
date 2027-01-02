@@ -12,6 +12,7 @@ import (
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -46,13 +47,13 @@ func TestIsDecimal(t *testing.T) {
 	}
 
 	for _, typ := range yes {
-		if !isDecimal(typ) {
+		if !valuer.IsDecimal(typ) {
 			t.Errorf("%s is a decimal", typ)
 		}
 	}
 
 	for _, typ := range no {
-		if isDecimal(typ) {
+		if valuer.IsDecimal(typ) {
 			t.Errorf("%s is not a decimal", typ)
 		}
 	}

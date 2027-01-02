@@ -132,6 +132,11 @@ func valueType(v any, returned bool) string {
 			return ""
 		}
 
+		// The driver sends a decimal as text, which PostgreSQL would take it for.
+		if _, isText := value.(string); isText && valuer.IsDecimal(t) {
+			return "numeric"
+		}
+
 		t = reflect.TypeOf(value)
 	}
 

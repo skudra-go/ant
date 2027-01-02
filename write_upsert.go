@@ -2116,7 +2116,7 @@ func (s *state) insertFrom(
 	for i, c := range columns {
 		if f := model.Column(c.Alias); f != nil {
 			columns[i].Value = caseInto(f, c.Value)
-			columns[i].Whole = isInteger(heldType(f.Type)) && fractional(c.Value)
+			columns[i].Whole = isInteger(valuer.Held(f.Type)) && fractional(c.Value)
 		}
 	}
 

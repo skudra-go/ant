@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/skudra-go/ant/internal/valuer"
+	"github.com/skudra-go/ant/qb"
 )
 
 // RangeError is a value the database would not store as it is, refused before
@@ -79,6 +80,65 @@ func exactDecimal(v any, digits int) any {
 	}
 
 	return v
+}
+
+// decimalType returns the type to cast e to if it is a bound decimal, and "" for any
+// other. The driver binds a decimal as text, and a database reads that text as a number
+// only beside a column, which is not where a CASE or a COALESCE gives it: there "9" was
+// more than "10". PostgreSQL types such a value itself, as Syntax.ValueType says.
+func (r *renderer) decimalType(e qb.Expr) string {
+	whole, fraction, ok := r.boundDecimal(e)
+	if !ok || r.s.ValueType != nil {
+		return ""
+	}
+
+	name, err := valuer.DecimalType(r.d.Name(), whole, fraction)
+	if err != nil && r.err == nil {
+		r.err = &RangeError{fmt.Sprintf("ant: a decimal in an expression: %v", err)}
+	}
+
+	return name
+}
+
+// boundDecimal returns how many digits e has before the point and after it, if it is a
+// bound value that reaches the driver as the text of a decimal.
+func (r *renderer) boundDecimal(e qb.Expr) (whole, fraction int, ok bool) {
+	p, ok := qb.ParamOf(e)
+	if !ok {
+		return 0, 0, false
+	}
+
+	v := p.Value
+	if secret, ok := v.(qb.Secret); ok {
+		v = secret.V
+	}
+
+	if v == nil || plain(v) || !valuer.IsDecimal(reflect.TypeOf(v)) {
+		return 0, 0, false
+	}
+
+	// Binding reports an error, and a NULL has no digits.
+	bound, err := driver.DefaultParameterConverter.ConvertValue(boundValue(r.s, v))
+	if err != nil {
+		return 0, 0, false
+	}
+
+	text, ok := bound.(string)
+	if !ok {
+		return 0, 0, false // a type with a Value of its own, such as cents
+	}
+
+	return valuer.DecimalDigits(text)
+}
+
+// decimalValue writes e, a result of a CASE or an argument of a COALESCE, with a bound
+// decimal cast to one.
+func (r *renderer) decimalValue(e qb.Expr) {
+	if name := r.decimalType(e); name != "" {
+		e = qb.Cast{Value: e, Type: name}
+	}
+
+	r.expr(e)
 }
 
 // pointedAt follows an interface and then pointers to the value at their end. It

@@ -652,7 +652,7 @@ func (r *renderer) node(e qb.Expr) {
 			_, isCase := e.(qb.Case)
 			r.returned = returned && isCase
 
-			r.expr(e)
+			r.decimalValue(e)
 		}
 
 		r.write("CASE")
@@ -785,9 +785,12 @@ func (r *renderer) function(f qb.Func) {
 		r.write("CAST(")
 	}
 
-	if len(f.Filter) > 0 && r.s.NoFilter {
+	switch {
+	case len(f.Filter) > 0 && r.s.NoFilter:
 		r.filtered(f)
-	} else {
+	case f.Name == "COALESCE":
+		list(r, f.Args, r.decimalValue)
+	default:
 		list(r, f.Args, r.expr)
 	}
 
@@ -1098,8 +1101,22 @@ func (r *renderer) binary(e qb.Binary) {
 	r.write(")")
 }
 
-// operand writes one side of e, a bound integer cast where CastIntegers asks.
+// operand writes one side of e, a bound integer cast where CastIntegers asks and a bound
+// decimal where FloatText does.
 func (r *renderer) operand(e qb.Binary, x qb.Expr) {
+	// A division is rounded in any type, and a decimal's keeps fewer digits than a float's.
+	if r.s.FloatText && e.Op != "/" {
+		// No wider than the value: the digits of both sides add up in a product, and
+		// the database has room for so many.
+		whole, fraction, ok := r.boundDecimal(x)
+		if ok && whole+fraction <= 65 && fraction <= 38 {
+			x = qb.Cast{
+				Value: x,
+				Type:  fmt.Sprintf("decimal(%d,%d)", max(whole+fraction, 1), fraction),
+			}
+		}
+	}
+
 	p, ok := qb.ParamOf(x)
 	if !e.Integer || !r.s.CastIntegers || !ok {
 		r.expr(x)
