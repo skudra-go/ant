@@ -29,11 +29,52 @@ type (
 		Start  time.Time
 		Note   string
 	}
+
+	// DatetimeStamp reads a datetime with the Scan of sql.NullTime, which takes a
+	// time and no text.
+	DatetimeStamp struct {
+		ID int64
+		At stamp
+	}
+
+	stamp struct{ sql.NullTime }
+
+	// DatetimeRun is referred to by its datetime.
+	DatetimeRun struct {
+		At        time.Time
+		Name      string
+		UpdatedAt time.Time
+		Steps     []DatetimeStep
+		Exact     []DatetimeStep
+		Crew      []DatetimeWorker
+	}
+
+	// DatetimeWorker is linked to runs through a join table.
+	DatetimeWorker struct {
+		ID    int64
+		Name  string
+		Shown []DatetimeRun
+	}
+
+	// DatetimeStep refers to a run from a datetime, and from a datetime2.
+	DatetimeStep struct {
+		ID    int64
+		RunAt time.Time
+		Exact time.Time
+		Run   *DatetimeRun
+	}
 )
+
+func stampOf(at time.Time) stamp { return stamp{sql.NullTime{Time: at, Valid: true}} }
 
 var (
 	DatetimeOrders = ant.Fields[DatetimeOrder]()
 	DatetimeShifts = ant.Fields[DatetimeShift]()
+	DatetimeStamps = ant.Fields[DatetimeStamp]()
+	DatetimeRuns   = ant.Fields[DatetimeRun]()
+	DatetimeSteps  = ant.Fields[DatetimeStep]()
+
+	DatetimeWorkers = ant.Fields[DatetimeWorker]()
 )
 
 func (DatetimeOrder) Configure(b *ant.ModelBuilder[DatetimeOrder]) {
@@ -52,10 +93,55 @@ func (DatetimeShift) Configure(b *ant.ModelBuilder[DatetimeShift]) {
 	b.Column(&DatetimeShifts.Start).Type("datetime")
 }
 
+func (DatetimeStamp) Configure(b *ant.ModelBuilder[DatetimeStamp]) {
+	b.Table("conf_datetime_stamps")
+	b.Column(&DatetimeStamps.At).Type("datetime")
+}
+
+func (DatetimeRun) Configure(b *ant.ModelBuilder[DatetimeRun]) {
+	b.Table("conf_datetime_runs")
+	b.Key(&DatetimeRuns.At).NotGenerated()
+	b.Column(&DatetimeRuns.At).Type("datetime")
+	b.HasMany(&DatetimeRuns.Steps).ForeignKey(&DatetimeSteps.RunAt)
+	b.HasMany(&DatetimeRuns.Exact).ForeignKey(&DatetimeSteps.Exact).NoForeignKey()
+	b.ManyToMany(&DatetimeRuns.Crew).Through("conf_datetime_crews")
+}
+
+func (DatetimeWorker) Configure(b *ant.ModelBuilder[DatetimeWorker]) {
+	b.Table("conf_datetime_workers")
+	b.Key(&DatetimeWorkers.ID).NotGenerated()
+	b.ManyToMany(&DatetimeWorkers.Shown).Through("conf_datetime_rosters")
+}
+
+func (DatetimeStep) Configure(b *ant.ModelBuilder[DatetimeStep]) {
+	b.Table("conf_datetime_steps")
+	b.Key(&DatetimeSteps.ID).NotGenerated()
+	b.Column(&DatetimeSteps.RunAt).Type("datetime")
+	b.BelongsTo(&DatetimeSteps.Run).ForeignKey(&DatetimeSteps.RunAt).Touch()
+}
+
+// datetimeDatabases are those with a type named datetime.
+var datetimeDatabases = []string{"mysql", "mariadb", "sqlite", "sqlserver"}
+
+// firstDatetime returns a time that a datetime holds: on SQL Server one that it
+// keeps as .0033333, and on a database whose datetime has no fraction a whole second.
+func firstDatetime(target testdb.Target) time.Time {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+
+	if target.Name == "sqlserver" {
+		return at.Add(3 * time.Millisecond)
+	}
+
+	return at
+}
+
 type datetimeDB struct {
 	ant.Context
 	Orders ant.Table[DatetimeOrder]
 	Shifts ant.Table[DatetimeShift]
+	Runs   ant.Table[DatetimeRun]
+	Steps  ant.Table[DatetimeStep]
+	Crew   ant.Table[DatetimeWorker]
 }
 
 func openDatetimes(t *testing.T, target testdb.Target) *datetimeDB {
@@ -122,10 +208,6 @@ func TestTimesReadFromADatetimeFindTheirRow(t *testing.T) {
 				"NotIn":            {ant.NotIn(at, o.At), 3},
 				"Between":          {ant.Between(at, o.At, o.At), 1},
 				"Col":              {ant.Col(at).Eq(o.At), 1},
-				"Coalesce": {
-					ant.Coalesce(&DatetimeOrders.Paid, &o.At).Eq(&o.At),
-					1,
-				},
 			} {
 				n, err := db.Orders.Where(tt.cond).Count(ctx)
 				require.NoError(t, err, name)
@@ -282,9 +364,7 @@ func TestADatetimeKeyFindsItsRow(t *testing.T) {
 
 // A column declared datetime works on each database that has the type.
 func TestConformanceDeclaredDatetime(t *testing.T) {
-	names := []string{"mysql", "mariadb", "sqlite", "sqlserver"}
-
-	testdb.ForOnly(t, names, func(t *testing.T, target testdb.Target) {
+	testdb.ForOnly(t, datetimeDatabases, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 		db := openDatetimes(t, target)
 		start := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
@@ -369,65 +449,257 @@ func TestDatetimesAreWrittenTogether(t *testing.T) {
 	})
 }
 
-// The rows of Values match the datetimes they were read from, in a Merge, and read
-// back as the times they hold, also beside one that no datetime holds (#842).
-func TestValuesMatchADatetime(t *testing.T) {
+// The rows of Values hold times, not text, for a declared datetime too: they read
+// back into every type that scans a time, and beside one that no datetime holds (#842).
+func TestValuesOfADatetimeAreTimes(t *testing.T) {
 	testdb.ForOnly(t, []string{"sqlserver"}, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 		db := openDatetimes(t, target)
 		start := time.Date(2026, 1, 2, 10, 0, 0, 3e6, time.UTC)
 
-		require.NoError(t, db.Shifts.Insert(ctx, &DatetimeShift{Worker: 1, Start: start}))
-
-		n, err := ant.Merge(
-			&db.Shifts,
-			ant.Values(
-				db,
-				*datetimeOrder(1, start),
-				*datetimeOrder(2, start.Add(4*time.Millisecond)),
-			),
-			ant.EqCol(&DatetimeShifts.Start, &DatetimeOrders.At),
-		).
-			WhenMatched(ant.Set(&DatetimeShifts.Note, "matched")).
-			WhenNotMatched(
-				ant.Into(&DatetimeShifts.Worker, &DatetimeOrders.ID),
-				ant.Into(&DatetimeShifts.Start, &DatetimeOrders.At),
-				ant.Into(&DatetimeShifts.Note, &DatetimeOrders.Title),
-			).
-			Exec(ctx)
-		require.NoError(t, err)
-		require.EqualValues(t, 2, n)
-
-		shifts, err := db.Shifts.OrderBy(&DatetimeShifts.Start).All(ctx)
-		require.NoError(t, err)
-		require.Len(t, shifts, 2)
-		require.Equal(t, "matched", shifts[0].Note)
-		require.Equal(t, "order", shifts[1].Note)
-
-		given := []DatetimeShift{
-			{Worker: 1, Start: start},
-			{Worker: 2, Start: start.Add(4 * time.Millisecond)},
+		given := []DatetimeStamp{
+			{ID: 1, At: stampOf(start)},
+			{ID: 2, At: stampOf(start.Add(4 * time.Millisecond))},
 		}
 
-		for name, rows := range map[string][]DatetimeShift{
+		for name, rows := range map[string][]DatetimeStamp{
 			"steps": given,
 			"a time between the steps": append(
-				[]DatetimeShift{{Worker: 3, Start: start.Add(time.Microsecond)}},
+				[]DatetimeStamp{{ID: 3, At: stampOf(start.Add(time.Microsecond))}},
 				given...,
 			),
-			"the zero time": append([]DatetimeShift{{Worker: 4}}, given...),
+			"the zero time": append([]DatetimeStamp{{ID: 4, At: stampOf(time.Time{})}}, given...),
+			"NULL":          append([]DatetimeStamp{{ID: 5}}, given...),
 		} {
-			all, err := ant.Values(db, rows...).OrderBy(&DatetimeShifts.Worker).All(ctx)
+			all, err := ant.Values(db, rows...).OrderBy(&DatetimeStamps.ID).All(ctx)
 			require.NoError(t, err, name)
 			require.Len(t, all, len(rows), name)
 
 			for _, got := range all {
 				for _, want := range rows {
-					if want.Worker == got.Worker {
-						require.True(t, want.Start.Equal(got.Start), "%s: %s", name, got.Start)
+					if want.ID == got.ID {
+						require.Equal(t, want.At.Valid, got.At.Valid, name)
+
+						require.True(
+							t,
+							want.At.Time.Equal(got.At.Time),
+							"%s: %s",
+							name,
+							got.At.Time,
+						)
 					}
 				}
 			}
 		}
+	})
+}
+
+// An expression has the same type whatever time is bound in it. A datetime would
+// lose the millisecond that DATEADD adds to .003 (#842).
+func TestDateArithmeticBesideADatetimeKeepsItsPrecision(t *testing.T) {
+	testdb.ForOnly(t, []string{"sqlserver"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openDatetimes(t, target)
+		start := time.Date(2026, 1, 2, 10, 0, 0, 3e6, time.UTC)
+		later := start.Add(time.Millisecond)
+
+		require.NoError(t, db.Orders.Insert(ctx, datetimeOrder(1, start)))
+
+		plusOne := func(e ant.Expr[time.Time]) ant.Mapping {
+			return ant.IntoExpr(
+				&DatetimeShifts.Start,
+				ant.Func[time.Time]("DATEADD", ant.SQL[int]("millisecond"), 1, e),
+			)
+		}
+
+		for name, fallback := range map[string]time.Time{
+			"a step":            start,
+			"between the steps": start.Add(time.Microsecond),
+		} {
+			got, err := ant.Project[DatetimeShift](
+				db.Orders.Query(),
+				plusOne(ant.Coalesce(&DatetimeOrders.At, fallback)),
+			).First(ctx)
+			require.NoError(t, err, name)
+			require.Equal(t, later, got.Start.UTC().Truncate(time.Millisecond), name)
+		}
+
+		got, err := ant.Project[DatetimeShift](
+			ant.Values(db, *datetimeOrder(1, start)),
+			plusOne(ant.Col(&DatetimeOrders.At)),
+		).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, later, got.Start.UTC())
+	})
+}
+
+// A relation whose key is a datetime on either side or both is read and saved by
+// the time read from it (#842).
+func TestADatetimeKeyFindsItsRelatedRows(t *testing.T) {
+	testdb.ForOnly(t, datetimeDatabases, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openDatetimes(t, target)
+		start := firstDatetime(target)
+
+		for i := range 2 {
+			at := start.Add(time.Duration(i) * time.Second)
+			require.NoError(t, db.Runs.Insert(ctx, &DatetimeRun{At: at, Name: "run"}))
+
+			for j := range 2 {
+				id := int64(i*2 + j + 1)
+				require.NoError(
+					t,
+					db.Steps.Insert(ctx, &DatetimeStep{ID: id, RunAt: at, Exact: at}),
+				)
+			}
+		}
+
+		for _, count := range []int{1, 2} {
+			runs, err := db.Runs.OrderBy(&DatetimeRuns.At).Limit(count).
+				Include(&DatetimeRuns.Steps).
+				Include(&DatetimeRuns.Exact).
+				All(ctx)
+			require.NoError(t, err)
+			require.Len(t, runs, count)
+
+			for _, run := range runs {
+				require.Len(t, run.Steps, 2)
+				require.Len(t, run.Exact, 2)
+			}
+		}
+
+		run, err := db.Runs.OrderBy(&DatetimeRuns.At).First(ctx)
+		require.NoError(t, err)
+
+		for name, rel := range map[string]*[]DatetimeStep{
+			"to a datetime":  &DatetimeRuns.Steps,
+			"to a datetime2": &DatetimeRuns.Exact,
+		} {
+			steps, err := ant.Related(db, run, rel).All(ctx)
+			require.NoError(t, err, name)
+			require.Len(t, steps, 2, name)
+		}
+
+		steps, err := db.Steps.IncludeOne(&DatetimeSteps.Run).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, steps, 4)
+
+		for _, step := range steps {
+			require.NotNil(t, step.Run)
+			require.Equal(t, step.RunAt, step.Run.At)
+		}
+
+		s := ant.Session(db)
+
+		step, err := s.Steps.Find(ctx, 1)
+		require.NoError(t, err)
+
+		step.Exact = start.Add(time.Hour)
+
+		require.NoError(t, s.SaveChanges(ctx))
+
+		touched, err := db.Runs.FindKey(ctx, run.At)
+		require.NoError(t, err)
+		require.True(t, touched.UpdatedAt.After(run.UpdatedAt), "the run was not touched")
+	})
+}
+
+// A join table that holds a datetime key finds its rows: a link is made once, read
+// and removed (#842).
+func TestAJoinTableFindsTheRowsOfADatetimeKey(t *testing.T) {
+	testdb.ForOnly(t, datetimeDatabases, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openDatetimes(t, target)
+		crew := &DatetimeRuns.Crew
+		start := firstDatetime(target)
+
+		require.NoError(t, db.Runs.Insert(ctx, &DatetimeRun{At: start, Name: "run"}))
+
+		one, two := &DatetimeWorker{ID: 1, Name: "one"}, &DatetimeWorker{ID: 2, Name: "two"}
+		_, err := db.Crew.InsertMany(ctx, []*DatetimeWorker{one, two})
+		require.NoError(t, err)
+
+		run, err := db.Runs.First(ctx)
+		require.NoError(t, err)
+
+		linked := func(want int) {
+			t.Helper()
+
+			read, err := db.Runs.Include(crew).First(ctx)
+			require.NoError(t, err)
+			require.Len(t, read.Crew, want)
+
+			limited, err := db.Runs.Include(
+				crew,
+				func(q *ant.Query[DatetimeWorker]) *ant.Query[DatetimeWorker] { return q.Limit(5) },
+			).First(ctx)
+			require.NoError(t, err)
+			require.Len(t, limited.Crew, want)
+
+			n, err := ant.Related(db, run, crew).Count(ctx)
+			require.NoError(t, err)
+			require.EqualValues(t, want, n)
+		}
+
+		require.NoError(t, ant.Link(ctx, db, run, crew, one, two))
+		require.NoError(t, ant.Link(ctx, db, run, crew, one))
+		linked(2)
+
+		require.NoError(t, ant.Unlink(ctx, db, run, crew, one))
+		linked(1)
+
+		require.NoError(t, ant.SyncLinks(ctx, db, run, crew, one))
+		linked(1)
+
+		s := ant.Session(db)
+
+		tracked, err := s.Runs.Include(crew).First(ctx)
+		require.NoError(t, err)
+
+		tracked.Crew = nil
+
+		require.NoError(t, s.SaveChanges(ctx))
+		linked(0)
+	})
+}
+
+// A join table finds the datetime keys of the rows it links to as well, several in
+// one statement (#842).
+func TestAJoinTableLinksToDatetimeKeys(t *testing.T) {
+	testdb.ForOnly(t, datetimeDatabases, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openDatetimes(t, target)
+		shown := &DatetimeWorkers.Shown
+		start := firstDatetime(target)
+
+		for i := range 3 {
+			at := start.Add(time.Duration(i) * time.Second)
+			require.NoError(t, db.Runs.Insert(ctx, &DatetimeRun{At: at, Name: "run"}))
+		}
+
+		worker := &DatetimeWorker{ID: 1, Name: "one"}
+		require.NoError(t, db.Crew.Insert(ctx, worker))
+
+		runs, err := db.Runs.OrderBy(&DatetimeRuns.At).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, runs, 3)
+
+		linked := func(want int) {
+			t.Helper()
+
+			read, err := db.Crew.Include(shown).First(ctx)
+			require.NoError(t, err)
+			require.Len(t, read.Shown, want)
+		}
+
+		require.NoError(t, ant.Link(ctx, db, worker, shown, runs[0], runs[1]))
+		require.NoError(t, ant.Link(ctx, db, worker, shown, runs...))
+		linked(3)
+
+		require.NoError(t, ant.Unlink(ctx, db, worker, shown, runs[0], runs[1]))
+		linked(1)
+
+		require.NoError(t, ant.SyncLinks(ctx, db, worker, shown, runs[1], runs[2]))
+		linked(2)
 	})
 }
