@@ -9,7 +9,6 @@ import (
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/internal/testdb"
-	"github.com/skudra-go/ant/migrate"
 )
 
 type (
@@ -29,12 +28,6 @@ type (
 		Worker int64
 		Start  time.Time
 		Note   string
-	}
-
-	// UndeclaredOrder leaves out that its column is a datetime.
-	UndeclaredOrder struct {
-		ID int64
-		At time.Time
 	}
 )
 
@@ -57,10 +50,6 @@ func (DatetimeShift) Configure(b *ant.ModelBuilder[DatetimeShift]) {
 	b.Table("conf_datetime_shifts")
 	b.CompositeKey(ant.F(&DatetimeShifts.Worker), ant.F(&DatetimeShifts.Start))
 	b.Column(&DatetimeShifts.Start).Type("datetime")
-}
-
-func (UndeclaredOrder) Configure(b *ant.ModelBuilder[UndeclaredOrder]) {
-	b.Table("conf_undeclared_orders")
 }
 
 type datetimeDB struct {
@@ -248,6 +237,112 @@ func TestWritesFindTheRowOfADatetime(t *testing.T) {
 	})
 }
 
+// A row with a datetime in its key is found by each call that takes the entity or
+// its key (#842).
+func TestADatetimeKeyFindsItsRow(t *testing.T) {
+	testdb.ForOnly(t, []string{"sqlserver"}, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openDatetimes(t, target)
+		start := time.Date(2026, 1, 2, 10, 0, 0, 3e6, time.UTC)
+
+		for worker := range int64(3) {
+			shift := &DatetimeShift{Worker: worker + 1, Start: start, Note: "new"}
+			require.NoError(t, db.Shifts.Insert(ctx, shift))
+		}
+
+		read, err := db.Shifts.OrderBy(&DatetimeShifts.Worker).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, read, 3)
+
+		found, err := db.Shifts.FindKey(ctx, int64(1), read[0].Start)
+		require.NoError(t, err)
+		require.Equal(t, read[0], found)
+
+		found.Note = "updated"
+		require.NoError(t, db.Shifts.Update(ctx, found))
+		require.NoError(t, db.Shifts.Reload(ctx, read[0]))
+		require.Equal(t, "updated", read[0].Note)
+
+		s := ant.Session(db)
+
+		removed, err := s.Shifts.OrderBy(&DatetimeShifts.Worker).Limit(2).All(ctx)
+		require.NoError(t, err)
+
+		for _, shift := range removed {
+			require.NoError(t, ant.Remove(ctx, s, shift))
+		}
+
+		require.NoError(t, s.SaveChanges(ctx))
+
+		n, err := db.Shifts.Where(ant.Eq(&DatetimeShifts.Start, read[2].Start)).Delete(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	})
+}
+
+// A column declared datetime works on each database that has the type.
+func TestConformanceDeclaredDatetime(t *testing.T) {
+	names := []string{"mysql", "mariadb", "sqlite", "sqlserver"}
+
+	testdb.ForOnly(t, names, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := openDatetimes(t, target)
+		start := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+
+		for i := range 4 {
+			order := datetimeOrder(int64(i+1), start.Add(time.Duration(i)*time.Second))
+			require.NoError(t, db.Orders.Insert(ctx, order))
+		}
+
+		n, err := db.Orders.Where(ant.Eq(&DatetimeOrders.At, start)).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+
+		newest := db.Orders.OrderByDesc(&DatetimeOrders.At)
+
+		first, err := newest.After(ctx, "", 3)
+		require.NoError(t, err)
+
+		last, err := newest.After(ctx, first.Next, 3)
+		require.NoError(t, err)
+		require.Len(t, last.Items, 1)
+		require.EqualValues(t, 1, last.Items[0].ID)
+		require.True(t, start.Equal(last.Items[0].At))
+
+		s := ant.Session(db)
+
+		order, err := s.Orders.Find(ctx, 1)
+		require.NoError(t, err)
+
+		order.Title = "changed"
+		order.At = start.Add(time.Hour)
+
+		require.NoError(t, s.SaveChanges(ctx))
+
+		n, err = db.Orders.Where(ant.Eq(&DatetimeOrders.At, order.At)).Count(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+
+		unpaid := datetimeOrder(5, start)
+		unpaid.Paid, unpaid.Sent = nil, sql.Null[time.Time]{}
+		require.NoError(t, db.Orders.Insert(ctx, unpaid))
+
+		for name, tt := range map[string]struct {
+			cond ant.Cond
+			want int64
+		}{
+			"Eq nil":               {ant.Eq(&DatetimeOrders.Paid, nil), 1},
+			"Ne nil":               {ant.Ne(&DatetimeOrders.Paid, nil), 4},
+			"In nil":               {ant.In(&DatetimeOrders.Paid, nil, &start), 2},
+			"Eq an empty sql.Null": {ant.Eq(&DatetimeOrders.Sent, unpaid.Sent), 1},
+		} {
+			n, err := db.Orders.Where(tt.cond).Count(ctx)
+			require.NoError(t, err, name)
+			require.Equal(t, tt.want, n, name)
+		}
+	})
+}
+
 // A time loses nothing on its way into a datetime beside one that is between its
 // steps, and goes to a bulk loader as a time.
 func TestDatetimesAreWrittenTogether(t *testing.T) {
@@ -274,30 +369,65 @@ func TestDatetimesAreWrittenTogether(t *testing.T) {
 	})
 }
 
-// drift says what a datetime that the model leaves undeclared does to conditions,
-// and how to declare it (#842).
-func TestDriftExplainsAnUndeclaredDatetime(t *testing.T) {
-	type db struct {
-		ant.Context
-		Orders ant.Table[UndeclaredOrder]
-	}
-
+// The rows of Values match the datetimes they were read from, in a Merge, and read
+// back as the times they hold, also beside one that no datetime holds (#842).
+func TestValuesMatchADatetime(t *testing.T) {
 	testdb.ForOnly(t, []string{"sqlserver"}, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
+		db := openDatetimes(t, target)
+		start := time.Date(2026, 1, 2, 10, 0, 0, 3e6, time.UTC)
 
-		app, err := ant.Open[db](ctx, target.Dialect, target.DSN)
+		require.NoError(t, db.Shifts.Insert(ctx, &DatetimeShift{Worker: 1, Start: start}))
+
+		n, err := ant.Merge(
+			&db.Shifts,
+			ant.Values(
+				db,
+				*datetimeOrder(1, start),
+				*datetimeOrder(2, start.Add(4*time.Millisecond)),
+			),
+			ant.EqCol(&DatetimeShifts.Start, &DatetimeOrders.At),
+		).
+			WhenMatched(ant.Set(&DatetimeShifts.Note, "matched")).
+			WhenNotMatched(
+				ant.Into(&DatetimeShifts.Worker, &DatetimeOrders.ID),
+				ant.Into(&DatetimeShifts.Start, &DatetimeOrders.At),
+				ant.Into(&DatetimeShifts.Note, &DatetimeOrders.Title),
+			).
+			Exec(ctx)
 		require.NoError(t, err)
-		t.Cleanup(func() { app.Close() })
+		require.EqualValues(t, 2, n)
 
-		_, err = app.DB().ExecContext(
-			ctx,
-			`CREATE TABLE conf_undeclared_orders (id BIGINT IDENTITY PRIMARY KEY, at datetime NOT NULL)`,
-		)
+		shifts, err := db.Shifts.OrderBy(&DatetimeShifts.Start).All(ctx)
 		require.NoError(t, err)
+		require.Len(t, shifts, 2)
+		require.Equal(t, "matched", shifts[0].Note)
+		require.Equal(t, "order", shifts[1].Note)
 
-		err = migrate.Drift(ctx, app)
-		require.ErrorIs(t, err, migrate.ErrDrift)
-		require.ErrorContains(t, err, "conf_undeclared_orders.at: type datetime to datetime2")
-		require.ErrorContains(t, err, `.Type("datetime")`)
+		given := []DatetimeShift{
+			{Worker: 1, Start: start},
+			{Worker: 2, Start: start.Add(4 * time.Millisecond)},
+		}
+
+		for name, rows := range map[string][]DatetimeShift{
+			"steps": given,
+			"a time between the steps": append(
+				[]DatetimeShift{{Worker: 3, Start: start.Add(time.Microsecond)}},
+				given...,
+			),
+			"the zero time": append([]DatetimeShift{{Worker: 4}}, given...),
+		} {
+			all, err := ant.Values(db, rows...).OrderBy(&DatetimeShifts.Worker).All(ctx)
+			require.NoError(t, err, name)
+			require.Len(t, all, len(rows), name)
+
+			for _, got := range all {
+				for _, want := range rows {
+					if want.Worker == got.Worker {
+						require.True(t, want.Start.Equal(got.Start), "%s: %s", name, got.Start)
+					}
+				}
+			}
+		}
 	})
 }

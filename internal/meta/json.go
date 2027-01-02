@@ -261,6 +261,8 @@ func (f *Field) TimeType() valuer.TimeType {
 	switch {
 	case strings.EqualFold(declared, "date"), strings.EqualFold(declared, "date[]"):
 		return valuer.Date
+	case strings.EqualFold(declared, "datetime"):
+		return valuer.DateTime
 	}
 
 	return valuer.AnyTime

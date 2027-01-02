@@ -475,10 +475,15 @@ func PrepareBulk[T any](h Handle, entities []*T) (*BulkRows, error) {
 
 		for i, f := range fields {
 			// What Insert binds, with a value that converts itself converted, as a
-			// loader outside database/sql may not ask it.
-			bound := dialect.Arg(s.dialect, asDeclared(f, f.Bound(f.Value(n.entity).Interface())))
+			// loader outside database/sql may not ask it. A loader takes a time for a
+			// datetime, not its text.
+			value := f.Bound(f.Value(n.entity).Interface())
 
-			if row[i], err = valuer.Of(bound); err != nil {
+			if f.IsDate() {
+				value = asDeclared(f, value)
+			}
+
+			if row[i], err = valuer.Of(dialect.Arg(s.dialect, value)); err != nil {
 				return nil, err
 			}
 		}

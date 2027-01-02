@@ -12,6 +12,9 @@ const (
 	// Date is a column declared date. A dialect that binds times in UTC binds the
 	// day a time for it shows in its own zone, not the one it is in UTC.
 	Date
+	// DateTime is a column declared datetime, which SQL Server keeps in steps of a
+	// 300th of a second.
+	DateTime
 )
 
 // Typed marks V, a time, as the value of a column declared as Type. Binding takes

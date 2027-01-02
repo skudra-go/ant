@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/skudra-go/ant/dialect"
+	"github.com/skudra-go/ant/dialect/mysql"
 	"github.com/skudra-go/ant/dialect/postgres"
 	"github.com/skudra-go/ant/dialect/sqlite"
 	"github.com/skudra-go/ant/dialect/sqlserver"
@@ -360,6 +361,47 @@ func TestDaysBindAsTheyShow(t *testing.T) {
 		valuer.Typed{Type: valuer.Date, V: at},
 	); got != "2026-01-02 00:00:00+00:00" {
 		t.Errorf("sqlite bound %#v", got)
+	}
+}
+
+// A time SQL Server reads from a datetime binds as the text of that datetime, for a
+// column declared one, and any other time as it is. The other databases bind it as
+// they bind every time (#842).
+func TestDateTimesBindAsTheStepTheyAreReadFrom(t *testing.T) {
+	east := time.FixedZone("UTC+3", 3*60*60)
+	at := time.Date(2026, 1, 2, 13, 0, 0, 3e6, east)
+	text := "2026-01-02T10:00:00.003"
+	typed := func(v any) any { return valuer.Typed{Type: valuer.DateTime, V: v} }
+	on := func(year, ns int) time.Time { return time.Date(year, 12, 31, 23, 59, 59, ns, time.UTC) }
+
+	for name, tt := range map[string]struct{ in, want any }{
+		"a time":             {typed(at), text},
+		"a pointer":          {typed(&at), text},
+		"sql.Null":           {typed(sql.Null[time.Time]{V: at, Valid: true}), text},
+		"NULL":               {typed(sql.Null[time.Time]{V: at}), nil},
+		"a secret":           {qb.Secret{V: typed(at)}, qb.Secret{V: text}},
+		"text":               {typed("2026-01-02"), "2026-01-02"},
+		"a whole second":     {typed(on(2026, 0)), "2026-12-31T23:59:59.000"},
+		"ends in 7":          {typed(on(9999, 997e6)), "9999-12-31T23:59:59.997"},
+		"ends in 9":          {typed(on(2026, 999e6)), on(2026, 999e6)},
+		"a microsecond more": {typed(on(2026, 3e6+1e3)), on(2026, 3e6+1e3)},
+		"too early":          {typed(on(1752, 0)), on(1752, 0)},
+		"the first year":     {typed(on(1753, 0)), "1753-12-31T23:59:59.000"},
+		"the zero time":      {typed(time.Time{}), time.Time{}},
+		"another column":     {at, at.UTC()},
+	} {
+		if got := dialect.Arg(sqlserver.Dialect, tt.in); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: bound %#v, want %#v", name, got, tt.want)
+		}
+	}
+
+	for _, d := range []dialect.Dialect{
+		postgres.Dialect, mysql.Dialect, mysql.MariaDB, sqlite.Dialect,
+	} {
+		got, want := dialect.Arg(d, typed(at)), dialect.Arg(d, at)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s bound %#v, want %#v", d.Name(), got, want)
+		}
 	}
 }
 
