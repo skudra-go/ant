@@ -935,9 +935,9 @@ func basicType(k reflect.Kind) reflect.Type {
 // unnameSlice converts a slice of a named basic type to a slice of that
 // underlying type, which is what the driver can encode as one array value.
 // A slice whose element type already matches its underlying kind, a []byte, a
-// driver.Valuer, a slice of elements that convert themselves, and anything that
-// is not a slice are returned unchanged. A secret's value is converted the same
-// way, and stays a secret.
+// driver.Valuer, also one only through a pointer, a slice of elements that convert
+// themselves, and anything that is not a slice are returned unchanged. A secret's value
+// is converted the same way, and stays a secret.
 func unnameSlice(v any) any {
 	if secret, ok := v.(qb.Secret); ok {
 		return qb.Secret{V: unnameSlice(secret.V)}
@@ -948,7 +948,7 @@ func unnameSlice(v any) any {
 	}
 
 	rv := reflect.ValueOf(v)
-	if !rv.IsValid() || rv.Kind() != reflect.Slice {
+	if !rv.IsValid() || rv.Kind() != reflect.Slice || byPointer(rv.Type()) {
 		return v
 	}
 
@@ -1009,7 +1009,8 @@ func expandable(v any) ([]any, bool) {
 	}
 
 	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.Slice || rv.Type().Elem().Kind() == reflect.Uint8 {
+	if rv.Kind() != reflect.Slice || rv.Type().Elem().Kind() == reflect.Uint8 ||
+		byPointer(rv.Type()) {
 		return nil, false
 	}
 
