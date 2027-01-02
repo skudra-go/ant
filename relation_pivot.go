@@ -12,6 +12,7 @@ import (
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -428,8 +429,8 @@ func (s *state) otherKeys(
 						Columns: []qb.Selected{{Value: column}},
 						From:    qb.Source{Table: link.Target.Table},
 						Where: []qb.Cond{
-							qb.In{Left: column, Values: boundKeys(batch, secret)},
-							qb.In{Left: column, Values: boundKeys(part, secret)},
+							qb.In{Left: column, Values: boundKeys(link.Foreign, batch, secret)},
+							qb.In{Left: column, Values: boundKeys(link.Foreign, part, secret)},
 						},
 					}
 				},
@@ -999,7 +1000,10 @@ func pivotInsert(
 		rows := make([][]qb.Expr, 0, len(keys))
 
 		for _, key := range keys {
-			rows = append(rows, []qb.Expr{hidden(local, p.Sensitive), hidden(key, p.Sensitive)})
+			rows = append(
+				rows,
+				[]qb.Expr{pivotKey(p, p.LocalTime, local), pivotKey(p, p.ForeignTime, key)},
+			)
 		}
 
 		columns := []string{p.Local, p.Foreign}
@@ -1209,16 +1213,26 @@ func pivotDelete(p *meta.Pivot, model *meta.Model, local any, foreign []any) *qb
 	return stmt
 }
 
+// pivotKey binds key for the column of the join table that holds it, which is
+// declared as declared.
+func pivotKey(p *meta.Pivot, declared valuer.TimeType, key any) qb.Param {
+	return hidden(asDateTime(declared, key), p.Sensitive)
+}
+
 // pivotPairs matches the join rows of local to foreign, in two conditions.
 func pivotPairs(p *meta.Pivot, local any, foreign []any) []qb.Cond {
 	values := make([]qb.Expr, len(foreign))
 
 	for i, key := range foreign {
-		values[i] = hidden(key, p.Sensitive)
+		values[i] = pivotKey(p, p.ForeignTime, key)
 	}
 
 	return []qb.Cond{
-		qb.Compare{Left: qb.Column{Name: p.Local}, Op: qb.OpEq, Right: hidden(local, p.Sensitive)},
+		qb.Compare{
+			Left:  qb.Column{Name: p.Local},
+			Op:    qb.OpEq,
+			Right: pivotKey(p, p.LocalTime, local),
+		},
 		qb.In{Left: qb.Column{Name: p.Foreign}, Values: values},
 	}
 }

@@ -701,6 +701,9 @@ type Pivot struct {
 	// Sensitive says the rows hold a key that is Sensitive on either side of the
 	// relation. It is known once the relation's Link is.
 	Sensitive bool
+	// LocalTime and ForeignTime are what the keys that Local and Foreign hold are
+	// declared as, known once the relation's Link is.
+	LocalTime, ForeignTime valuer.TimeType
 }
 
 // Hides reports whether column of the join table holds a Sensitive key of the
@@ -734,6 +737,8 @@ func (r *Relation) Link() (Link, error) {
 
 		if r.Pivot != nil {
 			r.Pivot.Sensitive = r.link.Sensitive()
+			r.Pivot.LocalTime = r.link.Local.TimeType()
+			r.Pivot.ForeignTime = r.link.Foreign.TimeType()
 
 			return
 		}

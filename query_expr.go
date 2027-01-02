@@ -644,7 +644,11 @@ func Coalesce[V any](
 ) Expr[V] {
 	column := Col(field)
 
-	value := Expr[V]{node: qb.Param{Value: column.asDeclared(fallback)}}
+	value := Expr[V]{node: qb.Param{Value: fallback}}
+
+	if f := column.column; f != nil {
+		value.node = qb.Param{Value: asDay(f, fallback)}
+	}
 
 	return Func[V]("COALESCE", column, value).of(column.column)
 }

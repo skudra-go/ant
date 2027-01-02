@@ -369,6 +369,7 @@ type differences struct {
 	source    string // what the database was compared with
 	pending   int    // migrations that have not run
 	plan      *schema.Plan
+	dialect   string // the name of the database's dialect
 	sequences []string
 	views     []string
 	external  []schema.ExternalType
@@ -412,7 +413,7 @@ func (d *differences) String() string {
 		out = append(out, "", defaultNote)
 	}
 
-	if slices.ContainsFunc(d.plan.Changes, undeclaredDateTime) {
+	if d.dialect == "sqlserver" && slices.ContainsFunc(d.plan.Changes, undeclaredDateTime) {
 		out = append(out, "", dateTimeNote)
 	}
 
@@ -510,6 +511,7 @@ func (e *engine) compare(
 		source:    source,
 		pending:   pending,
 		plan:      plan,
+		dialect:   e.d.Name,
 		sequences: sequences,
 		views:     views,
 		external:  external,

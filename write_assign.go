@@ -64,6 +64,27 @@ func asDeclared(f *meta.Field, v any) any {
 	return valuer.Typed{Type: declared, V: v}
 }
 
+// asDay is asDeclared for a value that stands alone, as in Values, where no column
+// gives it a type: a day is marked, and a time for a datetime, which is bound as
+// text beside its column, stays a time.
+func asDay(f *meta.Field, v any) any {
+	if !f.IsDate() {
+		return v
+	}
+
+	return asDeclared(f, v)
+}
+
+// asDateTime marks key, which is compared with a column declared as declared, if
+// that is a datetime.
+func asDateTime(declared valuer.TimeType, key any) any {
+	if declared != valuer.DateTime {
+		return key
+	}
+
+	return valuer.Typed{Type: declared, V: key}
+}
+
 // given returns the value the application gave, from one that was made to be
 // bound: without the marks of a secret and of a column's type.
 func given(v any) any {

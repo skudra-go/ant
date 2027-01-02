@@ -2973,7 +2973,7 @@ func (u *unit) readChildrenOf(
 				[]qb.Cond{
 					qb.In{
 						Left:   model.ColumnOf(key),
-						Values: boundKeys(batch, key.Sensitive),
+						Values: boundKeys(key, batch, key.Sensitive),
 						Array:  true,
 					},
 				},
@@ -3235,7 +3235,7 @@ func (u *unit) touchRow(ctx context.Context, to exec.Executor, link meta.Link, k
 			qb.Compare{
 				Left:  model.Col(link.Foreign),
 				Op:    qb.OpEq,
-				Right: hidden(key, link.Sensitive()),
+				Right: hidden(asDateTime(link.Foreign.TimeType(), key), link.Sensitive()),
 			},
 		},
 		writeFilters(model)...,
