@@ -651,6 +651,10 @@ func TestAJoinTableFindsTheRowsOfADatetimeKey(t *testing.T) {
 		require.NoError(t, ant.SyncLinks(ctx, db, run, crew, one))
 		linked(1)
 
+		left, err := ant.Related(db, run, crew).Single(ctx)
+		require.NoError(t, err)
+		require.Equal(t, one.ID, left.ID)
+
 		s := ant.Session(db)
 
 		tracked, err := s.Runs.Include(crew).First(ctx)
@@ -701,5 +705,11 @@ func TestAJoinTableLinksToDatetimeKeys(t *testing.T) {
 
 		require.NoError(t, ant.SyncLinks(ctx, db, worker, shown, runs[1], runs[2]))
 		linked(2)
+
+		left, err := ant.Related(db, worker, shown).OrderBy(&DatetimeRuns.At).All(ctx)
+		require.NoError(t, err)
+		require.Len(t, left, 2)
+		require.Equal(t, runs[1].At, left[0].At)
+		require.Equal(t, runs[2].At, left[1].At)
 	})
 }
