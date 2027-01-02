@@ -8,7 +8,7 @@ issues: [842]
 related: [76, 294, 303, 304]
 changed_by: []
 code: [dialect/render.go, dialect/syntax.go, dialect/sqlserver/sqlserver.go, internal/valuer/day.go, internal/meta/json.go, write_assign.go, write_merge.go, query_expr.go, query_subquery.go, relation_include.go, relation_pivot.go, track_unit.go, migrate/operate.go]
-tests: [tests/conformance/value_handling/datetime_column_test.go, tests/conformance/performance/datetime_cursor_test.go, tests/conformance/migrations/undeclared_datetime_test.go, dialect/utc_test.go]
+tests: [tests/conformance/value_handling/datetime_column_test.go, tests/conformance/value_handling/datetime_join_column_test.go, tests/conformance/performance/datetime_cursor_test.go, tests/conformance/migrations/undeclared_datetime_test.go, dialect/utc_test.go]
 ---
 
 # 368. A time read from a SQL Server datetime finds its row
@@ -23,7 +23,7 @@ Text beside a column takes the column's type, so `2026-01-02T10:00:00.003` becom
 
 Only a time that the driver can read from a `datetime` binds so: from year 1753, in milliseconds that end in 0, 3 or 7. Any other binds as before. Rounded to a step, the bound in `at <= 23:59:59.999` is the next midnight, and its rows would match. SQL Server refuses text before 1753 or with more than three decimals.
 
-A key that relates two models binds for the column it is compared with: the one that refers to it, in `Include`, `Related` and `SaveChanges`, and the join table's in `Link`, `Unlink` and `SyncLinks`. The value read stays the one that pairs rows in Go.
+A key that relates two models binds for the column it is compared with, not for the one it was read from: the foreign key in `Include`, `Related` and `SaveChanges`, and the join table's column in `Link`, `Unlink`, `SyncLinks` and a relation through another. The model of a join table says what its columns are, also when it has no filters; without one they have the types of the keys they refer to, as ant creates them. Text beside a `date` takes that type and loses its clock, so a `datetime` key bound by its own type was the whole day, and `Unlink` deleted the day's links. Where two models of one join table declare it differently, the key binds as before. The value read stays the one that pairs rows in Go.
 
 `Values` and `Coalesce` bind times, not text. No column stands beside the value there, so text would make the expression an `nvarchar`, which a `Scan` that takes a time refuses, or a `datetime` only when the time is a step. The type of an expression must not hang on the time bound in it: `DATEADD` of a millisecond to .003 gives .004 in one type and .003 in the other.
 

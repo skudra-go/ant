@@ -78,7 +78,7 @@ func asDay(f *meta.Field, v any) any {
 // asDateTime marks key, which is compared with a column declared as declared, if
 // that is a datetime.
 func asDateTime(declared valuer.TimeType, key any) any {
-	if declared != valuer.DateTime {
+	if _, marked := key.(valuer.Typed); marked || declared != valuer.DateTime {
 		return key
 	}
 

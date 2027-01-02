@@ -434,7 +434,7 @@ func (c pivotChange) run(ctx context.Context, u *unit, to exec.Executor) error {
 			return err
 		}
 
-		_, err = u.s.runOn(ctx, to, pivotDelete(p, model, local, []any{c.key}))
+		_, err = u.s.runOn(ctx, to, pivotDelete(p, u.s.pivotTimes(p), model, local, []any{c.key}))
 
 		return err
 	}
@@ -2973,7 +2973,7 @@ func (u *unit) readChildrenOf(
 				[]qb.Cond{
 					qb.In{
 						Left:   model.ColumnOf(key),
-						Values: boundKeys(key, batch, key.Sensitive),
+						Values: boundKeys(key.TimeType(), batch, key.Sensitive),
 						Array:  true,
 					},
 				},

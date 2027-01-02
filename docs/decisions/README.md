@@ -868,6 +868,7 @@ Before changing a file, read the decisions about it.
 | `tests/conformance/transactions/tx_setting_test.go` | [336](336-a-transaction-carries-settings-from-the-context.md) |
 | `tests/conformance/transactions/tx_test.go` | [2](002-tx-is-a-generic-method-on-context.md) [31](031-failed-saves.md) [106](106-begin-inside-a-transaction-opens-a-savepoint.md) |
 | `tests/conformance/value_handling/datetime_column_test.go` | [368](368-a-time-read-from-a-datetime-finds-its-row.md) |
+| `tests/conformance/value_handling/datetime_join_column_test.go` | [368](368-a-time-read-from-a-datetime-finds-its-row.md) |
 | `tests/conformance/value_handling/enum_test.go` | [200](200-an-enum-is-cast-only-where-it-is-a-type.md) [313](313-an-enum-on-a-slice-is-an-array-of-the-enum.md) |
 | `tests/conformance/value_handling/json_contains_test.go` | [218](218-json-conditions-work-on-every-database.md) |
 | `tests/conformance/value_handling/json_query_test.go` | [217](217-a-probe-reaches-inside-a-json-column.md) [218](218-json-conditions-work-on-every-database.md) |

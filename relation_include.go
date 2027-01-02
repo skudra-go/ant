@@ -14,6 +14,7 @@ import (
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/track"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -676,7 +677,7 @@ func looseKeys(
 			q.where,
 			qb.In{
 				Left:   q.sources[0].col(field),
-				Values: boundKeys(field, batch, secret),
+				Values: boundKeys(field.TimeType(), batch, secret),
 				Array:  true,
 			},
 		)
@@ -713,12 +714,10 @@ func looseKeys(
 	return found, nil
 }
 
-// boundKeys returns keys as the values of an IN beside field. They are bound from
-// one block, by pointer, which puts each in its qb.Expr with no allocation, unless
-// secret has them hidden from logs.
-func boundKeys(field *meta.Field, keys []any, secret bool) []qb.Expr {
-	declared := field.TimeType()
-
+// boundKeys returns keys as the values of an IN beside a column declared as declared.
+// They are bound from one block, by pointer, which puts each in its qb.Expr with no
+// allocation, unless secret has them hidden from logs.
+func boundKeys(declared valuer.TimeType, keys []any, secret bool) []qb.Expr {
 	// One key, as the parent of a Find has, fits in one allocation.
 	if len(keys) == 1 {
 		one := &struct {
@@ -761,7 +760,10 @@ func fetchRelated(
 	q.need(field)
 
 	build := func(batch []any) *qb.Select {
-		return q.whereRelated(field, qb.In{Values: boundKeys(field, batch, secret), Array: true})
+		return q.whereRelated(
+			field,
+			qb.In{Values: boundKeys(field.TimeType(), batch, secret), Array: true},
+		)
 	}
 
 	if whole && len(keys) > 0 {
@@ -1000,8 +1002,8 @@ type pivotLinks struct {
 	*parentKeys
 	// field holds the key in the related model.
 	field *meta.Field
-	// owner holds the key in the model of the parents.
-	owner *meta.Field
+	// owner is what the column that holds the key of the parents is declared as.
+	owner valuer.TimeType
 	// pairs returns the statement that reads the key of each parent in values with
 	// those of its related rows.
 	pairs func(values []qb.Expr) *qb.Select
@@ -1053,6 +1055,7 @@ func loadPivot(
 		}
 	}
 
+	owner := sub.state.pivotTimes(p).local
 	targets := &parentKeys{}
 	filters := modelFilters(source{model: model}, nil)
 
@@ -1077,7 +1080,7 @@ func loadPivot(
 	}
 
 	build := func(batch []any) *qb.Select {
-		return pairs(boundKeys(link.Local, batch, link.Sensitive()))
+		return pairs(boundKeys(owner, batch, link.Sensitive()))
 	}
 
 	for read, err := range sub.state.keyedReads(ctx, groups.keys, build) {
@@ -1112,7 +1115,7 @@ func loadPivot(
 	return &pivotLinks{
 		parentKeys: targets,
 		field:      field,
-		owner:      link.Local,
+		owner:      owner,
 		pairs:      pairs,
 	}, nil
 }
@@ -1765,6 +1768,13 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 		return q
 	}
 
+	// The column that holds the owner's key.
+	compared := link.Foreign.TimeType()
+
+	if r.Pivot != nil {
+		compared = s.pivotTimes(r.Pivot).local
+	}
+
 	q.core.where = append(
 		q.core.where,
 		relatedRows(
@@ -1772,7 +1782,7 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 			link,
 			q.core.sources[0],
 			hidden(
-				asDeclared(link.Local, asDateTime(link.Foreign.TimeType(), key)),
+				asDateTime(compared, asDay(link.Local, key)),
 				link.Sensitive(),
 			),
 		),

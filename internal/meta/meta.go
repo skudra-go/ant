@@ -701,8 +701,9 @@ type Pivot struct {
 	// Sensitive says the rows hold a key that is Sensitive on either side of the
 	// relation. It is known once the relation's Link is.
 	Sensitive bool
-	// LocalTime and ForeignTime are what the keys that Local and Foreign hold are
-	// declared as, known once the relation's Link is.
+	// LocalTime and ForeignTime are what the keys that Local and Foreign refer to
+	// are declared as, known once the relation's Link is. A join table with no model
+	// has columns of their types.
 	LocalTime, ForeignTime valuer.TimeType
 }
 

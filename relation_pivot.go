@@ -89,6 +89,58 @@ func (models pivotModels) model(p *meta.Pivot) (*meta.Model, error) {
 	return filtered, nil
 }
 
+// pivotTimes is what the columns of a join table that hold the keys of the owner and
+// the target are declared as.
+type pivotTimes struct{ local, foreign valuer.TimeType }
+
+// pivotTimes returns what the columns of p are declared as: by the model of the
+// join table, if the context has one, or else as the keys they refer to, whose types
+// ant creates them with. Where models of one table differ, neither says.
+func (s *state) pivotTimes(p *meta.Pivot) pivotTimes {
+	if p.Middle != nil {
+		times, _ := pivotTimesIn(p.Middle, p)
+
+		return times
+	}
+
+	times := pivotTimes{local: p.LocalTime, foreign: p.ForeignTime}
+
+	if s == nil {
+		return times
+	}
+
+	found := false
+
+	for _, model := range s.models {
+		if model.Table.Name != p.Table.Name {
+			continue
+		}
+
+		declared, ok := pivotTimesIn(model, p)
+
+		switch {
+		case !ok:
+		case found && declared != times:
+			return pivotTimes{}
+		default:
+			times, found = declared, true
+		}
+	}
+
+	return times
+}
+
+// pivotTimesIn returns what model declares the columns of p as, and whether it has
+// them.
+func pivotTimesIn(model *meta.Model, p *meta.Pivot) (pivotTimes, bool) {
+	local, foreign := model.Column(p.Local), model.Column(p.Foreign)
+	if local == nil || foreign == nil {
+		return pivotTimes{}, false
+	}
+
+	return pivotTimes{local: local.TimeType(), foreign: foreign.TimeType()}, true
+}
+
 func pivotSource(p *meta.Pivot, alias string, filters []qb.Cond) qb.Source {
 	if len(filters) == 0 {
 		return qb.Source{Table: p.Table, Alias: alias}
@@ -267,9 +319,10 @@ func Unlink[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 		return err
 	}
 
+	times := s.pivotTimes(pivot)
 	keys := pivotUniqueKeys(foreign)
 
-	stmt := pivotDelete(pivot, model, local, keys)
+	stmt := pivotDelete(pivot, times, model, local, keys)
 
 	text, args, err := s.render(ctx, stmt)
 	if err != nil {
@@ -290,7 +343,7 @@ func Unlink[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 	return s.transact(ctx, true, func(to exec.Executor) error {
 		for batch := range slices.Chunk(keys, size) {
 			_, err := runShared(ctx, s, to, batch, 1, func(part []any) qb.Statement {
-				return pivotDelete(pivot, model, local, part)
+				return pivotDelete(pivot, times, model, local, part)
 			})
 			if err != nil {
 				return err
@@ -319,10 +372,11 @@ func SyncLinks[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targ
 		return err
 	}
 
+	times := s.pivotTimes(pivot)
 	foreign = pivotUniqueKeys(foreign)
 
 	return s.transact(ctx, true, func(to exec.Executor) error {
-		clear := pivotDelete(pivot, model, local, foreign)
+		clear := pivotDelete(pivot, times, model, local, foreign)
 
 		if len(foreign) == 0 {
 			clear.Where = slices.Delete(clear.Where, 1, 2)
@@ -429,8 +483,14 @@ func (s *state) otherKeys(
 						Columns: []qb.Selected{{Value: column}},
 						From:    qb.Source{Table: link.Target.Table},
 						Where: []qb.Cond{
-							qb.In{Left: column, Values: boundKeys(link.Foreign, batch, secret)},
-							qb.In{Left: column, Values: boundKeys(link.Foreign, part, secret)},
+							qb.In{
+								Left:   column,
+								Values: boundKeys(link.Foreign.TimeType(), batch, secret),
+							},
+							qb.In{
+								Left:   column,
+								Values: boundKeys(link.Foreign.TimeType(), part, secret),
+							},
 						},
 					}
 				},
@@ -560,7 +620,8 @@ func (s *state) unlinkOthers(
 	local any,
 	foreign []any,
 ) error {
-	where := pivotDelete(p, model, local, nil).Where
+	times := s.pivotTimes(p)
+	where := pivotDelete(p, times, model, local, nil).Where
 
 	read := &qb.Select{
 		Columns: []qb.Selected{{Value: qb.Column{Name: p.Foreign}}},
@@ -588,7 +649,7 @@ func (s *state) unlinkOthers(
 			return &qb.Select{
 				Columns: []qb.Selected{{Value: qb.Column{Name: p.Foreign}}},
 				From:    qb.Source{Table: p.Table},
-				Where:   pivotDelete(p, model, local, batch).Where,
+				Where:   pivotDelete(p, times, model, local, batch).Where,
 			}
 		},
 		func(rows exec.Rows) error {
@@ -619,7 +680,7 @@ func (s *state) unlinkOthers(
 	}
 
 	_, err = runShared(ctx, s, to, pivotUniqueKeys(stale), 1, func(batch []any) qb.Statement {
-		return pivotDelete(p, model, local, batch)
+		return pivotDelete(p, times, model, local, batch)
 	})
 
 	return err
@@ -649,7 +710,7 @@ func (s *state) linkPairs(
 	now := s.settings.timestamp()
 
 	for batch := range slices.Chunk(keys, per) {
-		stmt, err := pivotInsert(s.dialect, p, jm, now, local, batch)
+		stmt, err := pivotInsert(s.dialect, p, s.pivotTimes(p), jm, now, local, batch)
 		if err != nil {
 			return err
 		}
@@ -686,6 +747,7 @@ func (s *state) showPairs(
 	local any,
 	foreign []any,
 ) error {
+	times := s.pivotTimes(p)
 	target := model.Column(p.Foreign)
 	fields := append(slices.Clone(model.Keys), target)
 
@@ -741,7 +803,7 @@ func (s *state) showPairs(
 			return &qb.Select{
 				Columns: columns,
 				From:    qb.Source{Table: p.Table},
-				Where:   pivotPairs(p, local, batch),
+				Where:   pivotPairs(p, times, local, batch),
 				Order:   order,
 				Lock:    lock,
 			}
@@ -890,6 +952,7 @@ func removeLinked(
 		return nil, err
 	}
 
+	times := s.pivotTimes(pivot)
 	keys := pivotUniqueKeys(foreign)
 	column := []qb.Selected{{Value: qb.Column{Name: pivot.Foreign}}}
 
@@ -901,7 +964,7 @@ func removeLinked(
 			to,
 			keys,
 			func(batch []any) qb.Statement {
-				removal := pivotDelete(pivot, model, local, batch)
+				removal := pivotDelete(pivot, times, model, local, batch)
 				removal.Returning = column
 
 				return removal
@@ -935,7 +998,7 @@ func removeLinked(
 			return &qb.Select{
 				Columns: column,
 				From:    qb.Source{Table: pivot.Table},
-				Where:   pivotDelete(pivot, model, local, batch).Where,
+				Where:   pivotDelete(pivot, times, model, local, batch).Where,
 				Lock:    lock,
 			}
 		},
@@ -946,7 +1009,7 @@ func removeLinked(
 			}
 
 			if _, err := runShared(ctx, s, to, found, 1, func(part []any) qb.Statement {
-				return pivotDelete(pivot, model, local, part)
+				return pivotDelete(pivot, times, model, local, part)
 			}); err != nil {
 				return err
 			}
@@ -985,6 +1048,7 @@ func collectKey(rows exec.Rows, key *meta.Field) ([]any, error) {
 func pivotInsert(
 	d dialect.Dialect,
 	p *meta.Pivot,
+	times pivotTimes,
 	jm *meta.Model,
 	now time.Time,
 	local any,
@@ -1002,7 +1066,7 @@ func pivotInsert(
 		for _, key := range keys {
 			rows = append(
 				rows,
-				[]qb.Expr{pivotKey(p, p.LocalTime, local), pivotKey(p, p.ForeignTime, key)},
+				[]qb.Expr{pivotKey(p, times.local, local), pivotKey(p, times.foreign, key)},
 			)
 		}
 
@@ -1198,11 +1262,17 @@ func stampPivotEntity(m *meta.Model, entity unsafe.Pointer, now time.Time) {
 
 // pivotDelete removes the join rows of local to foreign, except those that the
 // filters of the join model, if it has any, hide: they are not links.
-func pivotDelete(p *meta.Pivot, model *meta.Model, local any, foreign []any) *qb.Delete {
+func pivotDelete(
+	p *meta.Pivot,
+	times pivotTimes,
+	model *meta.Model,
+	local any,
+	foreign []any,
+) *qb.Delete {
 	stmt := &qb.Delete{
 		Table: p.Table,
 		Where: append(
-			pivotPairs(p, local, foreign),
+			pivotPairs(p, times, local, foreign),
 			modelFilters(source{model: model}, nil)...),
 	}
 
@@ -1220,18 +1290,18 @@ func pivotKey(p *meta.Pivot, declared valuer.TimeType, key any) qb.Param {
 }
 
 // pivotPairs matches the join rows of local to foreign, in two conditions.
-func pivotPairs(p *meta.Pivot, local any, foreign []any) []qb.Cond {
+func pivotPairs(p *meta.Pivot, times pivotTimes, local any, foreign []any) []qb.Cond {
 	values := make([]qb.Expr, len(foreign))
 
 	for i, key := range foreign {
-		values[i] = pivotKey(p, p.ForeignTime, key)
+		values[i] = pivotKey(p, times.foreign, key)
 	}
 
 	return []qb.Cond{
 		qb.Compare{
 			Left:  qb.Column{Name: p.Local},
 			Op:    qb.OpEq,
-			Right: pivotKey(p, p.LocalTime, local),
+			Right: pivotKey(p, times.local, local),
 		},
 		qb.In{Left: qb.Column{Name: p.Foreign}, Values: values},
 	}
