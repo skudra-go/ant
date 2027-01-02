@@ -323,5 +323,12 @@ func TestVectors(t *testing.T) {
 			First(ctx)
 		require.NoError(t, err)
 		require.Equal(t, postgres.Vector{1, 0}, nearest.Embedding)
+
+		// The distance in a straight line, where the length of a vector counts too.
+		byDistance := postgres.L2Distance(&Embeddeds.Embedding, postgres.Vector{0, 3}).Asc()
+
+		nearest, err = db.Rows.Order(byDistance).First(ctx)
+		require.NoError(t, err)
+		require.Equal(t, postgres.Vector{0, 1}, nearest.Embedding)
 	})
 }

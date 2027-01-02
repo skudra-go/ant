@@ -1,6 +1,7 @@
 package model_definition
 
 import (
+	"bytes"
 	"context"
 	"reflect"
 	"testing"
@@ -269,4 +270,60 @@ func TestConventionGivenTwice(t *testing.T) {
 	_, table, err := ant.TableOf[Prefixed]()
 	require.NoError(t, err)
 	require.Equal(t, "app_prefixeds", table)
+}
+
+// Credential is used by the test below alone.
+type Credential struct {
+	ID     int64
+	Secret string
+	Note   string
+}
+
+// CredentialDB holds it.
+type CredentialDB struct {
+	ant.Context
+	Rows ant.Table[Credential]
+}
+
+// A convention can choose a column's type and keep its values out of logs.
+func TestConventionSetsTypeAndSensitive(t *testing.T) {
+	fixture.Serial(t) // conventions are process-wide
+
+	rule := ant.WithConvention(func(m *ant.ModelConvention) {
+		for _, f := range m.Fields() {
+			if m.Name() == "Credential" && f.Name == "Secret" {
+				f.SetType("varchar(40)")
+				f.SetSensitive()
+			}
+		}
+	})
+
+	fixture.Each(t, func(t *testing.T, target fixture.Target) {
+		var log bytes.Buffer
+
+		db := fixture.OpenWith[CredentialDB](
+			t,
+			target,
+			`CREATE TABLE credentials (id BIGSERIAL PRIMARY KEY, secret VARCHAR(40) NOT NULL, note TEXT NOT NULL)`,
+			rule,
+			ant.WithDevelopmentLogger(&log, nil, ant.LogValues()),
+		)
+
+		require.NoError(
+			t,
+			db.Rows.Insert(t.Context(), &Credential{Secret: "hunter2", Note: "shown"}),
+		)
+
+		require.Contains(t, log.String(), "shown")
+		require.NotContains(t, log.String(), "hunter2")
+
+		s, err := ant.SchemaOf[CredentialDB](postgres.Dialect)
+		require.NoError(t, err)
+
+		require.Equal(
+			t,
+			"varchar(40)",
+			s.Table(schema.Ref{Name: "credentials"}).Column("secret").Type,
+		)
+	})
 }
