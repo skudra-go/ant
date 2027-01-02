@@ -24,4 +24,4 @@ A sequence number in a new column would say the same, but it changes a table tha
 ## Consequences
 
 - After the clock was set back, `applied_at` runs ahead of the real time until the clock catches up.
-- A script from `migrate script` records the database's own time, so it keeps no such order.
+- A script from `migrate script` records the database's own time, which another machine's `up` can be ahead of. It follows the same rule, in SQL, so a view that a script's migration dropped comes back.

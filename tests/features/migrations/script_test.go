@@ -118,6 +118,28 @@ func TestScriptRepeatableAfterVersioned(t *testing.T) {
 			runScript()
 			require.Equal(t, []string{"id", "name"}, p.columns("item_names"))
 		})
+
+		// up records the time of the machine it runs on, and a script that of the
+		// server. Which ran last is read from the two, so a script's time is later
+		// than every one before it, as up's is, whatever the server's clock says.
+		t.Run("the clock of up was ahead of the server's", func(t *testing.T) {
+			ahead := time.Now().UTC().Add(time.Hour).Format("2006-01-02 15:04:05") +
+				map[string]string{"postgres": "+00", "sqlserver": ""}[p.target.Name]
+
+			p.sql("UPDATE ant_migrations SET applied_at = '" + ahead +
+				"' WHERE version = 'item_names.sql'")
+
+			p.write("versions/0004_drop_ahead.up.sql", "DROP VIEW item_names;")
+
+			runScript()
+			require.Equal(t, []string{"id", "name"}, p.columns("item_names"))
+			require.Contains(t, must[V1DB](p, "up"), "Nothing to apply")
+
+			before := ranAt()
+
+			runScript()
+			require.Equal(t, before, ranAt())
+		})
 	})
 }
 

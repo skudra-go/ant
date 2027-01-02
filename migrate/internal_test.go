@@ -956,6 +956,6 @@ func TestScriptRecordsUTC(t *testing.T) {
 		require.NoError(t, err)
 
 		insert := history{d: d, table: "ant_migrations"}.insertScript(Migration{Version: "0001"})
-		require.Contains(t, insert, ", "+test.now+", 0, ")
+		require.Contains(t, insert, "(SELECT "+test.now+" AS moment ")
 	}
 }

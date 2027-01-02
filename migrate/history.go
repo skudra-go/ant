@@ -357,24 +357,30 @@ func (h history) writeAlone(ctx context.Context, conn *sql.Conn, r record) error
 	return tx.Commit()
 }
 
-// insertScript returns the statement that records m as applied, as plain SQL.
+// insertScript returns the statement that records m as applied, as plain SQL. Its time
+// is the server's, or a microsecond after the newest in the history when the server's
+// clock is not past that, as clock has it for up: another machine ran up, and its clock
+// can be ahead (decision 247).
 func (h history) insertScript(m Migration) string {
-	now := "CURRENT_TIMESTAMP"
+	now, next := "CURRENT_TIMESTAMP", "applied_at + INTERVAL '1 microsecond'"
 
 	// up records UTC, and the two are compared. On SQL Server this is the clock of the
 	// server's zone, and the column has no zone (#898).
 	if h.d.Name == "sqlserver" {
-		now = "SYSUTCDATETIME()"
+		now, next = "SYSUTCDATETIME()", "DATEADD(microsecond, 1, applied_at)"
 	}
 
 	return fmt.Sprintf(
-		"INSERT INTO %s (kind, version, name, checksum, applied_at, duration_ms, success) VALUES (%s, %s, %s, %s, %s, 0, %s)",
+		"INSERT INTO %[1]s (kind, version, name, checksum, applied_at, duration_ms, success) "+
+			"SELECT %[2]s, %[3]s, %[4]s, %[5]s, MAX(moments.moment), 0, %[6]s "+
+			"FROM (SELECT %[7]s AS moment UNION ALL SELECT %[8]s FROM %[1]s) AS moments",
 		h.name(),
 		h.d.Literal(string(m.Kind)),
 		h.d.Literal(m.key()),
 		h.d.Literal(m.Name),
 		h.d.Literal(m.Checksum()),
-		now,
 		h.d.Literal(true),
+		now,
+		next,
 	)
 }
