@@ -62,3 +62,30 @@ type ChainDraft struct {
 	ID        int64
 	DeletedAt *time.Time
 }
+
+// SharedNote has no Table of its own here or in the package that reaches it
+// from several models.
+type SharedNote struct {
+	ID        int64
+	DeletedAt *time.Time
+}
+
+type SharedA struct {
+	ID    int64
+	Notes []SharedNote
+}
+
+type SharedB struct {
+	ID    int64
+	Notes []SharedNote
+}
+
+type SharedC struct {
+	ID    int64
+	Notes []SharedNote
+}
+
+type SharedD struct {
+	ID    int64
+	Notes []SharedNote
+}

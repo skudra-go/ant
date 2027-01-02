@@ -1,10 +1,12 @@
 package analyzer
 
 import (
+	"cmp"
 	"go/ast"
 	"go/token"
 	"go/types"
 	"reflect"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -104,7 +106,8 @@ func ownerName(pass *analysis.Pass, t types.Type) string {
 	return named.Obj().Name()
 }
 
-// models returns the structs this package names as ant models.
+// models returns the structs this package names as ant models, in the order they are
+// named in, so that a field several of them reach is reported at the same one each time.
 func models(pass *analysis.Pass) []modelRef {
 	var out []modelRef
 
@@ -115,7 +118,7 @@ func models(pass *analysis.Pass) []modelRef {
 
 		for i, seen := range out {
 			if types.Identical(seen.typ, t) {
-				if anchor < seen.anchor {
+				if comparePos(pass, anchor, seen.anchor) < 0 {
 					out[i].anchor = anchor
 				}
 
@@ -158,7 +161,19 @@ func models(pass *analysis.Pass) []modelRef {
 		}
 	}
 
+	slices.SortFunc(out, func(a, b modelRef) int {
+		return comparePos(pass, a.anchor, b.anchor)
+	})
+
 	return out
+}
+
+// comparePos orders two positions by file name and place in the file. A token.Pos alone
+// orders files as they were parsed, which differs between runs.
+func comparePos(pass *analysis.Pass, a, b token.Pos) int {
+	x, y := pass.Fset.Position(a), pass.Fset.Position(b)
+
+	return cmp.Or(cmp.Compare(x.Filename, y.Filename), cmp.Compare(x.Offset, y.Offset))
 }
 
 // tableAnchors returns, for each written ant.Table, the position of its type

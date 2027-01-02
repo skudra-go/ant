@@ -214,3 +214,13 @@ func deletedAtChain(
 	c *ant.Table[models.ChainDraft], // want `models\.ChainDraft\.DeletedAt is \*time\.Time.*ant\.DeletedAt`
 ) {
 }
+
+// Several Tables reach a model with no Table of its own: the first as written is
+// always the one reported, so an ignore comment there holds.
+func deletedAtShared(
+	d *ant.Table[models.SharedD], // want `models\.SharedNote\.DeletedAt is \*time\.Time.*ant\.DeletedAt`
+	c *ant.Table[models.SharedC],
+	b *ant.Table[models.SharedB],
+	a *ant.Table[models.SharedA],
+) {
+}
