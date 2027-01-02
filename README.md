@@ -89,7 +89,7 @@ Not every mistake is one the compiler can see. ant refuses a model it would misr
 One app in production, and two projects in active development. The code of all three is public, so you can read how they use ant.
 
 <p>
-  <a href="https://maroonrides.app"><picture><source media="(max-width: 600px)" srcset="docs/assets/built-with/maroon-rides-narrow.svg"><img src="docs/assets/built-with/maroon-rides.svg" width="812" alt="Maroon Rides, in production. Texas A&amp;M University, 5K+ downloads on Google Play, iOS, Android and web. The bus app for Texas A&amp;M students and staff, with live bus maps, arrival times and route planning. Its API runs on ant."></picture></a>
+  <a href="https://maroonrides.app"><picture><source media="(max-width: 600px)" srcset="docs/assets/built-with/maroon-rides-narrow.svg"><img src="docs/assets/built-with/maroon-rides.svg" width="812" alt="Maroon Rides, in production. Texas A&amp;M University, 40K+ downloads, iOS, Android and web. The bus app for Texas A&amp;M students and staff, with live bus maps, arrival times and route planning. Its API runs on ant."></picture></a>
   <a href="https://github.com/bwees/magpie"><img src="docs/assets/built-with/magpie.svg" width="404" alt="Magpie. Self-hosted, amd64 and arm64. One self-hosted server for a Jellyfin library. It finds, imports, subtitles and transcodes movies and TV."></a>
   <a href="https://darts.init-io.net"><img src="docs/assets/built-with/darts-o-mat.svg" width="404" alt="darts-o-mat. Web, macOS, Windows and Linux. An open source darts scorer with tournaments, statistics and cameras that detect your throws."></a>
 </p>
