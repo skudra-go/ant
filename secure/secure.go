@@ -28,9 +28,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"sync/atomic"
 
+	"github.com/skudra-go/ant/internal/errs"
 	"github.com/skudra-go/ant/internal/jsontext"
 )
 
@@ -38,6 +40,10 @@ import (
 var (
 	ErrNoKeys     = errors.New("ant: secure.SetKeys has not been called")
 	ErrUnknownKey = errors.New("ant: value was encrypted with an unknown key")
+
+	// ErrPlaceholder reports a write of a value that holds only the "[encrypted]" of
+	// a request body. ant.KindOf gives it KindInvalid.
+	ErrPlaceholder = errs.ErrPlaceholder
 )
 
 // keyring holds the keys SetKeys set, or nil before it is called. Every value
@@ -94,10 +100,33 @@ func SetKeys(active string, keys map[string][]byte) error {
 // ant.JSON, so an integer past 2^53 keeps its digits.
 type Value[V any] struct {
 	V V
+
+	// known records that V is real data: it came from New, from Scan (which a
+	// NULL column sets to zero), or from JSON that was not the placeholder. An
+	// empty string, zero or NULL is real data once known is set.
+	known bool
+
+	// placeholder records that UnmarshalJSON saw the "[encrypted]" output while
+	// known was false and V was zero, so the value names no plaintext. Writing it
+	// fails while V is still zero rather than storing an encrypted empty value
+	// (#854).
+	placeholder bool
 }
 
-// New returns a Value holding v.
-func New[V any](v V) Value[V] { return Value[V]{V: v} }
+// New returns a Value holding v. known is set only when v is zero, the only
+// time it changes behaviour.
+func New[V any](v V) Value[V] { return Value[V]{V: v, known: isZero(v)} }
+
+// IsZero reports whether V is zero, ignoring the known and placeholder flags.
+// ant uses it so a writeonly secure field whose V is empty is still treated as
+// unset, as for any other field type (#854).
+func (s Value[V]) IsZero() bool { return isZero(s.V) }
+
+// HoldsPlaceholder reports whether s holds only the "[encrypted]" of a request body,
+// and no value. Writing it fails with ErrPlaceholder.
+func (s Value[V]) HoldsPlaceholder() bool { return s.placeholder && isZero(s.V) }
+
+func isZero[V any](v V) bool { return reflect.ValueOf(&v).Elem().IsZero() }
 
 // ColumnType implements schema.Typed: text, or nvarchar(max) on SQL Server,
 // where text is a deprecated type that cannot be compared.
@@ -127,27 +156,58 @@ func (Value[V]) Format(s fmt.State, verb rune) {
 }
 
 // hiddenJSON is what MarshalJSON writes in place of the value.
-const hiddenJSON = `"[encrypted]"`
+const (
+	hiddenText = "[encrypted]"
+	hiddenJSON = `"` + hiddenText + `"`
+)
 
 // MarshalJSON hides the value, so that returning a model from an API cannot leak
 // it. Read V to use it.
 func (Value[V]) MarshalJSON() ([]byte, error) { return []byte(hiddenJSON), nil }
 
+// isHidden reports whether data is the string MarshalJSON writes, however it is escaped.
+func isHidden(data []byte) bool {
+	data = bytes.TrimSpace(data)
+	if !bytes.HasPrefix(data, []byte(`"`)) || !bytes.Contains(data, []byte(`\`)) {
+		return string(data) == hiddenJSON
+	}
+
+	var text string
+
+	return json.Unmarshal(data, &text) == nil && text == hiddenText
+}
+
 // UnmarshalJSON sets V from JSON, as a request body gives it. The "[encrypted]"
 // that MarshalJSON writes leaves V as it is, so a model sent back as it was
-// received keeps its value rather than storing the placeholder.
+// received keeps its value rather than storing the placeholder. Onto a zero
+// value it names nothing to keep, and a write of it fails with an error
+// rather than storing an encrypted empty value (#854).
 func (s *Value[V]) UnmarshalJSON(data []byte) error {
-	if string(bytes.TrimSpace(data)) == hiddenJSON {
+	if isHidden(data) {
+		s.placeholder = !s.known && isZero(s.V)
+
 		return nil
 	}
 
-	return jsontext.Unmarshal(data, &s.V)
+	s.placeholder = false
+
+	if err := jsontext.Unmarshal(data, &s.V); err != nil {
+		return err
+	}
+
+	s.known = isZero(s.V)
+
+	return nil
 }
 
 // Value implements driver.Valuer. The output is key:base64(nonce+ciphertext).
 // Text that is not valid UTF-8 is refused, since the JSON that is sealed would
 // hold U+FFFD in its place.
 func (s Value[V]) Value() (driver.Value, error) {
+	if s.HoldsPlaceholder() {
+		return nil, ErrPlaceholder
+	}
+
 	keys := keyring.Load()
 	if keys == nil {
 		return nil, ErrNoKeys
@@ -185,6 +245,8 @@ func (s *Value[V]) Scan(src any) error {
 	var zero V
 
 	s.V = zero
+	s.known = true
+	s.placeholder = false
 
 	var text string
 
@@ -204,7 +266,13 @@ func (s *Value[V]) Scan(src any) error {
 		return err
 	}
 
-	return jsontext.Unmarshal(plain, &s.V)
+	if err := jsontext.Unmarshal(plain, &s.V); err != nil {
+		return err
+	}
+
+	s.known = isZero(s.V)
+
+	return nil
 }
 
 func open(text string) ([]byte, error) {

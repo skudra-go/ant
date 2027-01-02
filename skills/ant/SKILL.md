@@ -226,7 +226,9 @@ func vips(ctx context.Context, accounts *ant.Table[Account]) ([]string, error) {
   looked up by. `ant.Eq(&Users.Email, secure.NewExact(email))` and a unique index work
   on an `Exact` and never on a `Value`. Lower the case of an email before both. Call
   `secure.SetKeys` at startup; after a rotation, look up with
-  `ant.In(&Users.Email, secure.EachKey(email)...)`.
+  `ant.In(&Users.Email, secure.EachKey(email)...)`. In JSON they show as
+  `"[encrypted]"`. Decode a request body onto the loaded row and call `SaveChanges`:
+  writing a new struct that holds only that text fails with `secure.ErrPlaceholder`.
 - ant's own structs have camelCase JSON keys: `ant.Base` is `id`, `createdAt`,
   `updatedAt`, `ant.Page` is `items`, `total`, `number`, `size`, and
   `ant.CursorPage` is `items`, `next`, so a handler can return them as they are.

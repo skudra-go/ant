@@ -114,7 +114,7 @@ func (b *rowBlock) row(i int, columns []*meta.Field, entity unsafe.Pointer) []qb
 
 	for j, f := range columns {
 		value := f.Value(entity)
-		if f.Default && value.IsZero() {
+		if f.Default && isZeroValue(value) {
 			row[j] = qb.Default{}
 
 			continue

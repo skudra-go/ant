@@ -14,6 +14,13 @@ var ErrNotImplemented = errors.New("ant: not implemented")
 // ErrUnsupported reports something the connected database cannot do.
 var ErrUnsupported = errors.New("ant: not supported by this database")
 
+// ErrPlaceholder reports a write of an encrypted value that holds only the
+// placeholder its JSON shows.
+var ErrPlaceholder = errors.New(
+	"ant: secure value holds only the \"[encrypted]\" placeholder; " +
+		"load the row and decode onto it, or set the value before writing",
+)
+
 // ErrNoForeignKey reports a relation whose foreign key cannot be determined.
 var ErrNoForeignKey = errors.New("ant: relation has no foreign key")
 

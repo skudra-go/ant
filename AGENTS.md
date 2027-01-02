@@ -83,7 +83,7 @@ The root also holds the in-package tests, which must stay there (see [Tests](#te
 | `internal/track` | the tracker: entries, snapshots, identity map, claims, rollback histories |
 | `internal/exec`, `internal/scan` | the executor every statement goes through, and the operation a statement performs (`Operation`, which `metrics.Operation` gives users); row scanning |
 | `internal/errs`, `internal/jsontext`, `internal/liveschema` | sentinel errors shared by ant's packages; checking values before JSON encoding and reading JSON without losing digits; putting a schema from models or a snapshot in the terms a dialect's `Inspect` uses, to compare the two |
-| `internal/planned`, `internal/valuer` | what a migration plan does to a table's columns, indexes and constraints, by name; asking a value what it stores, as `database/sql` does |
+| `internal/planned`, `internal/valuer` | what a migration plan does to a table's columns, indexes and constraints, by name; asking a value what it stores, as `database/sql` does, and whether an encrypted value holds nothing |
 | `internal/pgfake` | a PostgreSQL server in the test's own process, for running pgx with no database |
 | `internal/testdb` | test targets, per-test databases, `ForEach`, `ForOnly`, `Serial` |
 | `qb`, `dialect`, `dialect/<name>` | the SQL AST; rendering, quoting, placeholders and per-database syntax |

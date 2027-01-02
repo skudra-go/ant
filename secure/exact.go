@@ -42,10 +42,22 @@ type Exact[V any] struct {
 	// Key names the key to encrypt with, or "" for the active one. EachKey sets it, and a
 	// value that is read has none, so that a write moves it to the active key.
 	Key string
+
+	// known and placeholder are Value's.
+	known       bool
+	placeholder bool
 }
 
-// NewExact returns an Exact holding v, for the active key.
-func NewExact[V any](v V) Exact[V] { return Exact[V]{V: v} }
+// NewExact returns an Exact holding v, for the active key. known is set only
+// when v is zero, the only time it changes behaviour.
+func NewExact[V any](v V) Exact[V] { return Exact[V]{V: v, known: isZero(v)} }
+
+// IsZero reports whether V is zero, ignoring the known and placeholder flags.
+func (s Exact[V]) IsZero() bool { return s.Key == "" && isZero(s.V) }
+
+// HoldsPlaceholder is Value's. A Key names no value, so s can have one and still hold
+// only the placeholder.
+func (s Exact[V]) HoldsPlaceholder() bool { return s.placeholder && isZero(s.V) }
 
 // EachKey returns v under each key that SetKeys was given, the active one first, to find
 // rows that a rotation has not reached:
@@ -55,7 +67,7 @@ func NewExact[V any](v V) Exact[V] { return Exact[V]{V: v} }
 // Before SetKeys is called, it returns v for the active key, whose use then fails with
 // ErrNoKeys.
 func EachKey[V any](v V) []Exact[V] {
-	out := []Exact[V]{{V: v}}
+	out := []Exact[V]{NewExact(v)}
 
 	keys := keyring.Load()
 	if keys == nil {
@@ -64,7 +76,9 @@ func EachKey[V any](v V) []Exact[V] {
 
 	for _, name := range slices.Sorted(maps.Keys(keys.aeads)) {
 		if name != keys.active {
-			out = append(out, Exact[V]{V: v, Key: name})
+			under := NewExact(v)
+			under.Key = name
+			out = append(out, under)
 		}
 	}
 
@@ -99,9 +113,11 @@ func (Exact[V]) MarshalJSON() ([]byte, error) { return Value[V]{}.MarshalJSON() 
 
 // UnmarshalJSON sets V from JSON, as Value's does.
 func (s *Exact[V]) UnmarshalJSON(data []byte) error {
-	v := Value[V]{V: s.V}
+	v := Value[V]{V: s.V, known: s.known}
 	err := v.UnmarshalJSON(data)
 	s.V = v.V
+	s.known = v.known
+	s.placeholder = v.placeholder
 
 	return err
 }
@@ -112,6 +128,10 @@ const exactMark = '='
 
 // Value implements driver.Valuer. The output is key:=base64(nonce+ciphertext).
 func (s Exact[V]) Value() (driver.Value, error) {
+	if s.HoldsPlaceholder() {
+		return nil, ErrPlaceholder
+	}
+
 	keys := keyring.Load()
 	if keys == nil {
 		return nil, ErrNoKeys
@@ -145,7 +165,7 @@ func (s *Exact[V]) Scan(src any) error {
 	var v Value[V]
 
 	err := v.Scan(src)
-	*s = Exact[V]{V: v.V}
+	*s = Exact[V]{V: v.V, known: v.known}
 
 	return err
 }

@@ -450,7 +450,7 @@ func PrepareBulk[T any](h Handle, entities []*T) (*BulkRows, error) {
 		zero := 0
 
 		for _, n := range nodes {
-			if f.Value(n.entity).IsZero() {
+			if isZeroValue(f.Value(n.entity)) {
 				zero++
 			}
 		}

@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"slices"
 	"unicode/utf8"
+
+	"github.com/skudra-go/ant/internal/valuer"
 )
 
 // ErrRequired reports a zero value in a required field.
@@ -26,7 +28,7 @@ var ErrRequired = errors.New("is required")
 // Required rejects the zero value.
 func Required[V any]() func(V) error {
 	return func(v V) error {
-		if reflect.ValueOf(&v).Elem().IsZero() {
+		if valuer.IsZero(reflect.ValueOf(&v).Elem()) {
 			return ErrRequired
 		}
 

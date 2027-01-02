@@ -411,6 +411,20 @@ func (n *node) replacing(f *meta.Field) {
 	n.restore = append(n.restore, prior{f, copyOf(f, n.entity)})
 }
 
+// filled records fields, which the database filled, to go back to zero if the unit
+// fails or is rolled back. Those that replacing kept go back to that value instead.
+func (n *node) filled(fields []*meta.Field) {
+	if len(n.restore) == 0 {
+		n.generated = fields
+
+		return
+	}
+
+	n.generated = slices.DeleteFunc(slices.Clone(fields), func(f *meta.Field) bool {
+		return slices.ContainsFunc(n.restore, func(p prior) bool { return p.field == f })
+	})
+}
+
 // pivotChange adds or removes one join table row.
 type pivotChange struct {
 	r      *meta.Relation
@@ -896,8 +910,8 @@ func completeKey(
 	link meta.Link,
 	parent, child unsafe.Pointer,
 ) ([]*meta.Field, error) {
-	if !link.Foreign.Primary || !link.Foreign.Value(child).IsZero() ||
-		link.Local.Value(parent).IsZero() {
+	if !link.Foreign.Primary || !isZeroValue(link.Foreign.Value(child)) ||
+		isZeroValue(link.Local.Value(parent)) {
 		return nil, nil
 	}
 
@@ -912,7 +926,7 @@ func completeKey(
 
 	given := []*meta.Field{link.Foreign}
 
-	if f := r.MorphField; f != nil && f.Primary && f.Value(child).IsZero() {
+	if f := r.MorphField; f != nil && f.Primary && isZeroValue(f.Value(child)) {
 		f.Value(child).Set(reflect.ValueOf(r.MorphValue))
 
 		given = append(given, f)
@@ -1105,7 +1119,7 @@ type newChild struct {
 func awaitsKey(model *meta.Model, entity unsafe.Pointer) bool {
 	key := model.Key()
 
-	return key != nil && (key.Generated || key.Generator != nil) && key.Value(entity).IsZero()
+	return key != nil && (key.Generated || key.Generator != nil) && isZeroValue(key.Value(entity))
 }
 
 // addedAlone returns the entities given to Add that have no key yet, by model.
@@ -1222,7 +1236,7 @@ func copies(link meta.Link, added, element unsafe.Pointer) bool {
 			continue
 		}
 
-		if f != link.Foreign || !f.Value(added).IsZero() && !f.Value(element).IsZero() {
+		if f != link.Foreign || !isZeroValue(f.Value(added)) && !isZeroValue(f.Value(element)) {
 			return false
 		}
 	}
@@ -1658,7 +1672,7 @@ func (u *unit) vacate(entry *track.Entry) {
 // keyOnly reports whether entity holds its key and nothing else.
 func keyOnly(model *meta.Model, entity unsafe.Pointer) bool {
 	for _, f := range model.Fields {
-		if !f.Primary && !f.Value(entity).IsZero() {
+		if !f.Primary && !namesNothing(f.Value(entity)) {
 			return false
 		}
 	}
@@ -1671,7 +1685,7 @@ func keyOnly(model *meta.Model, entity unsafe.Pointer) bool {
 func isNew(model *meta.Model, entity unsafe.Pointer) bool {
 	key := model.Key()
 
-	return key == nil || !(key.Generated || key.Generator != nil) || key.Value(entity).IsZero()
+	return key == nil || !(key.Generated || key.Generator != nil) || isZeroValue(key.Value(entity))
 }
 
 // walk follows a node's relations, scheduling new entities and foreign keys.
@@ -1967,7 +1981,7 @@ func keyless(n *node, r *meta.Relation, link meta.Link, entity unsafe.Pointer) b
 		holder, f = n.entity, link.Local
 	}
 
-	return !nullable(f) && f.Value(holder).IsZero()
+	return !nullable(f) && isZeroValue(f.Value(holder))
 }
 
 // unmoved reports whether entity is where the tracker last saw it in r.
@@ -2044,6 +2058,14 @@ func (u *unit) orphan(link meta.Link, entry *track.Entry) *node {
 
 	return n
 }
+
+// isZeroValue reports whether v is a zero that leaves its column to the database. A
+// placeholder is not one: it names no value, so a write has to refuse it.
+func isZeroValue(v reflect.Value) bool { return valuer.IsZero(v) && !valuer.HoldsPlaceholder(v) }
+
+// namesNothing reports whether v is zero or only a placeholder, so that the entity says
+// nothing of what the row holds.
+func namesNothing(v reflect.Value) bool { return valuer.IsZero(v) || valuer.HoldsPlaceholder(v) }
 
 // nullable reports whether a field's zero value is written as NULL, so that
 // clearing it unlinks a row. A pointer is, and so is a driver.Valuer whose zero
@@ -2388,7 +2410,7 @@ func (n *node) wholeFields() []*meta.Field {
 // unknown reports whether f is a WriteOnly field that n's update leaves alone, as
 // the entity holds no value for it: no read fills one, so its zero is not the row's.
 func (n *node) unknown(f *meta.Field) bool {
-	if !f.WriteOnly || n.insert || !f.Value(n.entity).IsZero() {
+	if !f.WriteOnly || n.insert || !namesNothing(f.Value(n.entity)) {
 		return false
 	}
 
@@ -2718,7 +2740,7 @@ func (n *node) lacksKey(key *meta.Field) (bool, error) {
 		}
 	}
 
-	return key.Value(n.entity).IsZero(), nil
+	return isZeroValue(key.Value(n.entity)), nil
 }
 
 // failed takes back what a save that did not finish put in the entities: the
@@ -2901,7 +2923,7 @@ func (n *node) given() []*meta.Field {
 		case f == n.model.Version || f == n.model.Created || f == n.model.Updated:
 		case slices.Contains(n.linked(), f) || slices.Contains(n.scoped(), f):
 		case n.linksTo(f):
-		case f.Value(n.entity).IsZero():
+		case namesNothing(f.Value(n.entity)):
 		default:
 			out = append(out, f)
 		}
@@ -3653,10 +3675,14 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 	)
 
 	for i, f := range writable {
-		if f.FromDatabase() && f.Value(n.entity).IsZero() {
+		if f.FromDatabase() && isZeroValue(f.Value(n.entity)) {
 			filled.set(i, len(writable))
 
 			returning = append(returning, f)
+
+			if valuer.IsSecure(f.Type) && !f.Value(n.entity).IsZero() {
+				n.replacing(f)
+			}
 		}
 	}
 
@@ -3725,7 +3751,7 @@ func (u *unit) create(ctx context.Context, to exec.Executor, n *node) error {
 		f.InUTC(n.entity)
 	}
 
-	n.generated = returning
+	n.filled(returning)
 
 	return rows.Close()
 }
@@ -3791,7 +3817,7 @@ func (u *unit) createThenRead(
 		return nil
 	}
 
-	n.generated = returning
+	n.filled(returning)
 
 	if len(rest) == 0 {
 		return nil
@@ -4590,7 +4616,7 @@ func filledOnWrite(n *node) []*meta.Field {
 func (n *node) keeps(f *meta.Field) bool {
 	return n.whole() && !f.WriteOnly && !f.Computed &&
 		(f == n.model.Created || f == n.model.Version || f.Immutable) &&
-		f.Value(n.entity).IsZero()
+		namesNothing(f.Value(n.entity))
 }
 
 // readBack reads back what the database filled in an update, as an insert
