@@ -369,6 +369,7 @@ type differences struct {
 	source    string // what the database was compared with
 	pending   int    // migrations that have not run
 	plan      *schema.Plan
+	dialect   string // the name of the database's dialect
 	sequences []string
 	views     []string
 	external  []schema.ExternalType
@@ -410,6 +411,10 @@ func (d *differences) String() string {
 
 	if slices.ContainsFunc(d.plan.Changes, defaultMissing) {
 		out = append(out, "", defaultNote)
+	}
+
+	if d.dialect == "sqlserver" && slices.ContainsFunc(d.plan.Changes, undeclaredDateTime) {
+		out = append(out, "", dateTimeNote)
 	}
 
 	return strings.Join(out, "\n")
@@ -506,6 +511,7 @@ func (e *engine) compare(
 		source:    source,
 		pending:   pending,
 		plan:      plan,
+		dialect:   e.d.Name,
 		sequences: sequences,
 		views:     views,
 		external:  external,
@@ -982,6 +988,19 @@ const defaultNote = "A column with a default in the database has none in the mod
 	"A default in a model also leaves a zero value to the database on insert, so a bool or " +
 	"number field with one never inserts false or 0. Where the zero must be stored, make the " +
 	"field a pointer with .NotNull() and .Default(...): nil takes the default."
+
+// dateTimeNote goes with a datetime column of SQL Server that the models leave
+// undeclared, where a time read from the column matches no row (#842).
+const dateTimeNote = "SQL Server keeps a datetime in steps of 1/300 of a second, so a time read from one " +
+	"equals no row where the model has a datetime2: conditions miss the row, and After can repeat a page. " +
+	"Declare the column in the model, as b.Column(&X.At).Type(\"datetime\"), or change it to datetime2."
+
+// undeclaredDateTime reports whether change makes a datetime2 of a datetime.
+func undeclaredDateTime(change schema.Change) bool {
+	c, ok := change.(schema.AlterColumn)
+
+	return ok && c.From.Type == "datetime" && strings.HasPrefix(c.To.Type, "datetime2")
+}
 
 // defaultMissing reports whether change gives a column the default the models
 // have, where the database has one they lack.

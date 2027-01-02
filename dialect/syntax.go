@@ -220,6 +220,12 @@ type Syntax struct {
 	// 0000-00-00, which the server's default sql_mode takes for no date. It
 	// needs UTCTimes, which finds the time in whatever holds it.
 	ZeroTime string
+	// DateTimeSteps says that the database's datetime holds a time in steps of a
+	// 300th of a second, which its driver reads in milliseconds: .0033333 as .003.
+	// A time for a column that a model declares datetime is then bound as text,
+	// which the database reads as a datetime, so that it equals the value it was
+	// read from. A time between the steps is bound as it is. It needs UTCTimes.
+	DateTimeSteps bool
 	// DecimalDigits, if set, refuses to bind a decimal.Decimal with more
 	// significant digits than this, unless it is a whole number in int64's
 	// range, for a database that stores a decimal as a float and would round

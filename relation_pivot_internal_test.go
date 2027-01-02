@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/skudra-go/ant/dialect/sqlserver"
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 	"github.com/skudra-go/ant/schema"
 )
@@ -337,4 +339,76 @@ func TestPivotBatchingOnSQLServerWithWideFilter(t *testing.T) {
 			require.Equal(t, 2, rec.execs, "1 DELETE for each batch that matched a row")
 			require.Equal(t, []any{"M0", "M999"}, removed)
 		})
+}
+
+type (
+	timedPass struct {
+		ID      int64
+		ShowAt  time.Time
+		GuestAt time.Time
+	}
+
+	dayPass struct {
+		ID      int64
+		ShowAt  time.Time
+		GuestAt time.Time
+	}
+
+	otherPass struct {
+		ID     int64
+		ShowAt time.Time
+	}
+)
+
+var (
+	timedPasses = Fields[timedPass]()
+	dayPasses   = Fields[dayPass]()
+)
+
+func (timedPass) Configure(b *ModelBuilder[timedPass]) {
+	b.Table("passes")
+	b.Column(&timedPasses.ShowAt).Type("datetime")
+}
+
+func (dayPass) Configure(b *ModelBuilder[dayPass]) {
+	b.Table("passes")
+	b.Column(&dayPasses.ShowAt).Type("date")
+}
+
+func (otherPass) Configure(b *ModelBuilder[otherPass]) { b.Table("passes") }
+
+// The model of a join table says what its columns are declared as, and the keys they
+// refer to say so only where no model does (#842).
+func TestPivotTimesComeFromTheModelOfTheJoinTable(t *testing.T) {
+	timed, day, other := configure[timedPass](), configure[dayPass](), configure[otherPass]()
+	keys := pivotTimes{local: valuer.DateTime, foreign: valuer.DateTime}
+
+	for name, tt := range map[string]struct {
+		models []*meta.Model
+		middle *meta.Model
+		want   pivotTimes
+	}{
+		"no model":                     {want: keys},
+		"a model without the columns":  {models: []*meta.Model{other}, want: keys},
+		"a model":                      {models: []*meta.Model{other, day}, want: pivotTimes{local: valuer.Date}},
+		"models that agree":            {models: []*meta.Model{timed, timed}, want: pivotTimes{local: valuer.DateTime}},
+		"models that differ":           {models: []*meta.Model{timed, day}},
+		"a relation through the model": {middle: day, want: pivotTimes{local: valuer.Date}},
+	} {
+		s := &state{models: tt.models}
+
+		require.Equal(
+			t,
+			tt.want,
+			s.pivotTimes(&meta.Pivot{
+				Table:       &qb.TableRef{Name: "passes"},
+				Middle:      tt.middle,
+				Local:       "show_at",
+				Foreign:     "guest_at",
+				LocalTime:   valuer.DateTime,
+				ForeignTime: valuer.DateTime,
+			}),
+			name,
+		)
+	}
 }

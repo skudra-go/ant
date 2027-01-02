@@ -303,7 +303,7 @@ func (r *renderer) bind(v any) {
 func Arg(d Dialect, v any) any { return boundValue(SyntaxOf(d), v) }
 
 func boundValue(s *Syntax, v any) any {
-	v, day := unmarked(v)
+	v, declared := unmarked(v)
 
 	if s.BindInt8AsInt64 {
 		v = coerceInt8Kind(v)
@@ -340,13 +340,15 @@ func boundValue(s *Syntax, v any) any {
 	v = addressed(unnameSlice(v))
 
 	switch {
-	case s.UTCTimes && day:
+	case s.UTCTimes && declared == valuer.Date:
 		v = utc(v, valuer.DayOf)
 	case s.UTCTimes:
 		v = utc(v, time.Time.UTC)
 	}
 
 	switch {
+	case s.DateTimeSteps && declared == valuer.DateTime:
+		v = timeText(v, dateTimeStep)
 	case s.TimeLayout != "":
 		v = timeText(v, func(at time.Time) any { return at.Format(s.TimeLayout) })
 	case s.ZeroTime != "":
@@ -502,6 +504,23 @@ func timeText(v any, write func(time.Time) any) any {
 	}
 
 	return v
+}
+
+// dateTimeStep returns at as the text of a datetime if it is a time SQL Server's
+// driver reads from one: from year 1753, in milliseconds that end in 0, 3 or 7. Any
+// other time is no datetime's, and stays as it is: rounded to one, the last
+// millisecond of a day would be the midnight after it.
+func dateTimeStep(at time.Time) any {
+	ms := at.Nanosecond() / int(time.Millisecond)
+	last := ms % 10
+
+	if at.Year() < 1753 || at.Year() > 9999 ||
+		at.Nanosecond()%int(time.Millisecond) != 0 ||
+		last != 0 && last != 3 && last != 7 {
+		return at
+	}
+
+	return at.Format("2006-01-02T15:04:05.000")
 }
 
 // plain reports whether v is of a type that binds as it is: one with no Value

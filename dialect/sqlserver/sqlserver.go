@@ -49,6 +49,7 @@ var syntax = dialect.Syntax{
 	RetryEndsTx:        true,
 	RecursiveUnionAll:  true,
 	UTCTimes:           true,
+	DateTimeSteps:      true,
 	Now:                "SYSUTCDATETIME()",
 	// A VALUES list takes 1000 rows at most (error 10738).
 	MaxRows: 1000,

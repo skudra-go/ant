@@ -336,6 +336,8 @@ matches nothing, as in SQL: only `Eq`, `Ne` and `In` turn nil into `IS NULL`.
 SQLite binds the host time when it renders each statement.
 `Today` is the UTC date on MySQL and MariaDB, and the session's on PostgreSQL. A
 PostgreSQL column declared `.Type("timestamp")` uses the UTC clock for all three.
+On SQL Server, declare an older table's `datetime` column, as
+`b.Column(&T.At).Type("datetime")`, or a time read from it does not match its row.
 On MySQL and MariaDB, a column the server fills (`default=CURRENT_TIMESTAMP`)
 needs a session in UTC for all three: set `time_zone` in the DSN.
 `Past`, `Future`, and `Today` refuse `UnixTime` and `UnixMilli` columns: use
