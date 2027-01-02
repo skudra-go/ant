@@ -91,7 +91,7 @@ func (m *Mixin) Eq(column string, value any) Cond {
 		node: qb.Compare{
 			Left:  m.model.Col(f),
 			Op:    qb.OpEq,
-			Right: qb.Param{Value: asDay(f, value)},
+			Right: qb.Param{Value: asDeclared(f, value)},
 		},
 		refs: []*meta.Model{m.model},
 	}
@@ -398,7 +398,8 @@ func baseFilter(
 }
 
 // boundBeside returns p, a value bound beside an expression, as it is bound for the
-// fields that fieldOf returns for the columns there: as a day, or hidden from logs. What
+// fields that fieldOf returns for the columns there: marked with what the
+// field is declared as, or hidden from logs. What
 // the model's configuration says of a field is not known where the base names its own.
 func boundBeside(
 	beside qb.Expr,
@@ -412,7 +413,7 @@ func boundBeside(
 	value := p.Value
 
 	if f := givenBy(beside, fieldOf); f != nil {
-		value = asDay(f, value)
+		value = asDeclared(f, value)
 	}
 
 	return hidden(value, reads(beside, func(c qb.Column) bool {

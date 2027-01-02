@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unsafe"
 
+	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
 
@@ -247,14 +248,22 @@ func (f *Field) Bound(v any) any {
 
 // IsDate reports whether f is declared a date, or an array of them: a day with
 // no clock and no zone.
-func (f *Field) IsDate() bool {
+func (f *Field) IsDate() bool { return f.TimeType() == valuer.Date }
+
+// TimeType returns what f is declared as, where that says how its times are bound.
+func (f *Field) TimeType() valuer.TimeType {
 	if f.Storage.Type == "" {
-		return false
+		return valuer.AnyTime
 	}
 
 	declared := strings.TrimSpace(f.Storage.Type)
 
-	return strings.EqualFold(declared, "date") || strings.EqualFold(declared, "date[]")
+	switch {
+	case strings.EqualFold(declared, "date"), strings.EqualFold(declared, "date[]"):
+		return valuer.Date
+	}
+
+	return valuer.AnyTime
 }
 
 // WithoutZone reports whether f is declared a timestamp, which keeps no zone on a

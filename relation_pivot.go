@@ -847,7 +847,7 @@ func (s *state) restorePairs(
 				Left: model.ColumnOf(k),
 				Op:   qb.OpEq,
 				Right: hidden(
-					asDay(k, k.Bound(k.Value(row).Interface())),
+					asDeclared(k, k.Bound(k.Value(row).Interface())),
 					k.Sensitive || p.Hides(k.Column),
 				),
 			})

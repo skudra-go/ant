@@ -332,16 +332,16 @@ func TestDaysBindAsTheyShow(t *testing.T) {
 	shown := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 
 	for name, tt := range map[string]struct{ in, want any }{
-		"a time":        {valuer.Day{V: at}, shown},
-		"a late time":   {valuer.Day{V: late}, shown},
-		"a day":         {valuer.Day{V: shown}, shown},
-		"the zero time": {valuer.Day{V: time.Time{}}, time.Time{}},
-		"a pointer":     {valuer.Day{V: &at}, shown},
-		"sql.Null":      {valuer.Day{V: sql.Null[time.Time]{V: at, Valid: true}}, shown},
-		"NULL":          {valuer.Day{V: sql.Null[time.Time]{V: at}}, nil},
-		"an array":      {valuer.Day{V: []time.Time{at, late}}, []time.Time{shown, shown}},
-		"a secret":      {qb.Secret{V: valuer.Day{V: at}}, qb.Secret{V: shown}},
-		"text":          {valuer.Day{V: "2026-01-02"}, "2026-01-02"},
+		"a time":        {valuer.Typed{Type: valuer.Date, V: at}, shown},
+		"a late time":   {valuer.Typed{Type: valuer.Date, V: late}, shown},
+		"a day":         {valuer.Typed{Type: valuer.Date, V: shown}, shown},
+		"the zero time": {valuer.Typed{Type: valuer.Date, V: time.Time{}}, time.Time{}},
+		"a pointer":     {valuer.Typed{Type: valuer.Date, V: &at}, shown},
+		"sql.Null":      {valuer.Typed{Type: valuer.Date, V: sql.Null[time.Time]{V: at, Valid: true}}, shown},
+		"NULL":          {valuer.Typed{Type: valuer.Date, V: sql.Null[time.Time]{V: at}}, nil},
+		"an array":      {valuer.Typed{Type: valuer.Date, V: []time.Time{at, late}}, []time.Time{shown, shown}},
+		"a secret":      {qb.Secret{V: valuer.Typed{Type: valuer.Date, V: at}}, qb.Secret{V: shown}},
+		"text":          {valuer.Typed{Type: valuer.Date, V: "2026-01-02"}, "2026-01-02"},
 	} {
 		for _, d := range []dialect.Dialect{postgres.Dialect, sqlserver.Dialect} {
 			got := dialect.Arg(d, tt.in)
@@ -355,7 +355,10 @@ func TestDaysBindAsTheyShow(t *testing.T) {
 		}
 	}
 
-	if got := dialect.Arg(sqlite.Dialect, valuer.Day{V: at}); got != "2026-01-02 00:00:00+00:00" {
+	if got := dialect.Arg(
+		sqlite.Dialect,
+		valuer.Typed{Type: valuer.Date, V: at},
+	); got != "2026-01-02 00:00:00+00:00" {
 		t.Errorf("sqlite bound %#v", got)
 	}
 }

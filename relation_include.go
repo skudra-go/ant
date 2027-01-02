@@ -1752,7 +1752,12 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 
 	q.core.where = append(
 		q.core.where,
-		relatedRows(r, link, q.core.sources[0], hidden(asDay(link.Local, key), link.Sensitive())),
+		relatedRows(
+			r,
+			link,
+			q.core.sources[0],
+			hidden(asDeclared(link.Local, key), link.Sensitive()),
+		),
 	)
 
 	q.core.filtered = true

@@ -112,8 +112,8 @@ func valueType(v any, returned bool) string {
 		v = secret.V
 	}
 
-	if day, ok := v.(valuer.Day); ok {
-		v = day.V
+	if typed, ok := v.(valuer.Typed); ok {
+		v = typed.V
 	}
 
 	t := reflect.TypeOf(v)

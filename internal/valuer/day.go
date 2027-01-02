@@ -2,10 +2,24 @@ package valuer
 
 import "time"
 
-// Day marks V, a time, as the value of a column declared date. A dialect that binds
-// times in UTC binds the day such a time shows in its own zone, not the one it is
-// in UTC. Binding takes the mark off again, so no driver sees one.
-type Day struct{ V any }
+// TimeType is what a column is declared as, where that says how a time for it is
+// bound.
+type TimeType uint8
+
+const (
+	// AnyTime is a column that says nothing of how its times are bound.
+	AnyTime TimeType = iota
+	// Date is a column declared date. A dialect that binds times in UTC binds the
+	// day a time for it shows in its own zone, not the one it is in UTC.
+	Date
+)
+
+// Typed marks V, a time, as the value of a column declared as Type. Binding takes
+// the mark off again, so no driver sees one.
+type Typed struct {
+	Type TimeType
+	V    any
+}
 
 // DayOf returns the day t shows, as midnight in UTC, which is how a date is read.
 // The zero time stays the zero time in every zone.

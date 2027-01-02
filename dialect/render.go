@@ -303,7 +303,7 @@ func (r *renderer) bind(v any) {
 func Arg(d Dialect, v any) any { return boundValue(SyntaxOf(d), v) }
 
 func boundValue(s *Syntax, v any) any {
-	v, day := unmarked(v)
+	v, declared := unmarked(v)
 
 	if s.BindInt8AsInt64 {
 		v = coerceInt8Kind(v)
@@ -340,7 +340,7 @@ func boundValue(s *Syntax, v any) any {
 	v = addressed(unnameSlice(v))
 
 	switch {
-	case s.UTCTimes && day:
+	case s.UTCTimes && declared == valuer.Date:
 		v = utc(v, valuer.DayOf)
 	case s.UTCTimes:
 		v = utc(v, time.Time.UTC)

@@ -327,19 +327,19 @@ func bind(d Dialect, query string, args []any) (string, []any, error) {
 // in UTC: time.Time.UTC, or valuer.DayOf for a day.
 func utc(v any, to func(time.Time) time.Time) any { return utcAt(v, to, 0) }
 
-// unmarked returns v without the mark of a value for a date column, which may
-// be inside a secret, and whether it had one.
-func unmarked(v any) (any, bool) {
+// unmarked returns v without the mark of its column's type, which may be inside a
+// secret, and that type.
+func unmarked(v any) (any, valuer.TimeType) {
 	switch t := v.(type) {
-	case valuer.Day:
-		return t.V, true
+	case valuer.Typed:
+		return t.V, t.Type
 	case qb.Secret:
-		if day, ok := t.V.(valuer.Day); ok {
-			return qb.Secret{V: day.V}, true
+		if typed, ok := t.V.(valuer.Typed); ok {
+			return qb.Secret{V: typed.V}, typed.Type
 		}
 	}
 
-	return v, false
+	return v, valuer.AnyTime
 }
 
 // maxDepth bounds how deep utc follows secrets in secrets, which could hold

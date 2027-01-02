@@ -144,10 +144,10 @@ func (n *node) param(f *meta.Field) qb.Param {
 	return qb.Param{Value: n.bound(f, f.Bound(f.Value(n.entity).Interface()))}
 }
 
-// bound returns v, a value of f in n's row, as it is bound: marked as a day if f is a
-// date, and hidden from logs if f is Sensitive or takes a Sensitive key.
+// bound returns v, a value of f in n's row, as it is bound: marked with what f
+// is declared as, and hidden from logs if f is Sensitive or takes a Sensitive key.
 func (n *node) bound(f *meta.Field, v any) any {
-	return hidden(asDay(f, v), f.Sensitive || n.takesSecret(f)).Value
+	return hidden(asDeclared(f, v), f.Sensitive || n.takesSecret(f)).Value
 }
 
 // conflict is the ConcurrencyError of n's row, which prints no key that holds a
