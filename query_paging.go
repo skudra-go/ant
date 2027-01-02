@@ -65,7 +65,7 @@ func (q *untyped) within(skip, size int) (*untyped, bool) {
 // total by itself. Order the query, or pages may overlap. Use After for large tables, where counting and
 // skipping rows gets slow. A Limit or Offset on the query says which rows
 // there are to page through. A number or size below 1 returns ErrPaging.
-func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
+func (q *Query[T]) Page[Ctx context.Context](ctx Ctx, number, size int) (*Page[T], error) {
 	return pageOf[T](ctx, &q.core, number, size)
 }
 
@@ -156,7 +156,7 @@ func (q *untyped) totalAt(skip, asked, found int) (int64, bool) {
 // held at a time: edit a group's entities, and save them, inside f. While
 // anything on the context is left unsaved, by f or before Chunk, the group
 // stays tracked for the save that follows.
-func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) error {
+func (q *Query[T]) Chunk[Ctx context.Context](ctx Ctx, size int, f func([]*T) error) error {
 	return q.core.chunk(ctx, size, func(rows []unsafe.Pointer) error {
 		items, _ := typed[T](rows, nil)
 
@@ -210,7 +210,7 @@ func (q *untyped) chunk(
 // even if Column or Omit left it out. A Limit or Offset on the query counts
 // rows in key order: the offset is skipped once, and the limit ends the read.
 // Like Chunk, it stops tracking each group once f leaves nothing to save.
-func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error) error {
+func (q *Query[T]) ChunkByKey[Ctx context.Context](ctx Ctx, size int, f func([]*T) error) error {
 	return q.core.chunkByKey(ctx, size, func(rows []unsafe.Pointer) error {
 		items, _ := typed[T](rows, nil)
 
@@ -432,7 +432,11 @@ func (q *untyped) keyset() ([]sortColumn, error) {
 // from another one returns ErrCursor. The cursor is made of the ordering and the
 // key, so those columns are read even if Column or Omit left them out. A cursor holds a place and no count of the rows before it, so a
 // query with a Limit or Offset is refused.
-func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error) {
+func (q *Query[T]) After[Ctx context.Context](
+	ctx Ctx,
+	cursor string,
+	size int,
+) (*CursorPage[T], error) {
 	return pageAfter[T](ctx, &q.core, cursor, size)
 }
 

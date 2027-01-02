@@ -57,23 +57,23 @@ func Into[V any](dst *V, src *V) Mapping { return Mapping{} }
 
 type Query[T any] struct{}
 
-func (q *Query[T]) Where(c ...Cond) *Query[T]                     { return q }
-func (q *Query[T]) AllRows() *Query[T]                            { return q }
-func (q *Query[T]) Unfiltered() *Query[T]                         { return q }
+func (q *Query[T]) Where[C Cond](c ...C) *Query[T]                     { return q }
+func (q *Query[T]) AllRows[L Lazy](_ ...L) *Query[T]                            { return q }
+func (q *Query[T]) Unfiltered[L Lazy](_ ...L) *Query[T]                         { return q }
 func (q *Query[T]) Join() *Query[T]                               { return q }
 func (q *Query[T]) JoinUsing[J, V any](field *V) *Join2[T, J]     { return nil }
 func (q *Query[T]) LeftJoin[J any](rel **J) *Join2[T, J]          { return nil }
-func (q *Query[T]) All(ctx context.Context) ([]*T, error)         { return nil, nil }
-func (q *Query[T]) Count(ctx context.Context) (int64, error)      { return 0, nil }
+func (q *Query[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error)         { return nil, nil }
+func (q *Query[T]) Count[Ctx context.Context](ctx Ctx) (int64, error)      { return 0, nil }
 func (q *Query[T]) OrderBy[V any](field *V) *Query[T]             { return q }
 func (q *Query[T]) Latest(field *time.Time) *Query[T]             { return q }
 func (q *Query[T]) Oldest(field *time.Time) *Query[T]             { return q }
-func (q *Query[T]) Recursive(rel *[]T) *Query[T]                  { return q }
-func (q *Query[T]) RecursiveOne(rel **T) *Query[T]                { return q }
+func (q *Query[T]) Recursive[R []T](rel *R) *Query[T]                  { return q }
+func (q *Query[T]) RecursiveOne[R interface{ *T }](rel *R) *Query[T]                { return q }
 func (q *Query[T]) Column[V any](field *V) *Query[T]              { return q }
 func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] { return q }
 func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T]        { return q }
-func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
+func (q *Query[T]) Update[Ctx context.Context](ctx Ctx, a ...Assignment) (int64, error) {
 	return 0, nil
 }
 
@@ -85,7 +85,7 @@ func (q *Query[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]
 	return q
 }
 
-func (q *Query[T]) When(ok bool, f func(*Query[T]) *Query[T]) *Query[T] { return q }
+func (q *Query[T]) When[B bool](ok B, f func(*Query[T]) *Query[T]) *Query[T] { return q }
 
 func (q *Query[T]) GroupBy[V any](field *V) *Grouped { return nil }
 
@@ -191,7 +191,7 @@ func (c *Context) SaveChanges(ctx context.Context) error { return nil }
 func Session[DB any](db *DB, options ...any) *DB                   { return db }
 func Begin[DB any](ctx context.Context, db *DB) (*DB, error)       { return db, nil }
 func Attach[T any](ctx context.Context, h any, entity *T) error    { return nil }
-func (q *Query[T]) First(ctx context.Context) (*T, error)          { return nil, nil }
+func (q *Query[T]) First[Ctx context.Context](ctx Ctx) (*T, error)          { return nil, nil }
 func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error) { return nil, nil }
 
 // JSON is a JSON column; a probe reaches inside it through V.

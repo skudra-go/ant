@@ -60,7 +60,7 @@ func readAggregate[V any](rows exec.Rows) (V, error) {
 
 // Count returns the number of matching rows. Limit, Offset, and Distinct are
 // honored, by counting over a subquery.
-func (q *Query[T]) Count(ctx context.Context) (int64, error) { return q.core.count(ctx) }
+func (q *Query[T]) Count[Ctx context.Context](ctx Ctx) (int64, error) { return q.core.count(ctx) }
 
 func (q *untyped) count(ctx context.Context) (int64, error) {
 	if q.picksRows() {
@@ -73,7 +73,7 @@ func (q *untyped) count(ctx context.Context) (int64, error) {
 }
 
 // Exists reports whether any row matches. It stops at the first one.
-func (q *Query[T]) Exists(ctx context.Context) (bool, error) { return q.core.exists(ctx) }
+func (q *Query[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error) { return q.core.exists(ctx) }
 
 func (q *untyped) exists(ctx context.Context) (bool, error) {
 	return existsRows(ctx, &q.builder, q.selection, false)
@@ -209,7 +209,7 @@ func lift(outer, inner *qb.Select) *qb.Select {
 }
 
 // DoesNotExist reports whether no row matches.
-func (q *Query[T]) DoesNotExist(ctx context.Context) (bool, error) {
+func (q *Query[T]) DoesNotExist[Ctx context.Context](ctx Ctx) (bool, error) {
 	found, err := q.Exists(ctx)
 
 	return !found, err

@@ -109,15 +109,15 @@ func (q *untyped) model() *meta.Model {
 }
 
 // Where adds conditions, all of which must match.
-func (q *Query[T]) Where(c ...Cond) *Query[T] {
+func (q *Query[T]) Where[C Cond](c ...C) *Query[T] {
 	n := q.next()
-	n.core.addWhere(c)
+	n.core.addWhere(any(c).([]Cond))
 
 	return n
 }
 
 // When applies f only if ok is true, for conditions decided at runtime.
-func (q *Query[T]) When(ok bool, f func(*Query[T]) *Query[T]) *Query[T] {
+func (q *Query[T]) When[B bool](ok B, f func(*Query[T]) *Query[T]) *Query[T] {
 	if !ok {
 		return q
 	}
@@ -130,7 +130,7 @@ func (q *Query[T]) When(ok bool, f func(*Query[T]) *Query[T]) *Query[T] {
 // empty ant.And or ant.NotIn cannot. It lifts that guard only: the model's
 // filters, such as a tenant's or the soft delete's, still apply, and
 // IgnoreFilters is what lifts those.
-func (q *Query[T]) AllRows() *Query[T] {
+func (q *Query[T]) AllRows[L Lazy](_ ...L) *Query[T] {
 	n := q.next()
 	n.core.allRows = true
 
@@ -153,10 +153,10 @@ func (q *Query[T]) OrderByDesc[V any](field *V) *Query[T] {
 
 // Order orders results by terms from Asc and Desc, replacing any earlier
 // ordering.
-func (q *Query[T]) Order(terms ...Sort) *Query[T] {
+func (q *Query[T]) Order[S Sort](terms ...S) *Query[T] {
 	n := q.next()
 	n.core.order = nil
-	n.core.addOrder(terms)
+	n.core.addOrder(any(terms).([]Sort))
 
 	return n
 }
@@ -184,26 +184,26 @@ func then[T any](q *Query[T], term Sort) *Query[T] {
 
 // Limit caps the number of rows returned. Zero returns none, and a negative
 // n is ErrPaging at the terminal call, as it is for Offset.
-func (q *Query[T]) Limit(n int) *Query[T] {
+func (q *Query[T]) Limit[N int](n N) *Query[T] {
 	c := q.next()
-	c.core.limit = c.core.paging("Limit", n)
+	c.core.limit = c.core.paging("Limit", int(n))
 
 	return c
 }
 
 // Offset skips the first n rows. Without an ordering, which rows are skipped
 // is up to the database.
-func (q *Query[T]) Offset(n int) *Query[T] {
+func (q *Query[T]) Offset[N int](n N) *Query[T] {
 	c := q.next()
-	c.core.offset = c.core.paging("Offset", n)
+	c.core.offset = c.core.paging("Offset", int(n))
 
 	return c
 }
 
 // Tag adds a comment to the SQL, so a query can be found in database logs.
-func (q *Query[T]) Tag(name string) *Query[T] {
+func (q *Query[T]) Tag[S string](name S) *Query[T] {
 	n := q.next()
-	n.core.comment = name
+	n.core.comment = string(name)
 
 	return n
 }
@@ -213,7 +213,7 @@ func (q *Query[T]) Tag(name string) *Query[T] {
 // and those of a join or a projection made from it. It is for a moment of
 // curiosity at a desk: unlike WithLogger, it shows values, so do not leave it
 // in code.
-func (q *Query[T]) Debug() *Query[T] {
+func (q *Query[T]) Debug[L Lazy](_ ...L) *Query[T] {
 	n := q.next()
 	n.core.debug = true
 
@@ -223,9 +223,9 @@ func (q *Query[T]) Debug() *Query[T] {
 // Hint adds an optimizer hint, written /*+ hint */ before the statement, in the
 // form extensions such as pg_hint_plan read. A database that does not know it sees
 // a comment. Prefer fixing the query, since a hint outlives the reason for it.
-func (q *Query[T]) Hint(hint string) *Query[T] {
+func (q *Query[T]) Hint[S string](hint S) *Query[T] {
 	n := q.next()
-	n.core.hint = hint
+	n.core.hint = string(hint)
 
 	return n
 }
@@ -243,14 +243,14 @@ func (q *Query[T]) Hint(hint string) *Query[T] {
 // SQLite has no row locks: there it returns ErrUnsupported, except in a writable
 // transaction on a DSN with _txlock=immediate or exclusive, which holds the write
 // lock already, so the lock is left out of the SQL.
-func (q *Query[T]) ForUpdate() *Query[T] { return q.locked(qb.Lock{Mode: "UPDATE"}) }
+func (q *Query[T]) ForUpdate[L Lazy](_ ...L) *Query[T] { return q.locked(qb.Lock{Mode: "UPDATE"}) }
 
 // ForShare locks the selected rows against changes until the transaction ends,
 // while allowing other readers. On SQLite it works as ForUpdate does.
-func (q *Query[T]) ForShare() *Query[T] { return q.locked(qb.Lock{Mode: "SHARE"}) }
+func (q *Query[T]) ForShare[L Lazy](_ ...L) *Query[T] { return q.locked(qb.Lock{Mode: "SHARE"}) }
 
 // NoWait makes a lock fail at once instead of waiting for another transaction.
-func (q *Query[T]) NoWait() *Query[T] {
+func (q *Query[T]) NoWait[L Lazy](_ ...L) *Query[T] {
 	lock := q.core.currentLock()
 	lock.NoWait = true
 
@@ -259,7 +259,7 @@ func (q *Query[T]) NoWait() *Query[T] {
 
 // SkipLocked leaves out rows that another transaction has locked, which suits
 // job queues.
-func (q *Query[T]) SkipLocked() *Query[T] {
+func (q *Query[T]) SkipLocked[L Lazy](_ ...L) *Query[T] {
 	lock := q.core.currentLock()
 	lock.SkipLocked = true
 
@@ -282,7 +282,7 @@ func (q *Query[T]) locked[_ Lazy](lock qb.Lock) *Query[T] {
 }
 
 // ClearOrder removes any ordering.
-func (q *Query[T]) ClearOrder() *Query[T] {
+func (q *Query[T]) ClearOrder[L Lazy](_ ...L) *Query[T] {
 	n := q.next()
 	n.core.order = nil
 
@@ -290,7 +290,7 @@ func (q *Query[T]) ClearOrder() *Query[T] {
 }
 
 // OrderByRandom shuffles the results.
-func (q *Query[T]) OrderByRandom() *Query[T] {
+func (q *Query[T]) OrderByRandom[L Lazy](_ ...L) *Query[T] {
 	return q.Order(expression{node: qb.Func{Name: "RANDOM"}}.sort(false))
 }
 
@@ -302,10 +302,12 @@ func (q *Query[T]) Latest[V any](field *V) *Query[T] { return q.OrderByDesc(fiel
 func (q *Query[T]) Oldest[V any](field *V) *Query[T] { return q.OrderBy(field) }
 
 // WithDeleted includes soft-deleted rows.
-func (q *Query[T]) WithDeleted() *Query[T] { return q.IgnoreFilters(meta.SoftDeleteFilter) }
+func (q *Query[T]) WithDeleted[L Lazy](_ ...L) *Query[T] {
+	return q.IgnoreFilters(meta.SoftDeleteFilter)
+}
 
 // OnlyDeleted returns only soft-deleted rows.
-func (q *Query[T]) OnlyDeleted() *Query[T] {
+func (q *Query[T]) OnlyDeleted[L Lazy](_ ...L) *Query[T] {
 	n := q.WithDeleted()
 
 	// Its fields say which one is the soft delete, before it is configured too.
@@ -322,9 +324,9 @@ func (q *Query[T]) OnlyDeleted() *Query[T] {
 // them with no names. The soft delete is one of them, so with no names deleted
 // rows come back too: name the filters to lift, as IgnoreFilters("tenant"), to
 // keep it. Related queries from Include keep theirs.
-func (q *Query[T]) IgnoreFilters(names ...string) *Query[T] {
+func (q *Query[T]) IgnoreFilters[S string](names ...S) *Query[T] {
 	n := q.next()
-	n.core.ignored = append(n.core.ignored, names...)
+	n.core.ignored = append(n.core.ignored, any(names).([]string)...)
 	n.core.ignoreAll = n.core.ignoreAll || len(names) == 0
 
 	return n
@@ -337,10 +339,10 @@ func (q *Query[T]) IgnoreFilters(names ...string) *Query[T] {
 //	}
 //
 //	db.Users.Query().Scope(Adults).All(ctx)
-func (q *Query[T]) Scope(scopes ...func(*Query[T]) *Query[T]) *Query[T] {
+func (q *Query[T]) Scope[Q Query[T]](scopes ...func(*Q) *Q) *Query[T] {
 	out := q
 
-	for _, scope := range scopes {
+	for _, scope := range any(scopes).([]func(*Query[T]) *Query[T]) {
 		out = scope(out)
 	}
 
@@ -348,7 +350,7 @@ func (q *Query[T]) Scope(scopes ...func(*Query[T]) *Query[T]) *Query[T] {
 }
 
 // Distinct removes duplicate rows.
-func (q *Query[T]) Distinct() *Query[T] {
+func (q *Query[T]) Distinct[L Lazy](_ ...L) *Query[T] {
 	n := q.next()
 	n.core.distinct = true
 
@@ -357,7 +359,7 @@ func (q *Query[T]) Distinct() *Query[T] {
 
 // NoTracking returns entities the change tracker does not see, including those
 // from Include.
-func (q *Query[T]) NoTracking() *Query[T] {
+func (q *Query[T]) NoTracking[L Lazy](_ ...L) *Query[T] {
 	n := q.next()
 	n.core.noTracking = true
 
@@ -367,7 +369,7 @@ func (q *Query[T]) NoTracking() *Query[T] {
 // NoTrackingResolved is NoTracking, except that one row is one instance in the
 // results, as it is with tracking. It suits a read-only query that joins or
 // includes the same row many times, and costs less than tracking it.
-func (q *Query[T]) NoTrackingResolved() *Query[T] {
+func (q *Query[T]) NoTrackingResolved[L Lazy](_ ...L) *Query[T] {
 	n := q.NoTracking()
 	n.core.resolved = true
 
@@ -875,7 +877,9 @@ func (q *untyped) load(ctx context.Context, items []unsafe.Pointer) error {
 // pointers, as a session knows an entity by its address: a change made through one is
 // what SaveChanges saves, and the same row read twice is the same pointer. Raw and the
 // projections give values, which nothing tracks.
-func (q *Query[T]) All(ctx context.Context) ([]*T, error) { return typed[T](q.core.all(ctx)) }
+func (q *Query[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error) {
+	return typed[T](q.core.all(ctx))
+}
 
 func (q *untyped) all(ctx context.Context) ([]unsafe.Pointer, error) {
 	if err := q.readyToRead(); err != nil {
@@ -896,7 +900,7 @@ func (q *untyped) all(ctx context.Context) ([]unsafe.Pointer, error) {
 // instead of refusing. A failure while reading the rows is returned alone,
 // not joined with the validation failures, so a dropped connection is not
 // mistaken for a client validation failure.
-func (q *Query[T]) Check(ctx context.Context) error { return q.core.check(ctx) }
+func (q *Query[T]) Check[Ctx context.Context](ctx Ctx) error { return q.core.check(ctx) }
 
 func (q *untyped) check(ctx context.Context) error {
 	rows, err := q.checked()
@@ -964,7 +968,7 @@ func atMost(limit *int, n int) *int {
 
 // First returns the first matching row, or ErrNotFound. Without an ordering,
 // which row is first is up to the database.
-func (q *Query[T]) First(ctx context.Context) (*T, error) {
+func (q *Query[T]) First[Ctx context.Context](ctx Ctx) (*T, error) {
 	found, err := q.core.one(ctx)
 
 	return (*T)(found), err
@@ -1003,7 +1007,7 @@ func (q *untyped) first(
 
 // Single returns the only matching row. It returns ErrNotFound if there are
 // none, and ErrMultipleRows if there are several.
-func (q *Query[T]) Single(ctx context.Context) (*T, error) {
+func (q *Query[T]) Single[Ctx context.Context](ctx Ctx) (*T, error) {
 	found, err := q.core.single(ctx)
 
 	return (*T)(found), err
@@ -1029,7 +1033,7 @@ func (q *untyped) single(ctx context.Context) (unsafe.Pointer, error) {
 }
 
 // ToSQL returns the SELECT that All would run with ctx, which the global filters read.
-func (q *Query[T]) ToSQL(ctx context.Context) (string, []any, error) {
+func (q *Query[T]) ToSQL[Ctx context.Context](ctx Ctx) (string, []any, error) {
 	if err := q.core.err; err != nil {
 		return "", nil, err
 	}
@@ -1046,7 +1050,10 @@ func (q *Query[T]) ToSQL(ctx context.Context) (string, []any, error) {
 
 // UpdateSQL returns the statement Update would run, for sending it some other
 // way, such as in a pipelined batch.
-func (q *Query[T]) UpdateSQL(ctx context.Context, set ...Assignment) (string, []any, error) {
+func (q *Query[T]) UpdateSQL[Ctx context.Context](
+	ctx Ctx,
+	set ...Assignment,
+) (string, []any, error) {
 	stmt, n, err := q.core.update(ctx, set)
 	if err != nil {
 		return "", nil, err
@@ -1056,7 +1063,7 @@ func (q *Query[T]) UpdateSQL(ctx context.Context, set ...Assignment) (string, []
 }
 
 // DeleteSQL returns the statement Delete would run.
-func (q *Query[T]) DeleteSQL(ctx context.Context) (string, []any, error) {
+func (q *Query[T]) DeleteSQL[Ctx context.Context](ctx Ctx) (string, []any, error) {
 	stmt, err := q.core.delete(false)
 	if err != nil {
 		return "", nil, err
@@ -1069,7 +1076,9 @@ func (q *Query[T]) DeleteSQL(ctx context.Context) (string, []any, error) {
 // row the database returns: EXPLAIN on PostgreSQL, EXPLAIN FORMAT=TREE on MySQL,
 // EXPLAIN FORMAT=JSON on MariaDB, and the details of EXPLAIN QUERY PLAN on
 // SQLite. SQL Server has no such statement, so it returns ErrUnsupported.
-func (q *Query[T]) Explain(ctx context.Context) (string, error) { return q.core.explain(ctx) }
+func (q *Query[T]) Explain[Ctx context.Context](ctx Ctx) (string, error) {
+	return q.core.explain(ctx)
+}
 
 func (q *untyped) explain(ctx context.Context) (string, error) {
 	if err := q.readyToRead(); err != nil {
@@ -1173,7 +1182,9 @@ func (q *untyped) find(
 // a statement inside the loop on that context returns ErrQueryInEach, except on
 // SQLite, whose connection can run it. Collect what the loop needs and act
 // after it, or read the rows with All or Chunk.
-func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] { return each[T](ctx, &q.core) }
+func (q *Query[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error] {
+	return each[T](ctx, &q.core)
+}
 
 // each streams the rows of q, a query of T.
 func each[T any](ctx context.Context, q *untyped) iter.Seq2[T, error] {
@@ -1443,7 +1454,7 @@ func (q *untyped) update(ctx context.Context, a []Assignment) (*qb.Update, *unty
 // On MySQL and MariaDB the rows can still change after ctx ended and Update
 // returned its error, because the server finishes the statement. In a Tx, or with
 // WithRollbackOnCancel, they do not (#686).
-func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
+func (q *Query[T]) Update[Ctx context.Context](ctx Ctx, a ...Assignment) (int64, error) {
 	stmt, n, err := q.core.update(ctx, a)
 	if err != nil {
 		return 0, err
@@ -1453,7 +1464,7 @@ func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error) {
 }
 
 // UpdateReturning is Update, returning the changed rows. They are not tracked.
-func (q *Query[T]) UpdateReturning(ctx context.Context, a ...Assignment) ([]*T, error) {
+func (q *Query[T]) UpdateReturning[Ctx context.Context](ctx Ctx, a ...Assignment) ([]*T, error) {
 	stmt, n, err := q.core.update(ctx, a)
 	if err != nil {
 		return nil, err
@@ -1540,7 +1551,7 @@ func (q *untyped) delete(force bool) (qb.Statement, error) {
 // Remove with SaveChanges for loaded entities. Table.Find no longer answers from
 // the instances tracked before it, and reads the row. On MySQL and MariaDB it can
 // still happen after ctx ended, as an Update can.
-func (q *Query[T]) Delete(ctx context.Context) (int64, error) {
+func (q *Query[T]) Delete[Ctx context.Context](ctx Ctx) (int64, error) {
 	n, err := q.core.deleteRows(ctx, false)
 	q.core.swept(n)
 
@@ -1550,7 +1561,7 @@ func (q *Query[T]) Delete(ctx context.Context) (int64, error) {
 // ForceDelete removes rows for real, even from a soft-deleted model. Use
 // WithDeleted to reach rows that are already soft-deleted. Tracked instances
 // stay tracked, as with Delete.
-func (q *Query[T]) ForceDelete(ctx context.Context) (int64, error) {
+func (q *Query[T]) ForceDelete[Ctx context.Context](ctx Ctx) (int64, error) {
 	n, err := q.core.deleteRows(ctx, true)
 	q.core.swept(n)
 
@@ -1577,7 +1588,9 @@ func (q *untyped) swept(n int64) {
 // Restore undeletes matching soft-deleted rows and returns how many.
 // After Recursive, From or a set operation such as Union, it returns an error unless
 // WithDeleted was called on the query they read from, which leaves deleted rows out.
-func (q *Query[T]) Restore(ctx context.Context) (int64, error) { return q.core.restore(ctx) }
+func (q *Query[T]) Restore[Ctx context.Context](ctx Ctx) (int64, error) {
+	return q.core.restore(ctx)
+}
 
 func (q *untyped) restore(ctx context.Context) (int64, error) {
 	soft := q.model().SoftDelete
@@ -1620,7 +1633,7 @@ func (q *untyped) restore(ctx context.Context) (int64, error) {
 }
 
 // DeleteReturning is Delete, returning the removed rows.
-func (q *Query[T]) DeleteReturning(ctx context.Context) ([]*T, error) {
+func (q *Query[T]) DeleteReturning[Ctx context.Context](ctx Ctx) ([]*T, error) {
 	stmt, err := q.core.delete(false)
 	if err != nil {
 		return nil, err
@@ -1734,8 +1747,8 @@ func (q *untyped) inheritColumns(sub *untyped) {
 
 // From reads from sub instead of the table. Conditions, ordering, and paging
 // apply to its results, and they are not tracked.
-func (q *Query[T]) From(sub *Query[T]) *Query[T] {
-	return as[T](q.core.derived(&sub.core, false, ""))
+func (q *Query[T]) From[Q Query[T]](sub *Q) *Query[T] {
+	return as[T](q.core.derived(&any(sub).(*Query[T]).core, false, ""))
 }
 
 // derived returns q reading from sub instead of the table: a derived table, or with
@@ -1766,8 +1779,8 @@ func (q *untyped) derived(sub *untyped, cte bool, name string) *untyped {
 }
 
 // FromCTE names sub in a WITH clause, and reads from it.
-func (q *Query[T]) FromCTE(name string, sub *Query[T]) *Query[T] {
-	return as[T](q.core.derived(&sub.core, true, name))
+func (q *Query[T]) FromCTE[S string](name S, sub *Query[T]) *Query[T] {
+	return as[T](q.core.derived(&sub.core, true, string(name)))
 }
 
 // problems returns what stops q being used as a subquery.
@@ -1930,23 +1943,23 @@ func setFiltered(kind string, left, right bool) bool {
 // Union returns the rows of q or other, without duplicates. Each side's own
 // ordering and paging pick its rows first, and conditions, ordering, and paging
 // added afterward apply to the combined rows.
-func (q *Query[T]) Union(other *Query[T]) *Query[T] {
-	return as[T](q.core.set("UNION", false, &other.core))
+func (q *Query[T]) Union[Q Query[T]](other *Q) *Query[T] {
+	return as[T](q.core.set("UNION", false, &any(other).(*Query[T]).core))
 }
 
 // UnionAll is Union, keeping duplicates.
-func (q *Query[T]) UnionAll(other *Query[T]) *Query[T] {
-	return as[T](q.core.set("UNION", true, &other.core))
+func (q *Query[T]) UnionAll[Q Query[T]](other *Q) *Query[T] {
+	return as[T](q.core.set("UNION", true, &any(other).(*Query[T]).core))
 }
 
 // Intersect returns the rows in both q and other.
-func (q *Query[T]) Intersect(other *Query[T]) *Query[T] {
-	return as[T](q.core.set("INTERSECT", false, &other.core))
+func (q *Query[T]) Intersect[Q Query[T]](other *Q) *Query[T] {
+	return as[T](q.core.set("INTERSECT", false, &any(other).(*Query[T]).core))
 }
 
 // Except returns the rows of q that are not in other.
-func (q *Query[T]) Except(other *Query[T]) *Query[T] {
-	return as[T](q.core.set("EXCEPT", false, &other.core))
+func (q *Query[T]) Except[Q Query[T]](other *Q) *Query[T] {
+	return as[T](q.core.set("EXCEPT", false, &any(other).(*Query[T]).core))
 }
 
 // Recursive extends q with rows reached by repeatedly following a one-to-many
@@ -1957,15 +1970,15 @@ func (q *Query[T]) Except(other *Query[T]) *Query[T] {
 // many-to-many or HasManyThrough relation, and for a field that the source of
 // From or a set operation computed, which the rows it reaches do not have: call
 // With before Recursive, or Omit the field.
-func (q *Query[T]) Recursive(rel *[]T) *Query[T] {
-	return as[T](q.core.follow(linkOf(pointerTo(rel))))
+func (q *Query[T]) Recursive[R []T](rel *R) *Query[T] {
+	return as[T](q.core.follow(linkOf(pointerTo(any(rel).(*[]T)))))
 }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
 // relation of the same model, such as a folder and all its ancestors. The
 // relation's conditions apply, and columns are read, as in Recursive.
-func (q *Query[T]) RecursiveOne(rel **T) *Query[T] {
-	return as[T](q.core.follow(linkOf(pointerTo(rel))))
+func (q *Query[T]) RecursiveOne[R interface{ *T }](rel *R) *Query[T] {
+	return as[T](q.core.follow(linkOf(pointerTo(any(rel).(**T)))))
 }
 
 // recursiveName is the WITH name of a recursive query.

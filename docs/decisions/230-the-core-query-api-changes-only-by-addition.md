@@ -6,7 +6,7 @@ status: amended
 tags: [api, compatibility, stability, deprecated, semver, api.txt]
 issues: []
 related: []
-changed_by: [242, 355]
+changed_by: [242, 355, 373]
 code: [docs/api.txt]
 tests: [tests/api/core_test.go]
 ---
@@ -15,7 +15,7 @@ tests: [tests/api/core_test.go]
 
 **In short:** From v0.9.0 on, the 93 declarations in `tests/api/testdata/core.txt` (the core query API) are never removed or changed in a 0.x or 1.x release. They only gain additions, and a test fails when a line goes.
 
-> **Amended.** Decision 242 completes the list before v0.9.0, to 134 declarations, with the types, constructors, errors and struct fields the first ones need. Decision 355 makes one exception in v0.18.3: the methods of `Table` get a type parameter, which a call never writes.
+> **Amended.** Decision 242 completes the list before v0.9.0, to 134 declarations, with the types, constructors, errors and struct fields the first ones need. Decision 355 makes one exception in v0.18.3: the methods of `Table` get a type parameter, which a call never writes. Decision 373 makes a second exception in v0.20.0, the same one for the methods of `Query`.
 
 ## Decision
 

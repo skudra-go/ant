@@ -19,11 +19,12 @@ import (
 // one type meets it. Never write it out: db.Users.AllRows() is the whole call.
 //
 // It is there for the time a build takes. Go compiles a method of Table again for each
-// model, in every package that names the struct of tables, called or not. A method with
-// a type parameter of its own is compiled only by a package that calls it, so each
-// method of Table has one. Where a method takes arguments, the type parameter is the
-// type of one of them, as in Where[C Cond](c ...C), which takes conditions and nothing
-// else. Lazy is for the methods that take none. See https://antorm.dev/reference/lazy-methods
+// model, in every package that names the struct of tables, called or not, and one of Query
+// in every package that builds a query. A method with a type parameter of its own is
+// compiled only by a package that calls it, so each method of the two has one. Where a
+// method takes arguments, the type parameter is the type of one of them, as in
+// Where[C Cond](c ...C), which takes conditions and nothing else. Lazy is for the methods
+// that take none. See https://antorm.dev/reference/lazy-methods
 type Lazy interface{ struct{} }
 
 // Table is a typed entry point to one model. Declare Table fields on a struct
@@ -75,12 +76,12 @@ func (t *Table[T]) OnlyDeleted[L Lazy](_ ...L) *Query[T] { return t.query().Only
 
 // IgnoreFilters starts a query with the named global filters off.
 func (t *Table[T]) IgnoreFilters[S string](names ...S) *Query[T] {
-	return t.query().IgnoreFilters(any(names).([]string)...)
+	return t.query().IgnoreFilters(names...)
 }
 
 // Scope starts a query from reusable logic. See Query.Scope.
 func (t *Table[T]) Scope[Q Query[T]](scopes ...func(*Q) *Q) *Query[T] {
-	return t.query().Scope(any(scopes).([]func(*Query[T]) *Query[T])...)
+	return t.query().Scope(scopes...)
 }
 
 // Query starts a query with nothing added yet.
@@ -535,7 +536,7 @@ func (q *untyped) reload(ctx context.Context, model *meta.Model, e unsafe.Pointe
 }
 
 // Where starts a query with conditions.
-func (t *Table[T]) Where[C Cond](c ...C) *Query[T] { return t.query().Where(any(c).([]Cond)...) }
+func (t *Table[T]) Where[C Cond](c ...C) *Query[T] { return t.query().Where(c...) }
 
 // AllRows starts a query whose Update or Delete affects every row the model's
 // filters let it see.
@@ -553,17 +554,17 @@ func (t *Table[T]) OrderByDesc[V any](
 
 // Order starts a query ordered by terms from Asc and Desc.
 func (t *Table[T]) Order[S Sort](terms ...S) *Query[T] {
-	return t.query().Order(any(terms).([]Sort)...)
+	return t.query().Order(terms...)
 }
 
 // GroupByExpr starts a query grouped by an expression.
 func (t *Table[T]) GroupByExpr[V any](e Expr[V]) *Grouped { return t.query().GroupByExpr(e) }
 
 // Limit starts a query capped at n rows.
-func (t *Table[T]) Limit[N int](n N) *Query[T] { return t.query().Limit(int(n)) }
+func (t *Table[T]) Limit[N int](n N) *Query[T] { return t.query().Limit(n) }
 
 // Offset starts a query that skips n rows.
-func (t *Table[T]) Offset[N int](n N) *Query[T] { return t.query().Offset(int(n)) }
+func (t *Table[T]) Offset[N int](n N) *Query[T] { return t.query().Offset(n) }
 
 // Include starts a query that loads a one-to-many relation. See Query.Include.
 func (t *Table[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T] {

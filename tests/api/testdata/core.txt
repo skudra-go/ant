@@ -25,27 +25,27 @@ ant: func (c *Context) Rollback() error
 ant: func (c *Context) SaveChanges(ctx context.Context) error
 ant: func (c *Context) Tx[DB any](ctx context.Context, f func(tx *DB) error, options ...TxOption) error
 ant: func (p *Page[T]) HasNext() bool
-ant: func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error)
-ant: func (q *Query[T]) All(ctx context.Context) ([]*T, error)
-ant: func (q *Query[T]) Count(ctx context.Context) (int64, error)
-ant: func (q *Query[T]) Delete(ctx context.Context) (int64, error)
-ant: func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error]
-ant: func (q *Query[T]) Exists(ctx context.Context) (bool, error)
+ant: func (q *Query[T]) After[Ctx context.Context](ctx Ctx, cursor string, size int) (*CursorPage[T], error)
+ant: func (q *Query[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error)
+ant: func (q *Query[T]) Count[Ctx context.Context](ctx Ctx) (int64, error)
+ant: func (q *Query[T]) Delete[Ctx context.Context](ctx Ctx) (int64, error)
+ant: func (q *Query[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error]
+ant: func (q *Query[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error)
 ant: func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error)
-ant: func (q *Query[T]) First(ctx context.Context) (*T, error)
+ant: func (q *Query[T]) First[Ctx context.Context](ctx Ctx) (*T, error)
 ant: func (q *Query[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T]
 ant: func (q *Query[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T]
-ant: func (q *Query[T]) Limit(n int) *Query[T]
-ant: func (q *Query[T]) NoTracking() *Query[T]
-ant: func (q *Query[T]) Offset(n int) *Query[T]
+ant: func (q *Query[T]) Limit[N int](n N) *Query[T]
+ant: func (q *Query[T]) NoTracking[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) Offset[N int](n N) *Query[T]
 ant: func (q *Query[T]) OrderByDesc[V any](field *V) *Query[T]
 ant: func (q *Query[T]) OrderBy[V any](field *V) *Query[T]
-ant: func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
-ant: func (q *Query[T]) Single(ctx context.Context) (*T, error)
+ant: func (q *Query[T]) Page[Ctx context.Context](ctx Ctx, number, size int) (*Page[T], error)
+ant: func (q *Query[T]) Single[Ctx context.Context](ctx Ctx) (*T, error)
 ant: func (q *Query[T]) ThenByDesc[V any](field *V) *Query[T]
 ant: func (q *Query[T]) ThenBy[V any](field *V) *Query[T]
-ant: func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error)
-ant: func (q *Query[T]) Where(c ...Cond) *Query[T]
+ant: func (q *Query[T]) Update[Ctx context.Context](ctx Ctx, a ...Assignment) (int64, error)
+ant: func (q *Query[T]) Where[C Cond](c ...C) *Query[T]
 ant: func (t *Table[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error)
 ant: func (t *Table[T]) Count[Ctx context.Context](ctx Ctx) (int64, error)
 ant: func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error

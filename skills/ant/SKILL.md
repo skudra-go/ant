@@ -289,13 +289,14 @@ such as a folder with `ParentID`.
 A query is built from a table (`db.Users`) and runs at the call that takes `ctx`.
 Builder methods never return errors; the terminal call returns everything collected.
 
-The methods of a table have a type parameter that Go infers, as in
+The methods of a table and of a query have a type parameter that Go infers, as in
 `All[Ctx context.Context](ctx Ctx)` and `AllRows[L ant.Lazy](_ ...L)`. Never write it in a
-call: `db.Users.AllRows()` is the whole call. Two uses need more than the name. A table
-doesn't implement an interface, so pass `db.Users.Query()` where one is wanted. A method
-used as a value is `db.Users.All[context.Context]`, or a func that calls it. A nil `ctx`
-doesn't compile: use `context.TODO()`. A `text/template` can't call a table's methods, so
-run the query first and give the template its rows.
+call: `db.Users.AllRows()` is the whole call, and `q := db.Users.Where(...)` is a value to
+keep and build on as usual. Two uses need more than the name. Neither a table nor a query
+implements an interface, so where one is wanted, pass a small type of your own whose method
+runs the query. A method used as a value is `db.Users.All[context.Context]`, or a func that
+calls it. A nil `ctx` doesn't compile: use `context.TODO()`. A `text/template` can't call
+these methods, so run the query first and give the template its rows.
 
 | Call | Returns |
 | --- | --- |

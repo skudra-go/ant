@@ -2,11 +2,11 @@
 id: 355
 title: "A method of Table compiles where it is called"
 area: performance
-status: active
+status: amended
 tags: [compile-time, build-time, generics, Lazy, Table, ModelBuilder, type-parameters, core.txt, breaking]
 issues: []
 related: [230, 283, 344, 354]
-changed_by: []
+changed_by: [373]
 code: [table.go, write_upsert.go, relation_include.go, model_config.go, model_schema.go, internal/meta/context.go, anttest/anttest.go, tests/api/testdata/core.txt]
 tests: [tests/api/lazy_test.go, tests/benchmarks/size_test.go, tests/conformance/querying/table_arguments_test.go, tests/features/developer_tooling/lazy_methods_test.go, tests/conformance/testing/anttest_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/api/lazy_test.go, tests/benchmarks/size_test.go, tests/conformance
 # 355. A method of Table compiles where it is called
 
 **In short:** every exported method of `Table` and `ModelBuilder` has a type parameter of its own, which Go infers, so only a package that calls a method compiles it. Calls stay as they were. A table no longer implements an interface, and a method used as a value needs its type argument.
+
+> **Amended.** Decision 373 does the same for `Query`, so `db.Users.Query()` no longer implements an interface either.
 
 ## Decision
 

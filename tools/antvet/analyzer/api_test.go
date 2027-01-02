@@ -199,9 +199,15 @@ func typeParameterNames(list string) []string {
 	var names []string
 
 	for _, part := range splitTopLevel(list, ',') {
-		if name := leadingIdent(strings.TrimSpace(part)); name != "" {
-			names = append(names, name)
+		part = strings.TrimSpace(part)
+		name := leadingIdent(part)
+
+		// [Q Query[T]] stands for a query, so a *Q is one and no field pointer.
+		if name == "" || strings.HasPrefix(strings.TrimSpace(part[len(name):]), "Query[") {
+			continue
 		}
+
+		names = append(names, name)
 	}
 
 	return names

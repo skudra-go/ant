@@ -42,10 +42,10 @@ func firstTwo[T any](q *ant.Query[T]) *ant.Query[T] {
 	return q.Limit(2)
 }
 
-// The methods of Table have type parameters (decision 355), and take every argument they
-// took without them: none, a slice, a constant, a named function type, a generic
-// function, and a context of any type.
-func TestConformanceTableArguments(t *testing.T) {
+// The methods of Table and Query have type parameters (decisions 355 and 373), and take
+// every argument they took without them: none, a slice, a constant, a named function type,
+// a generic function, a comparison, and a context of any type.
+func TestConformanceTableAndQueryArguments(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 		target.Connect(t)
@@ -96,6 +96,31 @@ func TestConformanceTableArguments(t *testing.T) {
 		require.Equal(t, "ab", labels(db.Crates.Limit(two).Scope(named)))
 		require.Equal(t, "abchuge", labels(db.Crates.IgnoreFilters("small").Scope(named)))
 		require.Equal(t, "abc", labels(db.Crates.AllRows().Scope(named)))
+
+		small := db.Crates.Where(ant.Lt(&crates.Size, 3))
+		none := []ant.Cond(nil)
+
+		require.Equal(t, "b", labels(db.Crates.Query().Where(conds...)))
+		require.Equal(t, "abc", labels(db.Crates.Query().Where(none...).Where().Scope(named)))
+		require.Equal(t, "cba", labels(db.Crates.Query().Order(terms...)))
+		require.Equal(t, "ab", labels(db.Crates.Query().Scope(bySize, firstTwo)))
+		require.Equal(t, "abc", labels(db.Crates.Query().Scope().OrderBy(&crates.Size)))
+		require.Equal(t, "bc", labels(db.Crates.Query().Scope(bySize).Limit(two).Offset(1)))
+		require.Equal(t, "ab", labels(small.When(two > 1, bySize)))
+		require.Equal(t, "ab", labels(small.When(len(conds) == 2, named)))
+		require.Equal(t, "abchuge", labels(db.Crates.Query().IgnoreFilters().Scope(named)))
+		require.Equal(t, "ab", labels(db.Crates.Query().From(small).Scope(named)))
+		require.Equal(t, "ab", labels(db.Crates.Query().FromCTE("small", small).Scope(named)))
+
+		require.Equal(t, "abc", labels(small.Union(db.Crates.Where(conds[1])).
+			UnionAll(db.Crates.Where(ant.Eq(&crates.Label, "c"))).
+			Scope(named)))
+
+		require.Equal(t, "ab", labels(small.Tag("small").Hint("none").Scope(named)))
+
+		page, err := db.Crates.Query().Scope(bySize).Page(&requestContext{ctx}, 1, two)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, page.Total)
 
 		n, err := db.Crates.Count(&requestContext{ctx})
 		require.NoError(t, err)

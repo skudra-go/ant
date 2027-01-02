@@ -11,8 +11,8 @@ func Gt[V any](field *V, v V) Cond { return Cond{} }
 
 type Query[T any] struct{}
 
-func (q *Query[T]) Where(c ...Cond) *Query[T]             { return q }
-func (q *Query[T]) All(ctx context.Context) ([]*T, error) { return nil, nil }
+func (q *Query[T]) Where[C Cond](c ...C) *Query[T]             { return q }
+func (q *Query[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error) { return nil, nil }
 
 type Table[T any] struct{}
 

@@ -276,42 +276,42 @@ ant: func (p *Projection[R]) Each(ctx context.Context) iter.Seq2[R, error]
 ant: func (p *Projection[R]) Exists(ctx context.Context) (bool, error)
 ant: func (p *Projection[R]) First(ctx context.Context) (*R, error)
 ant: func (p *Projection[R]) ToSQL(ctx context.Context) (string, []any, error)
-ant: func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error)
-ant: func (q *Query[T]) All(ctx context.Context) ([]*T, error)
-ant: func (q *Query[T]) AllRows() *Query[T]
-ant: func (q *Query[T]) Check(ctx context.Context) error
-ant: func (q *Query[T]) Chunk(ctx context.Context, size int, f func([]*T) error) error
-ant: func (q *Query[T]) ChunkByKey(ctx context.Context, size int, f func([]*T) error) error
-ant: func (q *Query[T]) ClearOrder() *Query[T]
+ant: func (q *Query[T]) After[Ctx context.Context](ctx Ctx, cursor string, size int) (*CursorPage[T], error)
+ant: func (q *Query[T]) AllRows[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error)
+ant: func (q *Query[T]) Check[Ctx context.Context](ctx Ctx) error
+ant: func (q *Query[T]) ChunkByKey[Ctx context.Context](ctx Ctx, size int, f func([]*T) error) error
+ant: func (q *Query[T]) Chunk[Ctx context.Context](ctx Ctx, size int, f func([]*T) error) error
+ant: func (q *Query[T]) ClearOrder[L Lazy](_ ...L) *Query[T]
 ant: func (q *Query[T]) Column[V any](field *V) *Query[T]
-ant: func (q *Query[T]) Count(ctx context.Context) (int64, error)
+ant: func (q *Query[T]) Count[Ctx context.Context](ctx Ctx) (int64, error)
 ant: func (q *Query[T]) CrossJoin[J any]() *Join2[T, J]
-ant: func (q *Query[T]) Debug() *Query[T]
-ant: func (q *Query[T]) Delete(ctx context.Context) (int64, error)
-ant: func (q *Query[T]) DeleteReturning(ctx context.Context) ([]*T, error)
-ant: func (q *Query[T]) DeleteSQL(ctx context.Context) (string, []any, error)
-ant: func (q *Query[T]) Distinct() *Query[T]
-ant: func (q *Query[T]) DoesNotExist(ctx context.Context) (bool, error)
-ant: func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error]
-ant: func (q *Query[T]) Except(other *Query[T]) *Query[T]
-ant: func (q *Query[T]) Exists(ctx context.Context) (bool, error)
-ant: func (q *Query[T]) Explain(ctx context.Context) (string, error)
+ant: func (q *Query[T]) Debug[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) DeleteReturning[Ctx context.Context](ctx Ctx) ([]*T, error)
+ant: func (q *Query[T]) DeleteSQL[Ctx context.Context](ctx Ctx) (string, []any, error)
+ant: func (q *Query[T]) Delete[Ctx context.Context](ctx Ctx) (int64, error)
+ant: func (q *Query[T]) Distinct[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) DoesNotExist[Ctx context.Context](ctx Ctx) (bool, error)
+ant: func (q *Query[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error]
+ant: func (q *Query[T]) Except[Q Query[T]](other *Q) *Query[T]
+ant: func (q *Query[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error)
+ant: func (q *Query[T]) Explain[Ctx context.Context](ctx Ctx) (string, error)
 ant: func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error)
-ant: func (q *Query[T]) First(ctx context.Context) (*T, error)
-ant: func (q *Query[T]) ForShare() *Query[T]
-ant: func (q *Query[T]) ForUpdate() *Query[T]
-ant: func (q *Query[T]) ForceDelete(ctx context.Context) (int64, error)
-ant: func (q *Query[T]) From(sub *Query[T]) *Query[T]
-ant: func (q *Query[T]) FromCTE(name string, sub *Query[T]) *Query[T]
+ant: func (q *Query[T]) First[Ctx context.Context](ctx Ctx) (*T, error)
+ant: func (q *Query[T]) ForShare[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) ForUpdate[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) ForceDelete[Ctx context.Context](ctx Ctx) (int64, error)
+ant: func (q *Query[T]) FromCTE[S string](name S, sub *Query[T]) *Query[T]
+ant: func (q *Query[T]) From[Q Query[T]](sub *Q) *Query[T]
 ant: func (q *Query[T]) FullJoinOn[J any](on ...Cond) *Join2[T, J]
 ant: func (q *Query[T]) GroupByExpr[V any](e Expr[V]) *Grouped
 ant: func (q *Query[T]) GroupBy[V any](field *V) *Grouped
-ant: func (q *Query[T]) Hint(hint string) *Query[T]
-ant: func (q *Query[T]) IgnoreFilters(names ...string) *Query[T]
+ant: func (q *Query[T]) Hint[S string](hint S) *Query[T]
+ant: func (q *Query[T]) IgnoreFilters[S string](names ...S) *Query[T]
 ant: func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T]
 ant: func (q *Query[T]) IncludeOne[R any](rel **R, shape ...func(*Query[R]) *Query[R]) *Query[T]
 ant: func (q *Query[T]) Include[R any](rel *[]R, shape ...func(*Query[R]) *Query[R]) *Query[T]
-ant: func (q *Query[T]) Intersect(other *Query[T]) *Query[T]
+ant: func (q *Query[T]) Intersect[Q Query[T]](other *Q) *Query[T]
 ant: func (q *Query[T]) JoinMany[J any](rel *[]J) *Join2[T, J]
 ant: func (q *Query[T]) JoinOn[J any](on ...Cond) *Join2[T, J]
 ant: func (q *Query[T]) JoinUsing[J, V any](field *V) *Join2[T, J]
@@ -320,38 +320,38 @@ ant: func (q *Query[T]) Latest[V any](field *V) *Query[T]
 ant: func (q *Query[T]) LeftJoinMany[J any](rel *[]J) *Join2[T, J]
 ant: func (q *Query[T]) LeftJoinOn[J any](on ...Cond) *Join2[T, J]
 ant: func (q *Query[T]) LeftJoin[J any](rel **J) *Join2[T, J]
-ant: func (q *Query[T]) Limit(n int) *Query[T]
-ant: func (q *Query[T]) NoTracking() *Query[T]
-ant: func (q *Query[T]) NoTrackingResolved() *Query[T]
-ant: func (q *Query[T]) NoWait() *Query[T]
-ant: func (q *Query[T]) Offset(n int) *Query[T]
+ant: func (q *Query[T]) Limit[N int](n N) *Query[T]
+ant: func (q *Query[T]) NoTrackingResolved[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) NoTracking[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) NoWait[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) Offset[N int](n N) *Query[T]
 ant: func (q *Query[T]) Oldest[V any](field *V) *Query[T]
 ant: func (q *Query[T]) Omit[V any](field *V) *Query[T]
-ant: func (q *Query[T]) OnlyDeleted() *Query[T]
-ant: func (q *Query[T]) Order(terms ...Sort) *Query[T]
+ant: func (q *Query[T]) OnlyDeleted[L Lazy](_ ...L) *Query[T]
 ant: func (q *Query[T]) OrderByDesc[V any](field *V) *Query[T]
-ant: func (q *Query[T]) OrderByRandom() *Query[T]
+ant: func (q *Query[T]) OrderByRandom[L Lazy](_ ...L) *Query[T]
 ant: func (q *Query[T]) OrderBy[V any](field *V) *Query[T]
-ant: func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error)
-ant: func (q *Query[T]) Recursive(rel *[]T) *Query[T]
-ant: func (q *Query[T]) RecursiveOne(rel **T) *Query[T]
-ant: func (q *Query[T]) Restore(ctx context.Context) (int64, error)
+ant: func (q *Query[T]) Order[S Sort](terms ...S) *Query[T]
+ant: func (q *Query[T]) Page[Ctx context.Context](ctx Ctx, number, size int) (*Page[T], error)
+ant: func (q *Query[T]) RecursiveOne[R interface{ *T }](rel *R) *Query[T]
+ant: func (q *Query[T]) Recursive[R []T](rel *R) *Query[T]
+ant: func (q *Query[T]) Restore[Ctx context.Context](ctx Ctx) (int64, error)
 ant: func (q *Query[T]) RightJoinOn[J any](on ...Cond) *Join2[T, J]
-ant: func (q *Query[T]) Scope(scopes ...func(*Query[T]) *Query[T]) *Query[T]
-ant: func (q *Query[T]) Single(ctx context.Context) (*T, error)
-ant: func (q *Query[T]) SkipLocked() *Query[T]
-ant: func (q *Query[T]) Tag(name string) *Query[T]
+ant: func (q *Query[T]) Scope[Q Query[T]](scopes ...func(*Q) *Q) *Query[T]
+ant: func (q *Query[T]) Single[Ctx context.Context](ctx Ctx) (*T, error)
+ant: func (q *Query[T]) SkipLocked[L Lazy](_ ...L) *Query[T]
+ant: func (q *Query[T]) Tag[S string](name S) *Query[T]
 ant: func (q *Query[T]) ThenByDesc[V any](field *V) *Query[T]
 ant: func (q *Query[T]) ThenBy[V any](field *V) *Query[T]
-ant: func (q *Query[T]) ToSQL(ctx context.Context) (string, []any, error)
-ant: func (q *Query[T]) Union(other *Query[T]) *Query[T]
-ant: func (q *Query[T]) UnionAll(other *Query[T]) *Query[T]
-ant: func (q *Query[T]) Update(ctx context.Context, a ...Assignment) (int64, error)
-ant: func (q *Query[T]) UpdateReturning(ctx context.Context, a ...Assignment) ([]*T, error)
-ant: func (q *Query[T]) UpdateSQL(ctx context.Context, set ...Assignment) (string, []any, error)
-ant: func (q *Query[T]) When(ok bool, f func(*Query[T]) *Query[T]) *Query[T]
-ant: func (q *Query[T]) Where(c ...Cond) *Query[T]
-ant: func (q *Query[T]) WithDeleted() *Query[T]
+ant: func (q *Query[T]) ToSQL[Ctx context.Context](ctx Ctx) (string, []any, error)
+ant: func (q *Query[T]) UnionAll[Q Query[T]](other *Q) *Query[T]
+ant: func (q *Query[T]) Union[Q Query[T]](other *Q) *Query[T]
+ant: func (q *Query[T]) UpdateReturning[Ctx context.Context](ctx Ctx, a ...Assignment) ([]*T, error)
+ant: func (q *Query[T]) UpdateSQL[Ctx context.Context](ctx Ctx, set ...Assignment) (string, []any, error)
+ant: func (q *Query[T]) Update[Ctx context.Context](ctx Ctx, a ...Assignment) (int64, error)
+ant: func (q *Query[T]) When[B bool](ok B, f func(*Query[T]) *Query[T]) *Query[T]
+ant: func (q *Query[T]) Where[C Cond](c ...C) *Query[T]
+ant: func (q *Query[T]) WithDeleted[L Lazy](_ ...L) *Query[T]
 ant: func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T]
 ant: func (r *RawQuery[T]) All(ctx context.Context) ([]T, error)
 ant: func (r *RawQuery[T]) Exec(ctx context.Context) (int64, error)

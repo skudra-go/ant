@@ -291,26 +291,42 @@ func TestConformanceSetMembers(t *testing.T) {
 		combine func(a, b *ant.Query[fixture.User]) *ant.Query[fixture.User]
 		rows    func(a, b []string) []string
 	}{
-		{"Union", (*ant.Query[fixture.User]).Union, func(a, b []string) []string {
-			return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a), b...))))
-		}},
-		{"UnionAll", (*ant.Query[fixture.User]).UnionAll, func(a, b []string) []string {
-			return slices.Sorted(slices.Values(append(slices.Clone(a), b...)))
-		}},
-		{"Intersect", (*ant.Query[fixture.User]).Intersect, func(a, b []string) []string {
-			return slices.Sorted(
-				slices.Values(slices.DeleteFunc(slices.Clone(a), func(s string) bool {
-					return !slices.Contains(b, s)
-				})),
-			)
-		}},
-		{"Except", (*ant.Query[fixture.User]).Except, func(a, b []string) []string {
-			return slices.Sorted(
-				slices.Values(slices.DeleteFunc(slices.Clone(a), func(s string) bool {
-					return slices.Contains(b, s)
-				})),
-			)
-		}},
+		{
+			"Union",
+			(*ant.Query[fixture.User]).Union[ant.Query[fixture.User]],
+			func(a, b []string) []string {
+				return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a), b...))))
+			},
+		},
+		{
+			"UnionAll",
+			(*ant.Query[fixture.User]).UnionAll[ant.Query[fixture.User]],
+			func(a, b []string) []string {
+				return slices.Sorted(slices.Values(append(slices.Clone(a), b...)))
+			},
+		},
+		{
+			"Intersect",
+			(*ant.Query[fixture.User]).Intersect[ant.Query[fixture.User]],
+			func(a, b []string) []string {
+				return slices.Sorted(
+					slices.Values(slices.DeleteFunc(slices.Clone(a), func(s string) bool {
+						return !slices.Contains(b, s)
+					})),
+				)
+			},
+		},
+		{
+			"Except",
+			(*ant.Query[fixture.User]).Except[ant.Query[fixture.User]],
+			func(a, b []string) []string {
+				return slices.Sorted(
+					slices.Values(slices.DeleteFunc(slices.Clone(a), func(s string) bool {
+						return slices.Contains(b, s)
+					})),
+				)
+			},
+		},
 	}
 
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {

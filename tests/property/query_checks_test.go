@@ -301,9 +301,15 @@ func ask[T any](ctx context.Context, r *rand.Rand, src source[T]) check {
 				join func(a, b *ant.Query[T]) *ant.Query[T]
 				keep func(a, b bool) bool
 			}{
-				{"union", (*ant.Query[T]).Union, func(a, b bool) bool { return a || b }},
-				{"intersect", (*ant.Query[T]).Intersect, func(a, b bool) bool { return a && b }},
-				{"except", (*ant.Query[T]).Except, func(a, b bool) bool { return a && !b }},
+				{"union", (*ant.Query[T]).Union[ant.Query[T]], func(a, b bool) bool {
+					return a || b
+				}},
+				{"intersect", (*ant.Query[T]).Intersect[ant.Query[T]], func(a, b bool) bool {
+					return a && b
+				}},
+				{"except", (*ant.Query[T]).Except[ant.Query[T]], func(a, b bool) bool {
+					return a && !b
+				}},
 			} {
 				list, err := op.join(src.table.Where(p.sql()), src.table.Where(q.sql())).
 					Order(o.terms...).

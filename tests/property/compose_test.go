@@ -60,24 +60,24 @@ func compose[T any](r *rand.Rand, src source[T], depth int) made[T] {
 		}{
 			{
 				"union",
-				(*ant.Query[T]).Union,
+				(*ant.Query[T]).Union[ant.Query[T]],
 				func(a, b []*T) []*T { return once(slices.Concat(a, b)) },
 			},
 			{
 				"union all",
-				(*ant.Query[T]).UnionAll,
+				(*ant.Query[T]).UnionAll[ant.Query[T]],
 				func(a, b []*T) []*T { return slices.Concat(a, b) },
 			},
 			{
 				"intersect",
-				(*ant.Query[T]).Intersect,
+				(*ant.Query[T]).Intersect[ant.Query[T]],
 				func(a, b []*T) []*T {
 					return once(filter(a, func(row *T) bool { return slices.Contains(b, row) }))
 				},
 			},
 			{
 				"except",
-				(*ant.Query[T]).Except,
+				(*ant.Query[T]).Except[ant.Query[T]],
 				func(a, b []*T) []*T {
 					return once(filter(a, func(row *T) bool { return !slices.Contains(b, row) }))
 				},
