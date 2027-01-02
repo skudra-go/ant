@@ -174,9 +174,9 @@ func TestAmbiguousRelationsAreRefused(t *testing.T) {
 		// Every use fails, whichever relation it names.
 		var table ant.Table[Clerk]
 
-		_, _, err = table.Where(ant.Has(&Clerks.Drafts)).ToSQL()
+		_, _, err = table.Where(ant.Has(&Clerks.Drafts)).ToSQL(t.Context())
 		require.ErrorIs(t, err, ant.ErrNoForeignKey)
-		_, _, err = table.Where(ant.Has(&Clerks.Sent)).ToSQL()
+		_, _, err = table.Where(ant.Has(&Clerks.Sent)).ToSQL(t.Context())
 		require.ErrorIs(t, err, ant.ErrNoForeignKey)
 	})
 

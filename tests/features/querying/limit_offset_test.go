@@ -64,7 +64,7 @@ func TestLimitOffset(t *testing.T) {
 					return err
 				},
 				"Table.Offset": func() error {
-					_, _, err := db.Users.Offset(-5).ToSQL()
+					_, _, err := db.Users.Offset(-5).ToSQL(ctx)
 
 					return err
 				},

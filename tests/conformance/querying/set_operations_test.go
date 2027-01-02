@@ -497,7 +497,7 @@ func TestSetComputedFields(t *testing.T) {
 			one.Union(db.Rows.Query().From(right).Column(&f.ID).Column(&f.Rank)),
 			left.Union(db.Rows.Query().From(right).Column(&f.Rank).Column(&f.Score).Column(&f.ID)),
 		} {
-			_, _, err := query.ToSQL()
+			_, _, err := query.ToSQL(ctx)
 			require.ErrorContains(t, err, "same computed fields")
 		}
 	})

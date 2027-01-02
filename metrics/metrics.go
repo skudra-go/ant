@@ -5,7 +5,7 @@
 //	db, err := ant.Open[AppDB](ctx, postgres.Dialect, dsn, ant.WithInterceptor(m))
 //	http.Handle("/metrics", m)
 //
-// NewWith takes options: ByTable adds a table label, and WithPool the
+// New takes options: ByTable adds a table label, and WithPool the
 // connection pool's statistics.
 //
 // For OpenTelemetry, use NewMetrics and ObservePool in contrib/otel, a module of
@@ -64,16 +64,13 @@ func ByTable() Option { return func(m *Metrics) { m.byTable = true } }
 // WithPool also writes pool's statistics from sql.DB.Stats: open, in use, idle
 // and maximum connections, and how often and how long callers waited for one.
 //
-//	m := metrics.NewWith(metrics.WithPool(db.DB()))
+//	m := metrics.New(metrics.WithPool(db.DB()))
 func WithPool(pool *sql.DB) Option { return func(m *Metrics) { m.pool = pool } }
 
 // New returns empty metrics.
-func New() *Metrics { return NewWith() }
-
-// NewWith returns empty metrics configured by options.
 //
-//	m := metrics.NewWith(metrics.ByTable(), metrics.WithPool(db.DB()))
-func NewWith(options ...Option) *Metrics {
+//	m := metrics.New(metrics.ByTable(), metrics.WithPool(db.DB()))
+func New(options ...Option) *Metrics {
 	m := &Metrics{counts: map[seriesKey]*series{}}
 
 	for _, o := range options {

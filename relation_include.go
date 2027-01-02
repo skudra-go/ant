@@ -1663,37 +1663,77 @@ func (t *Table[T]) LoadOne[R any](ctx context.Context, rel **R, entities ...*T) 
 
 // LoadMissing is Load for only the entities whose relation is still nil.
 func (t *Table[T]) LoadMissing[R any](ctx context.Context, rel *[]R, entities ...*T) error {
-	r, err := relation(pointerTo(rel))
-	if err != nil {
-		return err
-	}
-
-	if _, err := t.model(); err != nil {
-		return err
-	}
-
-	// The relations are read under the claim, so another operation cannot be
-	// loading them meanwhile.
-	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+	ctx, missing, release, err := t.unloaded(
+		ctx,
+		pointerTo(rel),
+		entities,
+		func(r *meta.Relation, e unsafe.Pointer) bool { return *slot[[]R](e, r) == nil },
+	)
 	if err != nil {
 		return err
 	}
 
 	defer release()
 
+	return t.Load(ctx, rel, missing...)
+}
+
+// LoadMissingOne is LoadOne for only the entities whose relation is still nil. That
+// includes those with no related row, so it asks for them again.
+func (t *Table[T]) LoadMissingOne[R any](ctx context.Context, rel **R, entities ...*T) error {
+	ctx, missing, release, err := t.unloaded(
+		ctx,
+		pointerTo(rel),
+		entities,
+		func(r *meta.Relation, e unsafe.Pointer) bool { return *slot[*R](e, r) == nil },
+	)
+	if err != nil {
+		return err
+	}
+
+	defer release()
+
+	return t.LoadOne(ctx, rel, missing...)
+}
+
+// unloaded returns the entities whose relation rel is unset. It reads the relations
+// under a claim, which the caller releases once it has loaded them, so that another
+// operation can't be loading them meanwhile.
+func (t *Table[T]) unloaded[_ Lazy](
+	ctx context.Context,
+	rel fieldPointer,
+	entities []*T,
+	unset func(r *meta.Relation, e unsafe.Pointer) bool,
+) (context.Context, []*T, func(), error) {
+	r, err := relation(rel)
+	if err != nil {
+		return ctx, nil, nil, err
+	}
+
+	if _, err := t.model(); err != nil {
+		return ctx, nil, nil, err
+	}
+
+	ctx, release, err := t.state.claim(ctx, t.state.touchesTracker())
+	if err != nil {
+		return ctx, nil, nil, err
+	}
+
 	var missing []*T
 
 	for _, e := range entities {
 		if e == nil {
-			return ErrNilEntity
+			release()
+
+			return ctx, nil, nil, ErrNilEntity
 		}
 
-		if *slot[[]R](unsafe.Pointer(e), r) == nil {
+		if unset(r, unsafe.Pointer(e)) {
 			missing = append(missing, e)
 		}
 	}
 
-	return t.Load(ctx, rel, missing...)
+	return ctx, missing, release, nil
 }
 
 // Related returns a query for the rows related to entity through a one-to-many or

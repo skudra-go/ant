@@ -633,7 +633,7 @@ func TestRelationConditionCycleOnJoinedModelIsRefused(t *testing.T) {
 		_, _, err = db.Flags.
 			JoinOn[JoinedFolder](ant.EqCol(&Flags.ID, &JoinedFolders.ID)).
 			Where(ant.Has(&JoinedFolders.Children)).
-			ToSQL()
+			ToSQL(t.Context())
 		require.ErrorIs(t, err, ant.ErrBadSchema)
 	})
 }

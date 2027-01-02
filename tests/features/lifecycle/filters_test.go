@@ -143,10 +143,23 @@ func TestGlobalFilters(t *testing.T) {
 			require.Zero(t, n)
 		})
 
-		t.Run("Unfiltered is the old name of AllRows, and lifts no filter", func(t *testing.T) {
-			n, err := oldAllRows(db).Count(one)
+		t.Run("AllRows lifts no filter", func(t *testing.T) {
+			n, err := db.Docs.AllRows().Count(one)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, n)
+		})
+
+		t.Run("ToSQL shows the filter of its context", func(t *testing.T) {
+			_, args, err := db.Docs.Where().ToSQL(two)
+			require.NoError(t, err)
+			require.Contains(t, args, int64(2))
+
+			_, args, err = db.Owners.JoinMany(&Owners.Docs).ToSQL(two)
+			require.NoError(t, err)
+			require.Contains(t, args, int64(2))
+
+			_, _, err = db.Docs.Where().ToSQL(t.Context())
+			require.ErrorContains(t, err, "no tenant in context")
 		})
 
 		t.Run("a filter's error stops the query", func(t *testing.T) {
@@ -168,11 +181,6 @@ func TestGlobalFilters(t *testing.T) {
 		})
 	})
 }
-
-// oldAllRows starts a query by the old name of AllRows, on a table and a query.
-//
-// Deprecated: it calls what is deprecated, to hold that it still works.
-func oldAllRows(db *DocsDB) *ant.Query[Doc] { return db.Docs.Unfiltered().Unfiltered() }
 
 // A scope is a named, reusable piece of a query.
 func Adults(q *ant.Query[fixture.User]) *ant.Query[fixture.User] {

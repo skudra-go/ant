@@ -39,7 +39,7 @@ func TestMembershipReuse(t *testing.T) {
 		clear(ages)
 
 		for _, c := range []ant.Cond{in, out, ant.Not(in)} {
-			_, args, err := db.Users.Where(c).ToSQL()
+			_, args, err := db.Users.Where(c).ToSQL(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, want, args)
 		}
@@ -70,7 +70,7 @@ func TestWideMembership(t *testing.T) {
 		}
 
 		q := db.Users.Where(ant.In(&fixture.Users.ID, ids...))
-		_, args, err := q.ToSQL()
+		_, args, err := q.ToSQL(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, []any{ids}, args)
 
@@ -112,7 +112,7 @@ func TestConformanceConditions(t *testing.T) {
 	})
 }
 
-// ant.Gt takes a time.Time: time satisfies ant.Ordered.
-func TestOrderedAcceptsTime(t *testing.T) {
+// ant.Gt takes a time.Time, as the database orders one.
+func TestGtAcceptsTime(t *testing.T) {
 	_ = ant.Gt(&fixture.Users.CreatedAt, time.Now())
 }

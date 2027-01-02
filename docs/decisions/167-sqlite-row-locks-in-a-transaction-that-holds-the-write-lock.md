@@ -2,11 +2,11 @@
 id: 167
 title: "SQLite takes row locks as held in a transaction that holds the write lock"
 area: transactions
-status: active
+status: amended
 tags: [sqlite, ForUpdate, ForShare, row locks, _txlock, transactions, dialect]
 issues: [313]
 related: [159]
-changed_by: []
+changed_by: [372]
 code: [exec.go, tx.go, ant.go, options.go, dialect/dialect.go, dialect/sqlite/sqlite.go]
 tests: [tests/conformance/querying/locks_sqlite_test.go, dialect/sqlite/sqlite_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/querying/locks_sqlite_test.go, dialect/sqlite/sqlite_t
 # 167. SQLite takes row locks as held in a transaction that holds the write lock
 
 **In short:** On SQLite, `ForUpdate` and `ForShare` in a writable transaction that ant began, on a context `Open` made with `_txlock=immediate` or `_txlock=exclusive`, add nothing to the SQL and are accepted. Everywhere else they still return `ErrUnsupported`.
+
+> **Amended.** Decision 372 gives `ToSQL` the context and removes `ToSQLContext`, so `ToSQL` in a transaction that holds the write lock shows the query without the row lock.
 
 ## Decision
 

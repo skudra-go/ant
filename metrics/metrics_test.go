@@ -79,7 +79,7 @@ func TestKind(t *testing.T) {
 // ByTable splits each kind of statement by the table ant built it for, and
 // leaves the label off statements with no table (#433).
 func TestByTable(t *testing.T) {
-	m := NewWith(ByTable())
+	m := New(ByTable())
 	ctx := context.Background()
 
 	m.After(ctx, &ant.Statement{SQL: "SELECT 1", Table: "users"}, ant.Outcome{})
@@ -127,7 +127,7 @@ func TestTableLabelIsOptIn(t *testing.T) {
 // A table name is escaped as Prometheus reads label values: a backslash, a
 // double quote and a newline, and nothing else.
 func TestTableLabelEscaping(t *testing.T) {
-	m := NewWith(ByTable())
+	m := New(ByTable())
 	m.After(
 		context.Background(),
 		&ant.Statement{SQL: "SELECT 1", Table: "odd\t\"name\"\n\\ab"},
@@ -237,7 +237,7 @@ func TestWithPool(t *testing.T) {
 	}
 
 	var b strings.Builder
-	NewWith(WithPool(pool)).WritePrometheus(&b)
+	New(WithPool(pool)).WritePrometheus(&b)
 
 	for _, want := range []string{
 		"# TYPE ant_pool_open_connections gauge\nant_pool_open_connections 1\n",

@@ -1,7 +1,6 @@
 package ant
 
 import (
-	"cmp"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -10,22 +9,12 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/internal/valuer"
 	"github.com/skudra-go/ant/qb"
 )
-
-// Ordered is cmp.Ordered with time.Time.
-//
-// Deprecated: ant's ordering and comparison helpers take a field of any type,
-// as the database orders a pointer, an sql.Null, a uuid or a decimal as well,
-// so none of them uses Ordered any more. It is kept for code that names it.
-type Ordered interface {
-	cmp.Ordered | time.Time
-}
 
 // Cond is a query condition. Errors in a condition surface at the terminal
 // call of the query that uses it.

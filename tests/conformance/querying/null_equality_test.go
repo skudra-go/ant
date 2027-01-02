@@ -102,7 +102,7 @@ func TestConformanceNotEqualMatchesNull(t *testing.T) {
 				ant.NotIn(&fixture.Tickets.Amount, decimal.NewFromInt(1)),
 				ant.Not(ant.Eq(&fixture.Tickets.Ref, fixture.Tickets.Ref)),
 			).
-				ToSQL()
+				ToSQL(ctx)
 			require.NoError(t, err)
 			require.NotContains(t, query, " OR ", "the soft-delete filter is the only IS NULL")
 		})

@@ -137,12 +137,6 @@ func (q *Query[T]) AllRows() *Query[T] {
 	return n
 }
 
-// Unfiltered is AllRows, under a name that read as if it lifted the model's
-// filters, which it never did.
-//
-// Deprecated: Use AllRows, or IgnoreFilters to lift the model's filters.
-func (q *Query[T]) Unfiltered() *Query[T] { return q.AllRows() }
-
 // OrderBy orders results by field, ascending, replacing any earlier ordering.
 // The field is of any type the database orders, such as a number, text, a
 // time, a uuid, a decimal, or a pointer or sql.Null of one. Where NULLs go
@@ -1034,12 +1028,8 @@ func (q *untyped) single(ctx context.Context) (unsafe.Pointer, error) {
 	return found[0], nil
 }
 
-// ToSQL returns the SELECT this query would run. Global filters that need a
-// context see an empty one.
-func (q *Query[T]) ToSQL() (string, []any, error) { return q.ToSQLContext(context.Background()) }
-
-// ToSQLContext is ToSQL with global filters resolved against ctx.
-func (q *Query[T]) ToSQLContext(ctx context.Context) (string, []any, error) {
+// ToSQL returns the SELECT that All would run with ctx, which the global filters read.
+func (q *Query[T]) ToSQL(ctx context.Context) (string, []any, error) {
 	if err := q.core.err; err != nil {
 		return "", nil, err
 	}

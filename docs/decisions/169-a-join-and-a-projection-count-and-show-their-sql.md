@@ -2,11 +2,11 @@
 id: 169
 title: "A join and a projection count, test for rows, show their SQL and log it, as a query does"
 area: queries
-status: active
+status: amended
 tags: [joins, projections, Count, Exists, ToSQL, Debug, Distinct, Offset, GroupBy]
 issues: [169]
 related: [5, 34, 165, 167]
-changed_by: []
+changed_by: [372]
 code: [query_join.go, query_projection.go, query_aggregate.go, query_builder.go, query.go]
 tests: [tests/conformance/relations/join_terminals_test.go, tests/features/relations/join_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/relations/join_terminals_test.go, tests/features/relat
 # 169. A join and a projection count, test for rows, show their SQL and log it, as a query does
 
 **In short:** `Join2`, `Join3`, `Join4` and `Projection` have `Count`, `Exists`, `ToSQL`, `ToSQLContext` and `Debug`. `Debug` is part of the query's state, so a join or a projection made from a query keeps it, and it logs every SELECT the query runs, not only its rows.
+
+> **Amended.** Decision 372 merges `ToSQLContext` into `ToSQL(ctx)`.
 
 ## Decision
 

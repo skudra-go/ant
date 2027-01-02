@@ -60,6 +60,6 @@ body:
     id: expected
     attributes:
       label: What you expected, and what happened
-      description: Include the error, and the SQL from `q.ToSQL()` or `Debug` if it is relevant.
+      description: Include the error, and the SQL from `q.ToSQL(ctx)` or `Debug` if it is relevant.
     validations:
       required: true

@@ -541,11 +541,6 @@ func (t *Table[T]) Where[C Cond](c ...C) *Query[T] { return t.query().Where(any(
 // filters let it see.
 func (t *Table[T]) AllRows[L Lazy](_ ...L) *Query[T] { return t.query().AllRows() }
 
-// Unfiltered is AllRows. It never lifted the model's filters.
-//
-// Deprecated: Use AllRows, or IgnoreFilters to lift the model's filters.
-func (t *Table[T]) Unfiltered[L Lazy](_ ...L) *Query[T] { return t.query().AllRows() }
-
 // OrderBy starts a query ordered by field, ascending.
 func (t *Table[T]) OrderBy[V any](field *V) *Query[T] { return t.query().OrderBy(field) }
 

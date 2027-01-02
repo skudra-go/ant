@@ -214,7 +214,7 @@ func TestConformanceRelationFiltersOnJoinModel(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, found)
 
-		sql, args, err := query.ToSQLContext(ctx)
+		sql, args, err := query.ToSQL(ctx)
 		require.NoError(t, err)
 		require.Contains(t, sql, "deleted_at")
 		require.Contains(t, args, 70)

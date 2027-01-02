@@ -12,12 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// noRewrite lists the deprecated names that no tool can rewrite, and why.
-var noRewrite = map[string]string{
-	"Ordered": "a constraint, which inlines as its union of types and not as a name",
-	"Number":  "a constraint, which inlines as its union of types and not as a name",
-}
-
 // A name that ant deprecates is rewritten for the user: by go fix, if it is marked
 // //go:fix inline, or by antvet, if it is in the table of renames there.
 func TestDeprecatedNamesAreRewritten(t *testing.T) {
@@ -26,32 +20,10 @@ func TestDeprecatedNamesAreRewritten(t *testing.T) {
 	table, err := os.ReadFile(filepath.Join(root, "tools", "antvet", "analyzer", "renames.go"))
 	require.NoError(t, err)
 
-	found := 0
-
-	check := func(name string, doc *ast.CommentGroup) {
-		if doc == nil || !strings.Contains(doc.Text(), "Deprecated:") {
-			return
-		}
-
-		found++
-
-		for _, line := range doc.List {
-			if line.Text == "//go:fix inline" {
-				return
-			}
-		}
-
-		if noRewrite[name] == "" && !strings.Contains(string(table), `"`+name+`":`) {
-			t.Errorf(
-				"%s is deprecated, and nothing rewrites it: mark it //go:fix inline, or, if it is generic, add it to tools/antvet/analyzer/renames.go (decision 339)",
-				name,
-			)
-		}
-	}
-
 	for _, pkg := range packages {
 		files, err := filepath.Glob(filepath.Join(root, pkg, "*.go"))
 		require.NoError(t, err)
+		require.NotEmpty(t, files, pkg)
 
 		for _, path := range files {
 			if strings.HasSuffix(path, "_test.go") {
@@ -61,22 +33,105 @@ func TestDeprecatedNamesAreRewritten(t *testing.T) {
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
 			require.NoError(t, err)
 
-			for _, decl := range file.Decls {
-				switch d := decl.(type) {
-				case *ast.FuncDecl:
-					check(funcName(d), d.Doc)
-				case *ast.GenDecl:
-					for _, spec := range d.Specs {
-						name, doc := specName(spec)
-						check(name, d.Doc)
-						check(name, doc)
-					}
-				}
+			for _, name := range withoutRewrite(file, string(table)) {
+				t.Errorf(
+					"%s is deprecated, and nothing rewrites it: mark it //go:fix inline, or, if it is generic, add it to tools/antvet/analyzer/renames.go (decision 339)",
+					name,
+				)
+			}
+		}
+	}
+}
+
+// ant has no deprecated name at times, so this holds that the test above would find one.
+func TestWithoutRewriteFindsDeprecatedNames(t *testing.T) {
+	const source = `package ant
+
+// Old is New.
+//
+// Deprecated: Use New.
+func Old() {}
+
+// Inlined is New.
+//
+// Deprecated: Use New.
+//
+//go:fix inline
+func Inlined() {}
+
+// Unfiltered is AllRows.
+//
+// Deprecated: Use AllRows.
+func (q *Query[T]) Unfiltered() {}
+
+// First is New.
+//
+// Deprecated: Use New.
+func (q *Query[T]) First() {}
+
+// Number is a number.
+//
+// Deprecated: Nothing uses it.
+type Number interface{ ~int }
+
+const (
+	// Limit is Max.
+	//
+	// Deprecated: Use Max.
+	Limit = 1
+
+	Max = 1
+)
+
+// New is in use.
+func New() {}
+`
+
+	file, err := parser.ParseFile(token.NewFileSet(), "", source, parser.ParseComments)
+	require.NoError(t, err)
+
+	require.Equal(
+		t,
+		[]string{"Old", "Query.First", "Number", "Limit"},
+		withoutRewrite(file, `"Query.Unfiltered": "AllRows",`),
+	)
+}
+
+// withoutRewrite returns the deprecated names of file that no tool rewrites. table is the
+// source of antvet's table of renames.
+func withoutRewrite(file *ast.File, table string) []string {
+	var found []string
+
+	check := func(name string, doc *ast.CommentGroup) {
+		if doc == nil || !strings.Contains(doc.Text(), "Deprecated:") {
+			return
+		}
+
+		for _, line := range doc.List {
+			if line.Text == "//go:fix inline" {
+				return
+			}
+		}
+
+		if !strings.Contains(table, `"`+name+`":`) {
+			found = append(found, name)
+		}
+	}
+
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			check(funcName(d), d.Doc)
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				name, doc := specName(spec)
+				check(name, d.Doc)
+				check(name, doc)
 			}
 		}
 	}
 
-	require.NotZero(t, found, "no deprecated name was found, though ant has some")
+	return found
 }
 
 // funcName returns the name of a function, or Type.Method.

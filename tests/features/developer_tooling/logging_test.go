@@ -130,7 +130,7 @@ func TestInspection(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
 		q := db.Users.Where(ant.Gt(&Users.Age, 18)).OrderBy(&Users.Name).Limit(5)
 
-		text, args, err := q.ToSQL()
+		text, args, err := q.ToSQL(t.Context())
 		require.NoError(t, err)
 
 		// Each database writes its own quotes and placeholders.
@@ -148,7 +148,7 @@ func TestInspection(t *testing.T) {
 
 		x := 1
 		//antvet:ignore not a probe, on purpose: the test checks the error
-		_, _, err = db.Users.Where(ant.Gt(&x, 0)).ToSQL()
+		_, _, err = db.Users.Where(ant.Gt(&x, 0)).ToSQL(t.Context())
 		require.ErrorIs(t, err, ant.ErrNotProbe)
 	})
 }

@@ -206,6 +206,13 @@ func TestConcurrentUse(t *testing.T) {
 				{"LoadMissing, before it reads the relation", func(ctx context.Context) error {
 					return db.Users.LoadMissing(ctx, &Users.Posts, bob)
 				}},
+				{"LoadMissingOne, before it reads the relation", func(ctx context.Context) error {
+					return db.Posts.LoadMissingOne(
+						ctx,
+						&Posts.User,
+						&Post{UserID: bob.ID, User: bob},
+					)
+				}},
 				{"Insert", func(ctx context.Context) error {
 					return db.Users.Insert(ctx, stranger())
 				}},

@@ -479,7 +479,7 @@ func TestInheritedRelationKeepsItsKey(t *testing.T) {
 	}](postgres.Dialect, nil)
 	require.NoError(t, err)
 
-	text, _, err := db.Squads.Where(ant.Has(&NamedSquads.Members)).ToSQL()
+	text, _, err := db.Squads.Where(ant.Has(&NamedSquads.Members)).ToSQL(t.Context())
 	require.NoError(t, err)
 	require.Contains(t, text, `"squad_id"`)
 }

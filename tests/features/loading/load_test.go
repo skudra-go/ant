@@ -81,6 +81,52 @@ func TestLoadMissing(t *testing.T) {
 	})
 }
 
+// LoadMissingOne does the same for a relation that holds one row.
+func TestLoadMissingOne(t *testing.T) {
+	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {
+		alice, bob, _ := seed(t, db)
+		ctx := t.Context()
+
+		posts, err := db.Posts.NoTracking().
+			Where(ant.In(&Posts.Title, "A1", "B1")).
+			OrderBy(&Posts.Title).
+			All(ctx)
+		require.NoError(t, err)
+		require.Len(t, posts, 2)
+
+		kept := &User{Name: "Kept"}
+		posts[0].User = kept
+
+		require.NoError(t, db.Posts.LoadMissingOne(ctx, &Posts.User, posts...))
+		require.Same(t, kept, posts[0].User)
+		require.Equal(t, bob.Name, posts[1].User.Name)
+
+		t.Run("no entities", func(t *testing.T) {
+			require.NoError(t, db.Posts.LoadMissingOne(ctx, &Posts.User))
+		})
+
+		t.Run("all of them loaded already", func(t *testing.T) {
+			require.NoError(t, db.Posts.LoadMissingOne(ctx, &Posts.User, posts...))
+			require.Same(t, kept, posts[0].User)
+		})
+
+		t.Run("a nil entity", func(t *testing.T) {
+			fresh := &Post{UserID: alice.ID}
+			err := db.Posts.LoadMissingOne(ctx, &Posts.User, fresh, nil)
+			require.ErrorIs(t, err, ant.ErrNilEntity)
+			require.Nil(t, fresh.User)
+
+			require.NoError(
+				t,
+				db.Posts.LoadMissingOne(ctx, &Posts.User, fresh),
+				"the context is free again",
+			)
+
+			require.Equal(t, alice.Name, fresh.User.Name)
+		})
+	})
+}
+
 // Related starts a query from one entity's relation.
 func TestRelated(t *testing.T) {
 	fixture.Run(t, func(t *testing.T, db *fixture.AppDB) {

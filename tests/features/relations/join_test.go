@@ -255,7 +255,7 @@ func TestJoinCount(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, found, "Carol has no posts")
 
-		sql, args, err := published.ToSQL()
+		sql, args, err := published.ToSQL(ctx)
 		require.NoError(t, err)
 		require.Contains(t, sql, "JOIN")
 		require.Equal(t, []any{true}, args)

@@ -160,11 +160,11 @@ func TestNullableColumns(t *testing.T) {
 		})
 
 		t.Run("the SQL has no cast", func(t *testing.T) {
-			plain, _, err := db.Merchants.Where(ant.EqCol(&Merchants.ID, &Merchants.ID)).ToSQL()
+			plain, _, err := db.Merchants.Where(ant.EqCol(&Merchants.ID, &Merchants.ID)).ToSQL(ctx)
 			require.NoError(t, err)
 
 			text, args, err := db.Payments.Where(ant.EqColNullable(&Payments.MerchantID, &Payments.ID)).
-				ToSQL()
+				ToSQL(ctx)
 			require.NoError(t, err)
 			require.Empty(t, args)
 			require.NotContains(t, text, "CAST")

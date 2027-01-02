@@ -358,14 +358,8 @@ func (p *Projection[R]) Debug() *Projection[R] {
 	return &n
 }
 
-// ToSQL returns the SELECT the projection runs. Global filters that need a
-// context see an empty one.
-func (p *Projection[R]) ToSQL() (string, []any, error) {
-	return p.ToSQLContext(context.Background())
-}
-
-// ToSQLContext is ToSQL with global filters resolved against ctx.
-func (p *Projection[R]) ToSQLContext(ctx context.Context) (string, []any, error) {
+// ToSQL returns the SELECT that All would run with ctx, which the global filters read.
+func (p *Projection[R]) ToSQL(ctx context.Context) (string, []any, error) {
 	if err := p.runnable(); err != nil {
 		return "", nil, err
 	}

@@ -58,7 +58,7 @@ func library(t testing.TB) (*Library, *fake) {
 func sqlOf[T any](t *testing.T, q *ant.Query[T]) string {
 	t.Helper()
 
-	text, _, err := q.ToSQL()
+	text, _, err := q.ToSQL(t.Context())
 	require.NoError(t, err)
 
 	return text

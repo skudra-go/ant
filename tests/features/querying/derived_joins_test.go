@@ -211,7 +211,7 @@ func TestHint(t *testing.T) {
 	fixture.Each(t, func(t *testing.T, target fixture.Target) {
 		db := fixture.Open[fixture.AppDB](t, target)
 		q := db.Users.Query().Hint("SeqScan(users)")
-		text, _, err := q.ToSQL()
+		text, _, err := q.ToSQL(t.Context())
 		require.NoError(t, err)
 
 		// MySQL and MariaDB read a hint only just after SELECT (Syntax.HintInSelect).
@@ -226,13 +226,15 @@ func TestHint(t *testing.T) {
 		require.NoError(t, err)
 
 		t.Run("it cannot escape the comment", func(t *testing.T) {
-			text, _, err := db.Users.Query().Hint("*/ DROP TABLE users; /*").ToSQL()
+			text, _, err := db.Users.Query().Hint("*/ DROP TABLE users; /*").ToSQL(t.Context())
 			require.NoError(t, err)
 			require.NotContains(t, text, "*/ DROP")
 		})
 
 		t.Run("or recombine into a delimiter", func(t *testing.T) {
-			text, _, err := db.Users.Query().Hint("/*/ UNION SELECT * FROM users; --").ToSQL()
+			text, _, err := db.Users.Query().
+				Hint("/*/ UNION SELECT * FROM users; --").
+				ToSQL(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, 1, strings.Count(text, "/*"), text)
 			require.Equal(t, 1, strings.Count(text, "*/"), text)

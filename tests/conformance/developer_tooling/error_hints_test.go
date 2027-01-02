@@ -55,6 +55,7 @@ func TestProbeErrorsNameTheCallAndTheFix(t *testing.T) {
 		posts ant.Table[fixture.Post]
 		local fixture.User
 		rel   []fixture.Post
+		one   *fixture.User
 		x     int
 	)
 
@@ -70,6 +71,8 @@ func TestProbeErrorsNameTheCallAndTheFix(t *testing.T) {
 	_, notProbeSub := users.Where(ant.Exists(posts.Where(ant.Gt(&x, 3)))).All(ctx)
 	//antvet:ignore not a probe, on purpose: the test checks the error
 	notProbeAlone := users.LoadMissing(ctx, &rel)
+	//antvet:ignore not a probe, on purpose: the test checks the error
+	notProbeOne := posts.LoadMissingOne(ctx, &one)
 	//antvet:ignore a relation as a column, on purpose: the test checks the error
 	_, notColumn := users.Where(ant.IsNull(&fixture.Users.Posts)).All(ctx)
 	//antvet:ignore a relation as a column, on purpose: the test checks the error
@@ -141,6 +144,12 @@ func TestProbeErrorsNameTheCallAndTheFix(t *testing.T) {
 				"Table.LoadMissing got a *[]fixture.Post;",
 				"as &Users.Age with var Users = ant.Fields[User]()",
 			},
+		},
+		{
+			name: "non-probe relation of one row",
+			err:  notProbeOne,
+			want: ant.ErrNotProbe,
+			says: []string{"Table.LoadMissingOne got a **fixture.User;"},
 		},
 		{
 			name: "relation used as a column",

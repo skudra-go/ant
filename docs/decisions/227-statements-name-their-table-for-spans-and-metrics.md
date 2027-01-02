@@ -2,11 +2,11 @@
 id: 227
 title: "Statements name their table for spans and metrics"
 area: observability
-status: active
+status: amended
 tags: [Statement, Table, EXPLAIN, TRUNCATE, otel, metrics, db.collection.name, db.namespace, db.system.name, pool]
 issues: [433]
 related: [46, 97, 107, 108, 206]
-changed_by: []
+changed_by: [372]
 code: [internal/exec/observe.go, exec.go, internal/exec/operation.go, track_unit.go, write_upsert.go, query.go, contrib/otel/otel.go, metrics/metrics.go]
 tests: [tests/conformance/developer_tooling/statement_table_test.go, exec_internal_test.go, contrib/otel/attributes_test.go, metrics/metrics_test.go, internal/exec/operation_test.go, metrics/operation_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/developer_tooling/statement_table_test.go, exec_intern
 # 227. Statements name their table for spans and metrics
 
 **In short:** `ant.Statement.Table` holds the one table a statement reads or writes, from the model ant built it for; `contrib/otel` adds `db.collection.name`, `db.operation.name`, `db.namespace` and `db.system.name`, and `metrics` gains an opt-in `table` label and the pool's statistics.
+
+> **Amended.** Decision 372 gives `metrics.New` the options and removes `NewWith`.
 
 ## Decision
 

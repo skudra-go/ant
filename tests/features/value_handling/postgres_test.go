@@ -167,7 +167,7 @@ func TestFullTextUsesAnExpressionIndex(t *testing.T) {
 
 			search := db.Posts.Where(postgres.Match(&fixture.Posts.Title, "english", "fox"))
 
-			text, _, err := search.ToSQL()
+			text, _, err := search.ToSQL(ctx)
 			require.NoError(t, err)
 
 			require.Contains(

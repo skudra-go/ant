@@ -59,12 +59,14 @@ func TestAllocationBudgets(t *testing.T) {
 	}{
 		{"a condition", 1, func() { _ = ant.Eq(&Users.Age, 18) }},
 		{"In with 128 IDs", 155, func() {
-			if _, _, err := db.Users.Where(ant.In(&Users.ID, ids...)).ToSQL(); err != nil {
+			if _, _, err := db.Users.Where(ant.In(&Users.ID, ids...)).
+				ToSQL(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"NotIn with 128 small IDs", 25, func() {
-			if _, _, err := db.Users.Where(ant.NotIn(&Users.ID, small...)).ToSQL(); err != nil {
+			if _, _, err := db.Users.Where(ant.NotIn(&Users.ID, small...)).
+				ToSQL(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -78,7 +80,7 @@ func TestAllocationBudgets(t *testing.T) {
 				OrderBy(&Users.Name).
 				Limit(10)
 
-			if _, _, err := q.ToSQL(); err != nil {
+			if _, _, err := q.ToSQL(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -107,7 +109,7 @@ func BenchmarkMembership(b *testing.B) {
 	db := unconnected(b)
 
 	render := func(b *testing.B, condition ant.Cond, count int) {
-		_, args, err := db.Users.Where(condition).ToSQL()
+		_, args, err := db.Users.Where(condition).ToSQL(b.Context())
 		if err != nil || len(args) != count {
 			b.Fatalf("want %d arguments, got %d: %v", count, len(args), err)
 		}
@@ -189,7 +191,7 @@ func BenchmarkBuildQuery(b *testing.B) {
 			OrderBy(&Users.Name).
 			Limit(10)
 
-		if _, _, err := q.ToSQL(); err != nil {
+		if _, _, err := q.ToSQL(b.Context()); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -356,7 +356,7 @@ func TestModelsFirstUsedAtOnce(t *testing.T) {
 			text, _, err := db.Users.Where(ant.Eq(&u.Name, "x")).
 				Where(ant.Has(&u.Orders, ant.Gt(&o.Total, int64(1)))).
 				Include(&u.Orders).
-				ToSQL()
+				ToSQL(t.Context())
 			if err != nil {
 				return err
 			}

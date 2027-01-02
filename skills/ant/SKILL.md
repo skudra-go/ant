@@ -876,7 +876,7 @@ counting what `anttest.Load`, one `Chunk` or a write repeats itself, or a join o
 `anttest.NoDiagnostics()` for a test that reads row by row on purpose. Each
 `ant.Session` counts by itself, so a test may send many requests.
 
-`anttest.NewFactory` builds valid entities, and `q.ToSQL()` returns a query's SQL
+`anttest.NewFactory` builds valid entities, and `q.ToSQL(ctx)` returns a query's SQL
 without a database.
 
 ## Before you finish

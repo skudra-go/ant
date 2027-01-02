@@ -17,7 +17,7 @@ import (
 type counted interface {
 	Count(ctx context.Context) (int64, error)
 	Exists(ctx context.Context) (bool, error)
-	ToSQL() (string, []any, error)
+	ToSQL(ctx context.Context) (string, []any, error)
 }
 
 type authorName struct {
@@ -215,7 +215,7 @@ func TestConformanceJoinAndProjectionTerminals(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, c.exists, found)
 
-				text, _, err := c.q.ToSQL()
+				text, _, err := c.q.ToSQL(ctx)
 				require.NoError(t, err)
 				require.Contains(t, text, "JOIN")
 			})
@@ -224,11 +224,11 @@ func TestConformanceJoinAndProjectionTerminals(t *testing.T) {
 		t.Run("ToSQL is what Select runs", func(t *testing.T) {
 			q := joined.Where(ant.Eq(&fixture.Users.Name, "bob"))
 
-			text, args, err := q.ToSQL()
+			text, args, err := q.ToSQL(ctx)
 			require.NoError(t, err)
 			require.Equal(t, []any{"bob"}, args)
 
-			selected, selectedArgs, err := q.Select(postTitle).ToSQL()
+			selected, selectedArgs, err := q.Select(postTitle).ToSQL(ctx)
 			require.NoError(t, err)
 			require.Equal(t, text, selected)
 			require.Equal(t, args, selectedArgs)
@@ -247,7 +247,7 @@ func TestConformanceJoinAndProjectionTerminals(t *testing.T) {
 			O := ant.Fields[outside]()
 			q := joined.Where(ant.Eq(&O.Name, "x"))
 
-			_, _, err := q.ToSQL()
+			_, _, err := q.ToSQL(ctx)
 			require.ErrorIs(t, err, ant.ErrWrongModel)
 
 			_, err = q.Count(ctx)
@@ -256,14 +256,14 @@ func TestConformanceJoinAndProjectionTerminals(t *testing.T) {
 			_, err = q.Exists(ctx)
 			require.ErrorIs(t, err, ant.ErrWrongModel)
 
-			_, _, err = names(q).ToSQL()
+			_, _, err = names(q).ToSQL(ctx)
 			require.ErrorIs(t, err, ant.ErrWrongModel)
 		})
 
 		t.Run("a projection with no columns", func(t *testing.T) {
 			empty := ant.Project[authorName](joined)
 
-			_, _, err := empty.ToSQL()
+			_, _, err := empty.ToSQL(ctx)
 			require.ErrorIs(t, err, ant.ErrNoColumns)
 
 			_, err = empty.Count(ctx)

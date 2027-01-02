@@ -707,7 +707,7 @@ func TestConformanceLocksHoldOrAreRefused(t *testing.T) {
 					if c.held == nil {
 						require.ErrorIs(t, err, ant.ErrUnsupported)
 
-						_, _, err = q.ToSQL()
+						_, _, err = q.ToSQL(ctx)
 						require.ErrorIs(t, err, ant.ErrUnsupported)
 						require.Equal(t, before, sent.n, "sent to the database")
 

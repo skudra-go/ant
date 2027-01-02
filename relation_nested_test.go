@@ -69,7 +69,7 @@ func TestNestedHasOneAliasesByDepth(t *testing.T) {
 			),
 		)
 
-		text, _, err := query.ToSQL()
+		text, _, err := query.ToSQL(t.Context())
 		require.NoError(t, err)
 		require.True(t, strings.Contains(text, `FROM "authors" AS "ant_related_1"`), text)
 
@@ -87,7 +87,7 @@ func TestNestedHasOneAliasesByDepth(t *testing.T) {
 			ant.HasOne(&Articles.Author, ant.Eq(&Authors.TeamID, int64(1))),
 		)
 
-		text, _, err := query.ToSQL()
+		text, _, err := query.ToSQL(t.Context())
 		require.NoError(t, err)
 		require.True(t, strings.Contains(text, `FROM "authors" AS "ant_related"`), text)
 		require.False(t, strings.Contains(text, `ant_related_1`), text)

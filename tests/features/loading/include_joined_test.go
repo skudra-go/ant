@@ -59,7 +59,7 @@ func TestIncludeJoined(t *testing.T) {
 		require.Equal(t, "one", posts[0].Title)
 
 		t.Run("the join is in one statement", func(t *testing.T) {
-			text, _, err := db.Posts.IncludeJoined(&Posts.User).ToSQL()
+			text, _, err := db.Posts.IncludeJoined(&Posts.User).ToSQL(ctx)
 			require.NoError(t, err)
 			require.Regexp(t, "LEFT JOIN [`\"\\[]users[`\"\\]] AS [`\"\\[]ant_joined0", text)
 		})

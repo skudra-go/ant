@@ -87,7 +87,7 @@ func snapshot(t *testing.T, db *MatrixDB) string {
 	})]
 
 	write := func(name string, q *ant.Query[Author]) {
-		text, args, err := q.ToSQL()
+		text, args, err := q.ToSQL(ctx)
 		line(&b, name+" read", text, args, err)
 
 		text, args, err = q.UpdateSQL(ctx, ant.Set(&Authors.Marked, true))

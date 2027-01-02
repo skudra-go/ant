@@ -2,11 +2,11 @@
 id: 145
 title: "Helpers take a field of any type, and the database checks it"
 area: queries
-status: active
+status: amended
 tags: [Ordered, Number, OrderBy, Gt, Between, Like, Inc, SumOf, MaxOf, Past, nullable, decimal, uuid]
 issues: [171, 174]
 related: [1, 35]
-changed_by: []
+changed_by: [372]
 code: [query_cond.go, query_expr.go, query_aggregate.go, write_assign.go, query.go, table.go, query_join.go, model_config.go, dialect/postgres/functions.go]
 tests: [tests/conformance/querying/any_column_test.go, tests/features/querying/any_column_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/conformance/querying/any_column_test.go, tests/features/querying/a
 # 145. Helpers take a field of any type, and the database checks it
 
 **In short:** ordering, comparison, text, date, arithmetic and aggregate helpers take a field of any Go type, so a `*time.Time`, `*string`, `sql.Null[T]`, `uuid.UUID`, `decimal.Decimal` or `ant.DeletedAt` column sorts, compares and adds up like a plain one; `Inc` and `Dec` count a NULL from zero.
+
+> **Amended.** Decision 372 removes `ant.Ordered` and `ant.Number`.
 
 ## Decision
 

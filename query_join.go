@@ -114,14 +114,9 @@ func (j *Join2[A, B]) Debug() *Join2[A, B] {
 	return n
 }
 
-// ToSQL returns the SELECT that Select runs for the join. Global filters that
-// need a context see an empty one.
-func (j *Join2[A, B]) ToSQL() (string, []any, error) {
-	return j.ToSQLContext(context.Background())
-}
-
-// ToSQLContext is ToSQL with global filters resolved against ctx.
-func (j *Join2[A, B]) ToSQLContext(ctx context.Context) (string, []any, error) {
+// ToSQL returns the SELECT that Select would run for the join with ctx, which the
+// global filters read.
+func (j *Join2[A, B]) ToSQL(ctx context.Context) (string, []any, error) {
 	return joinedSQL(ctx, &j.builder)
 }
 
@@ -276,14 +271,9 @@ func (j *Join3[A, B, C]) Debug() *Join3[A, B, C] {
 	return n
 }
 
-// ToSQL returns the SELECT that Select runs for the join. Global filters that
-// need a context see an empty one.
-func (j *Join3[A, B, C]) ToSQL() (string, []any, error) {
-	return j.ToSQLContext(context.Background())
-}
-
-// ToSQLContext is ToSQL with global filters resolved against ctx.
-func (j *Join3[A, B, C]) ToSQLContext(ctx context.Context) (string, []any, error) {
+// ToSQL returns the SELECT that Select would run for the join with ctx, which the
+// global filters read.
+func (j *Join3[A, B, C]) ToSQL(ctx context.Context) (string, []any, error) {
 	return joinedSQL(ctx, &j.builder)
 }
 
@@ -438,14 +428,9 @@ func (j *Join4[A, B, C, D]) Debug() *Join4[A, B, C, D] {
 	return n
 }
 
-// ToSQL returns the SELECT that Select runs for the join. Global filters that
-// need a context see an empty one.
-func (j *Join4[A, B, C, D]) ToSQL() (string, []any, error) {
-	return j.ToSQLContext(context.Background())
-}
-
-// ToSQLContext is ToSQL with global filters resolved against ctx.
-func (j *Join4[A, B, C, D]) ToSQLContext(ctx context.Context) (string, []any, error) {
+// ToSQL returns the SELECT that Select would run for the join with ctx, which the
+// global filters read.
+func (j *Join4[A, B, C, D]) ToSQL(ctx context.Context) (string, []any, error) {
 	return joinedSQL(ctx, &j.builder)
 }
 

@@ -188,6 +188,44 @@ func (e expression) compareExpr(op qb.Op, other expression) Cond {
 	}
 }
 
+// unequalExpr is NeExpr. <> matches nothing where a side is NULL, so a side that can be
+// is asked about it. The other side is asked too: raw SQL and a subquery don't say
+// whether they can be NULL, and two NULLs don't differ.
+func (e expression) unequalExpr(other expression) Cond {
+	out := e.compareExpr(qb.OpNe, other)
+	unequal := out.node.(qb.Compare)
+	either := []qb.Cond{unequal}
+
+	if e.nullable {
+		either = append(either, onlyOneNull(unequal.Left, unequal.Right))
+	}
+
+	if other.nullable {
+		either = append(either, onlyOneNull(unequal.Right, unequal.Left))
+	}
+
+	if len(either) == 1 {
+		return out
+	}
+
+	equal := unequal
+	equal.Op = qb.OpEq
+	out.node = qb.Or{Children: either}
+	out.opposite = func() qb.Cond { return equal }
+
+	return out
+}
+
+// onlyOneNull matches rows where null is NULL and value is not.
+func onlyOneNull(null, value qb.Expr) qb.Cond {
+	return qb.And{
+		Children: []qb.Cond{
+			qb.IsNull{Left: null},
+			qb.IsNull{Left: value, Negate: true},
+		},
+	}
+}
+
 // null is IsNull, or IsNotNull with negate.
 func (e expression) null(negate bool) Cond {
 	return Cond{node: qb.IsNull{Left: e.node, Negate: negate}, refs: e.refs, err: e.err}
@@ -307,6 +345,17 @@ func (e Expr[V]) GtExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpGt,
 // LtExpr matches rows where the expression is less than another expression.
 func (e Expr[V]) LtExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpLt, other.core) }
 
+// NeExpr matches rows where the expression differs from another expression. As with Ne,
+// NULL differs from a value, where ant knows from a column that the expression can be
+// NULL. Two NULLs are neither equal nor different.
+func (e Expr[V]) NeExpr(other Expr[V]) Cond { return e.core.unequalExpr(other.core) }
+
+// GteExpr matches rows where the expression is at least another expression.
+func (e Expr[V]) GteExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpGte, other.core) }
+
+// LteExpr matches rows where the expression is at most another expression.
+func (e Expr[V]) LteExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpLte, other.core) }
+
 // IsNull matches rows where the expression is NULL.
 func (e Expr[V]) IsNull() Cond { return e.core.null(false) }
 
@@ -425,18 +474,6 @@ func into(dst fieldPointer, src expression) Mapping {
 		node:  src.node,
 		refs:  src.refs,
 	}
-}
-
-// Number is a Go number type.
-//
-// Deprecated: Sum, Avg, Inc and the other arithmetic helpers take a field of
-// any type, as the database adds up a pointer, an sql.Null or a decimal as
-// well, so none of them uses Number any more. It is kept for code that names
-// it.
-type Number interface {
-	~int | ~int8 | ~int16 | ~int32 | ~int64 |
-		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 |
-		~float32 | ~float64
 }
 
 func relatedExpr(rel fieldPointer, conds []Cond, value func(alias string) qb.Expr) expression {

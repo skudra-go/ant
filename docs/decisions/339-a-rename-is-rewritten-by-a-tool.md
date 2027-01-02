@@ -2,11 +2,11 @@
 id: 339
 title: "A rename is rewritten by a tool"
 area: tooling
-status: active
+status: amended
 tags: [Deprecated, go-fix, antvet, upgrade, compatibility, Unfiltered]
 issues: [516]
 related: [230]
-changed_by: []
+changed_by: [372]
 code: [tools/antvet/analyzer/renames.go, query.go, table.go]
 tests: [tests/api/deprecated_test.go, tools/antvet/analyzer/analyzer_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/api/deprecated_test.go, tools/antvet/analyzer/analyzer_test.go]
 # 339. A rename is rewritten by a tool
 
 **In short:** the old name of anything ant renames stays as a wrapper that `go fix` or antvet replaces, so an upgrade does not mean editing calls by hand.
+
+> **Amended.** Decision 372 removes the two entries' old names, `Unfiltered`, from ant. antvet keeps them, since its fix runs before the upgrade.
 
 ## Decision
 

@@ -70,13 +70,13 @@ func TestSQLiteRowLocksInImmediateTx(t *testing.T) {
 
 					text, _, err := tx.Users.Where(ant.In(&fixture.Users.ID, ids...)).
 						ForUpdate().
-						ToSQLContext(ctx)
+						ToSQL(ctx)
 					if err != nil {
 						return err
 					}
 
 					if strings.Contains(text, "FOR UPDATE") {
-						return errors.New("ToSQLContext kept the lock: " + text)
+						return errors.New("ToSQL kept the lock: " + text)
 					}
 
 					if _, err := tx.Users.Where(ant.In(&fixture.Users.ID, ids...)).

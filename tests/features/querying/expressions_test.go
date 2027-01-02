@@ -140,7 +140,8 @@ func TestExpressions(t *testing.T) {
 			_, err := db.Users.Where(ant.SQLCond("name = ? AND email = ?", "Alice")).All(ctx)
 			require.ErrorContains(t, err, "has 2 ? marks and 1 arguments")
 
-			_, _, err = db.Users.Where(ant.SQL[bool]("? = ?", ant.Col(&Users.Age)).Eq(true)).ToSQL()
+			_, _, err = db.Users.Where(ant.SQL[bool]("? = ?", ant.Col(&Users.Age)).Eq(true)).
+				ToSQL(ctx)
 			require.ErrorContains(t, err, "has 2 ? marks and 1 arguments", "SQL too")
 		})
 
@@ -149,7 +150,7 @@ func TestExpressions(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 3)
 
-			text, _, err := db.Users.Where(ant.SQLCond(`bio IS NULL OR bio ? 'x'`)).ToSQL()
+			text, _, err := db.Users.Where(ant.SQLCond(`bio IS NULL OR bio ? 'x'`)).ToSQL(ctx)
 			require.NoError(t, err)
 			require.Contains(t, text, `bio ? 'x'`)
 		})

@@ -376,7 +376,7 @@ func TestJSONProbes(t *testing.T) {
 				"Lte":     ant.Lte(&Members.Meta.V.Code, Code("a")),
 				"Between": ant.Between(&Members.Meta.V.Code, Code("a"), Code("b")),
 			} {
-				_, _, err := db.Members.Where(cond).ToSQL()
+				_, _, err := db.Members.Where(cond).ToSQL(ctx)
 				require.ErrorIs(t, err, ant.ErrJSONPath, name)
 				require.ErrorContains(t, err, "as text", name)
 			}
@@ -418,7 +418,7 @@ func TestJSONProbes(t *testing.T) {
 				Update(ctx, ant.Inc(&Members.Meta.V.Age, 1))
 			require.ErrorIs(t, err, ant.ErrJSONPath)
 
-			_, _, err = db.Members.Order(ant.F(&Members.Meta.V.Age).Asc()).ToSQL()
+			_, _, err = db.Members.Order(ant.F(&Members.Meta.V.Age).Asc()).ToSQL(ctx)
 			require.ErrorIs(t, err, ant.ErrJSONPath)
 
 			for name, cond := range map[string]ant.Cond{
@@ -435,11 +435,11 @@ func TestJSONProbes(t *testing.T) {
 					ant.SubOf(db.Members.Query(), &Members.Meta.V.Tags),
 				),
 			} {
-				_, _, err := db.Members.Where(cond).ToSQL()
+				_, _, err := db.Members.Where(cond).ToSQL(ctx)
 				require.ErrorIs(t, err, ant.ErrJSONPath, name)
 			}
 
-			_, _, err = db.Members.Where(ant.Eq(&Members.Meta.V.Secret, "x")).ToSQL()
+			_, _, err = db.Members.Where(ant.Eq(&Members.Meta.V.Secret, "x")).ToSQL(ctx)
 			require.ErrorContains(t, err, "Member.Meta.V.Secret")
 
 			_, err = ant.Pluck(ctx, db.Members.Query(), &Members.Meta.V.Address)
@@ -452,7 +452,7 @@ func TestJSONProbes(t *testing.T) {
 				"a<b&c": &Members.Meta.V.Amp,
 				"-x":    &Members.Meta.V.Dash,
 			} {
-				_, _, err := db.Members.Where(ant.Eq(field, "x")).ToSQL()
+				_, _, err := db.Members.Where(ant.Eq(field, "x")).ToSQL(ctx)
 				require.ErrorIs(t, err, ant.ErrJSONPath, key)
 				require.ErrorContains(t, err, key)
 				require.ErrorContains(t, err, "json tag")
@@ -673,7 +673,7 @@ func TestJSONConditions(t *testing.T) {
 					"JSONHasKey": ant.JSONHasKey(&Members.Meta, key),
 					"JSONText":   ant.JSONText(&Members.Meta, "address", key).IsNull(),
 				} {
-					_, _, err := db.Members.Where(cond).ToSQL()
+					_, _, err := db.Members.Where(cond).ToSQL(ctx)
 					require.ErrorIs(t, err, ant.ErrJSONPath, "%s %q", name, key)
 				}
 			}

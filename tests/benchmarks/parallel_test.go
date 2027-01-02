@@ -34,7 +34,7 @@ func BenchmarkParallelBuildQuery(b *testing.B) {
 				OrderBy(&Users.Name).
 				Limit(10)
 
-			if _, _, err := q.ToSQL(); err != nil {
+			if _, _, err := q.ToSQL(b.Context()); err != nil {
 				b.Error(err)
 
 				return

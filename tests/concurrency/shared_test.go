@@ -370,7 +370,7 @@ func TestSharedBaseQuery(t *testing.T) {
 		ctx := t.Context()
 
 		base := db.Accounts.Where(ant.Gt(&Accounts.Balance, int64(0))).Include(&Accounts.Payments)
-		text, args, err := base.ToSQL()
+		text, args, err := base.ToSQL(ctx)
 		require.NoError(t, err)
 
 		errs := workers(24, func(w int) error {
@@ -399,7 +399,7 @@ func TestSharedBaseQuery(t *testing.T) {
 		})
 		noErrors(t, errs)
 
-		after, afterArgs, err := base.ToSQL()
+		after, afterArgs, err := base.ToSQL(ctx)
 		require.NoError(t, err)
 		require.Equal(t, text, after, "the base query changed")
 		require.Equal(t, args, afterArgs)

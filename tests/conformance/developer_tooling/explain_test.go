@@ -42,7 +42,7 @@ func TestConformanceExplain(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, plan, "ant_joined0", "the plan of the statement with the join")
 
-		text, args, err := joined.ToSQL()
+		text, args, err := joined.ToSQL(ctx)
 		require.NoError(t, err)
 		require.Contains(t, text, "ant_joined0")
 		require.NotEmpty(t, args)

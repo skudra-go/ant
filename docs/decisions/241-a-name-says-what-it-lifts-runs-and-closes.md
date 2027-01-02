@@ -2,11 +2,11 @@
 id: 241
 title: "AllRows, CountOf and Close do what their names say"
 area: queries
-status: active
+status: amended
 tags: [AllRows, Unfiltered, IgnoreFilters, CountOf, CountNonNull, SumOf, Close, Session, Begin, breaking]
 issues: [402, 407, 562]
 related: [23, 40, 230]
-changed_by: []
+changed_by: [372]
 code: [query.go, table.go, query_aggregate.go, query_expr.go, ant.go]
 tests: [tests/features/writing/no_condition_guard_test.go, tests/features/lifecycle/filters_test.go, tests/features/querying/aggregates_test.go, tests/conformance/transactions/close_test.go]
 ---
@@ -14,6 +14,8 @@ tests: [tests/features/writing/no_condition_guard_test.go, tests/features/lifecy
 # 241. AllRows, CountOf and Close do what their names say
 
 **In short:** `AllRows` replaces `Unfiltered`, `CountOf` runs its query as `SumOf` does, and `Close` closes the pool only on the context that opened it.
+
+> **Amended.** Decision 372 removes `Unfiltered`.
 
 ## Decision
 

@@ -117,6 +117,10 @@ func (t *Table[T]) LoadMissing[R any](ctx context.Context, rel *[]R, entities ..
 	return nil
 }
 
+func (t *Table[T]) LoadMissingOne[R any](ctx context.Context, rel **R, entities ...*T) error {
+	return nil
+}
+
 type Join2[A, B any] struct{}
 
 func (j *Join2[A, B]) Where(c ...Cond) *Join2[A, B]                  { return j }

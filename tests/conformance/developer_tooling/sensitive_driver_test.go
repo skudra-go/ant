@@ -194,7 +194,7 @@ func TestSensitiveValueKeepsItsSQLType(t *testing.T) {
 		require.NoError(t, db.EnsureCreated(ctx))
 		require.NoError(t, db.Vouchers.Insert(ctx, &Voucher{Code: "x", Name: "a"}))
 
-		text, args, err := db.Vouchers.Where(ant.Eq(&Vouchers.Code, mssql.VarChar("x"))).ToSQL()
+		text, args, err := db.Vouchers.Where(ant.Eq(&Vouchers.Code, mssql.VarChar("x"))).ToSQL(ctx)
 		require.NoError(t, err)
 		require.Contains(t, text, "@p1")
 

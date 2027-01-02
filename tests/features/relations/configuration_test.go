@@ -125,9 +125,9 @@ func TestRelationWithNoForeignKey(t *testing.T) {
 
 	var table ant.Table[Orphan]
 
-	_, _, err = table.Include(&Orphans.Strays).ToSQL()
+	_, _, err = table.Include(&Orphans.Strays).ToSQL(t.Context())
 	require.ErrorIs(t, err, ant.ErrNoForeignKey)
-	_, _, err = table.Where(ant.Has(&Orphans.Strays)).ToSQL()
+	_, _, err = table.Where(ant.Has(&Orphans.Strays)).ToSQL(t.Context())
 	require.ErrorIs(t, err, ant.ErrNoForeignKey)
 }
 

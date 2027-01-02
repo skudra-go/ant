@@ -435,11 +435,13 @@ func TestConformanceUnfilteredJoinTableIsJoinedAsItIs(t *testing.T) {
 	db, err := ant.Wrap[NoteDB](sqlite.Dialect, nil)
 	require.NoError(t, err)
 
-	for name, query := range map[string]interface{ ToSQL() (string, []any, error) }{
+	for name, query := range map[string]interface {
+		ToSQL(ctx context.Context) (string, []any, error)
+	}{
 		"Has":      db.Notes.Where(ant.Has(&Notes.Labels)),
 		"JoinMany": db.Notes.Query().JoinMany(&Notes.Labels),
 	} {
-		text, _, err := query.ToSQL()
+		text, _, err := query.ToSQL(t.Context())
 		require.NoError(t, err)
 		require.Contains(t, text, `JOIN "note_labels" AS`, name)
 	}

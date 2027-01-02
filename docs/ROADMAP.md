@@ -292,7 +292,7 @@ The work keeps to these. A change that breaks one needs a decision.
 - [x] Ordered and limited include, per parent
 - [x] Selected columns in an include
 - [x] Load into existing entities: `db.Users.Load(ctx, &Users.Posts, users...)`, `LoadOne`
-- [x] Load only if missing: `db.Users.LoadMissing`
+- [x] Load only if missing: `db.Users.LoadMissing`, `LoadMissingOne`
 - [x] Single-query loading through a join: `q.IncludeJoined(&Posts.User)`
 - [x] Relation counts: `q.With(&Users.PostCount, ant.CountRelated(&Users.Posts))`
 - [x] Relation aggregates: `ant.SumRelated`, `MinRelated`, `MaxRelated`, `AvgRelated`
@@ -567,7 +567,7 @@ The model is defined in [decision 11](decisions/011-migration-model.md). The gui
 - [x] Log levels and slow query threshold: `ant.SlowThreshold(d)`
 - [x] Sensitive value redaction by default: `ant.LogValues()` opts in
 - [x] Debug one query: `q.Debug()`
-- [x] SQL inspection: `q.ToSQL()`
+- [x] SQL inspection: `q.ToSQL(ctx)`
 - [x] Dry run: `ant.DryRun(ctx, db, fn)`
   - It runs real statements in a transaction that rolls back, so sequences advance, and side effects outside the database still happen.
 - [x] Last executed SQL through an interceptor
