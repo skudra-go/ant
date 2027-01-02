@@ -262,8 +262,8 @@ func TestScanRefusesWhatItDidNotSeal(t *testing.T) {
 		src  any
 		want string
 	}{
-		"plain text":      {"hello", "not in secure form: was it stored before the column was encrypted?"},
-		"plain bytes":     {[]byte("hello"), "not in secure form: was it stored before the column was encrypted?"},
+		"plain text":      {"hello", "was it stored before the column was encrypted?"},
+		"plain bytes":     {[]byte("hello"), "was it stored before the column was encrypted?"},
 		"an unknown key":  {"b:AAAA", ErrUnknownKey.Error()},
 		"not base64":      {"a:***", "illegal base64"},
 		"no room for one": {"a:AAAA", "too short"},

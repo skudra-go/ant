@@ -210,7 +210,9 @@ func (s *Value[V]) Scan(src any) error {
 func open(text string) ([]byte, error) {
 	name, body, ok := strings.Cut(text, ":")
 	if !ok {
-		return nil, errors.New("ant: value is not in secure form: was it stored before the column was encrypted?")
+		return nil, errors.New(
+			"ant: value is not in secure form: was it stored before the column was encrypted?",
+		)
 	}
 
 	keys := keyring.Load()
