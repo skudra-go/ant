@@ -12,15 +12,18 @@ import (
 	"github.com/skudra-go/ant/qb"
 )
 
+// countAll is Count, without its type.
+func countAll() expression {
+	return expression{node: qb.Func{Name: "COUNT", Args: []qb.Expr{qb.Star{}}}}
+}
+
 // scalar reads one value of an expression over the query's rows. NULL, as from
 // SUM over no rows, gives the zero value. It reads no row a lock could hold, so
 // a query's ForUpdate or ForShare is left out, here and in the other counts and
 // aggregates: PostgreSQL refuses a lock on an aggregate.
-func scalar[V any](ctx context.Context, b *builder, value Expr[V]) (V, error) {
-	var zero V
-
+func scalar(ctx context.Context, b *builder, value expression) (exec.Rows, error) {
 	if value.err != nil {
-		return zero, value.err
+		return nil, value.err
 	}
 
 	n := b.cloned()
@@ -30,15 +33,10 @@ func scalar[V any](ctx context.Context, b *builder, value Expr[V]) (V, error) {
 	n.lock = nil
 
 	if err := n.ready(); err != nil {
-		return zero, err
+		return nil, err
 	}
 
-	rows, err := n.query(ctx, n.statement([]qb.Selected{{Value: value.node}}))
-	if err != nil {
-		return zero, err
-	}
-
-	return readAggregate[V](rows)
+	return n.query(ctx, n.statement([]qb.Selected{{Value: value.node}}))
 }
 
 // readAggregate preserves NULL handling and normalizes the scanned value,
@@ -75,8 +73,10 @@ func (q *untyped) count(ctx context.Context) (int64, error) {
 }
 
 // Exists reports whether any row matches. It stops at the first one.
-func (q *Query[T]) Exists(ctx context.Context) (bool, error) {
-	return existsRows(ctx, &q.core.builder, q.core.selection, false)
+func (q *Query[T]) Exists(ctx context.Context) (bool, error) { return q.core.exists(ctx) }
+
+func (q *untyped) exists(ctx context.Context) (bool, error) {
+	return existsRows(ctx, &q.builder, q.selection, false)
 }
 
 // picksRows reports whether Limit, Offset, Distinct or GroupBy decide which rows
@@ -97,7 +97,12 @@ func countRows(
 	computed bool,
 ) (int64, error) {
 	if !computed && !b.picksRows() {
-		return scalar(ctx, b, Count())
+		rows, err := scalar(ctx, b, countAll())
+		if err != nil {
+			return 0, err
+		}
+
+		return readAggregate[int64](rows)
 	}
 
 	if err := b.ready(); err != nil {
@@ -112,7 +117,7 @@ func countRows(
 
 	rows, err := b.query(ctx, lift(
 		&qb.Select{
-			Columns: []qb.Selected{{Value: Count().node}},
+			Columns: []qb.Selected{{Value: countAll().node}},
 			From:    qb.Source{Sub: inner, Alias: alias},
 		},
 		inner,
@@ -214,22 +219,31 @@ func (q *Query[T]) DoesNotExist(ctx context.Context) (bool, error) {
 // Limit, Offset, and Distinct pick those rows, so with any of them it aggregates
 // over a subquery, as Count does, keeping the order that decides which rows a
 // limit or offset takes.
-func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, error) {
-	var zero V
+func aggregateOf[V any](ctx context.Context, q *untyped, value expression) (V, error) {
+	rows, err := q.aggregate(ctx, value)
+	if err != nil {
+		var zero V
 
-	if q.core.limit == nil && q.core.offset == nil && !q.core.distinct {
-		return scalar(ctx, &q.core.builder, value)
+		return zero, err
+	}
+
+	return readAggregate[V](rows)
+}
+
+func (q *untyped) aggregate(ctx context.Context, value expression) (exec.Rows, error) {
+	if q.limit == nil && q.offset == nil && !q.distinct {
+		return scalar(ctx, &q.builder, value)
 	}
 
 	if value.err != nil {
-		return zero, value.err
+		return nil, value.err
 	}
 
-	n := q.next()
-	n.core.refs = append(n.core.refs, value.refs...)
+	n := q.clone()
+	n.refs = append(n.refs, value.refs...)
 
-	if err := n.core.ready(); err != nil {
-		return zero, err
+	if err := n.ready(); err != nil {
+		return nil, err
 	}
 
 	const (
@@ -239,29 +253,24 @@ func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, 
 
 	f := value.node.(qb.Func)
 
-	inner := n.core.statement(
-		append(n.core.selection(), qb.Selected{Value: f.Args[0], Alias: column}),
+	inner := n.statement(
+		append(n.selection(), qb.Selected{Value: f.Args[0], Alias: column}),
 	)
 	inner.Lock = nil
 
-	if n.core.limit == nil && n.core.offset == nil {
+	if n.limit == nil && n.offset == nil {
 		inner.Order = nil
 	}
 
 	f.Args = []qb.Expr{qb.Column{Alias: alias, Name: column}}
 
-	rows, err := n.core.query(ctx, lift(
+	return n.query(ctx, lift(
 		&qb.Select{
 			Columns: []qb.Selected{{Value: f}},
 			From:    qb.Source{Sub: inner, Alias: alias},
 		},
 		inner,
 	))
-	if err != nil {
-		return zero, err
-	}
-
-	return readAggregate[V](rows)
 }
 
 // CountOf returns the number of matching rows where field is not NULL, where
@@ -272,7 +281,7 @@ func aggregateOf[T, V any](ctx context.Context, q *Query[T], value Expr[V]) (V, 
 // CountNonNull, Sum, Avg, Min and Max are the expressions, for a projection, a
 // Having or an ordering.
 func CountOf[T, V any](ctx context.Context, q *Query[T], field *V) (int64, error) {
-	return aggregateOf(ctx, q, CountNonNull(field))
+	return aggregateOf[int64](ctx, &q.core, columnFunc("COUNT", pointerTo(field)))
 }
 
 // SumOf adds up a column over matching rows, giving the zero value of V if
@@ -281,7 +290,7 @@ func CountOf[T, V any](ctx context.Context, q *Query[T], field *V) (int64, error
 // pointer or sql.Null of one. Limit, Offset, and Distinct are honored, by
 // summing over a subquery.
 func SumOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error) {
-	return aggregateOf(ctx, q, Sum(field))
+	return aggregateOf[V](ctx, &q.core, columnFunc("SUM", pointerTo(field)))
 }
 
 // AvgOf averages a column over matching rows, giving zero if there are none.
@@ -289,41 +298,44 @@ func SumOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error) {
 // time.Duration is in nanoseconds, from an interval column as from an integer
 // one.
 func AvgOf[T, V any](ctx context.Context, q *Query[T], field *V) (float64, error) {
-	return aggregateOf(ctx, q, Avg(field))
+	return aggregateOf[float64](ctx, &q.core, columnFunc("AVG", pointerTo(field)))
 }
 
 // MinOf returns a column's smallest value, or the zero value of V if there are
 // no rows. The column is of any type the database orders, as with OrderBy.
 // Limit, Offset, and Distinct are honored, as with SumOf.
 func MinOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error) {
-	return aggregateOf(ctx, q, Min(field))
+	return aggregateOf[V](ctx, &q.core, valueFunc("MIN", columnExpr(pointerTo(field))))
 }
 
 // MaxOf returns a column's largest value, or zero if there are no rows.
 // Limit, Offset, and Distinct are honored, as with SumOf.
 func MaxOf[T, V any](ctx context.Context, q *Query[T], field *V) (V, error) {
-	return aggregateOf(ctx, q, Max(field))
+	return aggregateOf[V](ctx, &q.core, valueFunc("MAX", columnExpr(pointerTo(field))))
 }
 
 // Pluck returns one column of every matching row.
 func Pluck[T, V any](ctx context.Context, q *Query[T], field *V) ([]V, error) {
-	value := Col(field)
-	if value.err != nil {
-		return nil, value.err
-	}
-
-	n := q.next()
-
-	n.core.refs = append(n.core.refs, value.refs...)
-
-	if err := n.core.ready(); err != nil {
-		return nil, err
-	}
-
-	rows, err := n.core.query(ctx, n.core.statement([]qb.Selected{{Value: value.node}}))
+	rows, err := q.core.pluck(ctx, columnExpr(pointerTo(field)))
 	if err != nil {
 		return nil, err
 	}
 
 	return collect[V](rows, nil)
+}
+
+func (q *untyped) pluck(ctx context.Context, value expression) (exec.Rows, error) {
+	if value.err != nil {
+		return nil, value.err
+	}
+
+	n := q.clone()
+
+	n.refs = append(n.refs, value.refs...)
+
+	if err := n.ready(); err != nil {
+		return nil, err
+	}
+
+	return n.query(ctx, n.statement([]qb.Selected{{Value: value.node}}))
 }

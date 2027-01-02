@@ -304,7 +304,7 @@ func (e *EntityEntry[T]) Changed() []string {
 
 // IsDirty reports whether a field differs from what was loaded.
 func IsDirty[T, V any](e *EntityEntry[T], field *V) bool {
-	f, _, err := fieldOf(field)
+	f, _, err := fieldOf(pointerTo(field))
 	if err != nil {
 		return false
 	}
@@ -317,7 +317,7 @@ func IsDirty[T, V any](e *EntityEntry[T], field *V) bool {
 func Original[T, V any](e *EntityEntry[T], field *V) (V, error) {
 	var zero V
 
-	f, _, err := fieldOf(field)
+	f, _, err := fieldOf(pointerTo(field))
 	if err != nil {
 		return zero, err
 	}

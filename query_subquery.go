@@ -14,7 +14,10 @@ import (
 )
 
 // Sub is a query for one column of type V, for use in a condition or as a value.
-type Sub[V any] struct {
+type Sub[V any] struct{ core subquery }
+
+// subquery is a Sub without its type.
+type subquery struct {
 	// stmt is the subquery, or deferred builds it.
 	stmt     *qb.Select
 	deferred *qb.Deferred
@@ -24,23 +27,27 @@ type Sub[V any] struct {
 
 // SubOf makes q a subquery selecting field. A subquery can refer to models of
 // the outer query in its conditions.
-func SubOf[V any](q Selectable, field *V) Sub[V] { return SubExpr(q, Col(field)) }
+func SubOf[V any](q Selectable, field *V) Sub[V] {
+	return Sub[V]{subqueryOf(q, columnExpr(pointerTo(field)))}
+}
 
 // SubExpr makes q a subquery selecting an expression.
-func SubExpr[V any](q Selectable, value Expr[V]) Sub[V] {
+func SubExpr[V any](q Selectable, value Expr[V]) Sub[V] { return Sub[V]{subqueryOf(q, value.core)} }
+
+func subqueryOf(q Selectable, value expression) subquery {
 	b := q.base().cloned()
 
 	if value.err != nil {
-		return Sub[V]{err: value.err}
+		return subquery{err: value.err}
 	}
 
 	if b.err != nil {
-		return Sub[V]{err: b.err}
+		return subquery{err: b.err}
 	}
 
 	b.refs = append(b.refs, value.refs...)
 
-	out := Sub[V]{refs: b.outerRefs()}
+	out := subquery{refs: b.outerRefs()}
 	out.stmt, out.deferred = b.subselect(value.node)
 
 	return out
@@ -48,14 +55,14 @@ func SubExpr[V any](q Selectable, value Expr[V]) Sub[V] {
 
 // Expr uses the subquery as a single value. It must return at most one row.
 func (s Sub[V]) Expr() Expr[V] {
-	return Expr[V]{
-		node: qb.Subquery{Select: s.stmt, Deferred: s.deferred},
-		refs: s.refs,
-		err:  s.err,
-	}
+	return Expr[V]{expression{
+		node: qb.Subquery{Select: s.core.stmt, Deferred: s.core.deferred},
+		refs: s.core.refs,
+		err:  s.core.err,
+	}}
 }
 
-func inSub[V any](field *V, sub Sub[V], negate bool) Cond {
+func inSub(field fieldPointer, sub subquery, negate bool) Cond {
 	if sub.err != nil {
 		return Cond{err: sub.err}
 	}
@@ -74,11 +81,11 @@ func inSub[V any](field *V, sub Sub[V], negate bool) Cond {
 }
 
 // InSub matches rows where field is one of the subquery's values.
-func InSub[V any](field *V, sub Sub[V]) Cond { return inSub(field, sub, false) }
+func InSub[V any](field *V, sub Sub[V]) Cond { return inSub(pointerTo(field), sub.core, false) }
 
 // NotInSub matches rows where field is none of the subquery's values. As in SQL,
 // a NULL among the values means nothing matches.
-func NotInSub[V any](field *V, sub Sub[V]) Cond { return inSub(field, sub, true) }
+func NotInSub[V any](field *V, sub Sub[V]) Cond { return inSub(pointerTo(field), sub.core, true) }
 
 func exists(q Selectable, negate bool) Cond {
 	b := q.base().cloned()
@@ -119,15 +126,15 @@ func groupedBy(b builder, e exprNode) *Grouped {
 func (g *Grouped) add(e exprNode) *Grouped {
 	n := g.next()
 
-	node, refs, err := e.parts()
-	if err != nil {
-		n.fail(err)
+	by := e.untyped()
+	if by.err != nil {
+		n.fail(by.err)
 
 		return n
 	}
 
-	n.refs = append(n.refs, refs...)
-	n.group = append(n.group, node)
+	n.refs = append(n.refs, by.refs...)
+	n.group = append(n.group, by.node)
 
 	return n
 }
@@ -139,14 +146,14 @@ func (g *Grouped) add(e exprNode) *Grouped {
 //		ant.Into(&Stats.UserID, &Posts.UserID),
 //		ant.IntoExpr(&Stats.Posts, ant.Count()))
 func (q *Query[T]) GroupBy[V any](field *V) *Grouped {
-	return groupedBy(q.core.builder, Col(field))
+	return groupedBy(q.core.builder, columnExpr(pointerTo(field)))
 }
 
 // GroupByExpr groups rows by an expression.
 func (q *Query[T]) GroupByExpr[V any](e Expr[V]) *Grouped { return groupedBy(q.core.builder, e) }
 
 // Then groups by another column as well.
-func Then[V any](g *Grouped, field *V) *Grouped { return g.add(Col(field)) }
+func Then[V any](g *Grouped, field *V) *Grouped { return g.add(columnExpr(pointerTo(field))) }
 
 // Having keeps groups that meet conds, which can use aggregates such as
 // ant.Count().Gt(1).
@@ -203,7 +210,7 @@ func FromRaw[T any](h Handle, text string, args ...any) *Query[T] {
 
 	q := newQuery[T](s)
 
-	e := SQL[T](text, args...)
+	e := rawExpr(text, args)
 	if e.err != nil {
 		q.core.fail(e.err)
 

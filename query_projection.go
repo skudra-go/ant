@@ -332,7 +332,7 @@ func (r *rowReader) read() ([]unsafe.Pointer, error) {
 }
 
 // runnable returns every error that stops the projection from running.
-func (p *Projection[R]) runnable() error { return p.builder.projects(p.columns) }
+func (p *Projection[R]) runnable[_ Lazy]() error { return p.builder.projects(p.columns) }
 
 // projects returns every error that stops a projection of columns from running.
 func (b *builder) projects(columns []qb.Selected) error {
@@ -394,7 +394,7 @@ func (p *Projection[R]) Exists(ctx context.Context) (bool, error) {
 	return existsRows(ctx, &p.builder, p.selection, true)
 }
 
-func (p *Projection[R]) open(ctx context.Context) (exec.Rows, func() (R, error), error) {
+func (p *Projection[R]) open[_ Lazy](ctx context.Context) (exec.Rows, func() (R, error), error) {
 	rows, err := p.builder.project(ctx, p.columns)
 	if err != nil {
 		return nil, nil, err

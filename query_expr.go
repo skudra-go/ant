@@ -17,6 +17,14 @@ import (
 // V is the Go type it produces, so comparisons and mappings are checked by the
 // compiler.
 type Expr[V any] struct {
+	// A field with a name, as an embedded one would give Expr a copy of each of its
+	// methods for each V (decision 354).
+	core expression
+}
+
+// expression is an Expr without its type. Its methods do the work, so they are compiled
+// once, where those of Expr are compiled for each V in every package that has one.
+type expression struct {
 	node qb.Expr
 	refs []*meta.Model
 	err  error
@@ -30,24 +38,29 @@ type Expr[V any] struct {
 }
 
 // of returns e as an expression that gives the values of f.
-func (e Expr[V]) of(f *meta.Field) Expr[V] {
+func (e expression) of(f *meta.Field) expression {
 	e.column = f
 
 	return e
 }
 
 // isDay reports whether e gives the values of a column declared date.
-func (e Expr[V]) isDay() bool { return e.column != nil && e.column.IsDate() }
+func (e expression) isDay() bool { return e.column != nil && e.column.IsDate() }
 
 // Col returns the expression for a column, or for a value inside an ant.JSON
 // column, as &Users.Meta.V.Address.City, read as its Go type (decision 217).
 func Col[V any](field *V) Expr[V] {
+	return Expr[V]{columnExpr(pointerTo(field))}
+}
+
+// columnExpr is Col for a field known by its pointer.
+func columnExpr(field fieldPointer) expression {
 	f, model, err := valueOf(field)
 	if err != nil {
-		return Expr[V]{err: err}
+		return expression{err: err}
 	}
 
-	return Expr[V]{
+	return expression{
 		node:     model.ColumnOf(f),
 		refs:     model.Self(),
 		nullable: canBeNull(f),
@@ -59,23 +72,25 @@ func Col[V any](field *V) Expr[V] {
 // a different number of arguments than marks is an error. With no arguments, a
 // ? is written as it is. An argument that is an Expr renders inline, and any
 // other is a bound value. Never build the text from untrusted values.
-func SQL[V any](text string, args ...any) Expr[V] {
-	e := Expr[V]{}
+func SQL[V any](text string, args ...any) Expr[V] { return Expr[V]{rawExpr(text, args)} }
+
+func rawExpr(text string, args []any) expression {
+	var e expression
 
 	nodes := make([]qb.Expr, len(args))
 
 	for i, a := range args {
 		if inner, ok := a.(exprNode); ok {
-			node, refs, err := inner.parts()
-			if err != nil {
-				e.err = err
+			arg := inner.untyped()
+			if arg.err != nil {
+				e.err = arg.err
 
 				return e
 			}
 
-			nodes[i] = node
+			nodes[i] = arg.node
 
-			e.refs = append(e.refs, refs...)
+			e.refs = append(e.refs, arg.refs...)
 
 			continue
 		}
@@ -104,58 +119,34 @@ func needing(node any, f dialect.Feature) qb.Fragment {
 
 // FailedExpr returns an expression that reports err at the terminal call, for
 // helpers that can fail while building one.
-func FailedExpr[V any](err error) Expr[V] { return Expr[V]{err: err} }
+func FailedExpr[V any](err error) Expr[V] { return Expr[V]{expression{err: err}} }
 
 // exprNode is an Expr of any type.
-type exprNode interface {
-	parts() (qb.Expr, []*meta.Model, error)
-	// canBeNull says the expression reads a column that can hold NULL.
-	canBeNull() bool
-}
+type exprNode interface{ untyped() expression }
 
-func (e Expr[V]) parts() (qb.Expr, []*meta.Model, error) { return e.node, e.refs, e.err }
+func (e Expr[V]) untyped() expression { return e.core }
 
-func (e Expr[V]) canBeNull() bool { return e.nullable }
+func (e expression) untyped() expression { return e }
 
-func (e Expr[V]) compare(op qb.Op, v V) Cond {
-	var value any = v
-
+// compare compares e with v, a value of type t.
+func (e expression) compare(op qb.Op, v any, t reflect.Type) Cond {
 	if e.isDay() {
-		value = markDay(v)
+		v = markDay(v)
 	}
 
-	node := qb.CompareValue(e.node, op, hidden(value, readsSensitive(e.node, e.refs)).Value)
-	node.Decimal = isDecimal(reflect.TypeFor[V]())
+	node := qb.CompareValue(e.node, op, hidden(v, readsSensitive(e.node, e.refs)).Value)
+	node.Decimal = isDecimal(t)
 
 	return Cond{node: node, refs: e.refs, err: e.err}
 }
 
-// Eq matches rows where the expression equals v. A v stored as NULL, such as a
-// nil pointer or an invalid sql.Null[T], matches NULL, as with ant.Eq, and Not
-// of Eq is Ne.
-func (e Expr[V]) Eq(v V) Cond {
+// equality is Eq, or Ne with ne, as ant.Eq and ant.Ne are.
+func (e expression) equality(v any, t reflect.Type, ne bool) Cond {
 	if isNull(v) {
-		return e.IsNull()
+		return e.null(ne)
 	}
 
-	return e.equality(v, false)
-}
-
-// Ne matches rows where the expression does not equal v. On a column that can
-// hold NULL, or an expression over one, a NULL matches a non-NULL v, and a v
-// stored as NULL matches the non-NULL values, as with ant.Ne.
-func (e Expr[V]) Ne(v V) Cond {
-	if isNull(v) {
-		return e.IsNotNull()
-	}
-
-	return e.equality(v, true)
-}
-
-// equality is Eq, or Ne with ne, of a value not stored as NULL, as ant.Eq and
-// ant.Ne are.
-func (e Expr[V]) equality(v V, ne bool) Cond {
-	eq := e.compare(qb.OpEq, v)
+	eq := e.compare(qb.OpEq, v, t)
 	held := eq.node.(*qb.Compare)
 	unequal := qb.Compare{
 		Left:    e.node,
@@ -178,19 +169,7 @@ func (e Expr[V]) equality(v V, ne bool) Cond {
 	return eq
 }
 
-// Gt matches rows where the expression is greater than v.
-func (e Expr[V]) Gt(v V) Cond { return e.compare(qb.OpGt, v) }
-
-// Gte matches rows where the expression is greater than or equal to v.
-func (e Expr[V]) Gte(v V) Cond { return e.compare(qb.OpGte, v) }
-
-// Lt matches rows where the expression is less than v.
-func (e Expr[V]) Lt(v V) Cond { return e.compare(qb.OpLt, v) }
-
-// Lte matches rows where the expression is less than or equal to v.
-func (e Expr[V]) Lte(v V) Cond { return e.compare(qb.OpLte, v) }
-
-func (e Expr[V]) compareExpr(op qb.Op, other Expr[V]) Cond {
+func (e expression) compareExpr(op qb.Op, other expression) Cond {
 	err := errors.Join(e.err, other.err)
 	left, right := e.node, other.node
 
@@ -209,37 +188,19 @@ func (e Expr[V]) compareExpr(op qb.Op, other Expr[V]) Cond {
 	}
 }
 
-// EqExpr matches rows where two expressions are equal.
-func (e Expr[V]) EqExpr(other Expr[V]) Cond { return e.compareExpr(qb.OpEq, other) }
-
-// GtExpr matches rows where the expression is greater than another expression.
-func (e Expr[V]) GtExpr(other Expr[V]) Cond { return e.compareExpr(qb.OpGt, other) }
-
-// LtExpr matches rows where the expression is less than another expression.
-func (e Expr[V]) LtExpr(other Expr[V]) Cond { return e.compareExpr(qb.OpLt, other) }
-
-// IsNull matches rows where the expression is NULL.
-func (e Expr[V]) IsNull() Cond {
-	return Cond{node: qb.IsNull{Left: e.node}, refs: e.refs, err: e.err}
+// null is IsNull, or IsNotNull with negate.
+func (e expression) null(negate bool) Cond {
+	return Cond{node: qb.IsNull{Left: e.node, Negate: negate}, refs: e.refs, err: e.err}
 }
 
-// IsNotNull matches rows where the expression is not NULL.
-func (e Expr[V]) IsNotNull() Cond {
-	return Cond{node: qb.IsNull{Left: e.node, Negate: true}, refs: e.refs, err: e.err}
-}
-
-// holdsInteger reports whether a V is an integer, or a pointer to or sql.Null of one.
-func holdsInteger[V any]() bool {
-	return isInteger(heldType(reflect.TypeFor[V]()))
-}
-
-func (e Expr[V]) binary(op string, v V) Expr[V] {
-	return Expr[V]{
+// binary is e op v, where v is a value of type t, as e is.
+func (e expression) binary(op string, v any, t reflect.Type) expression {
+	return expression{
 		node: qb.Binary{
 			Left:    e.node,
 			Op:      op,
 			Right:   hidden(v, readsSensitive(e.node, e.refs)),
-			Integer: holdsInteger[V](),
+			Integer: isInteger(heldType(t)),
 		},
 		refs:     e.refs,
 		err:      e.err,
@@ -247,28 +208,14 @@ func (e Expr[V]) binary(op string, v V) Expr[V] {
 	}
 }
 
-// Plus adds v.
-func (e Expr[V]) Plus(v V) Expr[V] { return e.binary("+", v) }
-
-// Minus subtracts v.
-func (e Expr[V]) Minus(v V) Expr[V] { return e.binary("-", v) }
-
-// Times multiplies by v.
-func (e Expr[V]) Times(v V) Expr[V] { return e.binary("*", v) }
-
-// Div divides by v. On an integer it cuts the fraction off, toward zero, as Go
-// does, on every database: MySQL and MariaDB write it DIV, and PostgreSQL div(),
-// since the sum of a bigint there is a numeric, which / divides exactly.
-func (e Expr[V]) Div(v V) Expr[V] { return e.binary("/", v) }
-
-// binaryExpr is binary with another expression in place of a value.
-func (e Expr[V]) binaryExpr[N any](op string, other Expr[N]) Expr[V] {
-	return Expr[V]{
+// binaryExpr is binary with an expression of type u in place of a value.
+func (e expression) binaryExpr(op string, other expression, t, u reflect.Type) expression {
+	return expression{
 		node: qb.Binary{
 			Left:    e.node,
 			Op:      op,
 			Right:   other.node,
-			Integer: holdsInteger[V]() && holdsInteger[N](),
+			Integer: isInteger(heldType(t)) && isInteger(heldType(u)),
 		},
 		refs:     slices.Concat(e.refs, other.refs),
 		err:      errors.Join(e.err, other.err),
@@ -276,11 +223,123 @@ func (e Expr[V]) binaryExpr[N any](op string, other Expr[N]) Expr[V] {
 	}
 }
 
+func (e expression) over(w Window) expression {
+	if e.err != nil {
+		return e
+	}
+
+	f, ok := e.node.(qb.Func)
+	if !ok {
+		return expression{err: errors.New("ant: Over needs a function")}
+	}
+
+	if w.err != nil {
+		return expression{err: w.err}
+	}
+
+	f.Over = &qb.Window{PartitionBy: w.partition, OrderBy: w.order}
+	e.node = f
+	e.refs = slices.Concat(e.refs, w.refs)
+
+	return e
+}
+
+func (e expression) filter(conds []Cond) expression {
+	if e.err != nil {
+		return e
+	}
+
+	f, ok := e.node.(qb.Func)
+	if !ok {
+		return expression{err: errors.New("ant: Filter needs a function")}
+	}
+
+	// Others can be made from e too, so what it holds is not appended to.
+	e.refs = slices.Clone(e.refs)
+	f.Filter = slices.Clone(f.Filter)
+
+	for _, c := range conds {
+		if c.err != nil {
+			return expression{err: c.err}
+		}
+
+		e.refs = append(e.refs, c.refs...)
+		f.Filter = append(f.Filter, c.node)
+	}
+
+	e.node = f
+
+	return e
+}
+
+func (e expression) sort(desc bool) Sort {
+	return Sort{order: qb.Order{Value: e.node, Desc: desc}, refs: e.refs, err: e.err}
+}
+
+// Eq matches rows where the expression equals v. A v stored as NULL, such as a
+// nil pointer or an invalid sql.Null[T], matches NULL, as with ant.Eq, and Not
+// of Eq is Ne.
+func (e Expr[V]) Eq(v V) Cond { return e.core.equality(v, reflect.TypeFor[V](), false) }
+
+// Ne matches rows where the expression does not equal v. On a column that can
+// hold NULL, or an expression over one, a NULL matches a non-NULL v, and a v
+// stored as NULL matches the non-NULL values, as with ant.Ne.
+func (e Expr[V]) Ne(v V) Cond { return e.core.equality(v, reflect.TypeFor[V](), true) }
+
+// Gt matches rows where the expression is greater than v.
+func (e Expr[V]) Gt(v V) Cond { return e.core.compare(qb.OpGt, v, reflect.TypeFor[V]()) }
+
+// Gte matches rows where the expression is greater than or equal to v.
+func (e Expr[V]) Gte(v V) Cond { return e.core.compare(qb.OpGte, v, reflect.TypeFor[V]()) }
+
+// Lt matches rows where the expression is less than v.
+func (e Expr[V]) Lt(v V) Cond { return e.core.compare(qb.OpLt, v, reflect.TypeFor[V]()) }
+
+// Lte matches rows where the expression is less than or equal to v.
+func (e Expr[V]) Lte(v V) Cond { return e.core.compare(qb.OpLte, v, reflect.TypeFor[V]()) }
+
+// EqExpr matches rows where two expressions are equal.
+func (e Expr[V]) EqExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpEq, other.core) }
+
+// GtExpr matches rows where the expression is greater than another expression.
+func (e Expr[V]) GtExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpGt, other.core) }
+
+// LtExpr matches rows where the expression is less than another expression.
+func (e Expr[V]) LtExpr(other Expr[V]) Cond { return e.core.compareExpr(qb.OpLt, other.core) }
+
+// IsNull matches rows where the expression is NULL.
+func (e Expr[V]) IsNull() Cond { return e.core.null(false) }
+
+// IsNotNull matches rows where the expression is not NULL.
+func (e Expr[V]) IsNotNull() Cond { return e.core.null(true) }
+
+// Plus adds v.
+func (e Expr[V]) Plus(v V) Expr[V] { return Expr[V]{e.core.binary("+", v, reflect.TypeFor[V]())} }
+
+// Minus subtracts v.
+func (e Expr[V]) Minus(v V) Expr[V] { return Expr[V]{e.core.binary("-", v, reflect.TypeFor[V]())} }
+
+// Times multiplies by v.
+func (e Expr[V]) Times(v V) Expr[V] { return Expr[V]{e.core.binary("*", v, reflect.TypeFor[V]())} }
+
+// Div divides by v. On an integer it cuts the fraction off, toward zero, as Go
+// does, on every database: MySQL and MariaDB write it DIV, and PostgreSQL div(),
+// since the sum of a bigint there is a numeric, which / divides exactly.
+func (e Expr[V]) Div(v V) Expr[V] { return Expr[V]{e.core.binary("/", v, reflect.TypeFor[V]())} }
+
 // PlusExpr adds another expression.
-func (e Expr[V]) PlusExpr(other Expr[V]) Expr[V] { return e.binaryExpr("+", other) }
+func (e Expr[V]) PlusExpr(other Expr[V]) Expr[V] {
+	t := reflect.TypeFor[V]()
+
+	return Expr[V]{e.core.binaryExpr("+", other.core, t, t)}
+}
 
 // MinusExpr subtracts another expression.
-func (e Expr[V]) MinusExpr(other Expr[V]) Expr[V] { return e.binaryExpr("-", other) }
+func (e Expr[V]) MinusExpr(other Expr[V]) Expr[V] {
+	t := reflect.TypeFor[V]()
+
+	return Expr[V]{e.core.binaryExpr("-", other.core, t, t)}
+}
 
 // TimesExpr multiplies by another expression, such as another column:
 //
@@ -288,79 +347,28 @@ func (e Expr[V]) MinusExpr(other Expr[V]) Expr[V] { return e.binaryExpr("-", oth
 //
 // The other can be of another type, as a decimal price times a whole quantity is,
 // and the result has the type of the first.
-func (e Expr[V]) TimesExpr[N any](other Expr[N]) Expr[V] { return e.binaryExpr("*", other) }
+func (e Expr[V]) TimesExpr[N any](other Expr[N]) Expr[V] {
+	return Expr[V]{e.core.binaryExpr("*", other.core, reflect.TypeFor[V](), reflect.TypeFor[N]())}
+}
 
 // DivExpr divides by another expression, which can be of another type, as with
 // TimesExpr. Two integers divide as with Div. A zero divides into an error on
 // PostgreSQL and SQL Server, and into NULL on the others.
-func (e Expr[V]) DivExpr[N any](other Expr[N]) Expr[V] { return e.binaryExpr("/", other) }
+func (e Expr[V]) DivExpr[N any](other Expr[N]) Expr[V] {
+	return Expr[V]{e.core.binaryExpr("/", other.core, reflect.TypeFor[V](), reflect.TypeFor[N]())}
+}
 
 // Over makes an aggregate or ranking function a window function.
-func (e Expr[V]) Over(w Window) Expr[V] {
-	if e.err != nil {
-		return e
-	}
-
-	f, ok := e.node.(qb.Func)
-	if !ok {
-		return Expr[V]{err: errors.New("ant: Over needs a function")}
-	}
-
-	if w.err != nil {
-		return Expr[V]{err: w.err}
-	}
-
-	f.Over = &qb.Window{PartitionBy: w.partition, OrderBy: w.order}
-
-	return Expr[V]{
-		node:     f,
-		refs:     slices.Concat(e.refs, w.refs),
-		nullable: e.nullable,
-		column:   e.column,
-	}
-}
+func (e Expr[V]) Over(w Window) Expr[V] { return Expr[V]{e.core.over(w)} }
 
 // Filter limits an aggregate to rows that meet conds.
-func (e Expr[V]) Filter(conds ...Cond) Expr[V] {
-	if e.err != nil {
-		return e
-	}
-
-	f, ok := e.node.(qb.Func)
-	if !ok {
-		return Expr[V]{err: errors.New("ant: Filter needs a function")}
-	}
-
-	// Others can be made from e too, so what it holds is not appended to.
-	refs := slices.Clone(e.refs)
-	f.Filter = slices.Clone(f.Filter)
-
-	for _, c := range conds {
-		if c.err != nil {
-			return Expr[V]{err: c.err}
-		}
-
-		refs = append(refs, c.refs...)
-		f.Filter = append(f.Filter, c.node)
-	}
-
-	return Expr[V]{
-		node:     f,
-		refs:     refs,
-		nullable: e.nullable,
-		column:   e.column,
-	}
-}
+func (e Expr[V]) Filter(conds ...Cond) Expr[V] { return Expr[V]{e.core.filter(conds)} }
 
 // Asc orders by the expression, ascending.
-func (e Expr[V]) Asc() Sort {
-	return Sort{order: qb.Order{Value: e.node}, refs: e.refs, err: e.err}
-}
+func (e Expr[V]) Asc() Sort { return e.core.sort(false) }
 
 // Desc orders by the expression, descending.
-func (e Expr[V]) Desc() Sort {
-	return Sort{order: qb.Order{Value: e.node, Desc: true}, refs: e.refs, err: e.err}
-}
+func (e Expr[V]) Desc() Sort { return e.core.sort(true) }
 
 // Sort is one term of an ordering, from Asc or Desc.
 type Sort struct {
@@ -394,10 +402,14 @@ type Mapping struct {
 
 // Into maps a column to a field of the projected type. dst is a field of a
 // probe of that type, and src a field of a probe in the query.
-func Into[V any](dst *V, src *V) Mapping { return IntoExpr(dst, Col(src)) }
+func Into[V any](dst *V, src *V) Mapping {
+	return into(pointerTo(dst), columnExpr(pointerTo(src)))
+}
 
 // IntoExpr maps an expression to a field of the projected type.
-func IntoExpr[V any](dst *V, src Expr[V]) Mapping {
+func IntoExpr[V any](dst *V, src Expr[V]) Mapping { return into(pointerTo(dst), src.core) }
+
+func into(dst fieldPointer, src expression) Mapping {
 	if src.err != nil {
 		return Mapping{err: src.err}
 	}
@@ -427,13 +439,13 @@ type Number interface {
 		~float32 | ~float64
 }
 
-func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(alias string) qb.Expr) Expr[O] {
+func relatedExpr(rel fieldPointer, conds []Cond, value func(alias string) qb.Expr) expression {
 	sub, err := rowsOf(rel, conds, value)
 	if err != nil {
-		return Expr[O]{err: err}
+		return expression{err: err}
 	}
 
-	return Expr[O]{
+	return expression{
 		node: qb.Subquery{Select: sub.stmt, Deferred: sub.deferred, Relation: true},
 		refs: sub.refs,
 	}
@@ -442,25 +454,25 @@ func relatedExpr[O, R, V any](rel *V, conds []Cond, value func(alias string) qb.
 // CountRelated counts the rows related through a one-to-many relation that
 // meet conds. Use it with Query.With or in a Mapping.
 func CountRelated[R any](rel *[]R, conds ...Cond) Expr[int64] {
-	return relatedExpr[int64, R](rel, conds, func(string) qb.Expr {
+	return Expr[int64]{relatedExpr(pointerTo(rel), conds, func(string) qb.Expr {
 		return qb.Func{Name: "COUNT", Args: []qb.Expr{qb.Star{}}}
-	})
+	})}
 }
 
 // aggregateRelated applies an aggregate to a field of the related rows.
-func aggregateRelated[O, R, V any](
+func aggregateRelated(
 	name string,
-	rel *[]R,
-	field *V,
+	rel fieldPointer,
+	field fieldPointer,
 	conds []Cond,
 	wrap func(qb.Expr) qb.Expr,
-) Expr[O] {
+) expression {
 	f, _, err := readFieldOf(field)
 	if err != nil {
-		return Expr[O]{err: err}
+		return expression{err: err}
 	}
 
-	e := relatedExpr[O, R](rel, conds, func(alias string) qb.Expr {
+	e := relatedExpr(rel, conds, func(alias string) qb.Expr {
 		var value qb.Expr = qb.Column{Alias: alias, Name: f.Column}
 
 		if j := f.JSONPath; j != nil {
@@ -484,35 +496,43 @@ func aggregateRelated[O, R, V any](
 
 func unchanged(e qb.Expr) qb.Expr { return e }
 
+func orZero(sum qb.Expr) qb.Expr {
+	return qb.Func{Name: "COALESCE", Args: []qb.Expr{sum, qb.Fragment{SQL: "0"}}}
+}
+
 // SumRelated adds up a field of the related rows, giving zero if there are
 // none. The field is of any type the database adds up, such as a number, a
 // decimal, or a pointer or sql.Null of one, as with Sum.
 func SumRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[V] {
-	return aggregateRelated[V](`SUM`, rel, field, conds, func(sum qb.Expr) qb.Expr {
-		return qb.Func{Name: "COALESCE", Args: []qb.Expr{sum, qb.Fragment{SQL: "0"}}}
-	})
+	return Expr[V]{aggregateRelated("SUM", pointerTo(rel), pointerTo(field), conds, orZero)}
 }
 
 // AvgRelated averages a field of the related rows. It is NULL if there are
 // none.
 func AvgRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[float64]] {
-	return aggregateRelated[sql.Null[float64]]("AVG", rel, field, conds, unchanged)
+	return Expr[sql.Null[float64]]{
+		aggregateRelated("AVG", pointerTo(rel), pointerTo(field), conds, unchanged),
+	}
 }
 
 // MinRelated returns the smallest value of a field of the related rows. It is
 // NULL if there are none. The field is of any type the database orders, as
 // with OrderBy.
 func MinRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[V]] {
-	return aggregateRelated[sql.Null[V]]("MIN", rel, field, conds, unchanged)
+	return Expr[sql.Null[V]]{
+		aggregateRelated("MIN", pointerTo(rel), pointerTo(field), conds, unchanged),
+	}
 }
 
 // MaxRelated returns the largest value of a field of the related rows. It is
 // NULL if there are none.
 func MaxRelated[R, V any](rel *[]R, field *V, conds ...Cond) Expr[sql.Null[V]] {
-	return aggregateRelated[sql.Null[V]]("MAX", rel, field, conds, unchanged)
+	return Expr[sql.Null[V]]{
+		aggregateRelated("MAX", pointerTo(rel), pointerTo(field), conds, unchanged),
+	}
 }
 
-func function[O any](name string, distinct bool, args ...exprNode) Expr[O] {
+func function(name string, distinct bool, args ...expression) expression {
 	f := qb.Func{Name: name, Distinct: distinct}
 
 	var refs []*meta.Model
@@ -520,14 +540,13 @@ func function[O any](name string, distinct bool, args ...exprNode) Expr[O] {
 	nullable := false
 
 	for _, a := range args {
-		node, r, err := a.parts()
-		if err != nil {
-			return Expr[O]{err: err}
+		if a.err != nil {
+			return expression{err: a.err}
 		}
 
-		f.Args = append(f.Args, node)
-		refs = append(refs, r...)
-		nullable = nullable || a.canBeNull()
+		f.Args = append(f.Args, a.node)
+		refs = append(refs, a.refs...)
+		nullable = nullable || a.nullable
 	}
 
 	// A value given with a sensitive column is as secret as the column.
@@ -537,60 +556,68 @@ func function[O any](name string, distinct bool, args ...exprNode) Expr[O] {
 
 	// A function of a column that can hold NULL is NULL with it, so Ne of
 	// LOWER(nick) matches NULL as Ne of nick does.
-	return Expr[O]{node: f, refs: refs, nullable: nullable}
+	return expression{node: f, refs: refs, nullable: nullable}
+}
+
+// columnFunc is a function of one column.
+func columnFunc(name string, field fieldPointer) expression {
+	return function(name, false, columnExpr(field))
+}
+
+// valueFunc is a function of e that gives one of its values, as MIN does.
+func valueFunc(name string, e expression) expression {
+	return function(name, false, e).of(e.column)
 }
 
 // Count counts rows.
-func Count() Expr[int64] {
-	return Expr[int64]{node: qb.Func{Name: "COUNT", Args: []qb.Expr{qb.Star{}}}}
-}
+func Count() Expr[int64] { return Expr[int64]{countAll()} }
 
 // CountNonNull counts rows where field is not NULL. CountOf runs it over a query.
 func CountNonNull[V any](field *V) Expr[int64] {
-	return function[int64]("COUNT", false, Col(field))
+	return Expr[int64]{columnFunc("COUNT", pointerTo(field))}
 }
 
 // CountDistinct counts the different non-NULL values of field.
 func CountDistinct[V any](
 	field *V,
 ) Expr[int64] {
-	return function[int64]("COUNT", true, Col(field))
+	return Expr[int64]{function("COUNT", true, columnExpr(pointerTo(field)))}
 }
 
 // Sum adds up a column of any type the database adds up, such as a number, a
 // decimal, or a pointer or sql.Null of one. It is NULL over no rows, or over
 // rows that are all NULL, which a pointer or an sql.Null reads as such and
 // another type as its zero value.
-func Sum[V any](field *V) Expr[V] { return function[V]("SUM", false, Col(field)) }
+func Sum[V any](field *V) Expr[V] { return Expr[V]{columnFunc("SUM", pointerTo(field))} }
 
 // Avg averages a column of any type the database averages, as a float64.
-func Avg[V any](field *V) Expr[float64] { return function[float64]("AVG", false, Col(field)) }
+func Avg[V any](field *V) Expr[float64] {
+	return Expr[float64]{columnFunc("AVG", pointerTo(field))}
+}
 
 // SumExpr is Sum of an expression, such as a price times a quantity.
-func SumExpr[V any](e Expr[V]) Expr[V] { return function[V]("SUM", false, e) }
+func SumExpr[V any](e Expr[V]) Expr[V] { return Expr[V]{function("SUM", false, e.core)} }
 
 // AvgExpr is Avg of an expression.
-func AvgExpr[V any](e Expr[V]) Expr[float64] { return function[float64]("AVG", false, e) }
+func AvgExpr[V any](e Expr[V]) Expr[float64] {
+	return Expr[float64]{function("AVG", false, e.core)}
+}
 
 // MinExpr is Min of an expression.
-func MinExpr[V any](e Expr[V]) Expr[V] { return function[V]("MIN", false, e).of(e.column) }
+func MinExpr[V any](e Expr[V]) Expr[V] { return Expr[V]{valueFunc("MIN", e.core)} }
 
 // MaxExpr is Max of an expression.
-func MaxExpr[V any](e Expr[V]) Expr[V] { return function[V]("MAX", false, e).of(e.column) }
+func MaxExpr[V any](e Expr[V]) Expr[V] { return Expr[V]{valueFunc("MAX", e.core)} }
 
 // Min returns a column's smallest value. The column is of any type the
 // database orders, as with OrderBy, and Max is the same.
 func Min[V any](field *V) Expr[V] {
-	column := Col(field)
-
-	return function[V]("MIN", false, column).of(column.column)
+	return Expr[V]{valueFunc("MIN", columnExpr(pointerTo(field)))}
 }
 
 // Max returns a column's largest value.
 func Max[V any](field *V) Expr[V] {
-	column := Col(field)
-
-	return function[V]("MAX", false, column).of(column.column)
+	return Expr[V]{valueFunc("MAX", columnExpr(pointerTo(field)))}
 }
 
 // Nullable reads e as an sql.Null[V], for an expression that can be NULL where
@@ -598,13 +625,9 @@ func Max[V any](field *V) Expr[V] {
 // projection reads such a NULL into a plain V field as its zero value; an
 // sql.Null field tells it from a stored zero.
 func Nullable[V any](e Expr[V]) Expr[sql.Null[V]] {
-	return Expr[sql.Null[V]]{
-		node:     e.node,
-		refs:     e.refs,
-		err:      e.err,
-		nullable: true,
-		column:   e.column,
-	}
+	e.core.nullable = true
+
+	return Expr[sql.Null[V]](e)
 }
 
 // NullablePtr reads e as a *V, for an expression of a column that can't be NULL
@@ -615,30 +638,28 @@ func Nullable[V any](e Expr[V]) Expr[sql.Null[V]] {
 //
 // For the way back, from a *V to a V, Coalesce says what NULL becomes.
 func NullablePtr[V any](e Expr[V]) Expr[*V] {
-	return Expr[*V]{
-		node:     e.node,
-		refs:     e.refs,
-		err:      e.err,
-		nullable: true,
-		column:   e.column,
-	}
+	e.core.nullable = true
+
+	return Expr[*V](e)
 }
 
 // Func calls a database function by name. Arguments that are an Expr render
 // inline, and any other is a bound value. The name is not quoted, so it must
 // never come from untrusted input.
-func Func[R any](name string, args ...any) Expr[R] {
-	var nodes []exprNode
+func Func[R any](name string, args ...any) Expr[R] { return Expr[R]{funcExpr(name, args...)} }
 
-	for _, a := range args {
+func funcExpr(name string, args ...any) expression {
+	nodes := make([]expression, len(args))
+
+	for i, a := range args {
 		if e, ok := a.(exprNode); ok {
-			nodes = append(nodes, e)
+			nodes[i] = e.untyped()
 		} else {
-			nodes = append(nodes, Expr[any]{node: qb.Param{Value: a}})
+			nodes[i] = expression{node: qb.Param{Value: a}}
 		}
 	}
 
-	return function[R](name, false, nodes...)
+	return function(name, false, nodes...)
 }
 
 // Coalesce returns the first non-NULL of field and fallback.
@@ -646,24 +667,25 @@ func Coalesce[V any](
 	field *V,
 	fallback V,
 ) Expr[V] {
-	column := Col(field)
+	return Expr[V]{coalesce(columnExpr(pointerTo(field)), fallback)}
+}
 
+func coalesce(column expression, fallback any) expression {
 	if column.isDay() {
-		day := Expr[V]{node: qb.Param{Value: markDay(fallback)}}
-
-		return Func[V]("COALESCE", column, day).of(column.column)
+		fallback = markDay(fallback)
 	}
 
-	return Func[V]("COALESCE", column, fallback).of(column.column)
+	return function("COALESCE", false, column, expression{node: qb.Param{Value: fallback}}).
+		of(column.column)
 }
 
 // Lower lowercases a text column. The field is text of any Go type, such as a
 // string, a *string or an sql.Null[string], here and in Upper, Length and
 // Collate, and NULL stays NULL.
-func Lower[V any](field *V) Expr[V] { return function[V]("LOWER", false, Col(field)) }
+func Lower[V any](field *V) Expr[V] { return Expr[V]{columnFunc("LOWER", pointerTo(field))} }
 
 // Upper uppercases a text column.
-func Upper[V any](field *V) Expr[V] { return function[V]("UPPER", false, Col(field)) }
+func Upper[V any](field *V) Expr[V] { return Expr[V]{columnFunc("UPPER", pointerTo(field))} }
 
 // Length returns the length of a text column, in characters. SQL Server
 // counts a character outside the Basic Multilingual Plane, such as an emoji, as
@@ -674,20 +696,24 @@ func Upper[V any](field *V) Expr[V] { return function[V]("UPPER", false, Col(fie
 // model to declare the column with Fixed for that: it counts the padding of a
 // CHAR or NCHAR column the model does not declare so.
 func Length[V any](field *V) Expr[int] {
+	return Expr[int]{length(pointerTo(field))}
+}
+
+func length(field fieldPointer) expression {
 	column, _, err := readFieldOf(field)
 	if err != nil {
-		return Expr[int]{err: err}
+		return expression{err: err}
 	}
 
-	length := function[int]("LENGTH", false, Col(field))
+	e := columnFunc("LENGTH", field)
 
-	if f, ok := length.node.(qb.Func); ok {
-		f.Chars = !holdsBytes(reflect.TypeFor[V]())
+	if f, ok := e.node.(qb.Func); ok {
+		f.Chars = !holdsBytes(field.valueType())
 		f.Fixed = &column.Storage.Fixed
-		length.node = f
+		e.node = f
 	}
 
-	return length
+	return e
 }
 
 // holdsBytes reports whether t is a []byte, or a pointer to or sql.Null of one.
@@ -704,51 +730,47 @@ func holdsBytes(t reflect.Type) bool {
 
 // Collate applies a collation to a text column.
 func Collate[V any](field *V, collation string) Expr[V] {
-	e := Col(field)
+	e := columnExpr(pointerTo(field))
 
-	return Expr[V]{
+	return Expr[V]{expression{
 		node:     qb.Collate{Value: e.node, Collation: collation},
 		refs:     e.refs,
 		err:      e.err,
 		nullable: e.nullable,
-	}
+	}}
 }
 
 // DatePart extracts part of a date column, such as "year" or "month". The field
 // is a time of any Go type, as with Past.
 // It returns ErrUnsupported on databases other than PostgreSQL.
 func DatePart[V any](field *V, part string) Expr[float64] {
-	e := SQL[float64]("DATE_PART(?, ?)", part, Col(field))
+	e := rawExpr("DATE_PART(?, ?)", []any{part, columnExpr(pointerTo(field))})
 	e.node = needing(e.node, dialect.DatePart)
 
-	return e
+	return Expr[float64]{e}
 }
 
 // RowNumber numbers rows within a window, from 1.
-func RowNumber() Expr[int64] { return Expr[int64]{node: qb.Func{Name: "ROW_NUMBER"}} }
+func RowNumber() Expr[int64] { return Expr[int64]{expression{node: qb.Func{Name: "ROW_NUMBER"}}} }
 
 // Rank ranks rows within a window, leaving gaps after ties.
-func Rank() Expr[int64] { return Expr[int64]{node: qb.Func{Name: "RANK"}} }
+func Rank() Expr[int64] { return Expr[int64]{expression{node: qb.Func{Name: "RANK"}}} }
 
 // DenseRank ranks rows within a window, with no gaps after ties.
-func DenseRank() Expr[int64] { return Expr[int64]{node: qb.Func{Name: "DENSE_RANK"}} }
+func DenseRank() Expr[int64] { return Expr[int64]{expression{node: qb.Func{Name: "DENSE_RANK"}}} }
 
 // Lag returns field from the previous row of a window.
 func Lag[V any](
 	field *V,
 ) Expr[sql.Null[V]] {
-	column := Col(field)
-
-	return function[sql.Null[V]]("LAG", false, column).of(column.column)
+	return Expr[sql.Null[V]]{valueFunc("LAG", columnExpr(pointerTo(field)))}
 }
 
 // Lead returns field from the next row of a window.
 func Lead[V any](
 	field *V,
 ) Expr[sql.Null[V]] {
-	column := Col(field)
-
-	return function[sql.Null[V]]("LEAD", false, column).of(column.column)
+	return Expr[sql.Null[V]]{valueFunc("LEAD", columnExpr(pointerTo(field)))}
 }
 
 // Window is an OVER clause, from PartitionBy or OrderedBy.
@@ -760,7 +782,9 @@ type Window struct {
 }
 
 // PartitionBy starts a window divided by a column.
-func PartitionBy[V any](field *V) Window { return Window{}.PartitionBy(Col(field)) }
+func PartitionBy[V any](field *V) Window {
+	return Window{}.PartitionBy(columnExpr(pointerTo(field)))
+}
 
 // OrderedBy starts a window over all rows in the given order.
 func OrderedBy(terms ...Sort) Window { return Window{}.OrderBy(terms...) }
@@ -770,15 +794,15 @@ func (w Window) PartitionBy(exprs ...exprNode) Window {
 	w.partition = slices.Clone(w.partition)
 
 	for _, e := range exprs {
-		node, refs, err := e.parts()
-		if err != nil {
-			w.err = err
+		by := e.untyped()
+		if by.err != nil {
+			w.err = by.err
 
 			continue
 		}
 
-		w.partition = append(w.partition, node)
-		w.refs = append(slices.Clone(w.refs), refs...)
+		w.partition = append(w.partition, by.node)
+		w.refs = append(slices.Clone(w.refs), by.refs...)
 	}
 
 	return w
@@ -834,45 +858,45 @@ func (c CaseExpr[V]) When(cond Cond, then V) CaseExpr[V] {
 
 // WhenExpr adds a branch whose result is an expression, such as another column.
 func (c CaseExpr[V]) WhenExpr(cond Cond, then Expr[V]) CaseExpr[V] {
-	if cond.err != nil || then.err != nil {
-		c.err = errors.Join(cond.err, then.err)
+	if cond.err != nil || then.core.err != nil {
+		c.err = errors.Join(cond.err, then.core.err)
 
 		return c
 	}
 
-	c.node.Whens = append(slices.Clone(c.node.Whens), qb.When{If: cond.node, Then: then.node})
-	c.refs = append(append(slices.Clone(c.refs), cond.refs...), then.refs...)
+	c.node.Whens = append(slices.Clone(c.node.Whens), qb.When{If: cond.node, Then: then.core.node})
+	c.refs = append(append(slices.Clone(c.refs), cond.refs...), then.core.refs...)
 
 	return c
 }
 
 // ElseExpr finishes the expression, with an expression for rows no branch matched.
 func (c CaseExpr[V]) ElseExpr(value Expr[V]) Expr[V] {
-	c.node.Else = value.node
-	c.refs = append(slices.Clone(c.refs), value.refs...)
+	c.node.Else = value.core.node
+	c.refs = append(slices.Clone(c.refs), value.core.refs...)
 
-	return Expr[V]{
+	return Expr[V]{expression{
 		node: c.hide(),
 		refs: c.refs,
-		err:  errors.Join(c.err, value.err),
-	}
+		err:  errors.Join(c.err, value.core.err),
+	}}
 }
 
 // Else finishes the expression with a value for when no branch matches.
 func (c CaseExpr[V]) Else(value V) Expr[V] {
 	c.node.Else = qb.Param{Value: value}
 
-	return Expr[V]{node: c.hide(), refs: c.refs, err: c.err}
+	return Expr[V]{expression{node: c.hide(), refs: c.refs, err: c.err}}
 }
 
 // End finishes the expression, which is NULL when no branch matches.
 func (c CaseExpr[V]) End() Expr[sql.Null[V]] {
-	return Expr[sql.Null[V]]{node: c.hide(), refs: c.refs, err: c.err}
+	return Expr[sql.Null[V]]{expression{node: c.hide(), refs: c.refs, err: c.err}}
 }
 
 // hide returns the CASE with its values hidden from logs if it reads a
 // sensitive column: what it picks tells what the column holds.
-func (c CaseExpr[V]) hide() qb.Case {
+func (c CaseExpr[V]) hide[_ Lazy]() qb.Case {
 	if !readsSensitive(c.node, c.refs) {
 		return c.node
 	}

@@ -134,10 +134,12 @@ func TestDecimalCompareRunsOnSQLite(t *testing.T) {
 
 	items := &qb.TableRef{Name: "items"}
 	cond := Expr[decimal.Decimal]{
-		node: qb.Binary{
-			Left:  qb.Column{Table: items, Name: "price"},
-			Op:    "*",
-			Right: qb.Param{Value: decimal.NewFromInt(2)},
+		core: expression{
+			node: qb.Binary{
+				Left:  qb.Column{Table: items, Name: "price"},
+				Op:    "*",
+				Right: qb.Param{Value: decimal.NewFromInt(2)},
+			},
 		},
 	}.Gt(decimal.NewFromInt(40))
 

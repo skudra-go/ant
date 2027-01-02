@@ -3557,7 +3557,8 @@ func zeroKey(model *meta.Model, entity unsafe.Pointer) error {
 
 	f := model.Keys[0]
 
-	if parent := f.Parent.Load(); parent != nil && f.Generated && f.Value(entity).IsZero() {
+	parent, ok := f.Parent.Load().(*meta.ParentKey)
+	if ok && f.Generated && f.Value(entity).IsZero() {
 		return fmt.Errorf(
 			"%w: %s.%s is the key and refers to %s.%s, so the database can't make one up: "+
 				"set it to the key of the %s this row belongs to, or save the row through its relation",

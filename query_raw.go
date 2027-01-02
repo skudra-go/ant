@@ -74,7 +74,7 @@ func nilFS(fsys fs.FS) bool {
 }
 
 // prepare returns the open context and the final statement text and arguments.
-func (r *RawQuery[T]) prepare() (*state, string, []any, error) {
+func (r *RawQuery[T]) prepare[_ Lazy]() (*state, string, []any, error) {
 	if r.err != nil {
 		return nil, "", nil, r.err
 	}
@@ -89,7 +89,7 @@ func (r *RawQuery[T]) prepare() (*state, string, []any, error) {
 	return s, text, args, err
 }
 
-func (r *RawQuery[T]) rows(ctx context.Context) (exec.Rows, error) {
+func (r *RawQuery[T]) rows[_ Lazy](ctx context.Context) (exec.Rows, error) {
 	s, text, args, err := r.prepare()
 	if err != nil {
 		return nil, err

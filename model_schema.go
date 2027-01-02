@@ -21,13 +21,6 @@ import (
 	"github.com/skudra-go/ant/schema"
 )
 
-// modelTable is implemented by every Table instantiation.
-type modelTable interface {
-	tableModel() *meta.Model
-}
-
-func (t *Table[T]) tableModel() *meta.Model { return configure[T]() }
-
 func init() { meta.OfContext = models }
 
 // SchemaOf returns the schema DB's models describe: its Table fields, and models
@@ -73,9 +66,7 @@ func models(db any) ([]*meta.Model, error) {
 		return m.Err()
 	}
 
-	err := eachTable(db, func(table any) error {
-		return add(table.(modelTable).tableModel())
-	})
+	err := eachTable(db, func(table anyTable) error { return add(modelOf(table)) })
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +107,8 @@ func checkModels(db any, d dialect.Dialect) ([]*meta.Model, pivotModels, error) 
 		}
 	}
 
-	if err := eachTable(db, func(table any) error {
-		add(table.(modelTable).tableModel())
+	if err := eachTable(db, func(table anyTable) error {
+		add(modelOf(table))
 
 		return nil
 	}); err != nil {
@@ -349,20 +340,32 @@ func nullLists(m *meta.Model, d dialect.Dialect) error {
 }
 
 var (
-	tableType   = reflect.TypeFor[tableBinder]()
+	tableType   = reflect.TypeFor[anyTable]()
 	contextType = reflect.TypeFor[Context]()
 	handleType  = reflect.TypeFor[Handle]()
 )
+
+// modelOf returns the model of table, configured.
+func modelOf(table anyTable) *meta.Model {
+	entity, _ := table.parts()
+
+	return configureEntity(entity)
+}
 
 // eachTable calls visit with a pointer to each Table field of the context struct
 // db points at, including those in its embedded and nested structs, which
 // group a domain's tables. A Table that ant cannot reach, in an unexported
 // field, is an error: it would be left unbound, and fail on first use.
-func eachTable(db any, visit func(table any) error) error {
+func eachTable(db any, visit func(table anyTable) error) error {
 	return walkTables(reflect.ValueOf(db).Elem(), "", true, visit)
 }
 
-func walkTables(v reflect.Value, path string, reachable bool, visit func(any) error) error {
+func walkTables(
+	v reflect.Value,
+	path string,
+	reachable bool,
+	visit func(anyTable) error,
+) error {
 	for i := range v.NumField() {
 		field, f := v.Type().Field(i), v.Field(i)
 		name := path + field.Name
@@ -395,7 +398,7 @@ func walkTables(v reflect.Value, path string, reachable bool, visit func(any) er
 				)
 			}
 
-			if err := visit(f.Addr().Interface()); err != nil {
+			if err := visit(f.Addr().Interface().(anyTable)); err != nil {
 				return err
 			}
 		case field.Type.Kind() == reflect.Struct && field.Type != contextType:

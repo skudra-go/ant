@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/skudra-go/ant/internal/meta"
 	"github.com/skudra-go/ant/qb"
@@ -30,22 +29,24 @@ func Fields[T any]() *T {
 	return meta.Probe[T]()
 }
 
-// columnExpr resolves a probe field to its column as a shared expression, and
-// its metadata. A field inside a JSON column's value resolves to the value, as
-// readFieldOf's do.
-func columnExpr[V any](field *V) (qb.Expr, *meta.Field, *meta.Model, error) {
-	f, model, err := readFieldOf(field)
-	if err != nil {
-		return nil, nil, nil, err
-	}
+// fieldPointer is a pointer to a field of a probe, without its type. What takes one is
+// compiled once, where a function that takes a *V is compiled for each V, in every
+// package that calls it (decision 366).
+type fieldPointer struct{ pointer any }
 
-	return model.ColumnOf(f), f, model, nil
-}
+// pointerTo costs the compiler little, so that what calls it, such as Like, is still
+// inlined, and a constant given to it needs no allocation.
+func pointerTo[V any](field *V) fieldPointer { return fieldPointer{field} }
+
+// valueType returns the type of the field.
+func (p fieldPointer) valueType() reflect.Type { return reflect.TypeOf(p.pointer).Elem() }
+
+func (p fieldPointer) addr() uintptr { return reflect.ValueOf(p.pointer).Pointer() }
 
 // fieldOf resolves a probe field to its metadata. A field inside a JSON
 // column's value is refused: what takes a field from here writes, configures
 // or names the column, which a value inside it is not.
-func fieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
+func fieldOf(field fieldPointer) (*meta.Field, *meta.Model, error) {
 	f, model, err := readFieldOf(field)
 	if err != nil {
 		return nil, nil, err
@@ -75,7 +76,7 @@ func notJSONPath(f *meta.Field, model *meta.Model) error {
 // valueOf is readFieldOf for a field compared with a value, ordered or read
 // into Go: a struct, map or slice inside a JSON column is neither, so it is
 // refused, naming what works on it.
-func valueOf[V any](field *V) (*meta.Field, *meta.Model, error) {
+func valueOf(field fieldPointer) (*meta.Field, *meta.Model, error) {
 	f, model, err := readFieldOf(field)
 	if err == nil && f.JSONPath != nil && f.JSONPath.As == qb.JSONDocument {
 		err = fmt.Errorf(
@@ -92,12 +93,12 @@ func valueOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 // readFieldOf resolves a probe field to its metadata, for a read: a field
 // inside a JSON column's value resolves to that value, whose ColumnOf reads it
 // (decision 217).
-func readFieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
-	ref, ok := meta.Resolve(field)
+func readFieldOf(field fieldPointer) (*meta.Field, *meta.Model, error) {
+	ref, ok := meta.ResolveAt(field.addr(), field.valueType())
 
 	switch {
 	case !ok:
-		return nil, nil, notProbe(reflect.TypeFor[V]())
+		return nil, nil, notProbe(field.valueType())
 	case ref.Err != nil:
 		return nil, nil, fmt.Errorf("%w: %s.%w", ErrJSONPath, ref.Model.Type.Name(), ref.Err)
 	case ref.Field == nil:
@@ -116,7 +117,7 @@ func readFieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 
 		has := "ant.HasOne"
 
-		if reflect.TypeFor[V]().Kind() == reflect.Slice {
+		if field.valueType().Kind() == reflect.Slice {
 			has = "ant.Has"
 		}
 
@@ -134,17 +135,12 @@ func readFieldOf[V any](field *V) (*meta.Field, *meta.Model, error) {
 }
 
 // relation resolves a probe relation field.
-func relation[V any](field *V) (*meta.Relation, error) {
-	return relationAt(uintptr(unsafe.Pointer(field)), reflect.TypeFor[V]())
-}
-
-// relationAt is relation for the address of a field of type t.
-func relationAt(addr uintptr, t reflect.Type) (*meta.Relation, error) {
-	ref, ok := meta.ResolveAt(addr, t)
+func relation(field fieldPointer) (*meta.Relation, error) {
+	ref, ok := meta.ResolveAt(field.addr(), field.valueType())
 
 	switch {
 	case !ok:
-		return nil, notProbe(t)
+		return nil, notProbe(field.valueType())
 	case ref.Relation == nil && ref.Field == nil:
 		return nil, ErrNotRelation
 	case ref.Relation == nil:
@@ -440,7 +436,7 @@ func usedBy(call string) string {
 }
 
 // linkOf resolves a relation to R.
-func linkOf[R any, V any](field *V) (*meta.Relation, meta.Link, error) {
+func linkOf(field fieldPointer) (*meta.Relation, meta.Link, error) {
 	r, err := relation(field)
 	if err != nil {
 		return nil, meta.Link{}, err

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/skudra-go/ant/dialect"
 	"github.com/skudra-go/ant/internal/exec"
 	"github.com/skudra-go/ant/internal/meta"
+	"github.com/skudra-go/ant/internal/scan"
 	"github.com/skudra-go/ant/internal/track"
 	"github.com/skudra-go/ant/qb"
 )
@@ -70,7 +72,7 @@ func (q *untyped) again() *untyped {
 
 // next returns a copy of q for a builder method to add to. See builder.cloned
 // for what the two share.
-func (q *Query[T]) next() *Query[T] {
+func (q *Query[T]) next[_ Lazy]() *Query[T] {
 	n := new(Query[T])
 	q.core.copyTo(&n.core)
 
@@ -146,13 +148,13 @@ func (q *Query[T]) Unfiltered() *Query[T] { return q.AllRows() }
 // time, a uuid, a decimal, or a pointer or sql.Null of one. Where NULLs go
 // depends on the database; Order with NullsFirst or NullsLast says.
 func (q *Query[T]) OrderBy[V any](field *V) *Query[T] {
-	return q.Order(Col(field).Asc())
+	return q.Order(columnExpr(pointerTo(field)).sort(false))
 }
 
 // OrderByDesc orders results by field, descending, replacing any earlier
 // ordering.
 func (q *Query[T]) OrderByDesc[V any](field *V) *Query[T] {
-	return q.Order(Col(field).Desc())
+	return q.Order(columnExpr(pointerTo(field)).sort(true))
 }
 
 // Order orders results by terms from Asc and Desc, replacing any earlier
@@ -166,10 +168,14 @@ func (q *Query[T]) Order(terms ...Sort) *Query[T] {
 }
 
 // ThenBy adds an ascending ordering after OrderBy.
-func (q *Query[T]) ThenBy[V any](field *V) *Query[T] { return then(q, Col(field).Asc()) }
+func (q *Query[T]) ThenBy[V any](field *V) *Query[T] {
+	return then(q, columnExpr(pointerTo(field)).sort(false))
+}
 
 // ThenByDesc adds a descending ordering after OrderBy.
-func (q *Query[T]) ThenByDesc[V any](field *V) *Query[T] { return then(q, Col(field).Desc()) }
+func (q *Query[T]) ThenByDesc[V any](field *V) *Query[T] {
+	return then(q, columnExpr(pointerTo(field)).sort(true))
+}
 
 func then[T any](q *Query[T], term Sort) *Query[T] {
 	n := q.next()
@@ -274,7 +280,7 @@ func (q *untyped) currentLock() qb.Lock {
 	return qb.Lock{Mode: "UPDATE"}
 }
 
-func (q *Query[T]) locked(lock qb.Lock) *Query[T] {
+func (q *Query[T]) locked[_ Lazy](lock qb.Lock) *Query[T] {
 	n := q.next()
 	n.core.lock = &lock
 
@@ -291,7 +297,7 @@ func (q *Query[T]) ClearOrder() *Query[T] {
 
 // OrderByRandom shuffles the results.
 func (q *Query[T]) OrderByRandom() *Query[T] {
-	return q.Order(Expr[float64]{node: qb.Func{Name: "RANDOM"}}.Asc())
+	return q.Order(expression{node: qb.Func{Name: "RANDOM"}}.sort(false))
 }
 
 // Latest orders by a time column, newest first. The field is a time of any Go
@@ -380,7 +386,7 @@ func (q *Query[T]) NoTrackingResolved() *Query[T] {
 func (q *Query[T]) Column[V any](field *V) *Query[T] {
 	n := q.next()
 
-	f, model, err := fieldOf(field)
+	f, model, err := fieldOf(pointerTo(field))
 	if err != nil {
 		n.core.fail(err)
 
@@ -408,7 +414,7 @@ func (q *Query[T]) Column[V any](field *V) *Query[T] {
 func (q *Query[T]) Omit[V any](field *V) *Query[T] {
 	n := q.next()
 
-	f, model, err := fieldOf(field)
+	f, model, err := fieldOf(pointerTo(field))
 	if err != nil {
 		n.core.fail(err)
 
@@ -441,31 +447,35 @@ func (q *untyped) dropInherited(match func(computedColumn) bool) {
 // same field replaces an earlier one, and the value a From source gave it.
 func (q *Query[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 	n := q.next()
+	n.core.compute(pointerTo(field), value.core)
 
+	return n
+}
+
+// compute is With, on q itself.
+func (q *untyped) compute(field fieldPointer, value expression) {
 	f, model, err := fieldOf(field)
 
 	switch {
 	case err != nil:
-		n.core.fail(err)
+		q.fail(err)
 	case value.err != nil:
-		n.core.fail(value.err)
+		q.fail(value.err)
 	default:
-		n.core.refs = append(append(n.core.refs, model), value.refs...)
+		q.refs = append(append(q.refs, model), value.refs...)
 
 		column := computedColumn{
 			Selected: qb.Selected{Value: value.node, Alias: f.Column},
 			field:    f,
 		}
 
-		if i := n.core.computedIndex(f.Column); i >= 0 {
-			n.core.computed = slices.Clone(n.core.computed)
-			n.core.computed[i] = column
+		if i := q.computedIndex(f.Column); i >= 0 {
+			q.computed = slices.Clone(q.computed)
+			q.computed[i] = column
 		} else {
-			n.core.computed = append(n.core.computed, column)
+			q.computed = append(q.computed, column)
 		}
 	}
-
-	return n
 }
 
 // computedIndex returns the position in q.computed of the field stored under
@@ -892,22 +902,38 @@ func (q *untyped) all(ctx context.Context) ([]unsafe.Pointer, error) {
 // instead of refusing. A failure while reading the rows is returned alone,
 // not joined with the validation failures, so a dropped connection is not
 // mistaken for a client validation failure.
-func (q *Query[T]) Check(ctx context.Context) error {
-	rows, err := q.core.checked()
+func (q *Query[T]) Check(ctx context.Context) error { return q.core.check(ctx) }
+
+func (q *untyped) check(ctx context.Context) error {
+	rows, err := q.checked()
 	if err != nil || rows == nil {
 		return err
 	}
 
-	var failures []error
+	var (
+		failures []error
+		broken   error
+	)
 
-	for e, err := range as[T](rows).Each(ctx) {
+	model := q.model()
+	row := newEntity(model)
+
+	rows.stream(ctx, row, func(err error) bool {
 		if err != nil {
-			return err
+			broken = err
+
+			return false
 		}
 
-		if err := checkRules(q.core.model(), unsafe.Pointer(&e), false); err != nil {
+		if err := checkRules(model, row, false); err != nil {
 			failures = append(failures, err)
 		}
+
+		return true
+	})
+
+	if broken != nil {
+		return broken
 	}
 
 	return errors.Join(failures...)
@@ -945,20 +971,21 @@ func atMost(limit *int, n int) *int {
 // First returns the first matching row, or ErrNotFound. Without an ordering,
 // which row is first is up to the database.
 func (q *Query[T]) First(ctx context.Context) (*T, error) {
-	if err := q.core.readyToRead(); err != nil {
+	found, err := q.core.one(ctx)
+
+	return (*T)(found), err
+}
+
+func (q *untyped) one(ctx context.Context) (unsafe.Pointer, error) {
+	if err := q.readyToRead(); err != nil {
 		return nil, err
 	}
 
 	return q.first(ctx, nil, nil)
 }
 
-// first is First, with a condition on the primary key if key is set.
-func (q *Query[T]) first(ctx context.Context, key *meta.Field, keyValue any) (*T, error) {
-	found, err := q.core.first(ctx, key, keyValue)
-
-	return (*T)(found), err
-}
-
+// first reads the first row of a query that is ready, with a condition on the primary
+// key if key is set.
 func (q *untyped) first(
 	ctx context.Context,
 	key *meta.Field,
@@ -983,17 +1010,23 @@ func (q *untyped) first(
 // Single returns the only matching row. It returns ErrNotFound if there are
 // none, and ErrMultipleRows if there are several.
 func (q *Query[T]) Single(ctx context.Context) (*T, error) {
-	if err := q.core.readyToRead(); err != nil {
+	found, err := q.core.single(ctx)
+
+	return (*T)(found), err
+}
+
+func (q *untyped) single(ctx context.Context) (unsafe.Pointer, error) {
+	if err := q.readyToRead(); err != nil {
 		return nil, err
 	}
 
-	found, err := typed[T](q.core.read(ctx, atMost(q.core.limit, 2), nil, nil))
+	found, err := q.read(ctx, atMost(q.limit, 2), nil, nil)
 
 	switch {
 	case err != nil:
 		return nil, err
 	case len(found) == 0:
-		return nil, notFound(q.core.model(), nil)
+		return nil, notFound(q.model(), nil)
 	case len(found) > 1:
 		return nil, ErrMultipleRows
 	}
@@ -1126,11 +1159,22 @@ func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 		return nil, err
 	}
 
-	if err := q.core.readyToRead(); err != nil {
+	found, err := q.core.find(ctx, field, key)
+
+	return (*T)(found), err
+}
+
+// find reads the row whose primary key, in field, is value.
+func (q *untyped) find(
+	ctx context.Context,
+	field *meta.Field,
+	value any,
+) (unsafe.Pointer, error) {
+	if err := q.readyToRead(); err != nil {
 		return nil, err
 	}
 
-	return q.first(ctx, field, key)
+	return q.first(ctx, field, value)
 }
 
 // Each streams matching rows, stopping after the first error. Values are
@@ -1139,23 +1183,65 @@ func (q *Query[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 // a statement inside the loop on that context returns ErrQueryInEach, except on
 // SQLite, whose connection can run it. Collect what the loop needs and act
 // after it, or read the rows with All or Chunk.
-func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] {
-	return func(yield func(T, error) bool) {
-		rows, on, err := q.core.streamed(ctx)
-		if err != nil {
-			var zero T
+func (q *Query[T]) Each(ctx context.Context) iter.Seq2[T, error] { return each[T](ctx, &q.core) }
 
-			yield(zero, err)
+// each streams the rows of q, a query of T.
+func each[T any](ctx context.Context, q *untyped) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		// One value is scanned into for every row, and the consumer gets a copy, which
+		// saves an allocation per row.
+		var row T
+
+		q.stream(ctx, unsafe.Pointer(&row), func(err error) bool { return yield(row, err) })
+	}
+}
+
+// stream reads the rows of q one at a time into the entity at row, and calls next after
+// each, until next returns false. An error is the last call, with row empty.
+func (q *untyped) stream(ctx context.Context, row unsafe.Pointer, next func(error) bool) {
+	rows, on, err := q.streamed(ctx)
+	if err != nil {
+		next(err)
+
+		return
+	}
+
+	// The connection streams until the loop ends, so in a transaction it
+	// refuses the loop's own statements meanwhile.
+	on.start()
+	defer on.stop()
+	defer rows.Close()
+
+	model := q.model()
+
+	into, err := scan.For(rows, model.Type, q.state.models)
+	if err != nil {
+		next(err)
+
+		return
+	}
+
+	entity := reflect.NewAt(model.Type, row).Elem()
+
+	for rows.Next() {
+		// A scan leaves a field with no column as it was.
+		entity.SetZero()
+
+		if err := into(row); err != nil {
+			entity.SetZero()
+			next(err)
 
 			return
 		}
 
-		// The connection streams until the loop ends, so in a transaction it
-		// refuses the loop's own statements meanwhile.
-		on.start()
-		defer on.stop()
+		if !next(nil) {
+			return
+		}
+	}
 
-		stream(rows, yield, q.core.state.models)
+	if err := rows.Err(); err != nil {
+		entity.SetZero()
+		next(err)
 	}
 }
 
@@ -1882,14 +1968,14 @@ func (q *Query[T]) Except(other *Query[T]) *Query[T] {
 // From or a set operation computed, which the rows it reaches do not have: call
 // With before Recursive, or Omit the field.
 func (q *Query[T]) Recursive(rel *[]T) *Query[T] {
-	return as[T](q.core.follow(linkOf[T](rel)))
+	return as[T](q.core.follow(linkOf(pointerTo(rel))))
 }
 
 // RecursiveOne extends q with rows reached by repeatedly following a many-to-one
 // relation of the same model, such as a folder and all its ancestors. The
 // relation's conditions apply, and columns are read, as in Recursive.
 func (q *Query[T]) RecursiveOne(rel **T) *Query[T] {
-	return as[T](q.core.follow(linkOf[T](rel)))
+	return as[T](q.core.follow(linkOf(pointerTo(rel))))
 }
 
 // recursiveName is the WITH name of a recursive query.
@@ -2116,7 +2202,7 @@ func (q *Query[T]) LeftJoinOn[J any](on ...Cond) *Join2[T, J] {
 func (q *Query[T]) JoinUsing[J, V any](field *V) *Join2[T, J] {
 	n := q.next()
 
-	f, _, err := fieldOf(field)
+	f, _, err := fieldOf(pointerTo(field))
 	if err != nil {
 		n.core.fail(err)
 
@@ -2233,7 +2319,7 @@ func joinQuery[T, J any](
 func joinThrough[T, J, V any](q *Query[T], kind qb.JoinKind, rel *V) *Join2[T, J] {
 	n := q.next()
 
-	r, link, err := linkOf[J](rel)
+	r, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		n.core.fail(err)
 		n.core.addSource(sourceOf[J](n.core.state), kind)

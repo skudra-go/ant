@@ -178,43 +178,38 @@ func learn(d dialect.Dialect, stmt qb.Statement, limit, offset int) *plan {
 // map that is never changed, and a writer copies it to add to it.
 type plans[K comparable] struct {
 	mu sync.Mutex
-	m  atomic.Pointer[map[K]*plan]
+	m  atomic.Value // map[K]*plan
 }
 
-func (c *plans[K]) get(k K) *plan {
-	if m := c.m.Load(); m != nil {
-		return (*m)[k]
-	}
+func (c *plans[K]) load[_ Lazy]() map[K]*plan {
+	kept, _ := c.m.Load().(map[K]*plan)
 
-	return nil
+	return kept
 }
+
+func (c *plans[K]) get[_ Lazy](k K) *plan { return c.load()[k] }
 
 // put keeps p for k, unless the cache is full, and returns the plan kept for
 // k, which another goroutine may have kept first.
-func (c *plans[K]) put(k K, p *plan) *plan {
+func (c *plans[K]) put[_ Lazy](k K, p *plan) *plan {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	current := c.m.Load()
+	current := c.load()
 
-	if current != nil {
-		if kept, ok := (*current)[k]; ok {
-			return kept
-		}
-
-		if len(*current) >= maxPlans {
-			return p
-		}
+	if kept, ok := current[k]; ok {
+		return kept
 	}
 
-	next := make(map[K]*plan, 1)
-
-	if current != nil {
-		next = maps.Clone(*current)
+	if len(current) >= maxPlans {
+		return p
 	}
+
+	next := make(map[K]*plan, len(current)+1)
+	maps.Copy(next, current)
 
 	next[k] = p
-	c.m.Store(&next)
+	c.m.Store(next)
 
 	return p
 }

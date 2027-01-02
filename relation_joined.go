@@ -30,7 +30,7 @@ type joinedInclude struct {
 func (q *Query[T]) IncludeJoined[R any](rel **R) *Query[T] {
 	n := q.next()
 
-	r, link, err := linkOf[R](rel)
+	r, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		n.core.fail(err)
 

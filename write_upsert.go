@@ -30,7 +30,7 @@ type FieldRef struct {
 
 // F names a column, for APIs that take a list of columns of different types.
 func F[V any](field *V) FieldRef {
-	f, model, err := fieldOf(field)
+	f, model, err := fieldOf(pointerTo(field))
 
 	return FieldRef{f, model, err}
 }

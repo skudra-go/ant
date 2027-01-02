@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,11 +77,60 @@ func TestCodeForEachModelIsSmall(t *testing.T) {
 // A package that names the context compiles every method of Table and ModelBuilder that
 // has no type parameter of its own, for each model in it, whether it calls them or not,
 // and so does the next package that names it. One whose signature or body has a Query[T]
-// brings every method of Query with it. The linker drops the copies, so the program's
-// size hides them, and only the time a build takes shows them (decisions 354 and 355).
-// Functions are counted, as seconds and bytes depend on the machine and on Go's version.
+// brings every method of Query with it, and a field of a generic type such as
+// atomic.Pointer[T] brings that type's methods, even from deep inside ant. The linker
+// drops the copies, so the program's size hides them, and only the time a build takes
+// shows them (decisions 354, 355 and 366). Functions are counted, as seconds and bytes
+// depend on the machine and on Go's version.
 func TestCodeOfAPackageThatHoldsTheContext(t *testing.T) {
-	const most = 24
+	const (
+		mostForAModel = 8
+		mostInAll     = 80
+	)
+
+	functions := compiledFunctions(t, "./testdata/holds")
+
+	forAModel := slices.DeleteFunc(slices.Clone(functions), func(name string) bool {
+		return !strings.Contains(name, "Counted")
+	})
+
+	require.NotEmpty(t, forAModel, "the package has functions made for its model")
+
+	require.LessOrEqual(
+		t,
+		len(forAModel),
+		mostForAModel,
+		"these functions are compiled for each model, in every package that names the context. A "+
+			"method of Table or ModelBuilder needs a type parameter of its own, and a helper that "+
+			"has none must not reach Query[T]:\n%s",
+		strings.Join(forAModel, "\n"),
+	)
+
+	require.LessOrEqual(
+		t,
+		len(functions),
+		mostInAll,
+		"these functions are compiled in every package that names the context, and the package "+
+			"itself has next to none:\n%s",
+		strings.Join(functions, "\n"),
+	)
+}
+
+// Reading whole rows through a Table needs no Query[T]: the work is on untyped, and only
+// the entities it returns have a type. One method of Table that makes a Query[T] on the
+// way brings every method of Query into the package, for each model.
+func TestReadingATableCompilesNoQuery(t *testing.T) {
+	queries := slices.DeleteFunc(compiledFunctions(t, "./testdata/reads"), func(name string) bool {
+		return !strings.Contains(name, "ant.(*Query[")
+	})
+
+	require.Empty(t, queries, "a method of Table that reads rows makes a Query[T]")
+}
+
+// compiledFunctions returns the names of the functions the compiler wrote for a package,
+// before the linker drops any.
+func compiledFunctions(t *testing.T, pkg string) []string {
+	t.Helper()
 
 	archive, err := exec.CommandContext(
 		t.Context(),
@@ -89,7 +139,7 @@ func TestCodeOfAPackageThatHoldsTheContext(t *testing.T) {
 		"-export",
 		"-f",
 		"{{.Export}}",
-		"./testdata/holds",
+		pkg,
 	).Output()
 	require.NoError(t, err)
 
@@ -102,25 +152,15 @@ func TestCodeOfAPackageThatHoldsTheContext(t *testing.T) {
 	).Output()
 	require.NoError(t, err)
 
-	functions := 0
+	var functions []string
 
 	for line := range strings.Lines(string(symbols)) {
-		if strings.Contains(line, " T ") && strings.Contains(line, "Counted") {
-			functions++
+		if _, name, ok := strings.Cut(line, " T "); ok {
+			functions = append(functions, strings.TrimSpace(name))
 		}
 	}
 
-	require.NotZero(t, functions, "the package has functions made for its model")
-
-	require.LessOrEqual(
-		t,
-		functions,
-		most,
-		"%d functions are compiled for each model, in every package that names the context. A "+
-			"method of Table or ModelBuilder needs a type parameter of its own, and a helper that "+
-			"has none must not reach Query[T]. go tool nm of the package lists them",
-		functions,
-	)
+	return functions
 }
 
 // linkedSymbols builds testdata/linked and returns what is in it, a line each, as

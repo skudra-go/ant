@@ -59,7 +59,7 @@ func orNull(c qb.Cond, column qb.Expr) qb.Cond {
 
 // on builds a condition on one column, or on a value inside a JSON column
 // other than an object or an array, which only IsNull asks about.
-func on[V any](field *V, node func(qb.Expr) qb.Cond) Cond {
+func on(field fieldPointer, node func(qb.Expr) qb.Cond) Cond {
 	f, model, err := valueOf(field)
 	if err != nil {
 		return Cond{err: err}
@@ -141,7 +141,7 @@ func hideEach(conds []qb.Cond) []qb.Cond {
 
 // compare is on for a comparison with a value, written out so that the most
 // common condition allocates no closure.
-func compare[V any](field *V, op qb.Op, v any) Cond {
+func compare(field fieldPointer, op qb.Op, v any) Cond {
 	f, model, err := valueOf(field)
 	if err == nil && op != qb.OpLike && op != qb.OpILike {
 		err = unordered(f, model)
@@ -165,7 +165,7 @@ func compare[V any](field *V, op qb.Op, v any) Cond {
 
 // nullCheck is IsNull or IsNotNull, which also ask whether an object or an
 // array inside a JSON column is there.
-func nullCheck[V any](field *V, negate bool) Cond {
+func nullCheck(field fieldPointer, negate bool) Cond {
 	f, model, err := readFieldOf(field)
 	if err != nil {
 		return Cond{err: err}
@@ -196,7 +196,7 @@ func unordered(f *meta.Field, model *meta.Model) error {
 // unknown. Without one, NotIn on a column that can hold NULL matches NULL, as
 // Ne does, and In and NotIn are each other's opposite under Not. With one, SQL's
 // NOT of either is already the other.
-func membership[V any](field *V, values []V, negate bool) Cond {
+func membership(field fieldPointer, count int, value func(int) any, negate bool) Cond {
 	f, model, err := valueOf(field)
 	if err != nil {
 		return Cond{err: err}
@@ -205,14 +205,14 @@ func membership[V any](field *V, values []V, negate bool) Cond {
 	column := model.ColumnOf(f)
 	nullable := canBeNull(f)
 
-	nodes := make([]qb.Expr, 0, len(values))
+	nodes := make([]qb.Expr, 0, count)
 
 	var params []qb.Param
 
 	null := false
 
-	for i := range values {
-		v := any(values[i])
+	for i := range count {
+		v := value(i)
 
 		if isNull(v) {
 			null = true
@@ -220,23 +220,23 @@ func membership[V any](field *V, values []V, negate bool) Cond {
 			continue
 		}
 
-		value := asDay(f, v)
+		v = asDay(f, v)
 
 		if f.Sensitive {
-			value = qb.Secret{V: value}
+			v = qb.Secret{V: v}
 		}
 
-		if nullable || len(values) == 1 {
-			nodes = append(nodes, qb.Param{Value: value})
+		if nullable || count == 1 {
+			nodes = append(nodes, qb.Param{Value: v})
 
 			continue
 		}
 
 		if len(params) == 0 {
-			params = make([]qb.Param, min(32, len(values)-i))
+			params = make([]qb.Param, min(32, count-i))
 		}
 
-		params[0].Value = value
+		params[0].Value = v
 		nodes = append(nodes, &params[0])
 		params = params[1:]
 	}
@@ -340,11 +340,7 @@ func zeroNetip(v any) bool {
 // pointer, matches NULL. A non-nil pointer compares the pointed-to value.
 // Not(Eq(field, v)) is Ne(field, v).
 func Eq[V comparable](field *V, v V) Cond {
-	if isNull(v) {
-		return nullCheck(field, false)
-	}
-
-	return equality(field, v, false)
+	return equality(pointerTo(field), v, false)
 }
 
 // Ne matches rows where field does not equal v, as Go's != does: on a column
@@ -352,18 +348,17 @@ func Eq[V comparable](field *V, v V) Cond {
 // NULL. A v stored as NULL matches the non-NULL values. Not(Ne(field, v)) is
 // Eq(field, v).
 func Ne[V comparable](field *V, v V) Cond {
-	if isNull(v) {
-		return nullCheck(field, true)
-	}
-
-	return equality(field, v, true)
+	return equality(pointerTo(field), v, true)
 }
 
-// equality is Eq, or Ne with ne, of a value not stored as NULL. On a column
-// that can hold NULL, Ne matches NULL too, and each is the other's opposite
-// under Not. A column that can't keeps its plain = or <>, which allocates no
-// closure.
-func equality[V any](field *V, v V, ne bool) Cond {
+// equality is Eq, or Ne with ne. On a column that can hold NULL, Ne matches NULL
+// too, and each is the other's opposite under Not. A column that can't keeps its
+// plain = or <>, which allocates no closure.
+func equality(field fieldPointer, v any, ne bool) Cond {
+	if isNull(v) {
+		return nullCheck(field, ne)
+	}
+
 	f, model, err := valueOf(field)
 	if err != nil {
 		return Cond{err: err}
@@ -407,29 +402,39 @@ func equality[V any](field *V, v V, ne bool) Cond {
 // pointer or sql.Null of one: the database, not Go, decides the order. As in
 // SQL, a NULL column, or a v stored as NULL, matches nothing. Gte, Lt, Lte and
 // Between are the same.
-func Gt[V any](field *V, v V) Cond { return compare(field, qb.OpGt, v) }
+func Gt[V any](field *V, v V) Cond { return compare(pointerTo(field), qb.OpGt, v) }
 
 // Gte matches rows where field is greater than or equal to v.
-func Gte[V any](field *V, v V) Cond { return compare(field, qb.OpGte, v) }
+func Gte[V any](field *V, v V) Cond { return compare(pointerTo(field), qb.OpGte, v) }
 
 // Lt matches rows where field is less than v.
-func Lt[V any](field *V, v V) Cond { return compare(field, qb.OpLt, v) }
+func Lt[V any](field *V, v V) Cond { return compare(pointerTo(field), qb.OpLt, v) }
 
 // Lte matches rows where field is less than or equal to v.
-func Lte[V any](field *V, v V) Cond { return compare(field, qb.OpLte, v) }
+func Lte[V any](field *V, v V) Cond { return compare(pointerTo(field), qb.OpLte, v) }
 
 // In matches rows where field equals one of values, as Eq would. With no
 // values, it matches nothing. A nil value matches NULL, as with Eq.
 // Not(In(field, values...)) is NotIn(field, values...).
-func In[V comparable](field *V, values ...V) Cond { return membership(field, values, false) }
+func In[V comparable](field *V, values ...V) Cond {
+	value := func(i int) any { return values[i] }
+
+	return membership(pointerTo(field), len(values), value, false)
+}
 
 // NotIn matches rows where field equals none of values, as Ne would. With no
 // values, it matches everything, including NULL. A nil value leaves NULL out,
 // as with Ne, and otherwise a NULL column matches, as with Ne.
-func NotIn[V comparable](field *V, values ...V) Cond { return membership(field, values, true) }
+func NotIn[V comparable](field *V, values ...V) Cond {
+	value := func(i int) any { return values[i] }
+
+	return membership(pointerTo(field), len(values), value, true)
+}
 
 // Between matches rows where field is within low and high, inclusive.
-func Between[V any](field *V, low, high V) Cond {
+func Between[V any](field *V, low, high V) Cond { return between(pointerTo(field), low, high) }
+
+func between(field fieldPointer, low, high any) Cond {
 	f, model, err := valueOf(field)
 	if err == nil {
 		err = unordered(f, model)
@@ -456,7 +461,7 @@ func Like[V any, P ~string](
 	field *V,
 	pattern P,
 ) Cond {
-	return compare(field, qb.OpLike, string(pattern))
+	return compare(pointerTo(field), qb.OpLike, string(pattern))
 }
 
 // ILike is Like ignoring case.
@@ -464,7 +469,7 @@ func ILike[V any, P ~string](
 	field *V,
 	pattern P,
 ) Cond {
-	return compare(field, qb.OpILike, string(pattern))
+	return compare(pointerTo(field), qb.OpILike, string(pattern))
 }
 
 // likeEscape is the escape character of Contains, StartsWith and EndsWith. It
@@ -500,7 +505,7 @@ func literalLike(text string) string {
 
 // literal is a LIKE or ILIKE of a pattern built around text, which matches as
 // written.
-func literal[V any](field *V, op qb.Op, prefix, text, suffix string) Cond {
+func literal(field fieldPointer, op qb.Op, prefix, text, suffix string) Cond {
 	c := compare(field, op, prefix+literalLike(text)+suffix)
 	if compared, ok := c.node.(*qb.Compare); ok {
 		compared.Escape = likeEscape // the node was made here, so no one else holds it
@@ -515,33 +520,33 @@ func literal[V any](field *V, op qb.Op, prefix, text, suffix string) Cond {
 // field is a text column of any Go type, and a NULL one matches nothing.
 // Whether case matters is up to the column's collation, as with Like.
 func Contains[V any, S ~string](field *V, text S) Cond {
-	return literal(field, qb.OpLike, "%", string(text), "%")
+	return literal(pointerTo(field), qb.OpLike, "%", string(text), "%")
 }
 
 // StartsWith matches rows where field starts with text, as written. See
 // Contains.
 func StartsWith[V any, S ~string](field *V, text S) Cond {
-	return literal(field, qb.OpLike, "", string(text), "%")
+	return literal(pointerTo(field), qb.OpLike, "", string(text), "%")
 }
 
 // EndsWith matches rows where field ends with text, as written. See Contains.
 func EndsWith[V any, S ~string](field *V, text S) Cond {
-	return literal(field, qb.OpLike, "%", string(text), "")
+	return literal(pointerTo(field), qb.OpLike, "%", string(text), "")
 }
 
 // IContains is Contains ignoring case, as ILike is Like.
 func IContains[V any, S ~string](field *V, text S) Cond {
-	return literal(field, qb.OpILike, "%", string(text), "%")
+	return literal(pointerTo(field), qb.OpILike, "%", string(text), "%")
 }
 
 // IStartsWith is StartsWith ignoring case.
 func IStartsWith[V any, S ~string](field *V, text S) Cond {
-	return literal(field, qb.OpILike, "", string(text), "%")
+	return literal(pointerTo(field), qb.OpILike, "", string(text), "%")
 }
 
 // IEndsWith is EndsWith ignoring case.
 func IEndsWith[V any, S ~string](field *V, text S) Cond {
-	return literal(field, qb.OpILike, "%", string(text), "")
+	return literal(pointerTo(field), qb.OpILike, "%", string(text), "")
 }
 
 // AnyOf matches rows where at least one of fields equals v.
@@ -570,18 +575,18 @@ func eachField[V comparable](v V, fields []*V) []Cond {
 // and in Future and Today.
 // For UnixTime or UnixMilli columns, use Lt with a cutoff of the field's type.
 func Past[V any](field *V) Cond {
-	column, zoneless := dateColumn(field, "Past", "ant.Lt")
+	column, zoneless := dateColumn(pointerTo(field), "Past", "ant.Lt")
 
-	return column.LtExpr(Expr[V]{node: qb.Now{WithoutZone: zoneless}})
+	return column.compareExpr(qb.OpLt, expression{node: qb.Now{WithoutZone: zoneless}})
 }
 
 // Future matches rows where a time column is after the current time.
 // SQLite uses the host clock when the query is rendered.
 // For UnixTime or UnixMilli columns, use Gt with a cutoff of the field's type.
 func Future[V any](field *V) Cond {
-	column, zoneless := dateColumn(field, "Future", "ant.Gt")
+	column, zoneless := dateColumn(pointerTo(field), "Future", "ant.Gt")
 
-	return column.GtExpr(Expr[V]{node: qb.Now{WithoutZone: zoneless}})
+	return column.compareExpr(qb.OpGt, expression{node: qb.Now{WithoutZone: zoneless}})
 }
 
 // Today matches rows where a time column falls on the current date: in UTC on
@@ -593,11 +598,11 @@ func Future[V any](field *V) Cond {
 // It returns ErrUnsupported on SQLite and SQL Server, and for UnixTime or
 // UnixMilli columns on any database.
 func Today[V any](field *V) Cond {
-	column, zoneless := dateColumn(field, "Today", "ant.Gte and ant.Lt")
+	column, zoneless := dateColumn(pointerTo(field), "Today", "ant.Gte and ant.Lt")
 	c := SQLCond(
 		"CAST(? AS date) = ?",
 		column,
-		Expr[time.Time]{node: qb.CurrentDate{WithoutZone: zoneless}},
+		expression{node: qb.CurrentDate{WithoutZone: zoneless}},
 	)
 	c.node = needing(c.node, dialect.DateCast)
 
@@ -606,14 +611,14 @@ func Today[V any](field *V) Cond {
 
 // dateColumn returns the column of field for one of the predicates on the current
 // time, and whether it is declared a timestamp without a zone.
-func dateColumn[V any](field *V, helper, comparison string) (Expr[V], bool) {
-	column := Col(field)
-	if column.err == nil && unixColumnType(reflect.TypeFor[V]()) {
+func dateColumn(field fieldPointer, helper, comparison string) (expression, bool) {
+	column := columnExpr(field)
+	if column.err == nil && unixColumnType(field.valueType()) {
 		column.err = fmt.Errorf(
 			"%w: %s requires a date or time column, not %s; use %s with a cutoff of the field's type",
 			ErrUnsupported,
 			helper,
-			reflect.TypeFor[V](),
+			field.valueType(),
 			comparison,
 		)
 	}
@@ -640,7 +645,7 @@ func unixColumnType(t reflect.Type) bool {
 // ? is written as it is. An argument that is an Expr renders inline, and any
 // other is a bound value. Never build the text from untrusted values.
 func SQLCond(text string, args ...any) Cond {
-	e := SQL[bool](text, args...)
+	e := rawExpr(text, args)
 	if e.err != nil {
 		return Cond{err: e.err}
 	}
@@ -653,21 +658,21 @@ func SQLCond(text string, args ...any) Cond {
 func FailedCond(err error) Cond { return Cond{err: err} }
 
 // IsNull matches rows where field is NULL.
-func IsNull[V any](field *V) Cond { return nullCheck(field, false) }
+func IsNull[V any](field *V) Cond { return nullCheck(pointerTo(field), false) }
 
 // IsNotNull matches rows where field is not NULL.
-func IsNotNull[V any](field *V) Cond { return nullCheck(field, true) }
+func IsNotNull[V any](field *V) Cond { return nullCheck(pointerTo(field), true) }
 
 // EqCol matches rows where two columns are equal. Both fields have the same Go type.
 // EqColNullable compares a pointer field with one that is not, and Nullable and
 // NullablePtr give any expression the type of a column that can be NULL.
 func EqCol[V comparable](a, b *V) Cond {
-	left, leftModel, err := valueOf(a)
+	left, leftModel, err := valueOf(pointerTo(a))
 	if err != nil {
 		return Cond{err: err}
 	}
 
-	right, rightModel, err := valueOf(b)
+	right, rightModel, err := valueOf(pointerTo(b))
 	if err != nil {
 		return Cond{err: err}
 	}
@@ -685,7 +690,7 @@ func EqCol[V comparable](a, b *V) Cond {
 // EqColNullable matches rows where a column that can be NULL equals one that can't, such
 // as an optional foreign key and the key it refers to. NULL equals nothing.
 func EqColNullable[V comparable](nullable **V, required *V) Cond {
-	return Col(nullable).EqExpr(NullablePtr(Col(required)))
+	return columnExpr(pointerTo(nullable)).compareExpr(qb.OpEq, columnExpr(pointerTo(required)))
 }
 
 // And matches rows where every condition matches. With no conditions, it
@@ -826,17 +831,17 @@ func merge(conds []Cond) ([]qb.Cond, Cond) {
 
 // Has matches rows with at least one related row in a one-to-many relation
 // that meets conds.
-func Has[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, false) }
+func Has[R any](rel *[]R, conds ...Cond) Cond { return related(pointerTo(rel), conds, false) }
 
 // HasNone matches rows with no related row that meets conds.
-func HasNone[R any](rel *[]R, conds ...Cond) Cond { return related[R](rel, conds, true) }
+func HasNone[R any](rel *[]R, conds ...Cond) Cond { return related(pointerTo(rel), conds, true) }
 
 // HasOne matches rows with a related row in a many-to-one or one-to-one
 // relation that meets conds. With Latest or Oldest that is the row it picks, not
 // any of the rows it picks from. See Has.
-func HasOne[R any](rel **R, conds ...Cond) Cond { return related[R](rel, conds, false) }
+func HasOne[R any](rel **R, conds ...Cond) Cond { return related(pointerTo(rel), conds, false) }
 
-func related[R, V any](rel *V, conds []Cond, negate bool) Cond {
+func related(rel fieldPointer, conds []Cond, negate bool) Cond {
 	sub, err := rowsOf(rel, conds, func(string) qb.Expr { return qb.Fragment{SQL: "1"} })
 	if err != nil {
 		return Cond{err: err}
@@ -865,8 +870,8 @@ type relationRows struct {
 
 // rowsOf returns the subquery for the rows of rel that meet conds, which
 // selects value of them.
-func rowsOf[V any](
-	rel *V,
+func rowsOf(
+	rel fieldPointer,
 	conds []Cond,
 	value func(alias string) qb.Expr,
 ) (relationRows, error) {

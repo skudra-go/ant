@@ -205,7 +205,7 @@ func manyInclude[R any](
 	shape []func(*Query[R]) *Query[R],
 	noTracking bool,
 ) (ownedInclude, error) {
-	r, link, err := linkOf[R](rel)
+	r, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		return ownedInclude{}, err
 	}
@@ -224,7 +224,7 @@ func oneInclude[R any](
 	shape []func(*Query[R]) *Query[R],
 	noTracking bool,
 ) (ownedInclude, error) {
-	r, link, err := linkOf[R](rel)
+	r, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		return ownedInclude{}, err
 	}
@@ -1663,7 +1663,7 @@ func (t *Table[T]) LoadOne[R any](ctx context.Context, rel **R, entities ...*T) 
 
 // LoadMissing is Load for only the entities whose relation is still nil.
 func (t *Table[T]) LoadMissing[R any](ctx context.Context, rel *[]R, entities ...*T) error {
-	r, err := relation(rel)
+	r, err := relation(pointerTo(rel))
 	if err != nil {
 		return err
 	}
@@ -1718,7 +1718,7 @@ func relatedTo[T, R, V any](h Handle, entity *T, rel *V) *Query[R] {
 
 	q := newQuery[R](s)
 
-	r, link, err := linkOf[R](rel)
+	r, link, err := linkOf(pointerTo(rel))
 
 	switch {
 	case err != nil:

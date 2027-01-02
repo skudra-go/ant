@@ -640,8 +640,8 @@ func equalAt(f *meta.Field, x, y unsafe.Pointer) bool {
 
 	// The field keeps its comparer, so that it is looked up once and not for
 	// every row of every save.
-	if c := f.Comparer.Load(); c != nil {
-		return (*c)(x, y)
+	if c, ok := f.Comparer.Load().(func(a, b unsafe.Pointer) bool); ok {
+		return c(x, y)
 	}
 
 	c := (func(a, b unsafe.Pointer) bool)(comparerFor(f.Type))
@@ -652,7 +652,7 @@ func equalAt(f *meta.Field, x, y unsafe.Pointer) bool {
 		}
 	}
 
-	f.Comparer.Store(&c)
+	f.Comparer.Store(c)
 
 	return c(x, y)
 }

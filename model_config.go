@@ -38,6 +38,14 @@ func configure[T any]() *meta.Model {
 	return model
 }
 
+// configureEntity is configure for the model whose type entity, a nil pointer, points at.
+func configureEntity(entity any) *meta.Model {
+	model := meta.OfType(reflect.TypeOf(entity).Elem())
+	configureModel(model)
+
+	return model
+}
+
 // MixinConfigurer is implemented by a struct meant to be embedded in many models,
 // to add the configuration that goes with its fields. It works by column name,
 // since it does not know which model embeds it.
@@ -126,12 +134,19 @@ func configureMixins(model *meta.Model, t reflect.Type) {
 	}
 }
 
-// builderSetup is implemented by every ModelBuilder instantiation.
-type builderSetup interface {
-	start(*meta.Model)
-	embed(*meta.Model, string)
-	result() error
-	entity() reflect.Type
+// builderSetup is what a ModelBuilder holds, whatever its model.
+type builderSetup struct {
+	model *meta.Model
+	err   error
+	// at is the Go path of the builder's struct in model when it is one that model
+	// embeds, and its Configure runs for model; "" when it is the model.
+	at string
+}
+
+// anyBuilder is every ModelBuilder. It has one method, as the compiler makes each again
+// for every model in each package that can see a Configure (decision 366).
+type anyBuilder interface {
+	parts() (entity any, setup *builderSetup)
 }
 
 // configureBases runs the Configure of each struct t embeds, at any depth, on
@@ -160,14 +175,17 @@ func configureBases(model *meta.Model, t reflect.Type, path string) error {
 		}
 
 		// A Configure the base itself promotes from deeper down ran above.
-		setup, ok := configurer(sf.Type, method.Type, true)
+		builder, ok := configurer(sf.Type, method.Type, true)
 		if !ok {
 			continue
 		}
 
-		setup.embed(model, at)
-		method.Func.Call([]reflect.Value{reflect.New(sf.Type), reflect.ValueOf(setup)})
-		errs = append(errs, setup.result())
+		_, setup := builder.parts()
+		setup.model, setup.at = model, at
+
+		method.Func.Call([]reflect.Value{reflect.New(sf.Type), reflect.ValueOf(builder)})
+
+		errs = append(errs, setup.err)
 	}
 
 	return errors.Join(errs...)
@@ -198,7 +216,7 @@ func runConfigure(model *meta.Model) error {
 		return nil
 	}
 
-	setup, ok := configurer(model.Type, method.Type, true)
+	builder, ok := configurer(model.Type, method.Type, true)
 
 	// One the model gets from a struct it embeds ran with the bases.
 	if !ok && promoted(model.Type, method.Type) {
@@ -214,29 +232,34 @@ func runConfigure(model *meta.Model) error {
 		)
 	}
 
-	builder := reflect.ValueOf(setup)
+	_, setup := builder.parts()
+	setup.model = model
 
-	setup.start(model)
-	method.Func.Call([]reflect.Value{reflect.New(model.Type), builder})
+	method.Func.Call([]reflect.Value{reflect.New(model.Type), reflect.ValueOf(builder)})
 
-	return setup.result()
+	return setup.err
 }
 
 // configurer returns a new builder for a Configure method of type method, on a
 // pointer to model, if it is one ant calls: it takes one *ModelBuilder of the
 // model and, if strict, returns nothing. Not strict, the builder may be for
 // another model, as a Configure promoted from an embedded struct's is.
-func configurer(model, method reflect.Type, strict bool) (builderSetup, bool) {
+func configurer(model, method reflect.Type, strict bool) (anyBuilder, bool) {
 	if method.NumIn() != 2 || method.In(1).Kind() != reflect.Pointer {
 		return nil, false
 	}
 
-	setup, ok := reflect.New(method.In(1).Elem()).Interface().(builderSetup)
-	if !ok || strict && (method.NumOut() != 0 || setup.entity() != model) {
+	builder, ok := reflect.New(method.In(1).Elem()).Interface().(anyBuilder)
+	if !ok {
 		return nil, false
 	}
 
-	return setup, true
+	entity, _ := builder.parts()
+	if strict && (method.NumOut() != 0 || reflect.TypeOf(entity).Elem() != model) {
+		return nil, false
+	}
+
+	return builder, true
 }
 
 // promoted reports whether a Configure of type method can come from a struct
@@ -274,23 +297,11 @@ func promoted(model, method reflect.Type) bool {
 // every model that embeds it, before the model's, with its probe fields
 // standing for the model's: a base struct can carry its key generator, column
 // types and rules once.
-type ModelBuilder[E any] struct {
-	model *meta.Model
-	err   error
-	// at is the Go path of E in model when E is a struct model embeds, and
-	// its Configure runs for model; "" when E is the model.
-	at string
+type ModelBuilder[E any] struct{ builderSetup }
+
+func (b *ModelBuilder[E]) parts() (entity any, setup *builderSetup) {
+	return (*E)(nil), &b.builderSetup
 }
-
-func (b *ModelBuilder[E]) start(model *meta.Model) { b.model = model }
-
-func (b *ModelBuilder[E]) embed(model *meta.Model, at string) {
-	b.model, b.at = model, at
-}
-
-func (b *ModelBuilder[E]) result() error { return b.err }
-
-func (b *ModelBuilder[E]) entity() reflect.Type { return reflect.TypeFor[E]() }
 
 func (b *ModelBuilder[E]) fail[_ Lazy](err error) {
 	b.err = errors.Join(b.err, fmt.Errorf("ant: configure %s: %w", b.model.Type.Name(), err))
@@ -719,14 +730,14 @@ func configureThrough[E, V, A, C any](
 ) *RelationBuilder {
 	out := configureRelation(b, rel)
 
-	parent, middle, err := fieldOf(parentKey)
+	parent, middle, err := fieldOf(pointerTo(parentKey))
 	if err != nil {
 		b.fail(err)
 
 		return out
 	}
 
-	through, _, err := fieldOf(throughKey)
+	through, _, err := fieldOf(pointerTo(throughKey))
 	if err != nil {
 		b.fail(err)
 
@@ -801,7 +812,7 @@ func (b *ModelBuilder[E]) BelongsTo[R any](rel **R) *RelationBuilder {
 }
 
 func configureRelation[E, V any](b *ModelBuilder[E], rel *V) *RelationBuilder {
-	r, err := relation(rel)
+	r, err := relation(pointerTo(rel))
 	if err != nil {
 		b.fail(err)
 
@@ -1134,7 +1145,7 @@ func (r *RelationBuilder) PivotColumns(local, foreign string) *RelationBuilder {
 
 // ForeignKey sets the foreign key column, on either model.
 func (r *RelationBuilder) ForeignKey[V any](field *V) *RelationBuilder {
-	f, _, err := fieldOf(field)
+	f, _, err := fieldOf(pointerTo(field))
 	if err != nil {
 		r.fail(err)
 	} else if r.relation != nil {
@@ -1148,7 +1159,7 @@ func (r *RelationBuilder) ForeignKey[V any](field *V) *RelationBuilder {
 // References sets the column the foreign key points to, in place of the
 // primary key.
 func (r *RelationBuilder) References[V any](field *V) *RelationBuilder {
-	f, _, err := fieldOf(field)
+	f, _, err := fieldOf(pointerTo(field))
 	if err != nil {
 		r.fail(err)
 	} else if r.relation != nil {
@@ -1218,7 +1229,7 @@ func (r *RelationBuilder) Morph[V comparable](field *V, value V) *RelationBuilde
 		return r
 	}
 
-	f, model, err := fieldOf(field)
+	f, model, err := fieldOf(pointerTo(field))
 	if err != nil {
 		r.fail(err)
 
@@ -1275,7 +1286,7 @@ func (r *RelationBuilder) Touch() *RelationBuilder {
 // Inverse fills a pointer on each loaded child back to its parent, so a Post from
 // Include(&Users.Posts) has its User without another query.
 func (r *RelationBuilder) Inverse[P any](back **P) *RelationBuilder {
-	inverse, err := relation(back)
+	inverse, err := relation(pointerTo(back))
 	if err != nil {
 		r.fail(err)
 	} else if r.relation != nil {

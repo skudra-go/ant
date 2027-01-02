@@ -189,8 +189,14 @@ func ContextOf(h Handle) *Context {
 	return h.context()
 }
 
-type tableBinder interface {
-	bind(*state) error
+// anyTable is a Table of a model that is known only when the program runs. This is
+// the one method of Table with no type parameter of its own, so every package that names
+// the context compiles it for each model, and it does nothing that needs more code
+// (decision 366).
+type anyTable interface {
+	// parts returns a nil pointer to the model's type, and where the table keeps the
+	// state of its context.
+	parts() (entity any, at **state)
 }
 
 // Open connects to a database and returns a populated context. DB must be a
@@ -453,7 +459,12 @@ func rewrap(e exec.Executor, settings *settings, replica bool) exec.Executor {
 }
 
 func bindTables(db any, s *state) error {
-	return eachTable(db, func(table any) error { return table.(tableBinder).bind(s) })
+	return eachTable(db, func(table anyTable) error {
+		entity, at := table.parts()
+		*at = s
+
+		return configureEntity(entity).Err()
+	})
 }
 
 // Close closes the connection pool, and those of its replicas, when the context

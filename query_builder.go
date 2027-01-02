@@ -31,14 +31,15 @@ type memory interface {
 	copy(dst, src unsafe.Pointer)
 }
 
-// memoryOf is the memory of T. It has no fields, so it costs a source nothing.
+// memoryOf is the memory of T, as a nil pointer, which costs a source nothing. Its
+// methods take a pointer, as the compiler writes two of each that takes a value.
 type memoryOf[T any] struct{}
 
-func (memoryOf[T]) alloc(n int) unsafe.Pointer {
+func (*memoryOf[T]) alloc(n int) unsafe.Pointer {
 	return unsafe.Pointer(unsafe.SliceData(make([]T, n)))
 }
 
-func (memoryOf[T]) copy(dst, src unsafe.Pointer) { *(*T)(dst) = *(*T)(src) }
+func (*memoryOf[T]) copy(dst, src unsafe.Pointer) { *(*T)(dst) = *(*T)(src) }
 
 // sourceOf returns T as a source of a query of s. A query with no context cannot
 // run, and may be a condition of a model that is being configured, so it leaves
@@ -51,7 +52,7 @@ func sourceOf[T any](s *state) source {
 		configureModel(model)
 	}
 
-	return source{model: model, memory: memoryOf[T]{}}
+	return source{model: model, memory: (*memoryOf[T])(nil)}
 }
 
 func (s source) col(f *meta.Field) qb.Column {

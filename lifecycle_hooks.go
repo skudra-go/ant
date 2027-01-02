@@ -585,16 +585,14 @@ func (u *unit) changes() []Change {
 // changing it, and readers take no lock. mu serializes registrations.
 type observers struct {
 	mu     sync.Mutex
-	byType atomic.Pointer[map[reflect.Type][]observer]
+	byType atomic.Value // map[reflect.Type][]observer
 }
 
 // load returns the current registrations. The map must not be written to.
 func (o *observers) load() map[reflect.Type][]observer {
-	if m := o.byType.Load(); m != nil {
-		return *m
-	}
+	registered, _ := o.byType.Load().(map[reflect.Type][]observer)
 
-	return nil
+	return registered
 }
 
 type observer struct {
@@ -638,7 +636,7 @@ func Observe[T any](h Handle, o Observer[T]) error {
 	next[model.Type] = append(slices.Clip(current[model.Type]),
 		observer{wrap(o.Inserted), wrap(o.Updated), wrap(o.Deleted)})
 
-	s.observed.byType.Store(&next)
+	s.observed.byType.Store(next)
 
 	return nil
 }

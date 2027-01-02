@@ -66,7 +66,12 @@ func (q *untyped) within(skip, size int) (*untyped, bool) {
 // skipping rows gets slow. A Limit or Offset on the query says which rows
 // there are to page through. A number or size below 1 returns ErrPaging.
 func (q *Query[T]) Page(ctx context.Context, number, size int) (*Page[T], error) {
-	rows, total, err := q.core.page(ctx, number, size)
+	return pageOf[T](ctx, &q.core, number, size)
+}
+
+// pageOf returns a page of q, a query of T.
+func pageOf[T any](ctx context.Context, q *untyped, number, size int) (*Page[T], error) {
+	rows, total, err := q.page(ctx, number, size)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +428,17 @@ func (q *untyped) keyset() ([]sortColumn, error) {
 // key, so those columns are read even if Column or Omit left them out. A cursor holds a place and no count of the rows before it, so a
 // query with a Limit or Offset is refused.
 func (q *Query[T]) After(ctx context.Context, cursor string, size int) (*CursorPage[T], error) {
-	rows, next, err := q.core.after(ctx, cursor, size)
+	return pageAfter[T](ctx, &q.core, cursor, size)
+}
+
+// pageAfter returns the page of q, a query of T, that follows cursor.
+func pageAfter[T any](
+	ctx context.Context,
+	q *untyped,
+	cursor string,
+	size int,
+) (*CursorPage[T], error) {
+	rows, next, err := q.after(ctx, cursor, size)
 	if err != nil {
 		return nil, err
 	}

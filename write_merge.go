@@ -81,7 +81,7 @@ func Merge[T, S any](t *Table[T], source *Query[S], on ...Cond) *Merger[T] {
 	return m
 }
 
-func (m *Merger[T]) add(a qb.MergeAction) *Merger[T] {
+func (m *Merger[T]) add[_ Lazy](a qb.MergeAction) *Merger[T] {
 	n := *m
 	n.stmt.Actions = append(append([]qb.MergeAction(nil), m.stmt.Actions...), a)
 
@@ -90,7 +90,7 @@ func (m *Merger[T]) add(a qb.MergeAction) *Merger[T] {
 
 // assignments returns what set assigns, and an error if one of them failed or
 // is to a field of another model than T.
-func (m *Merger[T]) assignments(set []Assignment) ([]qb.Assignment, error) {
+func (m *Merger[T]) assignments[_ Lazy](set []Assignment) ([]qb.Assignment, error) {
 	var err error
 
 	out := make([]qb.Assignment, 0, len(set))
@@ -110,7 +110,7 @@ func (m *Merger[T]) assignments(set []Assignment) ([]qb.Assignment, error) {
 // foreign returns an error if f, a column the merge writes, is not a field of T.
 // Only the column's name goes into the statement, so such a field wrote the
 // column of T's table that shares its name (#852).
-func (m *Merger[T]) foreign(f *meta.Field, owner *meta.Model) error {
+func (m *Merger[T]) foreign[_ Lazy](f *meta.Field, owner *meta.Model) error {
 	if m.model == nil || owner == m.model {
 		return nil
 	}
@@ -128,7 +128,7 @@ func (m *Merger[T]) WhenMatchedIf(c Cond, set ...Assignment) *Merger[T] {
 	return m.matched(&c, set)
 }
 
-func (m *Merger[T]) matched(c *Cond, set []Assignment) *Merger[T] {
+func (m *Merger[T]) matched[_ Lazy](c *Cond, set []Assignment) *Merger[T] {
 	nodes, err := m.assignments(set)
 	action := qb.MergeAction{Matched: true, Set: nodes}
 

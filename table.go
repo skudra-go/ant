@@ -47,17 +47,19 @@ func (t *Table[T]) in[_ Lazy](ctx context.Context) *Table[T] {
 	return t
 }
 
-func (t *Table[T]) bind(s *state) error {
-	t.state = s
-
-	return configure[T]().Err()
-}
+func (t *Table[T]) parts() (entity any, at **state) { return (*T)(nil), &t.state }
 
 // query starts a query of the table. It is small enough to be inlined, which keeps
 // the query that every other one starts from off the heap: TestAllocationBudgets
 // fails if it grows.
 func (t *Table[T]) query[_ Lazy]() *Query[T] {
 	return &Query[T]{untyped{state: t.state, sources: []source{t.source()}}}
+}
+
+// core is query for a method that runs the query rather than returns it. Naming Query
+// would have a package that only calls All compile the methods of Query for T too.
+func (t *Table[T]) core[_ Lazy]() *untyped {
+	return &untyped{state: t.state, sources: []source{t.source()}}
 }
 
 // source is not inlined, as query would then cost too much to be.
@@ -348,7 +350,9 @@ func (t *Table[T]) Find[K comparable](ctx context.Context, key K) (*T, error) {
 		}
 	}
 
-	return t.query().Find(ctx, key)
+	found, err := t.core().find(ctx, field, key)
+
+	return (*T)(found), err
 }
 
 // FindKey returns the entity with a composite primary key, given its parts in
@@ -359,7 +363,7 @@ func (t *Table[T]) FindKey[Ctx context.Context](ctx Ctx, parts ...any) (*T, erro
 		return nil, err
 	}
 
-	found, err := t.query().core.findKey(ctx, model, parts)
+	found, err := t.core().findKey(ctx, model, parts)
 
 	return (*T)(found), err
 }
@@ -414,13 +418,13 @@ func (t *Table[T]) DeleteByID[K comparable](ctx context.Context, key K) error {
 
 	defer release()
 
-	q := t.query()
-	q.core.where = keyEquals(model, field, key)
-	q.core.filtered = true
+	q := t.core()
+	q.where = keyEquals(model, field, key)
+	q.filtered = true
 
 	// Delete would mark every tracked row of the model as maybe deleted, where
 	// this one names the row it deletes.
-	n, err := q.core.deleteRows(ctx, false)
+	n, err := q.deleteRows(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -475,9 +479,10 @@ func (t *Table[T]) Reload[Ctx context.Context](ctx Ctx, e *T) error {
 		return ErrNilEntity
 	}
 
-	q := t.query().WithDeleted()
+	q := t.core()
+	q.ignored = []string{meta.SoftDeleteFilter}
 
-	return q.core.reload(ctx, model, unsafe.Pointer(e))
+	return q.reload(ctx, model, unsafe.Pointer(e))
 }
 
 // reload reads the row of e, an entity of model, over it. The query is one with
@@ -620,12 +625,12 @@ func (t *Table[T]) NoTracking[L Lazy](_ ...L) *Query[T] { return t.query().NoTra
 
 // Count returns the number of rows.
 func (t *Table[T]) Count[Ctx context.Context](ctx Ctx) (int64, error) {
-	return t.query().Count(ctx)
+	return t.core().count(ctx)
 }
 
 // Exists reports whether the table has any rows.
 func (t *Table[T]) Exists[Ctx context.Context](ctx Ctx) (bool, error) {
-	return t.query().Exists(ctx)
+	return t.core().exists(ctx)
 }
 
 // GroupBy starts a query grouped by a column. See Query.GroupBy.
@@ -646,17 +651,27 @@ func (t *Table[T]) With[V any](field *V, value Expr[V]) *Query[T] {
 }
 
 // All returns every row.
-func (t *Table[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error) { return t.query().All(ctx) }
+func (t *Table[T]) All[Ctx context.Context](ctx Ctx) ([]*T, error) {
+	return typed[T](t.core().all(ctx))
+}
 
 // First returns the first row, or ErrNotFound.
-func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error) { return t.query().First(ctx) }
+func (t *Table[T]) First[Ctx context.Context](ctx Ctx) (*T, error) {
+	found, err := t.core().one(ctx)
+
+	return (*T)(found), err
+}
 
 // Single returns the only row. See Query.Single.
-func (t *Table[T]) Single[Ctx context.Context](ctx Ctx) (*T, error) { return t.query().Single(ctx) }
+func (t *Table[T]) Single[Ctx context.Context](ctx Ctx) (*T, error) {
+	found, err := t.core().single(ctx)
+
+	return (*T)(found), err
+}
 
 // Each streams every row.
 func (t *Table[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error] {
-	return t.query().Each(ctx)
+	return each[T](ctx, t.core())
 }
 
 // Page returns one page of the table in the order of its key, counted from 1, with
@@ -665,12 +680,12 @@ func (t *Table[T]) Each[Ctx context.Context](ctx Ctx) iter.Seq2[T, error] {
 //
 //	page, err := db.Users.Page(ctx, 1, 20)
 func (t *Table[T]) Page[Ctx context.Context](ctx Ctx, number, size int) (*Page[T], error) {
-	q := t.query()
-	if err := q.core.orderByKey(); err != nil {
+	q := t.core()
+	if err := q.orderByKey(); err != nil {
 		return nil, err
 	}
 
-	return q.Page(ctx, number, size)
+	return pageOf[T](ctx, q, number, size)
 }
 
 // orderByKey orders q by its model's key.
@@ -694,5 +709,5 @@ func (t *Table[T]) After[Ctx context.Context](
 	cursor string,
 	size int,
 ) (*CursorPage[T], error) {
-	return t.query().After(ctx, cursor, size)
+	return pageAfter[T](ctx, t.core(), cursor, size)
 }

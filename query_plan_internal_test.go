@@ -516,7 +516,7 @@ func TestShapeCacheWritesAsTheUsualWay(t *testing.T) {
 				}
 			}
 
-			kept := *db.state.shared.writes.m.Load()
+			kept := db.state.shared.writes.load()
 
 			for shape, p := range kept {
 				if !p.usable() {
@@ -583,7 +583,7 @@ func TestShapeCacheIsBounded(t *testing.T) {
 		}
 	}
 
-	if got := len(*c.m.Load()); got != maxPlans {
+	if got := len(c.load()); got != maxPlans {
 		t.Errorf("%d plans kept, want %d", got, maxPlans)
 	}
 

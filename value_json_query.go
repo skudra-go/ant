@@ -18,8 +18,8 @@ import (
 // values, as JSONText does, works on json as well.
 
 // jsonDoc resolves field to the document it reads and the path inside it.
-func jsonDoc[V any](
-	field *V,
+func jsonDoc(
+	field fieldPointer,
 ) (doc qb.Expr, keys []string, f *meta.Field, model *meta.Model, err error) {
 	f, model, err = readFieldOf(field)
 	if err != nil {
@@ -56,16 +56,20 @@ func jsonKeys(keys ...string) error {
 //
 //	q.Where(ant.JSONText(&Events.Payload, "user", "id").Eq("42"))
 func JSONText[V any](field *V, path ...string) Expr[string] {
+	return Expr[string]{jsonText(pointerTo(field), path)}
+}
+
+func jsonText(field fieldPointer, path []string) expression {
 	doc, keys, _, model, err := jsonDoc(field)
 	if err == nil {
 		err = jsonKeys(path...)
 	}
 
 	if err != nil {
-		return Expr[string]{err: err}
+		return expression{err: err}
 	}
 
-	return Expr[string]{
+	return expression{
 		node: qb.JSONValue{
 			Doc:  doc,
 			Path: append(keys[:len(keys):len(keys)], path...),
@@ -78,13 +82,15 @@ func JSONText[V any](field *V, path ...string) Expr[string] {
 
 // JSONLength returns the number of elements of a JSON array, and NULL for
 // anything else, a missing key included.
-func JSONLength[V any](field *V) Expr[int] {
+func JSONLength[V any](field *V) Expr[int] { return Expr[int]{jsonLength(pointerTo(field))} }
+
+func jsonLength(field fieldPointer) expression {
 	doc, keys, _, model, err := jsonDoc(field)
 	if err != nil {
-		return Expr[int]{err: err}
+		return expression{err: err}
 	}
 
-	return Expr[int]{
+	return expression{
 		node:     qb.JSONLength{Doc: doc, Path: keys},
 		refs:     model.Self(),
 		nullable: true,
@@ -94,7 +100,9 @@ func JSONLength[V any](field *V) Expr[int] {
 // JSONHasKey matches rows whose JSON object has key, whatever its value, a JSON
 // null included. A value that is not an object has no keys. A key JSONText
 // refuses is refused here too.
-func JSONHasKey[V any](field *V, key string) Cond {
+func JSONHasKey[V any](field *V, key string) Cond { return jsonHasKey(pointerTo(field), key) }
+
+func jsonHasKey(field fieldPointer, key string) Cond {
 	doc, keys, _, model, err := jsonDoc(field)
 	if err == nil {
 		err = jsonKeys(key)
@@ -113,7 +121,9 @@ func JSONHasKey[V any](field *V, key string) Cond {
 //
 //	ant.JSONHas(&Users.Meta.V.Nickname)                                  // the key is there
 //	ant.And(ant.JSONHas(&Users.Meta.V.Nickname), ant.IsNull(&Users.Meta.V.Nickname)) // and is null
-func JSONHas[V any](field *V) Cond {
+func JSONHas[V any](field *V) Cond { return jsonHas(pointerTo(field)) }
+
+func jsonHas(field fieldPointer) Cond {
 	f, model, err := readFieldOf(field)
 
 	switch {
@@ -155,7 +165,7 @@ func JSONHas[V any](field *V) Cond {
 // On MySQL and MariaDB a scalar inside a nested array also matches, as
 // JSON_CONTAINS decides (see docs/databases.md).
 func JSONContains[V any](field *V, value any) Cond {
-	doc, keys, f, model, err := jsonDoc(field)
+	doc, keys, f, model, err := jsonDoc(pointerTo(field))
 	if err != nil {
 		return Cond{err: err}
 	}

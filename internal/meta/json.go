@@ -101,7 +101,9 @@ type jsonRange struct {
 	// indirect marks a column of type *ant.JSON[V], whose JSON value the
 	// probe allocates, as it does a struct behind a pointer.
 	indirect bool
-	fields   sync.Map // jsonSlot -> jsonResolved
+
+	mu     sync.RWMutex
+	fields map[jsonSlot]jsonResolved // those resolved, under mu
 }
 
 type jsonSlot struct {
@@ -123,10 +125,12 @@ func newJSONRange(column *Field, v reflect.Type) *jsonRange {
 func (j *jsonRange) resolve(off uintptr, t reflect.Type) (*Field, error) {
 	key := jsonSlot{off, t}
 
-	if got, ok := j.fields.Load(key); ok {
-		r := got.(jsonResolved)
+	j.mu.RLock()
+	known, ok := j.fields[key]
+	j.mu.RUnlock()
 
-		return r.field, r.err
+	if ok {
+		return known.field, known.err
 	}
 
 	keys, names, err := jsonWalk(j.typ, off, t, j.keys, j.names)
@@ -137,10 +141,22 @@ func (j *jsonRange) resolve(off uintptr, t reflect.Type) (*Field, error) {
 		f = j.field(keys, names, t)
 	}
 
-	got, _ := j.fields.LoadOrStore(key, jsonResolved{f, err})
-	r := got.(jsonResolved)
+	j.mu.Lock()
+	defer j.mu.Unlock()
 
-	return r.field, r.err
+	// Another goroutine may have resolved it since the check above, and every
+	// caller gets the same field.
+	if known, ok := j.fields[key]; ok {
+		return known.field, known.err
+	}
+
+	if j.fields == nil {
+		j.fields = make(map[jsonSlot]jsonResolved, 1)
+	}
+
+	j.fields[key] = jsonResolved{f, err}
+
+	return f, err
 }
 
 // field is the Field of the value at keys, of type t.

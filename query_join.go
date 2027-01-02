@@ -9,7 +9,7 @@ import (
 
 // joinChained adds J through a relation of a model already in the query.
 func joinChained[J, V any](b *builder, kind qb.JoinKind, rel *V) {
-	r, link, err := linkOf[J](rel)
+	r, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		b.fail(err)
 		b.addSource(sourceOf[J](b.state), kind)
@@ -35,7 +35,9 @@ type Join2[A, B any] struct {
 	builder
 }
 
-func (j *Join2[A, B]) next() *Join2[A, B] { return &Join2[A, B]{builder: j.builder.cloned()} }
+func (j *Join2[A, B]) next[_ Lazy]() *Join2[A, B] {
+	return &Join2[A, B]{builder: j.builder.cloned()}
+}
 
 // Where adds conditions on any joined model.
 func (j *Join2[A, B]) Where(c ...Cond) *Join2[A, B] {
@@ -47,12 +49,14 @@ func (j *Join2[A, B]) Where(c ...Cond) *Join2[A, B] {
 
 // OrderBy orders results by a field of any joined model, ascending, replacing
 // any earlier ordering.
-func (j *Join2[A, B]) OrderBy[V any](field *V) *Join2[A, B] { return j.Order(Col(field).Asc()) }
+func (j *Join2[A, B]) OrderBy[V any](field *V) *Join2[A, B] {
+	return j.Order(columnExpr(pointerTo(field)).sort(false))
+}
 
 // OrderByDesc orders results by a field of any joined model, descending,
 // replacing any earlier ordering.
 func (j *Join2[A, B]) OrderByDesc[V any](field *V) *Join2[A, B] {
-	return j.Order(Col(field).Desc())
+	return j.Order(columnExpr(pointerTo(field)).sort(true))
 }
 
 // Order orders results by terms from Asc and Desc, replacing any earlier
@@ -134,7 +138,7 @@ func (j *Join2[A, B]) Exists(ctx context.Context) (bool, error) {
 
 // GroupBy groups the joined rows by a column. See Query.GroupBy.
 func (j *Join2[A, B]) GroupBy[V any](field *V) *Grouped {
-	return groupedBy(j.builder, Col(field))
+	return groupedBy(j.builder, columnExpr(pointerTo(field)))
 }
 
 // GroupByExpr groups the joined rows by an expression.
@@ -193,7 +197,7 @@ type Join3[A, B, C any] struct {
 	builder
 }
 
-func (j *Join3[A, B, C]) next() *Join3[A, B, C] {
+func (j *Join3[A, B, C]) next[_ Lazy]() *Join3[A, B, C] {
 	return &Join3[A, B, C]{builder: j.builder.cloned()}
 }
 
@@ -208,13 +212,13 @@ func (j *Join3[A, B, C]) Where(c ...Cond) *Join3[A, B, C] {
 // OrderBy orders results by a field of any joined model, ascending, replacing
 // any earlier ordering.
 func (j *Join3[A, B, C]) OrderBy[V any](field *V) *Join3[A, B, C] {
-	return j.Order(Col(field).Asc())
+	return j.Order(columnExpr(pointerTo(field)).sort(false))
 }
 
 // OrderByDesc orders results by a field of any joined model, descending,
 // replacing any earlier ordering.
 func (j *Join3[A, B, C]) OrderByDesc[V any](field *V) *Join3[A, B, C] {
-	return j.Order(Col(field).Desc())
+	return j.Order(columnExpr(pointerTo(field)).sort(true))
 }
 
 // Order orders results by terms from Asc and Desc, replacing any earlier
@@ -296,7 +300,7 @@ func (j *Join3[A, B, C]) Exists(ctx context.Context) (bool, error) {
 
 // GroupBy groups the joined rows by a column. See Query.GroupBy.
 func (j *Join3[A, B, C]) GroupBy[V any](field *V) *Grouped {
-	return groupedBy(j.builder, Col(field))
+	return groupedBy(j.builder, columnExpr(pointerTo(field)))
 }
 
 // GroupByExpr groups the joined rows by an expression.
@@ -355,7 +359,7 @@ type Join4[A, B, C, D any] struct {
 	builder
 }
 
-func (j *Join4[A, B, C, D]) next() *Join4[A, B, C, D] {
+func (j *Join4[A, B, C, D]) next[_ Lazy]() *Join4[A, B, C, D] {
 	return &Join4[A, B, C, D]{builder: j.builder.cloned()}
 }
 
@@ -370,13 +374,13 @@ func (j *Join4[A, B, C, D]) Where(c ...Cond) *Join4[A, B, C, D] {
 // OrderBy orders results by a field of any joined model, ascending, replacing
 // any earlier ordering.
 func (j *Join4[A, B, C, D]) OrderBy[V any](field *V) *Join4[A, B, C, D] {
-	return j.Order(Col(field).Asc())
+	return j.Order(columnExpr(pointerTo(field)).sort(false))
 }
 
 // OrderByDesc orders results by a field of any joined model, descending,
 // replacing any earlier ordering.
 func (j *Join4[A, B, C, D]) OrderByDesc[V any](field *V) *Join4[A, B, C, D] {
-	return j.Order(Col(field).Desc())
+	return j.Order(columnExpr(pointerTo(field)).sort(true))
 }
 
 // Order orders results by terms from Asc and Desc, replacing any earlier
@@ -458,7 +462,7 @@ func (j *Join4[A, B, C, D]) Exists(ctx context.Context) (bool, error) {
 
 // GroupBy groups the joined rows by a column. See Query.GroupBy.
 func (j *Join4[A, B, C, D]) GroupBy[V any](field *V) *Grouped {
-	return groupedBy(j.builder, Col(field))
+	return groupedBy(j.builder, columnExpr(pointerTo(field)))
 }
 
 // GroupByExpr groups the joined rows by an expression.

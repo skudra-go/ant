@@ -784,8 +784,8 @@ func (f firsts) release(id identity, e *Entry) { f.of(id.model, false).release(i
 type Tracker struct {
 	mu      sync.Mutex
 	held    chan struct{} // holds a token while an operation claims the tracker
-	owner   atomic.Pointer[Claim]
-	undo    []func() // rollback work waiting for the claim, under mu
+	owner   atomic.Value  // the *Claim of that operation, or nil
+	undo    []func()      // rollback work waiting for the claim, under mu
 	seq     uint64
 	entries map[unsafe.Pointer]*Entry
 	first   firsts
@@ -886,7 +886,7 @@ func (t *Tracker) Release(c *Claim) {
 }
 
 func (t *Tracker) letGo() {
-	t.owner.Store(nil)
+	t.owner.Store((*Claim)(nil))
 	<-t.held
 }
 

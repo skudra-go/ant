@@ -23,7 +23,9 @@ type Assignment struct {
 }
 
 // Set assigns v to field. Zero values are written like any other value.
-func Set[V any](field *V, v V) Assignment {
+func Set[V any](field *V, v V) Assignment { return setValue(pointerTo(field), v) }
+
+func setValue(field fieldPointer, v any) Assignment {
 	f, model, err := fieldOf(field)
 	if err != nil {
 		return Assignment{err: err}
@@ -140,6 +142,10 @@ func (b *rowBlock) cellsOf(i int) []qb.Expr {
 
 // SetExpr assigns an expression to field, such as another column.
 func SetExpr[V any](field *V, value Expr[V]) Assignment {
+	return setExpr(pointerTo(field), value.core)
+}
+
+func setExpr(field fieldPointer, value expression) Assignment {
 	f, model, err := fieldOf(field)
 
 	switch {
@@ -153,7 +159,7 @@ func SetExpr[V any](field *V, value Expr[V]) Assignment {
 		node: qb.Assignment{
 			Column: f.Column,
 			Value:  caseInto(f, value.node),
-			Whole:  holdsInteger[V]() && fractional(value.node),
+			Whole:  isInteger(heldType(field.valueType())) && fractional(value.node),
 		},
 		model: model,
 		refs:  value.refs,
@@ -309,16 +315,16 @@ func daysInCase(node qb.Expr, f *meta.Field) qb.Expr {
 // *int. A column that can hold NULL counts from zero, so Inc on a NULL sets n.
 // An integer field takes a whole step, an integer or a float such as 2.0, and
 // refuses one with a fraction, which the database would round.
-func Inc[V, N any](field *V, n N) Assignment { return step(field, "+", n) }
+func Inc[V, N any](field *V, n N) Assignment { return step(pointerTo(field), "+", n) }
 
 // Dec subtracts n from a column, in the database, as Inc adds it: a NULL
 // counts from zero.
-func Dec[V, N any](field *V, n N) Assignment { return step(field, "-", n) }
+func Dec[V, N any](field *V, n N) Assignment { return step(pointerTo(field), "-", n) }
 
 // step is Inc and Dec: column op n, with COALESCE(column, 0) for a column that
 // can hold NULL, which would otherwise stay NULL.
-func step[V, N any](field *V, op string, n N) Assignment {
-	col, f, model, err := columnExpr(field)
+func step(field fieldPointer, op string, n any) Assignment {
+	f, model, err := readFieldOf(field)
 	if err == nil {
 		err = notJSONPath(f, model)
 	}
@@ -329,7 +335,7 @@ func step[V, N any](field *V, op string, n N) Assignment {
 
 	// An integer column would round a fraction away, where Inc[V Number] did
 	// not compile. It took a whole constant such as 2.0, which is a float64 here.
-	if held := heldType(reflect.TypeFor[V]()); isInteger(held) && !whole(n) {
+	if held := heldType(field.valueType()); isInteger(held) && !whole(n) {
 		return Assignment{
 			err: fmt.Errorf(
 				"ant: %s holds %s, so a step must be an integer or a whole float, not %v of type %T",
@@ -341,6 +347,7 @@ func step[V, N any](field *V, op string, n N) Assignment {
 		}
 	}
 
+	col := model.ColumnOf(f)
 	left := col
 
 	if canBeNull(f) {
@@ -349,7 +356,7 @@ func step[V, N any](field *V, op string, n N) Assignment {
 
 	refs := model.Self()
 
-	return SetExpr(field, Expr[V]{
+	return setExpr(field, expression{
 		node: qb.Binary{Left: left, Op: op, Right: hidden(n, readsSensitive(col, refs))},
 		refs: refs,
 	})

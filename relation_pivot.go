@@ -149,7 +149,7 @@ func pivotKeys[T, R any](
 		return nil, nil, nil, nil, ErrNilEntity
 	}
 
-	r, link, err := linkOf[R](rel)
+	r, link, err := linkOf(pointerTo(rel))
 
 	switch {
 	case err != nil:
@@ -313,7 +313,7 @@ func SyncLinks[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targ
 		return err
 	}
 
-	_, link, err := linkOf[R](rel)
+	_, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		return err
 	}
@@ -361,7 +361,7 @@ func Toggle[T, R any](ctx context.Context, h Handle, owner *T, rel *[]R, targets
 		return err
 	}
 
-	_, link, err := linkOf[R](rel)
+	_, link, err := linkOf(pointerTo(rel))
 	if err != nil {
 		return err
 	}

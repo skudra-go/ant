@@ -82,12 +82,17 @@ type Field struct {
 	// or a slice does, so a snapshot copies what it refers to.
 	Indirect bool
 	// Comparer is the change tracker's comparison of two values of Type, kept
-	// here so that it is found once and not per row.
-	Comparer atomic.Pointer[func(a, b unsafe.Pointer) bool]
+	// here so that it is found once and not per row: a func(a, b unsafe.Pointer) bool.
+	//
+	// This is an atomic.Value, as are the others that a context reaches, and not an
+	// atomic.Pointer. The compiler makes the methods of a generic type again in every
+	// package that can reach it, which is every package that names a context (decision 366).
+	Comparer atomic.Value
 	// Parent is the field a generated key refers to, as Profile.UserID refers to
 	// User.ID when both rows share the key, or nil. A key of the database's own would
-	// be some other parent's. Open sets it, once it has resolved every relation.
-	Parent atomic.Pointer[ParentKey]
+	// be some other parent's. Open sets it, once it has resolved every relation: a
+	// *ParentKey.
+	Parent atomic.Value
 
 	pointer func(unsafe.Pointer) any
 	// json is the value of an ant.JSON column, for resolving probes into it.
@@ -1193,9 +1198,9 @@ type Model struct {
 	// frozen is set once configuration is over and the fields no longer change,
 	// and lists holds what is derived from them from then on.
 	frozen   atomic.Bool
-	lists    atomic.Pointer[fieldLists]
-	slice    atomic.Pointer[reflect.Type]
-	snapshot atomic.Pointer[Snapshot]
+	lists    atomic.Value // *fieldLists
+	slice    atomic.Value // reflect.Type
+	snapshot atomic.Value // *Snapshot
 }
 
 // Snapshot is the layout of the change tracker's copy of an entity: every
@@ -1251,7 +1256,7 @@ func (s *Snapshot) Key(m *Model, p unsafe.Pointer) (any, bool) {
 // SnapshotLayout returns the layout of the model's snapshots. Whether a field
 // is computed is fixed when the model is built, so it never changes.
 func (m *Model) SnapshotLayout() *Snapshot {
-	if s := m.snapshot.Load(); s != nil {
+	if s, ok := m.snapshot.Load().(*Snapshot); ok {
 		return s
 	}
 
@@ -1297,7 +1302,7 @@ func (m *Model) SnapshotLayout() *Snapshot {
 
 	m.snapshot.CompareAndSwap(nil, s)
 
-	return m.snapshot.Load()
+	return m.snapshot.Load().(*Snapshot)
 }
 
 // fieldLists holds the field lists a model is asked for on every query and
@@ -1716,7 +1721,7 @@ func (m *Model) distinctColumns() error {
 // over, and on every call until then, while the fields may still change. The
 // lists are shared, so a caller must not change one in place.
 func (m *Model) derived() *fieldLists {
-	if l := m.lists.Load(); l != nil {
+	if l, ok := m.lists.Load().(*fieldLists); ok {
 		return l
 	}
 
@@ -1774,12 +1779,12 @@ func (m *Model) derived() *fieldLists {
 // SliceType returns the type of a slice of the model, which blocks of entities
 // and of snapshots are made of.
 func (m *Model) SliceType() reflect.Type {
-	if t := m.slice.Load(); t != nil {
-		return *t
+	if t, ok := m.slice.Load().(reflect.Type); ok {
+		return t
 	}
 
 	t := reflect.SliceOf(m.Type)
-	m.slice.Store(&t)
+	m.slice.Store(t)
 
 	return t
 }
