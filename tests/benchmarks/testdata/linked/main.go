@@ -1,6 +1,6 @@
 // Command linked uses a little of ant and links the packages an application
-// does. TestBinarySizeBudgets builds it, to see that what it doesn't use is left
-// out.
+// does. TestUnusedMethodsAreNotLinked builds it, to see that what it doesn't use is
+// left out.
 package main
 
 import (

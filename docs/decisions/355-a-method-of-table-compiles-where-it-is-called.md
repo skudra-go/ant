@@ -56,6 +56,7 @@ Go 1.27.5 also crashes on a method value inside a composite literal or a channel
 ## Rejected alternatives
 
 - **`[_ Lazy]` on every method**, with the arguments as they were. It compiles the same. An editor that completes a call only leaves the type arguments out when it sees them in the arguments, so gopls wrote `db.Users.Where[](...)`, which is a syntax error.
-- **`Query`, joins and projections as well.** It made the build little faster, and a query would no longer implement an interface either, which is the way out for a table.
+- **`Query`, joins and projections as well.** It made the build little faster, and a query would no longer implement an interface either, which is the way out for a table. Tried again for v0.20.0, with `Query` alone: a build after a change to a model took 10.2 s of CPU time in place of 12.5, and about 0.3 s less to wait for on 12 CPUs. But a query's methods are used as values. Magpie, an application with ant, deletes from four tables with a slice of `q.Delete`, and that stopped with the internal compiler error above, which `go vet` doesn't report. `q.When(ok, (*ant.Query[Post]).SkipLocked)` no longer compiled either.
+- **Only the methods of `Query` that take arguments and run nothing**, such as `Where` and `Limit`. It breaks none of that, and the build took about 0.1 s less.
 - **The write methods without one**, so that an interface of them still works. They reach `Query` too, and the package compiled 3,265 functions.
 - **Fewer methods on `Table`.** Each removed one breaks the calls themselves.

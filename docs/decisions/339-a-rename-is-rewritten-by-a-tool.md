@@ -15,7 +15,7 @@ tests: [tests/api/deprecated_test.go, tools/antvet/analyzer/analyzer_test.go]
 
 **In short:** the old name of anything ant renames stays as a wrapper that `go fix` or antvet replaces, so an upgrade does not mean editing calls by hand.
 
-> **Amended.** Decision 372 removes the two entries' old names, `Unfiltered`, from ant. antvet keeps them, since its fix runs before the upgrade.
+> **Amended.** Decision 372 removes the two entries' old names, `Unfiltered`, from ant. antvet keeps them, since its fix runs before the upgrade. It also drops the list of names that no tool rewrites from `tests/api/deprecated_test.go`, as it was empty: add it back with the first such name.
 
 ## Decision
 

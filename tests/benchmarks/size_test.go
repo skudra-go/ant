@@ -12,18 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Go's linker leaves out the methods a program never uses, which is most of what
-// ant.Table and ant.Query have, for each model. It stops doing so, for every type
-// in the program, once anything looks a method up by a name that is not a
-// constant, or by its number. One such line in ant took a program with 21 models
-// from 19 MB to 28 (decision 283).
-func TestBinarySizeBudgets(t *testing.T) {
+// Go's linker leaves out the exported methods a program never uses. It stops doing so,
+// for every type in the program, once anything looks a method up by a name that is not a
+// constant, or by its number. One such line in ant took a program with 21 models from
+// 19 MB to 28 (decision 283). The methods of ant.Table can't show that, as they have type
+// parameters and exist only where they are called (decision 355), so the test looks for
+// those of ant.Context.
+func TestUnusedMethodsAreNotLinked(t *testing.T) {
 	symbols := linkedSymbols(t)
 
-	linked := func(kind, method string) bool {
+	linked := func(method string) bool {
 		for line := range strings.Lines(symbols) {
-			if strings.Contains(line, "ant.(*"+kind+"[") &&
-				strings.HasSuffix(strings.TrimSpace(line), "])."+method) {
+			if strings.HasSuffix(strings.TrimSpace(line), "ant.(*Context)."+method) {
 				return true
 			}
 		}
@@ -31,13 +31,13 @@ func TestBinarySizeBudgets(t *testing.T) {
 		return false
 	}
 
-	require.True(t, linked("Query", "All"), "the program calls Query.All, so it is linked")
+	require.True(t, linked("SaveChanges"), "the program calls Context.SaveChanges, so it is linked")
 
-	for _, unused := range []string{"UpdateMany", "InsertMany", "Upsert", "InsertFrom", "Reload"} {
+	for _, unused := range []string{"HasChanges", "ClearTracked", "DebugTracked", "EnsureDeleted"} {
 		require.False(
 			t,
-			linked("Table", unused),
-			"the program doesn't call Table.%s, and it is linked: something in ant looks up "+
+			linked(unused),
+			"the program doesn't call Context.%s, and it is linked: something in ant looks up "+
 				"a method by a name that is not a constant. Find it with "+
 				"go build -ldflags=-dumpdep ./tests/benchmarks/testdata/linked 2>&1 | grep ReflectMethod",
 			unused,
