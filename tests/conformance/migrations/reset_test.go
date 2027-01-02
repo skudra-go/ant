@@ -138,6 +138,7 @@ func TestResetSkipsUnrunMigrations(t *testing.T) {
 					"0002_bad.up.sql",
 					"BEGIN;\nCREATE TABLE bad (id int);\nCOMMIT;",
 				)
+
 				return migrate.Config{Skip: []string{"0002"}}
 			},
 		},
@@ -155,6 +156,7 @@ func TestResetSkipsUnrunMigrations(t *testing.T) {
 					"0003_base.up.sql",
 					"-- ant:replaces 0002\nCREATE TABLE base (id int);\n",
 				)
+
 				return migrate.Config{}
 			},
 		},
