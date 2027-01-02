@@ -611,17 +611,16 @@ func (e *engine) absorb(ctx context.Context, conn *sql.Conn, m Migration) error 
 	})
 }
 
-// apply runs one migration and records it. In a transaction, the two happen
-// together, so a crash cannot leave a migration half done or done but unrecorded.
-// A file whose statements the database commits as it runs them, as MySQL does
-// DDL, runs as a file with no transaction would, since one would not hold.
-func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err error) {
+// check returns the migration's statements and refuses a file that apply cannot
+// run, so reset can check every migration that up will run before wiping the
+// database.
+func (e *engine) check(m Migration) ([]string, error) {
 	var statements []string
 
 	if m.run == nil {
 		statements = e.d.Runner.Split(e.d, m.body())
 		if len(statements) == 0 {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"%w: %s has no statements. Write them, or put SELECT 1; in it if there is nothing to run. "+
 					"To delete the file, put back the snapshot it replaced too, from git",
 				ErrBadMigration,
@@ -631,6 +630,23 @@ func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err er
 	}
 
 	if err := m.checkBody(e.d); err != nil {
+		return nil, err
+	}
+
+	if m.deferForeignKeys && e.d.Name != "sqlite" {
+		return nil, fmt.Errorf("ant: %s: %w", m.ID(), schema.NoDeferral(e.d))
+	}
+
+	return statements, nil
+}
+
+// apply runs one migration and records it. In a transaction, the two happen
+// together, so a crash cannot leave a migration half done or done but unrecorded.
+// A file whose statements the database commits as it runs them, as MySQL does
+// DDL, runs as a file with no transaction would, since one would not hold.
+func (e *engine) apply(ctx context.Context, conn *sql.Conn, m Migration) (err error) {
+	statements, err := e.check(m)
+	if err != nil {
 		return err
 	}
 

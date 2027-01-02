@@ -232,8 +232,12 @@ func (e *engine) reset(
 			return err
 		}
 
-		for _, m := range slices.Concat(c.versioned, c.repeatable) {
-			if err := m.checkBody(e.d); err != nil {
+		for _, entry := range e.entries(c, nil) {
+			if !runs(entry) || entry.migration == nil {
+				continue
+			}
+
+			if _, err := e.check(*entry.migration); err != nil {
 				return err
 			}
 		}
