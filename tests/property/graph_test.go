@@ -803,9 +803,13 @@ func (g *gardener) changeKeeper(s graphStep, f *Folder) {
 	}
 
 	if s.Do == noKeeper {
-		if f.Keeper != nil && f.Keeper.Code == g.stored.folders[f.Code].keeper {
+		if stored := g.stored.folders[f.Code].keeper; f.Keeper != nil && f.Keeper.Code == stored {
 			f.Keeper = nil
-			g.setKeeper(f.Code, "")
+
+			// A new key set beside the pointer before it was emptied stays.
+			if g.wanted.folders[f.Code].keeper == stored {
+				g.setKeeper(f.Code, "")
+			}
 		}
 
 		return
