@@ -360,10 +360,15 @@ func step(field fieldPointer, op string, n any) Assignment {
 
 	refs := model.Self()
 
-	return setExpr(field, expression{
+	set := setExpr(field, expression{
 		node: qb.Binary{Left: left, Op: op, Right: hidden(n, readsSensitive(col, refs))},
 		refs: refs,
 	})
+
+	// An integer column takes only a whole step, so there is no fraction to round.
+	set.node.Whole = false
+
+	return set
 }
 
 // whole reports whether n is a whole number: an integer, or a float with no

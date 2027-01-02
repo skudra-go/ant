@@ -193,6 +193,27 @@ func TestConformanceSettingALargeIntegerKeepsItsDigits(t *testing.T) {
 	})
 }
 
+// Inc and Dec step an integer column by a whole number, so the sum has no fraction
+// to round on SQLite, and the SQL stays as short as on the other databases.
+func TestConformanceAnIntegerStepIsNotRounded(t *testing.T) {
+	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
+		ctx := t.Context()
+		db := fixture.OpenTickets(t, target)
+		ticket := db.Tickets.Where(ant.Eq(&fixture.Tickets.ID, int64(1)))
+
+		for name, set := range map[string]ant.Assignment{
+			"Inc":               ant.Inc(&fixture.Tickets.ID, 1),
+			"Dec":               ant.Dec(&fixture.Tickets.ID, 1),
+			"a nullable column": ant.Inc(&fixture.Tickets.Votes, 1),
+			"a whole float":     ant.Inc(&fixture.Tickets.Votes, 2.0),
+		} {
+			text, _, err := ticket.UpdateSQL(ctx, set)
+			require.NoError(t, err, name)
+			require.NotContains(t, text, "ROUND", name)
+		}
+	})
+}
+
 // Arithmetic between two columns, of one type or of two, gives the same on every
 // database, in a projection, a condition, an ordering, an aggregate and an update.
 func TestConformanceArithmeticBetweenExpressions(t *testing.T) {
