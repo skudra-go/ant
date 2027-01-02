@@ -113,9 +113,10 @@ type FolderDB struct {
 
 var Folders = ant.Fields[Folder]()
 
-// The steps of a recursive query leave deleted rows out unless WithDeleted came
-// before it, so a Restore without it says so instead of restoring nothing (#901).
-func TestConformanceRestoreRecursive(t *testing.T) {
+// A query that reads from another, as one after Recursive, From or Union does, has no
+// deleted row that the other left out, so a Restore of it says so instead of restoring
+// nothing (#901).
+func TestConformanceRestoreFromALiveSource(t *testing.T) {
 	testdb.ForEach(t, func(t *testing.T, target testdb.Target) {
 		ctx := t.Context()
 
@@ -162,9 +163,15 @@ func TestConformanceRestoreRecursive(t *testing.T) {
 			"Union":             down.Union(leaf.RecursiveOne(&Folders.Parent)),
 			"Intersect":         all().WithDeleted().Intersect(down),
 			"Except, left side": down.Except(leaf),
+			"From live":         all().From(all()),
+			"FromCTE live":      all().FromCTE("live", all()),
+			"Union live":        root.Union(leaf),
+			"Intersect live":    all().WithDeleted().Intersect(all()),
+			"Except live":       all().Except(leaf.WithDeleted()),
+			"Union, then From":  all().From(root.Union(leaf)),
 		} {
 			n, err := q.Restore(ctx)
-			require.ErrorContains(t, err, "call WithDeleted before", name)
+			require.ErrorContains(t, err, "call WithDeleted on the query", name)
 			require.Zero(t, n, name)
 		}
 
@@ -178,6 +185,8 @@ func TestConformanceRestoreRecursive(t *testing.T) {
 			"From":                         all().From(root.WithDeleted().Recursive(&Folders.Children)),
 			"From with no Recursive":       all().From(all().WithDeleted()),
 			"Except, right side":           all().WithDeleted().Except(down),
+			"Union, one side":              all().WithDeleted().Union(leaf),
+			"From a union":                 all().From(all().WithDeleted().Union(leaf)),
 		} {
 			deleteAll()
 

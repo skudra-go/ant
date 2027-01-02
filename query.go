@@ -1499,8 +1499,8 @@ func (q *untyped) swept(n int64) {
 }
 
 // Restore undeletes matching soft-deleted rows and returns how many.
-// After Recursive or RecursiveOne it returns an error unless WithDeleted came
-// before them, since their steps leave deleted rows out.
+// After Recursive, From or a set operation such as Union, it returns an error unless
+// WithDeleted was called on the query they read from, which leaves deleted rows out.
 func (q *Query[T]) Restore(ctx context.Context) (int64, error) { return q.core.restore(ctx) }
 
 func (q *untyped) restore(ctx context.Context) (int64, error) {
@@ -1520,8 +1520,9 @@ func (q *untyped) restore(ctx context.Context) (int64, error) {
 
 	if n.fromLive {
 		return 0, errors.New(
-			"ant: Restore cannot reach the deleted rows that Recursive or RecursiveOne left out: " +
-				"call WithDeleted before them",
+			"ant: Restore cannot reach deleted rows that the query it reads from left out: " +
+				"call WithDeleted on the query before Recursive or RecursiveOne, and on the one given " +
+				"to From or FromCTE or on both sides of a set operation",
 		)
 	}
 
@@ -1683,7 +1684,7 @@ func (q *untyped) derived(sub *untyped, cte bool, name string) *untyped {
 	n.inheritColumns(sub)
 	n.fromKey = sub.keyIndex() >= 0
 	n.fromFiltered = sub.narrowed()
-	n.fromLive = sub.fromLive
+	n.fromLive = sub.givesLive()
 
 	return n
 }
@@ -1742,7 +1743,7 @@ func (q *untyped) set(kind string, all bool, other *untyped) *untyped {
 	out.fromFiltered = setFiltered(kind, q.narrowed(), other.narrowed())
 	// Deleted rows are missing from the result where the same rule holds: from
 	// both sides of a union, either of an intersection, and EXCEPT's first.
-	out.fromLive = setFiltered(kind, q.fromLive, other.fromLive)
+	out.fromLive = setFiltered(kind, q.givesLive(), other.givesLive())
 
 	return out
 }
@@ -1982,6 +1983,16 @@ func (q *untyped) follow(r *meta.Relation, link meta.Link, err error) *untyped {
 	out.fromLive = q.fromLive || q.leavesOutDeleted()
 
 	return out
+}
+
+// givesLive reports whether a query that reads from q sees no deleted row. The
+// soft-delete filter applies to q's own table, not to a source it reads from.
+func (q *untyped) givesLive() bool {
+	if q.from != nil {
+		return q.fromLive
+	}
+
+	return q.leavesOutDeleted()
 }
 
 // leavesOutDeleted reports whether q's soft-delete filter is in force.
