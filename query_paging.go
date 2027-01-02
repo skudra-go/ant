@@ -89,7 +89,12 @@ func pageOf[T any](ctx context.Context, q *untyped, number, size int) (*Page[T],
 // page returns the rows of a page, and how many rows there are in all.
 func (q *untyped) page(ctx context.Context, number, size int) ([]unsafe.Pointer, int64, error) {
 	if number < 1 || size < 1 {
-		return nil, 0, fmt.Errorf("%w: page %d of size %d", ErrPaging, number, size)
+		return nil, 0, fmt.Errorf(
+			"%w: page %d of size %d; pages and sizes start at 1",
+			ErrPaging,
+			number,
+			size,
+		)
 	}
 
 	if number-1 > math.MaxInt/size {
@@ -165,7 +170,7 @@ func (q *untyped) chunk(
 	f func([]unsafe.Pointer) error,
 ) error {
 	if size < 1 {
-		return fmt.Errorf("%w: chunk size %d", ErrPaging, size)
+		return fmt.Errorf("%w: chunk size %d; sizes start at 1", ErrPaging, size)
 	}
 
 	reading := ctx
@@ -219,7 +224,7 @@ func (q *untyped) chunkByKey(
 	f func([]unsafe.Pointer) error,
 ) error {
 	if size < 1 {
-		return fmt.Errorf("%w: chunk size %d", ErrPaging, size)
+		return fmt.Errorf("%w: chunk size %d; sizes start at 1", ErrPaging, size)
 	}
 
 	model := q.model()
@@ -455,7 +460,7 @@ func (q *untyped) after(
 	size int,
 ) ([]unsafe.Pointer, string, error) {
 	if size < 1 {
-		return nil, "", fmt.Errorf("%w: page size %d", ErrPaging, size)
+		return nil, "", fmt.Errorf("%w: page size %d; sizes start at 1", ErrPaging, size)
 	}
 
 	if q.limit != nil || q.offset != nil {

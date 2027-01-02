@@ -122,7 +122,7 @@ func readFieldOf(field fieldPointer) (*meta.Field, *meta.Model, error) {
 		}
 
 		return nil, nil, fmt.Errorf(
-			"%w: %[2]s.%[3]s is a relation%[4]s; compare a column, or use %[5]s on %[2]s.%[3]s",
+			"%w: %[2]s.%[3]s is a relation%[4]s; use a column of %[2]s, or filter with %[5]s on %[2]s.%[3]s",
 			ErrNotColumn,
 			ref.Model.Type.Name(),
 			ref.Relation.Name,

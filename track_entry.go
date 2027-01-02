@@ -64,6 +64,25 @@ func Remove[T any](ctx context.Context, h Handle, entity *T) error {
 	return mark(ctx, h, entity, track.Deleted)
 }
 
+// notMarked is ErrNoTracking with the call that writes at once what state would have
+// SaveChanges write, as one who passes the shared context may have meant that.
+func notMarked(state track.State) error {
+	call, does := "", ""
+
+	switch state {
+	case track.Added:
+		call, does = "ant.Add", "insert; the table's Insert writes it now"
+	case track.Modified:
+		call, does = "ant.MarkModified", "update; the table's Update writes it now"
+	case track.Deleted:
+		call, does = "ant.Remove", "delete; the table's DeleteByID deletes it now"
+	default:
+		return ErrNoTracking
+	}
+
+	return fmt.Errorf("%w: %s leaves the row for SaveChanges to %s", ErrNoTracking, call, does)
+}
+
 func mark[T any](ctx context.Context, h Handle, entity *T, state track.State) error {
 	s, model, err := handleModel[T](h)
 
@@ -71,7 +90,7 @@ func mark[T any](ctx context.Context, h Handle, entity *T, state track.State) er
 	case err != nil:
 		return err
 	case !s.settings.tracking:
-		return ErrNoTracking
+		return notMarked(state)
 	case entity == nil:
 		return ErrNilEntity
 	}

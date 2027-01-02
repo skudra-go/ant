@@ -148,7 +148,7 @@ func TestProbeErrorsNameTheCallAndTheFix(t *testing.T) {
 			want: ant.ErrNotColumn,
 			says: []string{
 				ant.ErrNotColumn.Error() + ": User.Posts is a relation",
-				"ant.IsNull needs a column",
+				"ant.IsNull needs a column; use a column of User",
 				"ant.Has on User.Posts",
 			},
 		},

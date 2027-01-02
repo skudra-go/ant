@@ -63,7 +63,6 @@ func TestBind(t *testing.T) {
 		{"jsonb operator with no arguments", "a ? 'k'", "a ? 'k'", nil, nil},
 		{"jsonb operator with $1", "a ? 'k' AND b = $1", "a ? 'k' AND b = $1", []any{1}, []any{1}},
 		{"jsonb operator with a value", "a ? $1", "a ? $1", []any{"k"}, []any{"k"}},
-		{"more marks than arguments", "a ? 'k' AND b = ?", "a ? 'k' AND b = ?", []any{1}, []any{1}},
 		{
 			"list in marks",
 			"a IN (?) AND b = ?",
@@ -183,6 +182,56 @@ func TestBindErrors(t *testing.T) {
 				t.Error("want an error")
 			}
 		})
+	}
+}
+
+// On a database whose own placeholders are numbered, ? marks that don't match the
+// arguments were sent as they are, and failed as a syntax error near the next word.
+func TestBindCountsMarks(t *testing.T) {
+	refused := []struct {
+		d    dialect.Dialect
+		in   string
+		args []any
+		want string
+	}{
+		{postgres.Dialect, "a = ? AND b = ?", []any{1}, "has 2 ? marks and 1 arguments"},
+		{postgres.Dialect, "a = ?", []any{1, 2}, "has 1 ? marks and 2 arguments"},
+		{postgres.Dialect, "a IN (?)", []any{[]int{1}, 2}, "has 1 ? marks and 2 arguments"},
+		{
+			postgres.Dialect,
+			"m ? 'k' AND b = ?",
+			[]any{1},
+			"jsonb operator, write the placeholders as $1",
+		},
+		{sqlserver.Dialect, "a = ? AND b = ?", []any{1}, "has 2 ? marks and 1 arguments"},
+	}
+
+	for _, c := range refused {
+		_, _, err := dialect.Bind(c.d, c.in, c.args)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s, %q: got %v, want %q", c.d.Name(), c.in, err, c.want)
+		}
+	}
+
+	// Whatever the database may have a use for goes to it.
+	for _, c := range []struct {
+		d    dialect.Dialect
+		in   string
+		args []any
+	}{
+		{postgres.Dialect, "m ? 'k'", nil},
+		{postgres.Dialect, "m ? 'k' AND b = $1", []any{1}},
+		{postgres.Dialect, "a = 1", []any{1}},
+		{postgres.Dialect, "a = '?'", []any{1}},
+		{sqlserver.Dialect, "a = @p1 AND b <> '' OR c = ?", []any{1, 2}},
+		{mysql.Dialect, "a = ? AND b = ?", []any{1}},
+		{sqlite.Dialect, "a = ?1 AND b = ?1", []any{1}},
+		{sqlite.Dialect, "a = ?", []any{1, 2}},
+	} {
+		got, bound, err := dialect.Bind(c.d, c.in, c.args)
+		if err != nil || got != c.in || len(bound) != len(c.args) {
+			t.Errorf("%s, %q: got %q %v %v", c.d.Name(), c.in, got, bound, err)
+		}
 	}
 }
 

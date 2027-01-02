@@ -92,8 +92,18 @@ func TestTrackingOff(t *testing.T) {
 		require.False(t, fixture.HasChanges(t, db))
 		require.Empty(t, fixture.Tracked[User](t, db))
 		require.ErrorIs(t, db.SaveChanges(ctx), ant.ErrNoTracking)
-		require.ErrorIs(t, ant.Add(ctx, db, &User{Name: "new"}), ant.ErrNoTracking)
-		require.ErrorIs(t, ant.Remove(ctx, db, user), ant.ErrNoTracking)
+
+		// Each names the call that writes at once, which may be what was meant.
+		for call, err := range map[string]error{
+			"Insert":     ant.Add(ctx, db, &User{Name: "new"}),
+			"Update":     ant.MarkModified(ctx, db, user),
+			"DeleteByID": ant.Remove(ctx, db, user),
+		} {
+			require.ErrorIs(t, err, ant.ErrNoTracking)
+			require.ErrorContains(t, err, call)
+		}
+
+		require.ErrorIs(t, ant.Attach(ctx, db, user), ant.ErrNoTracking)
 		require.Equal(t, 30, stored(t, db, alice.ID).Age)
 
 		// Direct writes need no tracker.

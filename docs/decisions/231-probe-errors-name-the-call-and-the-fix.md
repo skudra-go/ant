@@ -21,7 +21,7 @@ The five errors a probe mistake makes said too little to act on. `ErrNotProbe` w
 
 - **ErrNotProbe**: the function and the pointer's Go type (`ant.Gt got a *int`), and the fix. Once the error reaches a query, the fix names that query's models (`from ant.Fields[User]()`); elsewhere it shows the general form, `as &Users.Age with var Users = ant.Fields[User]()`.
 - **ErrWrongModel**: what used the field (`Where`, `OrderBy`, `GroupBy`, `Having`, `Set`, `Column`, `Omit`, `With`, `Include`, `IncludeJoined`, or the function for a join), the field and the query's models as before (`Post.Views in a query of User`), and the fix: a field of the query's probes, or join the other model (`Join`, `JoinOn`); for a relation, a relation of the query's probes and the model that owns the one used.
-- **ErrNotColumn**: `User.Posts is a relation`, the function that needed a column, and the fix: compare a column, or filter with `ant.Has` (`ant.HasOne` for a relation that holds one row).
+- **ErrNotColumn**: `User.Posts is a relation`, the function that needed a column, and the fix: use a column of `User`, or filter with `ant.Has` (`ant.HasOne` for a relation that holds one row).
 - **ErrNotRelation**: `User.Name is a column`, the function that needed a relation, and the fix: a field that holds related rows.
 - **ErrKeyType**: the function (`Table.Find`, `Query.Find`, `Table.DeleteByID`, `Table.FindKey`), the type passed, the model's key field and its type, and the type to pass. `FindKey` with the wrong number of parts names the key columns in order.
 

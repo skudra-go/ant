@@ -1000,7 +1000,7 @@ func (r *Relation) notFound(target *Model, owners []reflect.Type) error {
 	}
 
 	return fmt.Errorf(
-		"%w: %s.%s: looked for %s, and for a %s relation back to %s; "+
+		"%w: %s.%s: looked for %s, and for a relation from %s back to %s; "+
 			"name the %s field that holds the key in %s's Configure, as b.HasMany(&...%s).ForeignKey(&...Key), "+
 			`or for a many-to-many relation, use b.ManyToMany(&...%s).Through("table")%s`,
 		errs.ErrNoForeignKey,

@@ -88,6 +88,7 @@ func TestPage(t *testing.T) {
 			for _, bad := range [][2]int{{0, 10}, {-1, 10}, {1, 0}, {1, -5}} {
 				_, err := q.Page(ctx, bad[0], bad[1])
 				require.ErrorIs(t, err, ant.ErrPaging, "page %d of size %d", bad[0], bad[1])
+				require.ErrorContains(t, err, "start at 1")
 			}
 		})
 	})

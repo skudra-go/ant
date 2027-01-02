@@ -24,7 +24,9 @@ import (
 //   - sql.Named arguments are written @name.
 //   - Otherwise ? works as a placeholder, but only when the query uses no
 //     numbered placeholders and has exactly one ? per argument. PostgreSQL also
-//     has a ? operator on jsonb, and those queries fail one of these tests.
+//     has a ? operator on jsonb, and those queries fail one of these tests. With
+//     another number of arguments the query is an error where the database has no
+//     other use for ?, and is left to the driver where ? is its own placeholder.
 //
 // With @name or ?, a slice directly inside IN (...) expands to one placeholder
 // per element, and an empty slice becomes NULL. Anywhere else a slice is one
@@ -312,8 +314,23 @@ func bind(d Dialect, query string, args []any) (string, []any, error) {
 		return "", nil, errors.New("ant: raw query mixes named and positional arguments")
 	case len(named) > 0:
 		return bindNamed(d, query, named)
-	case usesQuestionMarks(d, query, len(args)):
+	case len(args) == 0:
+		return query, args, nil
+	}
+
+	switch marks := questionMarks(d, query); {
+	case marks == len(args):
 		return bindMarks(d, query, args)
+	case marks > 0 && numbered(d) && !strings.Contains(query, d.Placeholder(1)):
+		// The arguments have no place, and the database would call it a syntax error
+		// near the word after a ?.
+		err := fmt.Errorf("ant: raw query has %d ? marks and %d arguments", marks, len(args))
+
+		if d.Name() == "postgres" {
+			err = fmt.Errorf("%w; if a ? is the jsonb operator, write the placeholders as $1", err)
+		}
+
+		return "", nil, err
 	}
 
 	return query, args, nil
@@ -816,12 +833,9 @@ func bindMarks(d Dialect, query string, args []any) (string, []any, error) {
 	return b.out.String(), b.args, nil
 }
 
-// usesQuestionMarks reports whether ? marks are this query's placeholders.
-func usesQuestionMarks(d Dialect, query string, args int) bool {
-	if args == 0 {
-		return false
-	}
-
+// questionMarks returns how many ? marks the query has that can be placeholders, which
+// is none in one with a $1.
+func questionMarks(d Dialect, query string) int {
 	esc := lexis(d)
 	marks := 0
 
@@ -836,13 +850,13 @@ func usesQuestionMarks(d Dialect, query string, args int) bool {
 		case query[i] == '?':
 			marks++
 		case query[i] == '$' && i+1 < len(query) && '0' <= query[i+1] && query[i+1] <= '9':
-			return false
+			return 0
 		}
 
 		i++
 	}
 
-	return marks == args
+	return marks
 }
 
 // nameAt returns the parameter name of an @name starting at i, if there is one.
