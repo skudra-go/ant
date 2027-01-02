@@ -46,13 +46,41 @@ func TestMissingVersionFolderWithSQLAtRoot(t *testing.T) {
 }
 
 func TestMissingVersionFolderSuggestsEmbeddedParent(t *testing.T) {
-	files := fstest.MapFS{
-		"migrations/versions/0001_init.up.sql": {Data: []byte("SELECT 1;")},
-		"unrelated.sql":                        {Data: []byte("SELECT 2;")},
+	for _, tc := range []struct {
+		file       string
+		perDialect bool
+		want       string
+	}{
+		{"migrations/versions/0001_init.up.sql", false, `set Config.Dir to "migrations"`},
+		{"migrations/0001_init.up.sql", false, "migrations/0001_init.up.sql"},
+		{"migrations/sqlite/versions/0001_init.up.sql", true, `set Config.Dir to "migrations"`},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			config := Config{
+				FS:         fstest.MapFS{tc.file: {Data: []byte("SELECT 1;")}},
+				PerDialect: tc.perDialect,
+			}
+			source, err := config.resolve("sqlite").source()
+			require.NoError(t, err)
+
+			_, err = source.List(t.Context())
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, `set Config.Dir to "migrations"`)
+
+			if tc.file == "migrations/0001_init.up.sql" {
+				require.ErrorContains(t, err, "migrations/versions")
+			}
+		})
 	}
+}
+
+func TestMissingVersionFolderWithCustomSource(t *testing.T) {
+	files := fstest.MapFS{"0001_init.up.sql": {Data: []byte("SELECT 1;")}}
 	_, err := FS(files).List(t.Context())
 	require.ErrorIs(t, err, fs.ErrNotExist)
-	require.ErrorContains(t, err, `set Config.Dir to "migrations"`)
+	require.ErrorContains(t, err, "Move versioned SQL files to versions")
+	require.NotContains(t, err.Error(), "Config.VersionsDir")
 }
 
 func TestMissingVersionFolderWithoutVersionedSQL(t *testing.T) {

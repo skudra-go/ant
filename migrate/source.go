@@ -42,12 +42,14 @@ type Store interface {
 
 // folders is the default Source: versions and code folders in a file system.
 type folders struct {
-	fsys         fs.FS
-	versions     string
-	code         string
-	parse        func(string) (string, string, bool)
-	dir          string // the folder on disk fsys reads, or "" for another file system
-	embeddedRoot string // the path to fsys within Config.FS
+	fsys                 fs.FS
+	versions             string
+	code                 string
+	parse                func(string) (string, string, bool)
+	dir                  string // the folder on disk fsys reads, or "" for another file system
+	embeddedRoot         string // the path to fsys within Config.FS
+	defaultDirFS         fs.FS  // Config.FS before selecting a dialect with no configured Dir
+	configurableVersions bool
 }
 
 // FS returns a read-only Source over a file system, such as an embed.FS, that
@@ -121,16 +123,44 @@ func (f folders) noEmbeddedFolder() error {
 	versions := path.Join(f.embeddedRoot, f.versions)
 	missing := &noFolderError{at: versions + " in the file system"}
 
-	if f.embeddedRoot == "" || f.embeddedRoot == "." {
-		nested := path.Join("migrations", f.versions)
-		if info, err := fs.Stat(f.fsys, nested); err == nil && info.IsDir() {
+	if f.defaultDirFS != nil {
+		parent := path.Join("migrations", f.embeddedRoot)
+		nested := path.Join(parent, f.versions)
+
+		if info, err := fs.Stat(f.defaultDirFS, nested); err == nil && info.IsDir() {
 			missing.hint = `; with //go:embed migrations, set Config.Dir to "migrations"`
+
+			return missing
+		}
+
+		if name := firstVersionedSQL(f.defaultDirFS, parent); name != "" {
+			missing.hint = fmt.Sprintf(
+				`; found %s. Move versioned SQL files to %s, embed that folder, and set Config.Dir to "migrations"`,
+				path.Join(parent, name),
+				nested,
+			)
 
 			return missing
 		}
 	}
 
-	entries, _ := fs.ReadDir(f.fsys, ".")
+	if name := firstVersionedSQL(f.fsys, "."); name != "" {
+		missing.hint = fmt.Sprintf(
+			"; found %s. Move versioned SQL files to %s and embed that folder",
+			path.Join(f.embeddedRoot, name),
+			versions,
+		)
+
+		if f.configurableVersions {
+			missing.hint += `, or set Config.VersionsDir to "."`
+		}
+	}
+
+	return missing
+}
+
+func firstVersionedSQL(fsys fs.FS, dir string) string {
+	entries, _ := fs.ReadDir(fsys, dir)
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".sql") ||
@@ -138,17 +168,10 @@ func (f folders) noEmbeddedFolder() error {
 			continue
 		}
 
-		missing.hint = fmt.Sprintf(
-			"; found %s. Move versioned SQL files to %s and embed that folder, "+
-				`or set Config.VersionsDir to "."`,
-			path.Join(f.embeddedRoot, name),
-			versions,
-		)
-
-		return missing
+		return name
 	}
 
-	return missing
+	return ""
 }
 
 // creating is a Source whose missing versions folder is an empty one, for the
@@ -314,6 +337,17 @@ func (c Config) source() (Source, error) {
 		return c.Source, nil
 	case c.FS != nil:
 		fsys := c.FS
+		dir := c.Dir
+
+		if c.PerDialect {
+			dir = path.Dir(dir)
+		}
+
+		var defaultDirFS fs.FS
+
+		if dir == "" || dir == "." {
+			defaultDirFS = c.FS
+		}
 
 		if c.Dir != "" && c.Dir != "." {
 			sub, err := fs.Sub(fsys, c.Dir)
@@ -325,19 +359,22 @@ func (c Config) source() (Source, error) {
 		}
 
 		return folders{
-			fsys:         fsys,
-			versions:     c.VersionsDir,
-			code:         c.CodeDir,
-			parse:        c.Parse,
-			embeddedRoot: c.Dir,
+			fsys:                 fsys,
+			versions:             c.VersionsDir,
+			code:                 c.CodeDir,
+			parse:                c.Parse,
+			embeddedRoot:         c.Dir,
+			defaultDirFS:         defaultDirFS,
+			configurableVersions: true,
 		}, nil
 	case c.Embedded != nil:
 		if _, err := os.Stat(c.Dir); errors.Is(err, fs.ErrNotExist) {
 			return folders{
-				fsys:     c.Embedded,
-				versions: c.VersionsDir,
-				code:     c.CodeDir,
-				parse:    c.Parse,
+				fsys:                 c.Embedded,
+				versions:             c.VersionsDir,
+				code:                 c.CodeDir,
+				parse:                c.Parse,
+				configurableVersions: true,
 			}, nil
 		}
 	}
