@@ -19,7 +19,7 @@ integration = go test -count=1 -parallel $(PARALLEL) $(TESTFLAGS) $(cover_flags)
 MODULES := . tools/antvet tools/antfmt tools/antnew tools/compare contrib/otel anttest/containers tests/drivers
 NESTED_MODULES := $(filter-out .,$(MODULES))
 
-.PHONY: build tidy deps bench budgets bench-compare test test-modules cover cover-modules lint vet govet layout golangci golangci-modules staticcheck fmt db-up db-down dialect-tests test-integration test-pg test-mysql test-mariadb test-sqlite test-mssql
+.PHONY: build tidy deps bench budgets bench-compare bench-build test test-modules cover cover-modules lint vet govet layout golangci golangci-modules staticcheck fmt db-up db-down dialect-tests test-integration test-pg test-mysql test-mariadb test-sqlite test-mssql
 
 build:
 	@for module in $(MODULES); do (cd $$module && go build -o /dev/null ./...) || exit 1; done
@@ -107,6 +107,12 @@ budgets:
 BASE ?= origin/main
 bench-compare:
 	python3 .github/scripts/bench_compare.py $(BASE)
+
+# bench-build measures what ant adds to the build of an application, one factor at a
+# time, next to Bun and to no ORM. ARGS picks the factors and the scenarios, as in
+# ARGS="models query" and ARGS="--scenarios all none". Leave the machine be.
+bench-build:
+	python3 .github/scripts/bench_build.py $(ARGS)
 
 # fmt lays the code out, in two rounds because one tool's line breaks can give the
 # other something to do. lint fails on anything fmt would change.

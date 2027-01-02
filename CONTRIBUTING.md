@@ -80,6 +80,8 @@ go test ./dialect -run '^$' -fuzz '^FuzzBind$' -fuzztime 2m
 
 `make bench-compare` runs the benchmarks on your tree and on `origin/main` (`BASE=` picks another commit) in turn, and prints benchstat's table. It fails when a benchmark takes 10% more time, 5% more memory or 1% more allocations than before and benchstat calls the difference significant, in two measurements in a row. The `benchmarks` job does the same on a pull request, with the table in its summary. It is not required, since a runner's speed moves: if it fails, run it on your own machine, with nothing else running, to see whether it is real. [`tools/compare`](tools/compare/README.md) compares ant with other libraries on PostgreSQL.
 
+`make bench-build` measures what ant adds to the build of an application. It writes small applications that differ from a base one in a single thing, such as the number of models or of queries, edits a model as a developer does, and builds them again, next to the same application with Bun and with no ORM. All factors take about 25 minutes, and `ARGS="models query"` runs only those. `ARGS="--ant old=../ant-old query"` builds the same applications with another checkout of ant, to compare before and after. The functions compiled are the same on every machine, and `tests/benchmarks` holds ant to a number of them.
+
 ## What a change needs
 
 - A test that fails without it, in the place [AGENTS.md](AGENTS.md#tests) names: an example under [`tests/features/`](tests/features/) for each new feature, and edge cases and what differs between databases under [`tests/conformance/`](tests/conformance/), in the folder of the same section.
